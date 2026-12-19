@@ -151,15 +151,19 @@ function hasInheritedFrostfireMaterializerField(prototype, fields) {
   }
   return false;
 }
+function liveMechanicsHasOwn(value, key) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, value, [key]);
+}
+
 function inspectProjectedOwnField(unit, field) {
   try {
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-    if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
+    if (valueDescriptor && !liveMechanicsHasOwn(valueDescriptor, 'value')) {
       return { valid: false, present: true, value: undefined };
     }
     const stateMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
     if (!stateMapDescriptor
-        || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, 'value')) {
+        || !liveMechanicsHasOwn(stateMapDescriptor, 'value')) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const stateMap = stateMapDescriptor.value;
@@ -168,7 +172,7 @@ function inspectProjectedOwnField(unit, field) {
     }
     const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
     if (!stateDescriptor
-        || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || !liveMechanicsHasOwn(stateDescriptor, 'value')
         || typeof stateDescriptor.value !== 'string'
         || !isProjectedSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
@@ -224,11 +228,11 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
 function readProjectedSourceFieldState(unit, field) {
   try {
     const mapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
-    if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
+    if (!mapDescriptor || !liveMechanicsHasOwn(mapDescriptor, 'value')
         || !mapDescriptor.value || typeof mapDescriptor.value !== 'object'
         || LIVE_MECHANICS_ARRAY_IS_ARRAY(mapDescriptor.value)) return null;
     const fieldDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(mapDescriptor.value, field);
-    return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
+    return fieldDescriptor && liveMechanicsHasOwn(fieldDescriptor, 'value')
       && typeof fieldDescriptor.value === 'string' ? fieldDescriptor.value : null;
   } catch (_) {
     return null;
@@ -251,9 +255,9 @@ function inspectJudgmentSealEffectProjection(unit) {
     const effectsDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects');
     const presentDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldPresent');
     const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldState');
-    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
-        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
-        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+    if (!effectsDescriptor || !liveMechanicsHasOwn(effectsDescriptor, 'value')
+        || !presentDescriptor || !liveMechanicsHasOwn(presentDescriptor, 'value')
+        || !stateDescriptor || !liveMechanicsHasOwn(stateDescriptor, 'value')
         || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
         || !LIVE_MECHANICS_ARRAY_IS_ARRAY(effectsDescriptor.value)) {
       return { valid: false, sourceMissing: false };
@@ -261,7 +265,7 @@ function inspectJudgmentSealEffectProjection(unit) {
     const descriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(effectsDescriptor.value);
     const keys = Reflect.ownKeys(descriptors);
     const length = descriptors.length;
-    if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
+    if (!length || !liveMechanicsHasOwn(length, 'value')
         || length.enumerable !== false || length.value !== 0
         || keys.length !== 1 || !keys.includes('length')) {
       return { valid: false, sourceMissing: false };
@@ -280,7 +284,7 @@ function readObservationUnitKey(participant) {
     const descriptors = [primary, legacy];
     for (let descriptorIndex = 0; descriptorIndex < descriptors.length; descriptorIndex += 1) {
       const descriptor = descriptors[descriptorIndex];
-      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      if (descriptor && !liveMechanicsHasOwn(descriptor, 'value')) return null;
       if (descriptor && descriptor.value != null
           && (typeof descriptor.value !== 'string' || !descriptor.value.trim())) return null;
     }
@@ -300,7 +304,7 @@ function readOwnDataValue(value, field) {
     if (LIVE_MECHANICS_ARRAY_IS_ARRAY(value)) return { valid: false, present: false };
     const descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(value, field);
     if (!descriptor) return { valid: false, present: false };
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!liveMechanicsHasOwn(descriptor, 'value')) {
       return { valid: false, present: true };
     }
     return { valid: true, present: true, value: descriptor.value };
@@ -318,7 +322,9 @@ function indexSourceLogRows(logRows) {
   for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
     const row = logRows[rowIndex];
     const logIdField = readOwnDataValue(row, 'logId');
-    if (!logIdField.valid || !Number.isSafeInteger(logIdField.value) || logIdField.value < 1) continue;
+    // A source row with a missing, accessor-backed or malformed identity
+    // makes the contiguous batch unverifiable; never silently erase it.
+    if (!logIdField.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logIdField.value) || logIdField.value < 1) return null;
     const logId = logIdField.value;
     if (liveMechanicsMapHas(byLogId, logId)) {
       // Duplicate source identities are not a usable event join.
@@ -348,7 +354,7 @@ function reconcileAegisSessionActionRows({
 }) {
   if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(actionIntervals)) return null;
   const intervalStarts = actionIntervals.map(interval => interval?.afterLogId);
-  if (!intervalStarts.every(logId => Number.isSafeInteger(logId))) return null;
+  if (!intervalStarts.every(logId => LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId))) return null;
   const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
 
   const actionLogsById = new Map();
@@ -358,7 +364,7 @@ function reconcileAegisSessionActionRows({
     // cannot consume a protector clock and must not poison a later relation.
     const logIdField = readOwnDataValue(sourceRow, 'logId');
     const logId = logIdField.value;
-    if (!logIdField.valid || !Number.isSafeInteger(logId)
+    if (!logIdField.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId)
         || logId <= cursor.sinceLogId || logId > cursor.lastLogId) return null;
     if (!relevantToAnyRelation(logId)) continue;
 
@@ -389,7 +395,7 @@ function reconcileAegisSessionActionRows({
       const row = rows[rowIndex];
       const logIdField = readOwnDataValue(row, 'logId');
       const logId = logIdField.value;
-      if (!logIdField.valid || !Number.isSafeInteger(logId)
+      if (!logIdField.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId)
           || logId <= cursor.sinceLogId || logId > cursor.lastLogId) return false;
       if (!relevantToAnyRelation(logId)) continue;
       if (!liveMechanicsMapHas(actionLogsById, logId)) return false;
@@ -447,7 +453,7 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   const retained = SESSION_RETAINED_AEGIS_ROWS.has(row);
   const logIdValue = readOwnDataValue(row, 'logId');
   const logId = logIdValue.value;
-  if (!logIdValue.valid || !Number.isSafeInteger(logId) || logId < 1) return invalid();
+  if (!logIdValue.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId) || logId < 1) return invalid();
   if (!retained) {
     if (logId <= cursor.sinceLogId || logId > cursor.lastLogId) return invalid();
     const sourceLog = liveMechanicsMapGet(sourceLogById, logId);
@@ -503,7 +509,7 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   if (retained) {
     const observedActionsValue = readOwnDataValue(row, 'observedProtectorActions');
     if (!observedActionsValue.valid
-        || !Number.isSafeInteger(observedActionsValue.value)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(observedActionsValue.value)
         || observedActionsValue.value < 0) return invalid();
     observedProtectorActions = observedActionsValue.value;
   }
@@ -526,7 +532,7 @@ function readProjectedCombatClass(unit) {
       return null;
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+    if (!liveMechanicsHasOwn(descriptor, 'value')) return null;
     if (descriptor.value == null || descriptor.value === '') continue;
     return typeof descriptor.value === 'string' && descriptor.value.trim()
       ? descriptor.value : null;
@@ -538,10 +544,10 @@ function buildLiveMechanicsHypothesisSet({
   matchId, turnNo, actorId, currentRoster, currentLegalActions = [],
   nativeIdToBattleKey, eventEvidence, decisionModule
 } = {}) {
-  if (matchId == null || !Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1) {
+  if (matchId == null || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(Number(matchId)) || Number(matchId) < 1) {
     throw new TypeError('live hypothesis provider requires the pinned positive match id');
   }
-  if (!Number.isSafeInteger(Number(turnNo)) || Number(turnNo) < 0) {
+  if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(Number(turnNo)) || Number(turnNo) < 0) {
     throw new TypeError('live hypothesis provider requires the current turn number');
   }
   if (typeof actorId !== 'string' || !actorId.trim()) {
@@ -554,8 +560,8 @@ function buildLiveMechanicsHypothesisSet({
     throw new TypeError('live hypothesis provider requires the current roster, native/page mapping and same-response event evidence');
   }
   if (eventEvidence.cursor?.status !== 'contiguous_response_batch_only'
-      || !Number.isSafeInteger(eventEvidence.cursor.sinceLogId)
-      || !Number.isSafeInteger(eventEvidence.cursor.lastLogId)
+      || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(eventEvidence.cursor.sinceLogId)
+      || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(eventEvidence.cursor.lastLogId)
       || eventEvidence.cursor.sinceLogId > eventEvidence.cursor.lastLogId
       || LIVE_MECHANICS_STRING(eventEvidence.matchId) !== LIVE_MECHANICS_STRING(matchId)
       || Number(eventEvidence.turnNo) !== Number(turnNo)
@@ -585,6 +591,7 @@ function buildLiveMechanicsHypothesisSet({
     liveMechanicsMapSet(unitsById, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
   }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
+  if (sourceLogById === null) return null;
   const historicalFrostfireRates = FrostfireProfiles.historicalFrostfireRateCandidates().rates;
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = [];
@@ -604,7 +611,7 @@ function buildLiveMechanicsHypothesisSet({
     if (!(source.valid && source.value === 'pvp_battle_state.php'
         && kind.valid && kind.value === 'status'
         && rowMatchId.valid && rowMatchId.value === Number(matchId)
-        && logId.valid && Number.isSafeInteger(logId.value)
+        && logId.valid && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId.value)
         && logId.value > eventEvidence.cursor.sinceLogId
         && logId.value <= eventEvidence.cursor.lastLogId
         && temporalScope.valid
@@ -698,7 +705,7 @@ const aegisObservedLogIds = [];
     // overwritten. Validate it with the maintained Engine contract; an active
     // matching protector relation still supports the independent overkill
     // allocation alternatives even though no duration hypothesis is needed.
-    if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+    if (liveMechanicsHasOwn(recipient, 'aegisProtections')) {
       let links;
       try {
         links = Effects.validateAegisProtectionState(recipient);
@@ -1155,7 +1162,7 @@ const aegisObservedLogIds = [];
     const row = effectObservationRows[rowIndex];
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
-    const sourceLog = row && Number.isSafeInteger(row.logId)
+    const sourceLog = row && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
       ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
 
     // Unjoined same-response status observations are already retained by the
@@ -1165,8 +1172,8 @@ const aegisObservedLogIds = [];
     const unjoinedStatusObservation = row
       && row.source === 'pvp_battle_state.php'
       && row.kind === 'status'
-      && Number.isSafeInteger(row.matchId) && row.matchId === Number(matchId)
-      && Number.isSafeInteger(row.logId)
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) && row.matchId === Number(matchId)
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
@@ -1187,7 +1194,7 @@ const aegisObservedLogIds = [];
     // Keep that row in unmodeled coverage rather than turning the incomplete
     // identity into a full-response failure in the older typed-effect path.
     if (row && row.kind === 'status'
-        && Number.isSafeInteger(row.logId)
+        && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
         && judgmentSealStatusObservationPairs.some(pair => pair.logId === row.logId)) {
       const statusPair = judgmentSealStatusObservationPairs.find(pair => pair.logId === row.logId);
       const actor = readOwnDataValue(row, 'actor');
@@ -1214,8 +1221,8 @@ const aegisObservedLogIds = [];
       && row.source === 'pvp_battle_state.php'
       && ['passive', 'status'].includes(row.kind)
       && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
-      && Number.isSafeInteger(row.matchId) && row.matchId === Number(matchId)
-      && Number.isSafeInteger(row.logId)
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) && row.matchId === Number(matchId)
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
@@ -1240,8 +1247,8 @@ const aegisObservedLogIds = [];
         || row.source !== 'pvp_battle_state.php'
         || !['passive', 'status'].includes(row.kind)
         || row.temporalScope !== 'event_application_or_refresh_requires_lifecycle_reducer'
-        || !Number.isSafeInteger(row.matchId) || row.matchId !== Number(matchId)
-        || !Number.isSafeInteger(row.logId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) || row.matchId !== Number(matchId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
         || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
@@ -1279,7 +1286,7 @@ const aegisObservedLogIds = [];
           || durationSource?.status !== 'single_field'
           || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
           || durationSource.fieldState !== 'number_positive'
-          || !Number.isSafeInteger(row.durationFullTurns)
+          || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.durationFullTurns)
           || row.durationFullTurns < 1) return null;
       const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
       const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
@@ -1415,7 +1422,7 @@ const aegisObservedLogIds = [];
     if (durationSource?.status !== 'single_field'
         || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
         || durationSource.fieldState !== 'number_positive'
-        || !Number.isSafeInteger(row.durationFullTurns)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.durationFullTurns)
         || row.durationFullTurns < 1) {
       return null;
     }
@@ -1435,7 +1442,7 @@ const aegisObservedLogIds = [];
       const turns = inspectProjectedOwnField(recipient, 'poisonTurns');
       const poisoned = inspectProjectedOwnField(recipient, 'poisoned');
       if (!turns.valid || !poisoned.valid) return null;
-      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (turns.present && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0)) return null;
       if (poisoned.present && typeof poisoned.value !== 'boolean') return null;
       if (turns.present && poisoned.present
           && ((turns.value > 0) !== poisoned.value)) return null;
@@ -1449,7 +1456,7 @@ const aegisObservedLogIds = [];
       if (!stacks.valid || !turns.valid) return null;
       if (stacks.present && (!Number.isInteger(stacks.value)
           || stacks.value < 0 || stacks.value > 3)) return null;
-      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (turns.present && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0)) return null;
       if (stacks.present && turns.present
           && ((stacks.value === 0) !== (turns.value === 0))) return null;
       // Bleed's stack count and owner-turn counter are one atomic Engine
@@ -1466,7 +1473,7 @@ const aegisObservedLogIds = [];
       const penalty = inspectProjectedOwnField(recipient, 'burnDamagePenaltyActive');
       const pending = inspectProjectedOwnField(recipient, 'burnActionPending');
       if (!turns.valid || !penalty.valid || !pending.valid) return null;
-      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (turns.present && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0)) return null;
       if (penalty.present && typeof penalty.value !== 'boolean') return null;
       if (pending.present && typeof pending.value !== 'boolean') return null;
       // Validate every relationship that is decidable from the fields
@@ -2246,7 +2253,7 @@ const aegisObservedLogIds = [];
     const runeboundClassUnresolved = skillName === 'Runebound Slash' && combatClass === null;
     if (!runicMomentumCandidate && !runeboundSlashCandidate && !runeboundClassUnresolved) continue;
 
-    const sourceLog = Number.isSafeInteger(row?.logId)
+    const sourceLog = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row?.logId)
       ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
     const targetKey = readObservationUnitKey(row?.target);
     const recipientId = actorId;
@@ -2258,7 +2265,7 @@ const aegisObservedLogIds = [];
         || row.observationKind !== 'attack_exchange_formula_snapshot'
         || row.temporalScope !== 'this_exchange_only'
         || row.matchId !== Number(matchId)
-        || !Number.isSafeInteger(row.logId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
         || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
@@ -2293,15 +2300,15 @@ const aegisObservedLogIds = [];
   for (let rowIndex = 0; rowIndex < judgmentSealAttackObservationRows.length; rowIndex += 1) {
     const row = judgmentSealAttackObservationRows[rowIndex];
     if (row?.skill?.name !== 'Judgment Seal') continue;
-    const sourceLog = Number.isSafeInteger(row.logId)
+    const sourceLog = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
       ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
     if (!sourceLog || sourceLog.kind !== 'attack'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
         || row.source !== 'pvp_battle_state.php'
         || row.observationKind !== 'attack_exchange_formula_snapshot'
         || row.temporalScope !== 'this_exchange_only'
-        || !Number.isSafeInteger(row.matchId) || row.matchId !== Number(matchId)
-        || !Number.isSafeInteger(row.logId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) || row.matchId !== Number(matchId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
         || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
@@ -2540,8 +2547,8 @@ const tokenTransitionHypothesisGroups = [];
         || !rosterTokensMax.valid || !rosterTokensMax.present
         || rosterTokens.value !== issuerBinding.actorTokens
         || rosterTokensMax.value !== issuerBinding.actorTokensMax
-        || !Number.isSafeInteger(issuerBinding.actorTokens) || issuerBinding.actorTokens < 0
-        || !Number.isSafeInteger(issuerBinding.actorTokensMax) || issuerBinding.actorTokensMax < 1
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(issuerBinding.actorTokens) || issuerBinding.actorTokens < 0
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(issuerBinding.actorTokensMax) || issuerBinding.actorTokensMax < 1
         || issuerBinding.actorTokens > issuerBinding.actorTokensMax) {
       throw new TypeError('Native conditional token candidate does not match the current actor own-data token row');
     }
@@ -2584,8 +2591,8 @@ const tokenTransitionHypothesisGroups = [];
 
   if (actorTokens.valid && actorTokens.present
       && actorTokensMax.valid && actorTokensMax.present
-      && Number.isSafeInteger(actorTokens.value) && actorTokens.value >= 0
-      && Number.isSafeInteger(actorTokensMax.value) && actorTokensMax.value > 0
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(actorTokens.value) && actorTokens.value >= 0
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(actorTokensMax.value) && actorTokensMax.value > 0
       && actorTokens.value <= actorTokensMax.value) {
     if (tokenCandidateSources.length > 0
         && typeof decisionModule?.candidateExecutionIdentity !== 'function') {
@@ -2625,9 +2632,9 @@ const tokenTransitionHypothesisGroups = [];
       const gainPhase = readOwnDataValue(transition, 'gainPhase');
       const gainOnlyIfActorAlive = readOwnDataValue(transition, 'gainOnlyIfActorAlive');
       if (!skillName.valid || typeof skillName.value !== 'string' || !skillName.value.trim()
-          || !skillCost.valid || !Number.isSafeInteger(skillCost.value) || skillCost.value < 0
-          || !cost.valid || !Number.isSafeInteger(cost.value) || cost.value < 0
-          || !gain.valid || !Number.isSafeInteger(gain.value) || gain.value < 0
+          || !skillCost.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(skillCost.value) || skillCost.value < 0
+          || !cost.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(cost.value) || cost.value < 0
+          || !gain.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(gain.value) || gain.value < 0
           || !max.valid || max.value !== actorTokensMax.value
           || !costPhase.valid || costPhase.value !== 'before_action'
           || !gainPhase.valid || gainPhase.value !== 'after_action'
@@ -2862,8 +2869,8 @@ function createLiveMechanicsHypothesisSession({
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('session requires the registered live hypothesis decision module');
   }
-  if (!Number.isSafeInteger(maxTrackedRecipients) || maxTrackedRecipients < 1 || maxTrackedRecipients > 20
-      || !Number.isSafeInteger(maxLogSpan) || maxLogSpan < 2 || maxLogSpan > 2048) {
+  if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(maxTrackedRecipients) || maxTrackedRecipients < 1 || maxTrackedRecipients > 20
+      || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(maxLogSpan) || maxLogSpan < 2 || maxLogSpan > 2048) {
     throw new RangeError('session bounds are invalid');
   }
   let activeMatchId = null;
@@ -2918,13 +2925,13 @@ function createLiveMechanicsHypothesisSession({
     const cursor = evidence?.cursor;
     const incomingOwnerIsBound = Boolean(matchId.trim() && actorId
       && typeof evidence?.matchId === 'string' && evidence.matchId === matchId
-      && Number.isSafeInteger(Number(input.turnNo))
+      && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(Number(input.turnNo))
       && Number(evidence.turnNo) === Number(input.turnNo));
     const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
     const verifiedOwnerChanged = activeMatchId !== null && activeActorId !== null
       && sessionOwnerChanged && incomingOwnerIsBound;
     if (evidence?.cursor?.status !== 'contiguous_response_batch_only'
-        || !Number.isSafeInteger(cursor.sinceLogId) || !Number.isSafeInteger(cursor.lastLogId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(cursor.sinceLogId) || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(cursor.lastLogId)
         || cursor.sinceLogId > cursor.lastLogId
         || LIVE_MECHANICS_STRING(evidence.matchId) !== matchId
         || !actorId
@@ -2972,6 +2979,9 @@ function createLiveMechanicsHypothesisSession({
       liveMechanicsMapSet(units, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
     }
     const sourceLogById = indexSourceLogRows(evidence.logRows);
+    if (sourceLogById === null) {
+      return rejectUnverifiableInput('aegis_session_log_identity_unverifiable');
+    }
     const recognizedAegisRows = [];
     const recognizedAegisSourceRows = new WeakSet();
     const seenAegisLogIds = new LIVE_MECHANICS_SET();
@@ -2991,7 +3001,7 @@ function createLiveMechanicsHypothesisSession({
     const actionIntervals = [];
     for (const [recipientId, relation] of relations) {
       const recipient = liveMechanicsMapGet(units, recipientId);
-      if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+      if (!recipient || !liveMechanicsHasOwn(recipient, 'aegisProtections')) {
         liveMechanicsArrayAppend(actionIntervals, {
           afterLogId: Math.max(relation.lastProcessedLogId, relation.eventLogId)
         });
@@ -3000,7 +3010,7 @@ function createLiveMechanicsHypothesisSession({
     for (let rowIndex = 0; rowIndex < recognizedAegisRows.length; rowIndex += 1) {
       const row = recognizedAegisRows[rowIndex];
       const recipient = liveMechanicsMapGet(units, row.recipientId);
-      if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+      if (!recipient || !liveMechanicsHasOwn(recipient, 'aegisProtections')) {
         // A new cast starts a fresh relation clock; earlier rows in the same
         // contiguous response predate this relation and cannot consume it.
         liveMechanicsArrayAppend(actionIntervals, { afterLogId: row.logId });
@@ -3032,7 +3042,7 @@ function createLiveMechanicsHypothesisSession({
         markCoverageIncomplete('aegis_relation_recipient_missing');
         continue;
       }
-      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+      if (liveMechanicsHasOwn(recipient, 'aegisProtections')) {
         // The exact source field now supersedes the retained hypothesis.
         relations.delete(recipientId);
         continue;
@@ -3075,7 +3085,7 @@ function createLiveMechanicsHypothesisSession({
         markCoverageIncomplete('aegis_event_identity_unresolved');
         continue;
       }
-      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+      if (liveMechanicsHasOwn(recipient, 'aegisProtections')) continue;
       const prior = liveMechanicsMapGet(relations, recipientId);
       if (prior && prior.protectorId !== protectorId) {
         // The Engine rejects an active foreign protector and has no
