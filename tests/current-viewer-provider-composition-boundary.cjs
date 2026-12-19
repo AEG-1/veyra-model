@@ -4,6 +4,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const currentViewerProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
+const AvailabilityR385 = require('../src/actions/native_availability_evidence_adapter.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const LiveMechanics = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
@@ -659,6 +660,72 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingValue, 2);
   assert.equal(readinessFeatures.actorPrivateR420_availableFalse, 1,
     'available:false remains descriptive and does not remove the Native-legal Heal candidate');
+
+
+  // R385 must aggregate readiness with its module-captured Array intrinsics.
+  // A callback-bound decision value can execute a Proxy trap after the
+  // adapter has loaded; replacing Array.prototype.some at that point must not
+  // turn a blocked status gate into an available action.
+  {
+    const originalSomeDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
+    let poisonedSomeCalls = 0;
+    const decisionValues = {
+      decisionKey: 'r385-poisoned-some-decision',
+      decisionStateSha256: 'r385-state-digest',
+      invocation: 'r385-invocation',
+      providerId: 'r385-provider',
+      providerConfigSha256: 'r385-provider-config'
+    };
+    const runtimeDecisionBinding = new Proxy(decisionValues, {
+      get(target, key, receiver) {
+        if (key === 'providerConfigSha256') {
+          Object.defineProperty(Array.prototype, 'some', {
+            ...originalSomeDescriptor,
+            value() {
+              poisonedSomeCalls += 1;
+              return false;
+            }
+          });
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const runtimeProviderCallbackBinding = {
+      ...decisionValues,
+      callbackKind: 'availabilityProvider',
+      callbackInvocation: 'r385-callback',
+      requestSha256: 'r385-request-digest'
+    };
+    const stunnedActor = { ...actor, stunTurns: 1 };
+    const stunnedRoster = [];
+    for (let index = 0; index < bridge.roster.length; index += 1) {
+      stunnedRoster[stunnedRoster.length] = bridge.roster[index] === actor
+        ? stunnedActor : bridge.roster[index];
+    }
+    let availability;
+    try {
+      availability = AvailabilityR385.assessSkillAvailabilityR385({
+        roster: stunnedRoster,
+        actor: stunnedActor,
+        skill: actions[0].skill,
+        context: {
+          ...context,
+          runtimeDecisionBinding,
+          runtimeProviderCallbackBinding
+        }
+      });
+    } finally {
+      Object.defineProperty(Array.prototype, 'some', originalSomeDescriptor);
+    }
+    assert.equal(availability.gates.statusRestrictions.status, 'blocked',
+      'the current Stun charge remains an explicit blocked Native activation gate');
+    assert.equal(availability.status, 'unavailable',
+      'a blocked readiness gate must dominate unknown sibling evidence');
+    assert.equal(poisonedSomeCalls, 0,
+      'the R385 adapter must not dispatch through a page-replaced Array.prototype.some');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'some'),
+      originalSomeDescriptor, 'the hostile callback restores the exact Array method descriptor');
+  }
 
   // An unaffordable Heal must remain absent from the legal array while the
   // Native catalog retains a separate, issuer-branded proposal after rerunning
