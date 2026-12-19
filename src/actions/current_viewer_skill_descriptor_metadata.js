@@ -862,7 +862,8 @@
           pageUserIdType: identity.pageUserIdType,
           actorId: R420_STRING(context.gameClientActorId ?? actorId ?? ''),
           skillName: requestedSkillName,
-          readiness: Object.freeze(readiness)
+          readiness: Object.freeze(readiness),
+          descriptorMetadata: metadata
         });
         R420_REFLECT_APPLY(
           R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY,
@@ -885,36 +886,100 @@
     return true;
   }
 
-  function readinessCategory(sourceState, value, field) {
+  function readinessRawWireValue(metadata, field) {
+    const aliases = field === 'cooldownRemaining'
+      ? ['cooldown_remaining', 'cooldownRemaining']
+      : field === 'chargesRemaining'
+        ? ['charges_remaining', 'chargesRemaining'] : ['available'];
+    const rawDescriptorField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'rawDescriptor');
+    const sourceFieldsField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'sourceFieldsPresent');
+    if (!rawDescriptorField || !own(rawDescriptorField, 'value')
+        || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
+        || !sourceFieldsField || !own(sourceFieldsField, 'value')
+        || !Array.isArray(sourceFieldsField.value)) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    const sourceFields = sourceFieldsField.value;
+    const lengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, 'length');
+    if (!lengthDescriptor || !own(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || lengthDescriptor.value > 128) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    let selectedAlias = null;
+    let matches = 0;
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, String(index));
+      if (!fieldDescriptor || !own(fieldDescriptor, 'value')
+          || typeof fieldDescriptor.value !== 'string') {
+        return { status: 'uninspectable', value: undefined };
+      }
+      for (const alias of aliases) {
+        if (fieldDescriptor.value === alias) {
+          matches += 1;
+          selectedAlias = alias;
+        }
+      }
+    }
+    if (matches !== 1) return { status: 'uninspectable', value: undefined };
+    const rawField = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptorField.value, selectedAlias);
+    if (!rawField || !own(rawField, 'value') || rawField.enumerable !== true) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    return { status: 'data', value: rawField.value };
+  }
+
+  function readinessCategory(sourceState, value, field, rawWire) {
     if (sourceState === 'absent') return { category: 'missing', value: 0 };
     if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
     if (sourceState === 'multiple_aliases') return { category: 'multiple_aliases', value: 0 };
     if (sourceState === 'non_enumerable') return { category: 'non_enumerable', value: 0 };
-    if (sourceState === 'null') return { category: 'null', value: 0 };
+    if (sourceState === 'null') {
+      return rawWire.status === 'data' && rawWire.value === null && value === null
+        ? { category: 'null', value: 0 } : { category: 'malformed', value: 0 };
+    }
     if (sourceState === 'accessor') return { category: 'accessor', value: 0 };
     if (sourceState === 'reflection_error' || sourceState === 'not_reported') {
       return { category: 'uninspectable', value: 0 };
     }
     if (field === 'available') {
-      const recognizedState = [
-        'boolean_true', 'boolean_false', 'number_zero', 'number_positive',
-        'numeric_string_zero', 'numeric_string_positive'
-      ].includes(sourceState);
-      if (!recognizedState || typeof value !== 'boolean') {
-        return { category: 'malformed', value: 0 };
-      }
-      return { category: value ? 'true' : 'false', value: 0 };
-    }
-    if (sourceState === 'number_zero' || sourceState === 'number_positive') {
-      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
-          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
-        ? { category: 'known', value }
+      const expected = sourceState === 'boolean_true'
+        || sourceState === 'number_positive' || sourceState === 'numeric_string_positive';
+      const rawTypeMatches = rawWire.status === 'data' && (
+        sourceState === 'boolean_true' || sourceState === 'boolean_false'
+          ? typeof rawWire.value === 'boolean' && rawWire.value === expected
+          : sourceState === 'number_zero' ? rawWire.value === 0
+            : sourceState === 'number_positive' ? rawWire.value === 1
+              : sourceState === 'numeric_string_zero' ? rawWire.value === '0'
+                : sourceState === 'numeric_string_positive' ? rawWire.value === '1' : false
+      );
+      return typeof value === 'boolean' && value === expected && rawTypeMatches
+        ? { category: value ? 'true' : 'false', value: 0 }
         : { category: 'malformed', value: 0 };
     }
-    if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
-      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
-          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
-        ? { category: 'numeric_string', value }
+    if (sourceState === 'number_zero' || sourceState === 'number_positive'
+        || sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
+      const numericStringState = sourceState === 'numeric_string_zero'
+        || sourceState === 'numeric_string_positive';
+      const rawWireTypeMatches = rawWire.status === 'data'
+        && (numericStringState ? typeof rawWire.value === 'string'
+          : typeof rawWire.value === 'number');
+      let rawNumeric = rawWireTypeMatches ? rawWire.value : NaN;
+      if (rawWireTypeMatches && typeof rawNumeric === 'string') {
+        try {
+          rawNumeric = R420_NUMBER(rawNumeric);
+        } catch {
+          rawNumeric = NaN;
+        }
+      }
+      const expectedZero = sourceState === 'number_zero' || sourceState === 'numeric_string_zero';
+      const valid = rawWireTypeMatches
+        && typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
+        && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
+        && typeof rawNumeric === 'number' && R420_NUMBER_IS_FINITE(rawNumeric)
+        && rawNumeric === value && (expectedZero ? value === 0 : value > 0);
+      return valid
+        ? { category: numericStringState ? 'numeric_string' : 'known', value }
         : { category: 'malformed', value: 0 };
     }
     return { category: 'malformed', value: 0 };
@@ -965,7 +1030,10 @@
     const readiness = {};
     for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
       const fieldValue = capability.readiness[field];
-      readiness[field] = readinessCategory(fieldValue.sourceState, fieldValue.value, field);
+      const rawWire = readinessRawWireValue(capability.descriptorMetadata, field);
+      readiness[field] = readinessCategory(
+        fieldValue.sourceState, fieldValue.value, field, rawWire
+      );
     }
     return { bindingStatus: 'bound', ...readiness };
   }
