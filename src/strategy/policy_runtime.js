@@ -181,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v7';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v8';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -314,6 +314,44 @@ for (let suffixIndex = 0;
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
     'actorPrivateR422_pageAllowedModes'
       + OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_VALUE_SUFFIXES[suffixIndex]
+  );
+}
+const OWNER_PRIVATE_R422_RESOURCE_DESCRIPTOR_BINDING_SUFFIXES = Object.freeze([
+  'Bound', 'Stale', 'SkillMismatch', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_RESOURCE_COST_SUFFIXES = Object.freeze([
+  'Value', 'Known', 'Zero', 'NumberPositive', 'NumericStringZero',
+  'NumericStringPositive', 'False', 'True', 'Null', 'Missing', 'EmptyString',
+  'Malformed', 'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases',
+  'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_REQUIRES_FULL_RESOURCE_SUFFIXES = Object.freeze([
+  'True', 'False', 'NumberZero', 'NumberOne', 'NumericStringZero',
+  'NumericStringOne', 'Null', 'Missing', 'EmptyString', 'Malformed',
+  'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+]);
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_RESOURCE_DESCRIPTOR_BINDING_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_resourceDescriptorBinding'
+      + OWNER_PRIVATE_R422_RESOURCE_DESCRIPTOR_BINDING_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_RESOURCE_COST_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_descriptorResourceCost'
+      + OWNER_PRIVATE_R422_RESOURCE_COST_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_REQUIRES_FULL_RESOURCE_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_requiresFullResource'
+      + OWNER_PRIVATE_R422_REQUIRES_FULL_RESOURCE_SUFFIXES[suffixIndex]
   );
 }
 const OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES = Object.freeze([
@@ -968,6 +1006,77 @@ function policySetR422PageAllowedModesFeatures(features, observation, descriptor
     hasObservedModeList && rosterMode !== 'unknown' && !modeListed ? 1 : 0;
 }
 
+function policySetR422ResourceDescriptorFeatures(features, descriptor) {
+  const bindingField = descriptor && typeof descriptor === 'object'
+    ? policyReadOwnDataField(descriptor, 'bindingStatus')
+    : { status: 'missing', value: undefined };
+  const bindingStatus = bindingField.status === 'data'
+      && typeof bindingField.value === 'string'
+    ? bindingField.value : 'uninspectable';
+  const bindingPrefix = 'actorPrivateR422_resourceDescriptorBinding';
+  features[bindingPrefix + 'Bound'] = bindingStatus === 'bound' ? 1 : 0;
+  features[bindingPrefix + 'Stale'] = bindingStatus === 'stale' ? 1 : 0;
+  features[bindingPrefix + 'SkillMismatch'] = bindingStatus === 'skill_mismatch' ? 1 : 0;
+  features[bindingPrefix + 'Uninspectable'] = ![
+    'bound', 'stale', 'skill_mismatch'
+  ].includes(bindingStatus) ? 1 : 0;
+
+  const readField = field => {
+    const fieldRead = descriptor && typeof descriptor === 'object'
+      ? policyReadOwnDataField(descriptor, field) : { status: 'missing', value: undefined };
+    const categoryRead = fieldRead.status === 'data'
+      ? policyReadOwnDataField(fieldRead.value, 'category')
+      : { status: 'missing', value: undefined };
+    const valueRead = fieldRead.status === 'data'
+      ? policyReadOwnDataField(fieldRead.value, 'value')
+      : { status: 'missing', value: undefined };
+    return {
+      category: categoryRead.status === 'data' && typeof categoryRead.value === 'string'
+        ? categoryRead.value : 'uninspectable',
+      value: valueRead.status === 'data' && typeof valueRead.value === 'number'
+          && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueRead.value)
+        ? valueRead.value : 0
+    };
+  };
+
+  const cost = readField('descriptorResourceCost');
+  const costPrefix = 'actorPrivateR422_descriptorResourceCost';
+  const costKnown = ['number_zero', 'number_positive', 'numeric_string_zero',
+    'numeric_string_positive'].includes(cost.category);
+  features[costPrefix + 'Value'] = costKnown ? cost.value : 0;
+  features[costPrefix + 'Known'] = costKnown ? 1 : 0;
+  const costSuffixes = [
+    'Zero', 'NumberPositive', 'NumericStringZero', 'NumericStringPositive',
+    'False', 'True', 'Null', 'Missing', 'EmptyString', 'Malformed',
+    'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+  ];
+  const costCategories = [
+    'number_zero', 'number_positive', 'numeric_string_zero', 'numeric_string_positive',
+    'false', 'true', 'null', 'missing', 'empty_string', 'malformed',
+    'accessor', 'inherited', 'non_enumerable', 'multiple_aliases', 'uninspectable'
+  ];
+  for (let index = 0; index < costSuffixes.length; index += 1) {
+    features[costPrefix + costSuffixes[index]] = cost.category === costCategories[index] ? 1 : 0;
+  }
+
+  const fullResource = readField('requiresFullResource');
+  const fullPrefix = 'actorPrivateR422_requiresFullResource';
+  const fullSuffixes = [
+    'True', 'False', 'NumberZero', 'NumberOne', 'NumericStringZero',
+    'NumericStringOne', 'Null', 'Missing', 'EmptyString', 'Malformed',
+    'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+  ];
+  const fullCategories = [
+    'true', 'false', 'number_zero', 'number_one', 'numeric_string_zero',
+    'numeric_string_one', 'null', 'missing', 'empty_string', 'malformed',
+    'accessor', 'inherited', 'non_enumerable', 'multiple_aliases', 'uninspectable'
+  ];
+  for (let index = 0; index < fullSuffixes.length; index += 1) {
+    features[fullPrefix + fullSuffixes[index]] =
+      fullResource.category === fullCategories[index] ? 1 : 0;
+  }
+}
+
 function policySetR244OwnerPrivateEffectStateFeatures(features, effectState) {
   const bindingStatus = effectState && typeof effectState.bindingStatus === 'string'
     ? effectState.bindingStatus : 'unavailable';
@@ -1267,6 +1376,14 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     candidate, observation
   );
   policySetR422PageAllowedModesFeatures(features, observation, pageAllowedModes);
+  const resourceDescriptor = StrategicObservation.readCurrentViewerSkillResourceDescriptorObservations(
+    candidate, observation
+  );
+  policySetR422ResourceDescriptorFeatures(features, resourceDescriptor || {
+    bindingStatus: 'uninspectable',
+    descriptorResourceCost: { category: 'uninspectable', value: 0 },
+    requiresFullResource: { category: 'uninspectable', value: 0 }
+  });
   const effectState = StrategicObservation.readCurrentViewerPrivateEffectState(observation);
   policySetR244OwnerPrivateEffectStateFeatures(features, effectState);
   return features;
