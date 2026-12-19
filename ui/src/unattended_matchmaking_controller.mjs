@@ -118,9 +118,9 @@ function isAdapterStatus(value) {
  *     -> queued | matched(matchId) | started | in_match | not_applied
  *        | ambiguous | rejected | unavailable
  *
- * For a pending start, an `in_match` reconciliation must include the exact
- * matchId from the original start request. A global in-match flag cannot
- * resolve a start that was bound to a different or unknown match.
+ * For a pending start, a `started` or `in_match` reconciliation must
+ * include the exact matchId from the original start request. A global state
+ * observation cannot resolve a start bound to a different or unknown match.
  *
  * An ambiguous result is never retried blindly. Its exact request identity is
  * retained and reconciliation must establish the outcome before another
@@ -518,8 +518,8 @@ export function createUnattendedMatchmakingController({
       // A "matched" response is outside the adapter contract; leave the original
       // request pending so only reconciliation can establish its outcome.
     } else if (operation === 'reconcile') {
-      if (result.status === 'in_match' && pending?.operation === 'start'
-          && result.matchId !== pending.matchId) {
+      if ((result.status === 'started' || result.status === 'in_match')
+          && pending?.operation === 'start' && result.matchId !== pending.matchId) {
         // Reconciliation of a state-changing start is match-bound. A generic
         // in-match observation (or a different match) must not resolve the
         // original possibly-sent request or release its idempotency identity.
