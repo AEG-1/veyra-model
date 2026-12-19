@@ -90,11 +90,50 @@ function assertMechanicError(fn, field, reason) {
   );
 }
 
+// Opponent resource is not part of every defender's read set. The Engine
+// reads it only to derive an Assassin's default evade chance.
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-without-private-resource', 'enemy');
+  defender.class = 'Mage';
+  delete defender.resource;
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash',
+    'a non-Assassin defender does not require an unobserved resource value');
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-without-resource-or-evade', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('defender')
+      && Array.isArray(error.missingFields)
+      && error.missingFields.includes('resource'),
+    'an Assassin without explicit evade chance still requires resource for its default evade formula'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-explicit-evade', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  defender.evadeChance = 0.05;
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash',
+    'an Assassin with explicit evade chance does not require the unused resource fallback');
+}
+
 {
   const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-without-attack-channels', 'enemy');
   const unrelated = makeUnit('unrelated-roster-participant', 'ally');
+  defender.class = 'Mage';
   delete attacker.petDefenseRaw;
+  delete defender.resource;
   delete defender.attackCore;
   delete defender.attackEquipment;
   delete defender.petAttackContribution;
