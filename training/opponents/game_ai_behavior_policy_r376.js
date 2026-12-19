@@ -2173,9 +2173,9 @@ function applyReviveTargetPreference(profile, input, selected) {
     };
   });
   if (useResourceFraction) {
-    // Consume resource exactly as supplied in the current actor-observable
-    // decision state. This policy does not derive or update the counter inside
-    // Engine, and it does not forecast future damage after Revive.
+    // The normalized current resource fraction is a bounded readiness signal.
+    // This does not model class-specific skill availability or predict the
+    // value of a future action after Revive.
     ranked.sort((left, right) => right.resourceFraction - left.resourceFraction
       || right.maxHP - left.maxHP
       || left.slot - right.slot
@@ -2518,7 +2518,7 @@ function createGameAiBehaviorPolicy(options = {}) {
   }
   const appliedHealTargetPreferenceEnabled = configuration.appliedHealTargetPreference === true;
   const isR391AppliedHealValueVersion = version === R391_APPLIED_HEAL_POLICY_VERSION;
-  const isR394ReviveDamageDealtVersion = version === R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION;
+  const isR394ReviveResourceFractionVersion = version === R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION;
   if (appliedHealTargetPreferenceEnabled !== isR391AppliedHealValueVersion) {
     r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
       'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
@@ -2553,12 +2553,12 @@ function createGameAiBehaviorPolicy(options = {}) {
       'R391 profiles must use the version-pinned highest_applied_heal support-target rule');
   }
   const reviveProfiles = [normalizedDefault, ...Object.values(normalizedProfiles)];
-  if (!isR394ReviveDamageDealtVersion
+  if (!isR394ReviveResourceFractionVersion
       && reviveProfiles.some(profile => profile.reviveTargetRule === 'highest_resource_fraction')) {
     r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
       'highest_resource_fraction requires the exact R394 policy version');
   }
-  if (isR394ReviveDamageDealtVersion
+  if (isR394ReviveResourceFractionVersion
       && reviveProfiles.some(profile => profile.reviveTargetRule !== 'highest_resource_fraction')) {
     r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
       'R394 profiles must retain the version-pinned highest_resource_fraction Revive rule');
@@ -2645,12 +2645,12 @@ function createGameAiBehaviorPolicy(options = {}) {
           r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
             'restored highest_applied_heal state requires the exact R391 policy version');
         }
-        if (isR394ReviveDamageDealtVersion
+        if (isR394ReviveResourceFractionVersion
             && restoredProfile.reviveTargetRule !== 'highest_resource_fraction') {
           r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
             'restored R394 actor state must retain the version-pinned resource Revive rule');
         }
-        if (!isR394ReviveDamageDealtVersion
+        if (!isR394ReviveResourceFractionVersion
             && restoredProfile.reviveTargetRule === 'highest_resource_fraction') {
           r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
             'restored highest_resource_fraction state requires the exact R394 policy version');
@@ -2716,7 +2716,7 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
-        policyFamily: isR394ReviveDamageDealtVersion
+        policyFamily: isR394ReviveResourceFractionVersion
           ? 'r394_revive_resource_fraction'
           : configuration.appliedHealTargetPreference === true
           ? 'r391_applied_heal_value'
@@ -2735,7 +2735,7 @@ function createGameAiBehaviorPolicy(options = {}) {
         defaultReviveTargetRule: normalizedDefault.reviveTargetRule,
         actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
           .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
-        reviveTargetRuleQualification: isR394ReviveDamageDealtVersion
+        reviveTargetRuleQualification: isR394ReviveResourceFractionVersion
           ? 'simulator_only_current_resource_fraction; own-data resource/resourceMax in PUBLIC_UNIT_FIELDS; readiness hypothesis only, not class-specific action value, observed opponent behavior, or server target legality'
           : 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
@@ -2997,7 +2997,7 @@ function createR394ReviveResourceFractionPolicyDescriptor(options = {}) {
     ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile');
   const frozenOptions = Object.freeze({
     id: safeOptions.id === undefined
-      ? 'veyra-r394-revive-declared-attack-contribution-policy'
+      ? 'veyra-r394-revive-resource-fraction-policy'
       : safeOptions.id,
     version: R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
     seed: safeOptions.seed === undefined ? 39401 : safeOptions.seed,
