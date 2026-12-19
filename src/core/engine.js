@@ -3527,8 +3527,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
-        addStun(procTarget, stunInput.duration);
-        applied = { status: 'applied', turns: procTarget.stunTurns };
+        const stunTurns = addStun(procTarget, stunInput.duration);
+        applied = { status: 'applied', turns: stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
