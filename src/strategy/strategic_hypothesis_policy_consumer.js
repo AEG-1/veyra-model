@@ -8,6 +8,7 @@
 const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
 const PolicyRuntime = __require("src/strategy/policy_runtime.js");
+const NativeActionCatalog = __require("src/actions/native_action_catalog.js");
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -350,12 +351,28 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     rankingEligibleCandidateCount: 0
   }));
   const scoreRowsByWorld = safeArrayMap(hypothesisSet.scenarios, () => []);
+  const hypothesisOnlyTokenCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(legalActions);
+  const perWorldCandidateSetProvider = candidateSetProvider == null ? null : worldInput => {
+    const tokenTransitionPolicy =
+      LiveHypothesis.resolveTrustedHypothesisScenarioTokenTransitionPolicy(worldInput.scenario);
+    const candidateMatches = tokenTransitionPolicy?.hypothesisOnlyCandidate === true
+      ? safeArrayFilter(hypothesisOnlyTokenCandidates, candidate =>
+        LiveHypothesis.candidateExecutionIdentity(candidate)
+          === tokenTransitionPolicy.candidateExecutionIdentity)
+      : [];
+    return candidateSetProvider({
+      ...worldInput,
+      hypothesisOnlyTokenCandidates: candidateMatches,
+      tokenTransitionPolicy
+    });
+  };
 
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet,
     actorId,
     legalActions,
-    candidateSetProvider,
+    candidateSetProvider: perWorldCandidateSetProvider,
     scoreScenario({ initialState, legalActions: worldActions, scenario, worldIndex }) {
       if (!SAFE_NUMBER_IS_SAFE_INTEGER(worldIndex) || worldIndex < 0
           || worldIndex >= worldDiagnostics.length
@@ -494,6 +511,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       mode: candidateSetProvider
         ? 'caller_supplied_per_mechanics_world_provider'
         : 'caller_verified_baseline_action_set',
+      nativeHypothesisOnlyTokenCandidateCount: hypothesisOnlyTokenCandidates.length,
+      conditionalTokenCandidateAdmission: candidateSetProvider
+        ? 'caller_revalidates_each_candidate_in_each_world; only exact native candidate and free-proc hypothesis are exposed'
+        : 'not_admitted_without_a_per_world_candidate_provider',
       provenanceAuthenticatedByAdapter: false,
       worldsWithDispositionMetadata: safeArrayFilter(ranking.candidateSetCoverage.allWorlds,
         world => world.dispositionsAvailable).length,
