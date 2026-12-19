@@ -706,9 +706,11 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   );
   const profileDescriptor = descriptors.currentCombatProfile;
   if (profileDescriptor && actorObservationHasOwn(profileDescriptor, 'value')) {
-    const profileBinding = GameClientState.readNativeR244CurrentViewerProfileBinding(
-      unit, profileDescriptor.value
+    const inheritedProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [unit]
     );
+    const profileBinding = inheritedProfileBinding
+      || GameClientState.readNativeR244CurrentViewerProfileBinding(unit, profileDescriptor.value);
     if (profileBinding) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
@@ -863,6 +865,21 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   }
 
   const safeSource = ACTOR_OBSERVATION_OBJECT_CREATE(prototype);
+  const sourceProfileDescriptor = snapshot.descriptors.currentCombatProfile;
+  if (sourceProfileDescriptor && actorObservationHasOwn(sourceProfileDescriptor, 'value')) {
+    // Preserve the adapter-minted R244 capability across this first safe
+    // projection. snapshotActorObservableRosterUnit performs the next clone
+    // and validates the detached profile values against this opaque token.
+    const sourceProfileBinding = GameClientState.readNativeR244CurrentViewerProfileBinding(
+      unit, sourceProfileDescriptor.value
+    );
+    if (sourceProfileBinding) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
+        [safeSource, sourceProfileBinding]
+      );
+    }
+  }
   const preservedSourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
   );
