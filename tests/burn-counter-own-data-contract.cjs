@@ -1218,12 +1218,18 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   const target = makeTarget('burn-direct-tick-noop-latch', {
     hp: 1000,
     shield: 4,
+    // The full Burn damage is absorbed by this exact nested layer so the
+    // rollback must restore layer.remaining as well as aggregate shield/HP.
+    oathShieldLayer: { remaining: 4, capacity: 4, turnsRemaining: 1 },
     burnTurns: 1,
     burnDamagePenaltyActive: true,
     burnActionPending: false
   });
   const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
   const beforeShield = Object.getOwnPropertyDescriptor(target, 'shield');
+  const layer = target.oathShieldLayer;
+  const beforeLayerDescriptor = Object.getOwnPropertyDescriptor(target, 'oathShieldLayer');
+  const beforeLayerRemaining = Object.getOwnPropertyDescriptor(layer, 'remaining');
   const beforeBurn = snapshotBurnDescriptors(target);
   let damagePrecededLatch = false;
   const proxy = new Proxy(target, {
@@ -1247,7 +1253,13 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp,
     'a rejected standalone latch write restores the already-applied Burn HP damage');
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), beforeShield,
-    'a rejected standalone latch write restores shield consumed by the tick');
+    'a rejected standalone latch write restores aggregate shield consumed by the tick');
+  assert.strictEqual(Object.getOwnPropertyDescriptor(target, 'oathShieldLayer').value, layer,
+    'the rollback preserves the exact caller-owned Oath layer object');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'oathShieldLayer'), beforeLayerDescriptor,
+    'a rejected standalone latch write restores the Oath layer parent descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), beforeLayerRemaining,
+    'a rejected standalone latch write restores the nested Oath layer balance');
   assert.deepEqual(snapshotBurnDescriptors(target), beforeBurn,
     'the Burn tuple remains at its original descriptor set');
 }
