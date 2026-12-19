@@ -12,7 +12,8 @@ const {
   observedFrostfireRate,
   requireCurrentLoadoutConfirmation,
   runtimeFrostfireRate,
-  historicalFrostfireRateCandidates
+  historicalFrostfireRateCandidates,
+  historicalAegisEventRateCandidates
 } = require('../src/core/frostfire_profiles.js');
 
 const historical = observedFrostfireRate('12484');
@@ -55,6 +56,15 @@ assert.equal(historicalCandidates.resolvedUnitCount, 361);
 assert.equal(historicalCandidates.historical, true);
 assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
 
+const historicalAegisCandidates = historicalAegisEventRateCandidates();
+assert.equal(historicalAegisCandidates.status, 'resolved_historical_candidates');
+assert.deepEqual(historicalAegisCandidates.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+assert.equal(historicalAegisCandidates.matchedApplicationCount, 138);
+assert.equal(historicalAegisCandidates.historical, true);
+assert.equal(historicalAegisCandidates.currentLoadoutConfirmed, false);
+assert.equal(historicalAegisCandidates.probabilitiesAssigned, false);
+assert.equal(historicalAegisCandidates.formulaStageConfirmed, false);
+
 // The research-only candidate helper may run after live source descriptor
 // callbacks. Its own Object/Number/Array intrinsics must therefore be captured
 // at module load rather than re-dispatched through page-replaced built-ins.
@@ -67,6 +77,7 @@ assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
   };
   const calls = { objectKeys: 0, numberFinite: 0, arraySort: 0, objectFreeze: 0 };
   let result;
+  let aegisResult;
   try {
     Object.defineProperty(Object, 'keys', {
       ...originals.objectKeys,
@@ -97,6 +108,7 @@ assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
       }
     });
     result = historicalFrostfireRateCandidates();
+    aegisResult = historicalAegisEventRateCandidates();
   } finally {
     Object.defineProperty(Object, 'keys', originals.objectKeys);
     Object.defineProperty(Number, 'isFinite', originals.numberFinite);
@@ -106,6 +118,9 @@ assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
   assert.deepEqual(calls, {
     objectKeys: 0, numberFinite: 0, arraySort: 0, objectFreeze: 0
   }, 'historical rate materialization must not dispatch through page-replaced profile intrinsics');
+  assert.deepEqual(aegisResult.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+  assert.equal(aegisResult.matchedApplicationCount, 138);
+  assert.equal(aegisResult.probabilitiesAssigned, false);
   assert.deepEqual(result.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
   assert.equal(result.resolvedUnitCount, 361);
   assert.equal(Object.isFrozen(result), true);

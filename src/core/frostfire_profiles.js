@@ -10,7 +10,10 @@ const FROSTFIRE_PROFILES = __require("data/unit_frostfire_profiles.json");
 // roster/event descriptors have been inspected. Keep its bounded historical
 // sensitivity projection independent of later page-realm intrinsic changes.
 const FROSTFIRE_OBJECT_KEYS = Object.keys;
-const FROSTFIRE_NUMBER_IS_FINITE = Number.isFinite;
+const FROSTFIRE_NUMBER = Number;
+const FROSTFIRE_NUMBER_IS_FINITE = FROSTFIRE_NUMBER.isFinite;
+const FROSTFIRE_NUMBER_IS_SAFE_INTEGER = FROSTFIRE_NUMBER.isSafeInteger;
+const FROSTFIRE_ARRAY_IS_ARRAY = Array.isArray;
 const FROSTFIRE_OBJECT_FREEZE = Object.freeze;
 const FROSTFIRE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 
@@ -60,6 +63,74 @@ function runtimeFrostfireRate(unitId) {
   return requireCurrentLoadoutConfirmation(observedFrostfireRate(unitId));
 }
 
+
+function historicalAegisEventRateCandidates() {
+  const provenance = FROSTFIRE_PROFILES.provenance || null;
+  const countRecord = provenance && provenance.aegisEventLevelCandidateRateCounts;
+  const countKeys = countRecord && typeof countRecord === 'object'
+      && !FROSTFIRE_ARRAY_IS_ARRAY(countRecord)
+    ? FROSTFIRE_OBJECT_KEYS(countRecord) : [];
+  const singleRedirectCount = provenance && provenance.aegisApplicationsWithSingleRedirectDenominator;
+  const matchedApplicationCount = provenance && provenance.aegisApplicationsMatchingCandidateRates;
+  const missingOrMultipleRedirectCount = provenance && provenance.aegisApplicationsMissingOrMultipleRedirects;
+  const invalidRecipientDenominatorCount = provenance && provenance.aegisApplicationsWithInvalidRecipientDenominator;
+
+  const unavailable = () => FROSTFIRE_OBJECT_FREEZE({
+    schema: 'veyra.frostfire.historical_aegis_event_rate_candidates.v1',
+    status: 'not_available',
+    rates: FROSTFIRE_OBJECT_FREEZE([]),
+    matchedApplicationCount: 0,
+    historical: true,
+    currentLoadoutConfirmed: false,
+    probabilitiesAssigned: false,
+    formulaStageConfirmed: false
+  });
+
+  if (!FROSTFIRE_NUMBER_IS_SAFE_INTEGER(singleRedirectCount)
+      || singleRedirectCount < 1
+      || !FROSTFIRE_NUMBER_IS_SAFE_INTEGER(matchedApplicationCount)
+      || matchedApplicationCount !== singleRedirectCount
+      || missingOrMultipleRedirectCount !== 0
+      || invalidRecipientDenominatorCount !== 0
+      || countKeys.length === 0) return unavailable();
+
+  const rates = [];
+  let countedApplications = 0;
+  for (let index = 0; index < countKeys.length; index += 1) {
+    const rate = FROSTFIRE_NUMBER(countKeys[index]);
+    const count = countRecord[countKeys[index]];
+    if (!FROSTFIRE_NUMBER_IS_FINITE(rate) || rate <= 0 || rate >= 1
+        || !FROSTFIRE_NUMBER_IS_SAFE_INTEGER(count) || count <= 0) return unavailable();
+    for (let rateIndex = 0; rateIndex < rates.length; rateIndex += 1) {
+      if (rates[rateIndex] === rate) return unavailable();
+    }
+    frostfireArrayWrite(rates, rates.length, rate);
+    countedApplications += count;
+    if (!FROSTFIRE_NUMBER_IS_SAFE_INTEGER(countedApplications)) return unavailable();
+  }
+  if (countedApplications !== matchedApplicationCount) return unavailable();
+
+  for (let index = 1; index < rates.length; index += 1) {
+    const value = rates[index];
+    let insertion = index;
+    while (insertion > 0 && rates[insertion - 1] > value) {
+      frostfireArrayWrite(rates, insertion, rates[insertion - 1]);
+      insertion -= 1;
+    }
+    frostfireArrayWrite(rates, insertion, value);
+  }
+  return FROSTFIRE_OBJECT_FREEZE({
+    schema: 'veyra.frostfire.historical_aegis_event_rate_candidates.v1',
+    status: 'resolved_historical_candidates',
+    rates: FROSTFIRE_OBJECT_FREEZE(rates),
+    matchedApplicationCount: countedApplications,
+    historical: true,
+    currentLoadoutConfirmed: false,
+    probabilitiesAssigned: false,
+    formulaStageConfirmed: false
+  });
+}
+
 // Research-only sensitivity candidates. These are distinct unique historical
 // per-unit observations from the pinned corpus, not a current actor/loadout
 // identity, a probability distribution, or permission for runtime Engine use.
@@ -105,6 +176,7 @@ module.exports = {
   observedFrostfireRate,
   requireCurrentLoadoutConfirmation,
   runtimeFrostfireRate,
-  historicalFrostfireRateCandidates
+  historicalFrostfireRateCandidates,
+  historicalAegisEventRateCandidates
 };
 
