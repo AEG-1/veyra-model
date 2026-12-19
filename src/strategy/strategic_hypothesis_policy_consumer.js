@@ -1242,7 +1242,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     const candidate = candidateRows[candidateIndex];
     if (!candidate || typeof candidate !== 'object'
         || typeof candidate.candidateHandle !== 'string'
-        || !candidate.candidateHandle.startsWith('candidate:')
+        || candidate.candidateHandle.length <= 10
         || typeof candidate.executionKey !== 'string' || candidate.executionKey.length === 0
         || candidate.status !== 'ranked' || candidate.contractStable !== true
         || !SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore)
