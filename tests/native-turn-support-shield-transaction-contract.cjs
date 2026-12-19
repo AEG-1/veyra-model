@@ -659,8 +659,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 // The exact Native-prepared liveness descriptor must remain authoritative
-// across the intervening owner-start shield clock transaction. A queue Proxy
-// changes the target only when Effects re-reads the queued row afterwards.
+// across the owner-start shield transaction. A queue Proxy changes the target
+// during the shield transaction's before-commit read-set confirmation, so the
+// earlier clock-only recipient write must not be published.
 {
   const applier = makeActor('r571-meteor-preflight-snapshot-applier', 'Saint');
   const actor = makeActor('r571-meteor-preflight-snapshot-owner', 'Warrior');
@@ -695,6 +696,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
         // resolver read occurs after Divine Barrier advances its 2 -> 1 clock.
         if (queueRowReads === 2 && !changedAfterPreflight) {
           changedAfterPreflight = true;
+          // This callback runs during the shield transaction's pre-commit
+          // snapshot walk, after Native's initial preflight but before writes.
           Object.defineProperty(target, 'alive', { ...originalAlive, value: false });
         }
       }
@@ -712,10 +715,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the second queue-row read must mutate liveness after Native preflight and the shield transaction');
   assert.equal(queueRowReads >= 2, true,
     'both Native queue validation and the later Effects read must observe the same queued row');
-  assert.equal(failure?.code, 'STRATEGY_METEOR_TARGET_STATE_INVALID',
-    'the later Effects phase must reject a descriptor different from the Native-prepared snapshot');
-  assert.equal(failure?.field, 'alive');
-  assert.equal(failure?.reason, 'read_set_changed');
+  assert.equal(failure?.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+    'the before-commit validator must reject a descriptor different from the Native-prepared snapshot before publishing support writes');
   assert.equal(target.alive, false,
     'the caller-published liveness mutation is preserved');
   assert.equal(target.hp, targetHpBefore,
@@ -724,8 +725,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the prepared-snapshot mismatch is rejected before queue drain');
   assert.strictEqual(actor.divineBarrierLayer, barrierLayer,
     'the independent supported owner-start barrier layer remains the same source-owned object');
-  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 1,
-    'the supported Divine Barrier recipient clock has advanced before the Meteor boundary');
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2,
+    'the supported Divine Barrier recipient clock remains unchanged when the before-commit read set rejects');
   assert.equal(actor.shield, barrierLayer.amount,
     'the prior recipient-clock-only step does not alter aggregate shield');
   assert.equal(actor.dotOwnerStartTicksApplied, false,
