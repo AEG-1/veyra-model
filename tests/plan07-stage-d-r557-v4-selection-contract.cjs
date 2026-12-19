@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
@@ -18,6 +19,76 @@ assert.ok(readinessStepIndex >= 0 && reservationStepIndex > readinessStepIndex,
   'exact upstream artifact readiness must gate the selection reservation workflow');
 assert.ok(readinessWorkflowSource.includes('r557-v4-training-artifact-readiness.cjs'),
   'the selection workflow must execute the tested readiness resolver');
+
+const selectionRunnerSource = fs.readFileSync(
+  path.join(ROOT, 'scripts', 'run_stage_d_model_selection.js'), 'utf8');
+const reserveCliStart = selectionRunnerSource.indexOf('function reserveAndWriteMarker(args)');
+const reserveCliEnd = selectionRunnerSource.indexOf('function reserveAndExecute(args)', reserveCliStart);
+assert.ok(reserveCliStart >= 0 && reserveCliEnd > reserveCliStart,
+  'the exported reservation helper must remain behind the maintained CLI boundary');
+const reserveCliSource = selectionRunnerSource.slice(reserveCliStart, reserveCliEnd);
+assert.ok(reserveCliSource.includes(
+  'const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);'
+), 'the CLI must retain the private capability issued while rebuilding the persisted frozen plan');
+assert.ok(reserveCliSource.includes(
+  'reserveSelectionAttempt(frozenPlan, args.attemptMarker, runtime)'
+), 'attempt reservation must receive the exact rebuilt source-authorized plan object');
+
+const executeCliStart = reserveCliEnd;
+const executeCliEnd = selectionRunnerSource.indexOf('function parseArgs(argv)', executeCliStart);
+assert.ok(executeCliEnd > executeCliStart,
+  'the selection execute CLI boundary must remain available for contract inspection');
+const executeCliSource = selectionRunnerSource.slice(executeCliStart, executeCliEnd);
+assert.ok(executeCliSource.includes(
+  'const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);'
+), 'the execute CLI must retain the private capability issued while rebuilding the persisted frozen plan');
+assert.ok(executeCliSource.includes(
+  'validateAttemptMarker(marker, frozenPlan, runtime)'
+), 'marker validation must receive the exact rebuilt source-authorized plan object');
+assert.ok(executeCliSource.includes(
+  'executeSelection(training, lock, frozenPlan, marker, args.output, api, runtime, args.training)'
+), 'selection execution must receive that same validated plan instance');
+
+const selectionCapabilityStart = selectionRunnerSource.indexOf(
+  'function getR557V4SelectionTrainingAuthorization('
+);
+const selectionCapabilityEnd = selectionRunnerSource.indexOf(
+  'function validateSelectionPlan(', selectionCapabilityStart
+);
+assert.ok(selectionCapabilityStart >= 0 && selectionCapabilityEnd > selectionCapabilityStart,
+  'selection root authorization must remain attached to a private plan capability');
+const selectionCapabilitySource = selectionRunnerSource.slice(
+  selectionCapabilityStart, selectionCapabilityEnd
+);
+assert.ok(selectionCapabilitySource.includes(
+  'verifyR557V4SelectionPlanIntegrity(plan, runtime)'
+), 'reservation capability lookup must call the live plan-integrity verifier');
+const selectionIntegrityStart = selectionRunnerSource.indexOf(
+  'function verifyR557V4SelectionPlanIntegrity('
+);
+const selectionIntegrityEnd = selectionRunnerSource.indexOf(
+  'function getR557V4SelectionTrainingAuthorization(', selectionIntegrityStart
+);
+assert.ok(selectionIntegrityStart >= 0 && selectionIntegrityEnd > selectionIntegrityStart,
+  'the selection plan-integrity verifier must remain a separate maintained boundary');
+assert.ok(selectionRunnerSource.slice(selectionIntegrityStart, selectionIntegrityEnd).includes(
+  'runtime.Learning.digest(core) !== requireSha(plan.planSha256, \'planSha256\')'
+), 'the plan-integrity verifier must reproduce the canonical selection digest');
+
+
+assert.ok(selectionRunnerSource.includes(
+  'getR557V4SelectionTrainingAuthorization(plan, runtime)'
+), 'reservation helpers must consume the source capability through the digest-validating authorization boundary');
+
+assert.ok(selectionRunnerSource.includes(
+  "requireR557V4SelectionPlanCapability(plan, 'model-selection attempt reservation', runtime)"
+), 'attempt reservation must verify plan integrity before writing the marker');
+assert.ok(selectionRunnerSource.includes(
+  "requireR557V4SelectionPlanCapability(plan, 'model-selection attempt validation', runtime)"
+), 'attempt validation must verify plan integrity before accepting the marker');
+
+
+
 
 {
   const sha = 'a'.repeat(40);
@@ -97,9 +168,14 @@ require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
 const rootSourceModulePath = require.resolve('../training/pipeline/engine_simulator_root_source.js');
 const rootSourceModule = require(rootSourceModulePath);
+// The production export is frozen with non-configurable method properties.
+// Wrap a mutable shallow façade so this test can override only the two root
+// generators (and fixture-only authorization) without violating Proxy get
+// invariants or mutating the production module object.
+const rootSourceFacade = Object.assign({}, rootSourceModule);
 const sourceRootGeneratorCalls = { count: 0 };
 const populationRootGeneratorCalls = { count: 0 };
-const rootSource = new Proxy(rootSourceModule, {
+const rootSource = new Proxy(rootSourceFacade, {
   get(target, property, receiver) {
     if (property === 'generateSourceRoot') return () => {
       sourceRootGeneratorCalls.count += 1;
@@ -124,6 +200,72 @@ const lock = trainingRunner.createTrainingRunLock(api);
 const runtime = selectionRunner.loadModules();
 assert.strictEqual(runtime.RootSource, rootSource,
   'the selection runner must receive the guarded RootSource module in PR validation');
+
+{
+  const planCore = {
+    schema: selectionRunner.PLAN_SCHEMA,
+    modelSelectionSeeds: [{ seedId: 'selection-a', seed: 11 }],
+    cells: [{ policies: ['candidate-a'] }]
+  };
+  const issuedPlanShape = Object.freeze({
+    ...planCore,
+    planSha256: runtime.Learning.digest(planCore)
+  });
+  assert.equal(selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime), true,
+    'the issued-plan integrity validator admits an unchanged nested plan');
+  issuedPlanShape.cells[0].policies[0] = 'mutated-candidate';
+  assert.throws(
+    () => selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime),
+    error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+    'mutating a nested plan value after shallow freeze invalidates the issued selection plan'
+  );
+}
+
+
+{
+  // Exported R557.4 reservation helpers accept only the exact frozen plan
+  // object issued by buildSelectionPlan after protected-main receipt
+  // authorization. Copying its public digest/receipt fields is not authority.
+  const forgedPlan = Object.freeze({
+    schema: selectionRunner.PLAN_SCHEMA,
+    status: 'frozen_pre_read',
+    evidenceScope: 'engine_simulator',
+    observedSourceMatchClusterCount: 0,
+    observedGameWprQualification: 'NOT_QUALIFIED',
+    planSha256: 'a'.repeat(64),
+    trainingReceiptSha256: 'b'.repeat(64),
+    trainingLockSha256: 'c'.repeat(64),
+    sourceCommit: 'd'.repeat(40)
+  });
+  const attemptTempDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'veyra-r494-v4-plan-capability-')
+  );
+  const markerPath = path.join(attemptTempDirectory, 'selection-attempt.json');
+  try {
+    assert.throws(
+      () => selectionRunner.reserveSelectionAttempt(forgedPlan, markerPath, {}),
+      error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+      'a caller-created frozen-plan-shaped object cannot reserve model selection'
+    );
+    assert.equal(fs.existsSync(markerPath), false,
+      'an unissued plan must be rejected before any local selection marker is written');
+
+    assert.throws(
+      () => selectionRunner.validateAttemptMarker({}, forgedPlan, {}),
+      error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+      'attempt validation also requires the exact source-authorized plan object'
+    );
+    assert.equal(fs.existsSync(markerPath), false,
+      'an unissued plan cannot progress from marker validation toward root execution');
+    assert.equal(sourceRootGeneratorCalls.count, 0,
+      'plan-capability rejection must not generate any R557.4 source roots');
+    assert.equal(populationRootGeneratorCalls.count, 0,
+      'plan-capability rejection must not generate any R557.4 population roots');
+  } finally {
+    fs.rmSync(attemptTempDirectory, { recursive: true, force: true });
+  }
+}
+
 const trainingSeedInventory = rootSource.getTrainingSeedInventory('r557.4');
 assert.equal(trainingSeedInventory.schema,
   'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1');
@@ -1678,6 +1820,147 @@ try {
   const readinessGate = selectionRunner.buildR557V4PreselectionGate(
     readinessTraining, lock, readinessShortlist, trainingOnlyRuntime
   );
+
+  // Exercise a genuine capability-bearing plan issued by buildSelectionPlan().
+  // PR validation has no id-token:write permission, so the real RootSource
+  // issuer must remain unavailable here. Substitute only that issuer boundary
+  // and its scoped inventory projection; the runner still creates and stores
+  // the real per-plan WeakMap capability. The inventory contains synthetic
+  // test-only rows, and the guarded source-root generators remain forbidden.
+  // Separate RootSource contracts verify that real selection authorization
+  // requires a current protected-main OIDC token before releasing seeds.
+  const testSelectionAuthorization = Object.freeze({ testOnly: true });
+  const testSelectionInventory = {
+    schema: 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v2',
+    evidenceScope: 'engine_simulator',
+    observedSourceMatchClusterCount: 0,
+    observedGameWprQualification: 'NOT_QUALIFIED',
+    rootGeneratorId: lock.r557.rootGeneratorId,
+    rootGeneratorVersion: lock.r557.rootGeneratorVersion,
+    simulatorVersion: runtime.Counterfactual.SIMULATION_VERSION,
+    seedProtocol: 'deterministic_no_luck',
+    splitProtocol: 'frozen_root_cluster_partition_v4',
+    splitPartitionScope: 'model_selection',
+    seedManifestSha256: lock.r557.seedManifestSha256,
+    seeds: Array.from({ length: 12 }, (_, index) => ({
+      seedId: 'runner-capability-test-selection-' + String(index + 1).padStart(2, '0'),
+      seed: 0xffffffff - index,
+      splitPartition: 'model_selection'
+    }))
+  };
+  let selectionInventoryReadCount = 0;
+  const selectionCapabilityRootSource = {
+    ...rootSource,
+    authorizeR557V4ModelSelection: () => testSelectionAuthorization,
+    getModelSelectionSeedInventory(version, authorization) {
+      selectionInventoryReadCount += 1;
+      assert.equal(version, 'r557.4');
+      assert.strictEqual(authorization, testSelectionAuthorization,
+        'selection inventory projection must receive the issuer result held by the new plan');
+      return testSelectionInventory;
+    }
+  };
+  const selectionCapabilityRuntime = {
+    ...trainingOnlyRuntime,
+    RootSource: selectionCapabilityRootSource
+  };
+  const capabilityPlan = selectionRunner.buildSelectionPlan(
+    readinessTraining, lock, selectionCapabilityRuntime
+  );
+  assert.ok(Object.isFrozen(capabilityPlan),
+    'buildSelectionPlan must issue a frozen source-authorized plan instance');
+  assert.equal(capabilityPlan.modelSelectionSeeds.length, 12,
+    'the issued plan must bind the scoped twelve-row test inventory');
+  assert.strictEqual(
+    selectionRunner.getR557V4SelectionTrainingAuthorization(
+      capabilityPlan, selectionCapabilityRuntime
+    ),
+    testSelectionAuthorization,
+    'the genuine plan object must carry the exact opaque authorization capability in the runner WeakMap'
+  );
+  const capabilityPlanIdentity = capabilityPlan;
+  capabilityPlan.modelSelectionSeeds[0].seed -= 1;
+  assert.strictEqual(capabilityPlan, capabilityPlanIdentity,
+    'nested mutation must preserve the original capability-bearing top-level plan identity');
+  const capabilityAttemptDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'veyra-r494-v4-issued-plan-integrity-')
+  );
+  const capabilityMarkerPath = path.join(capabilityAttemptDirectory, 'selection-attempt.json');
+  const sourceRootsBeforeCapabilityCheck = sourceRootGeneratorCalls.count;
+  const populationRootsBeforeCapabilityCheck = populationRootGeneratorCalls.count;
+  try {
+    assert.throws(
+      () => selectionRunner.reserveSelectionAttempt(
+        capabilityPlan, capabilityMarkerPath, selectionCapabilityRuntime
+      ),
+      error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+      'reservation must reject nested mutation of a genuine capability-bearing plan'
+    );
+    assert.equal(fs.existsSync(capabilityMarkerPath), false,
+      'a mutated issued plan must fail before any attempt marker is written');
+    assert.throws(
+      () => selectionRunner.validateAttemptMarker(
+        {}, capabilityPlan, selectionCapabilityRuntime
+      ),
+      error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+      'attempt validation must also re-digest the same issued plan before marker acceptance'
+    );
+    assert.equal(sourceRootGeneratorCalls.count, sourceRootsBeforeCapabilityCheck,
+      'issued-plan digest rejection must happen before selection source-root generation');
+    assert.equal(populationRootGeneratorCalls.count, populationRootsBeforeCapabilityCheck,
+      'issued-plan digest rejection must happen before selection population-root generation');
+    assert.equal(selectionInventoryReadCount, 1,
+      'reservation and marker validation must reject the tampered issued plan before another model-selection inventory read');
+  } finally {
+    fs.rmSync(capabilityAttemptDirectory, { recursive: true, force: true });
+  }
+
+  // A valid reservation does not make later shallow-frozen plan edits safe.
+  // Mutate the same capability-bearing plan only after its marker is written,
+  // then drive the actual execution entry point. It must revalidate before
+  // requesting selection seeds or generating source/population roots.
+  const postReservationPlan = selectionRunner.buildSelectionPlan(
+    readinessTraining, lock, selectionCapabilityRuntime
+  );
+  const postReservationDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'veyra-r494-v4-post-reservation-integrity-')
+  );
+  const postReservationMarkerPath = path.join(postReservationDirectory, 'selection-attempt.json');
+  const postReservationOutputPath = path.join(postReservationDirectory, 'selection-receipt.json');
+  const rootsBeforePostReservationCheck = {
+    source: sourceRootGeneratorCalls.count,
+    population: populationRootGeneratorCalls.count
+  };
+  try {
+    const reservedMarker = selectionRunner.reserveSelectionAttempt(
+      postReservationPlan, postReservationMarkerPath, selectionCapabilityRuntime
+    );
+    assert.equal(fs.existsSync(postReservationMarkerPath), true,
+      'an intact issued plan can reserve its one-shot attempt marker');
+    const inventoryReadsBeforePostReservationExecution = selectionInventoryReadCount;
+    postReservationPlan.modelSelectionSeeds[0].seed -= 1;
+    assert.throws(
+      () => selectionRunner.executeSelection(
+        readinessTraining, lock, postReservationPlan, reservedMarker,
+        postReservationOutputPath, null, selectionCapabilityRuntime
+      ),
+      error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+      'execution must reject a post-reservation nested plan mutation before model-selection root access'
+    );
+    assert.equal(fs.existsSync(postReservationMarkerPath), true,
+      'failed post-reservation integrity validation must not rewrite or delete the already-reserved marker');
+    assert.equal(fs.existsSync(postReservationOutputPath), false,
+      'a tampered post-reservation plan must not produce a selection receipt');
+    assert.equal(sourceRootGeneratorCalls.count, rootsBeforePostReservationCheck.source,
+      'post-reservation plan mutation must be rejected before selection source-root generation');
+    assert.equal(populationRootGeneratorCalls.count, rootsBeforePostReservationCheck.population,
+      'post-reservation plan mutation must be rejected before selection population-root generation');
+    assert.equal(selectionInventoryReadCount, inventoryReadsBeforePostReservationExecution,
+      'post-reservation execution must reject the mutated plan before another model-selection inventory read');
+  } finally {
+    fs.rmSync(postReservationDirectory, { recursive: true, force: true });
+  }
+
   const readinessPolicyContext = rootSourceModule.validateR557V4TrainingPolicyRowsForTest(
     readinessTraining, lock, receiptOnlyTrainingRootInventory, providerIdentity
   );
