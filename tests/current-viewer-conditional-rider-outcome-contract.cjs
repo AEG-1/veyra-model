@@ -544,6 +544,89 @@ async function main() {
     assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.candidateCount, 5);
   }
 
+  // The builder-issued set above is the positive control: its private
+  // capability reaches R445 expansion and the bounded 32-world scorer. A
+  // provider-forged Proxy must be rejected by the same issuer check before
+  // even reading its scenarios accessor or dispatching a Proxy [[Get]] trap.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Spellbreaker Cut',
+      className: 'Magic Knight',
+      role: 'Mage',
+      resourceName: 'Runic Energy',
+      resource: 0,
+      skillCost: 8,
+      mutatePayload(payload) {
+        payload.last_log_id = 13;
+        payload.new_logs = [{
+          id: 13,
+          details: { kind: 'future_event' },
+          content: 'An unclassified event supplies the bounded baseline evidence.'
+        }];
+      }
+    });
+    let scenarioGetterCalls = 0;
+    let scenarioProxyGetCalls = 0;
+    let worldScoreCalls = 0;
+    let submitCalls = 0;
+    const untrustedTarget = {};
+    Object.defineProperty(untrustedTarget, 'scenarios', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        scenarioGetterCalls += 1;
+        return [];
+      }
+    });
+    const untrustedHypothesisSet = new Proxy(untrustedTarget, {
+      get(target, key, receiver) {
+        if (key === 'scenarios') scenarioProxyGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const result = await ActionTransport.runGameClientEngineTurn({
+      payload: fixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
+      legalActionsProvider: (roster, actorId, context) =>
+        fixture.legalProvider(roster, actorId, context),
+      chooseMove: input => PolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
+      hypothesisChooseMove({ legalActions: worldActions }) {
+        worldScoreCalls += 1;
+        return { rankedActions: worldActions.map(action => ({
+          action, rankingEligible: true, decisionScore: 1
+        })) };
+      },
+      hypothesisAnalysisProvider: () => untrustedHypothesisSet,
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('an untrusted hypothesis set must never reach submit()');
+        }
+      }
+    });
+
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.status, 'unavailable');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.code, 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+      'the builder-issued capability check rejects a provider-forged set');
+    assert.equal(scenarioGetterCalls, 0,
+      'the transport must not invoke an accessor on an untrusted hypothesis set');
+    assert.equal(scenarioProxyGetCalls, 0,
+      'the transport must not read scenarios through the Proxy before issuer validation');
+    assert.equal(worldScoreCalls, 0,
+      'no world scorer runs after the private capability rejects the provider result');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(submitCalls, 0,
+      'the untrusted provider result never reaches the transport');
+  }
+
   // Positive-shaped event payloads must still satisfy the exact Engine
   // recipient contract before the Native envelope may call them complete.
   // Malformed rows stay outcome-unresolved while all five legal target

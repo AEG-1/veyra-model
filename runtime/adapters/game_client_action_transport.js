@@ -2971,11 +2971,15 @@ async function runGameClientEngineTurn({
       // here before deciding whether this response has actionable worlds;
       // otherwise provider-emitted Spellbreaker candidates remain unresolved
       // in every world and unnecessarily force an abstention.
-      const candidateOutcomeExpansion = hypothesisSet && Array.isArray(hypothesisSet.scenarios)
+      // Treat the callback result as untrusted until the private WeakSet
+      // capability inside the expansion function accepts it. Do not probe
+      // scenarios (even with Array.isArray) before that issuer check: ordinary
+      // [[Get]] would invoke a Proxy/accessor on a caller-forged set.
+      const candidateOutcomeExpansion = hypothesisSet != null
         ? LiveHypothesisDecision.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
           hypothesisSet, legalActions, actorId)
         : {
-          hypothesisSet,
+          hypothesisSet: null,
           status: 'no_hypothesis_set',
           addedGroupCount: 0,
           candidateCount: 0
