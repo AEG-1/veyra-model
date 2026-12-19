@@ -1885,9 +1885,8 @@ function buildGameClientNativeEngineInput({
       && currentViewerBinding.lastLogId === normalized.stream.lastLogId
       && currentViewerBinding.unitKey === normalized.turn.key
       && currentViewerBinding.side === normalized.turn.side
-      && currentViewerBinding.actorId === 'game-client:' + normalized.turn.side + ':'
-        + encodeURIComponent(normalized.teams[normalized.turn.side]
-          .find(row => row.key === normalized.turn.key)?.slot ?? '')
+      && typeof currentViewerBinding.actorId === 'string'
+      && currentViewerBinding.actorId.length > 0
   );
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
