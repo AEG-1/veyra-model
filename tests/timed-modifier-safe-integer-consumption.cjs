@@ -1238,4 +1238,70 @@ for (const kind of ['mana', 'oath']) {
   }, 'the callback-published Poison state is reported, not silently overwritten');
 }
 
+// The timed-effect commit can also reject before it returns its retained
+// rollback handle. A subsequent shield rollback callback must still be checked
+// against the original status snapshot, after the timer transaction restored
+// its own failed row/parent writes.
+{
+  const rawRow = timedRow(2, null);
+  const proxyRow = new Proxy(rawRow, {
+    set(inner, key, value, receiver) {
+      if (key === 'turns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  const target = fighter('timed-recipient-inner-commit-cross-status', 'ally', [proxyRow]);
+  const rawLayer = { remaining: 0, grantedTotal: 100, turnsRemaining: 2 };
+  let poisonedFromShieldRollback = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value) {
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'turnsRemaining' && descriptor.value === 2
+          && inner.turnsRemaining === 2 && !poisonedFromShieldRollback) {
+        poisonedFromShieldRollback = true;
+        target.poisonTurns = 9;
+      }
+      return accepted;
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  target.manaShieldTurns = 2;
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(rawRow, 'turns');
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalManaTurns = Object.getOwnPropertyDescriptor(target, 'manaShieldTurns');
+  const originalLayerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
+      && error.reason === 'rollback_failure');
+  assert.equal(poisonedFromShieldRollback, true,
+    'the shield rollback callback must run after the failed timer commit rolled back its own writes');
+  assert.strictEqual(target.effects, originalEffects,
+    'the failed inner timer commit preserves the original effects parent');
+  assert.strictEqual(target.effects[0], proxyRow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRow, 'turns'), originalTimer,
+    'the failed inner timer commit restores the original row descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'manaShieldTurns'), originalManaTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), originalLayerTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'the final owner-state guard reports rather than overwrites the callback-published Poison descriptor');
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
