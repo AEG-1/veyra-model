@@ -621,6 +621,22 @@ function coercionSentinel(counter, label) {
   assert.equal(candidate.clientInputEvidence.advancedResourceMax.minimumClampApplied, true);
 }
 
+// The viewer UI values can still describe the page's rendered affordances
+// outside an authenticated own-turn decision, but their evidence must not
+// claim a controlled-actor binding in that case.
+{
+  const payload = battlePayload();
+  payload.turn.user_id = 'another-account';
+  const normalized = normalize(payload);
+  const binding = normalized.clientActionCandidates[0].clientInputEvidence.responseBinding;
+  assert.equal(binding.actorBindingStatus, 'not_verified_current_viewer_turn');
+  assert.equal(binding.actorUnitKey, null);
+  assert.equal(binding.actorSide, null);
+  assert.equal(binding.matchId, 7001);
+  assert.equal(binding.turnNo, 4);
+  assert.equal(binding.lastLogId, 12);
+}
+
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
 // Engine roster. Only its own same-response source row can seed native state.
 {
