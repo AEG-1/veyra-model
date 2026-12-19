@@ -252,7 +252,7 @@ const { sha256Hex } = __require("src/core/sha256.js");
 
 const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
-const { readAdvancedResource, readAdvancedResourceName } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceName, readAdvancedResourceNameAndState } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
 const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { composeCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
@@ -386,28 +386,18 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
     }
     if (scope.explicitCurrentResourceRequired || scope.explicitResourceMaxRequired
         || scope.supportedCurrentResourceValues) {
-      let hasCurrent = false;
-      const currentKeys = ['resource', 'advancedResource', 'advanced_resource'];
-      for (let keyIndex = 0; keyIndex < currentKeys.length; keyIndex += 1) {
-        const key = currentKeys[keyIndex];
-        if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
-          hasCurrent = true;
-          break;
-        }
-      }
-      let hasMax = false;
-      const maxKeys = ['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'];
-      for (let keyIndex = 0; keyIndex < maxKeys.length; keyIndex += 1) {
-        const key = maxKeys[keyIndex];
-        if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
-          hasMax = true;
-          break;
-        }
-      }
-      if ((scope.explicitCurrentResourceRequired && !hasCurrent)
-          || (scope.explicitResourceMaxRequired && !hasMax)) continue;
       let state;
-      try { state = readAdvancedResource(actor); } catch (_) { continue; }
+      try {
+        const resourceSnapshot = readAdvancedResourceNameAndState(actor);
+        // The identity used to select this evidence scope must be the same
+        // identity captured atomically with its numeric meter. A Proxy callback
+        // between the initial name dispatch and this read cannot switch the
+        // candidate to a different resource's readiness rule.
+        if (resourceSnapshot.name !== resourceName) return null;
+        state = resourceSnapshot;
+      } catch (_unknownOrChangedResourceSnapshot) {
+        continue;
+      }
       if (scope.resourceMax != null && state.max !== scope.resourceMax) continue;
       if (scope.supportedCurrentResourceValues
           && !tokenBoundaryArrayIncludes(scope.supportedCurrentResourceValues, state.value)) continue;
