@@ -5647,7 +5647,7 @@ async function main() {
   // candidate legality gate. Bind it through the real current-viewer path and
   // make it available to the private action-value feature consumer while
   // retaining explicit missing/null/empty/other distinctions.
-  function pageAllowedModesFeatureProbe(modeDescriptor) {
+  function pageAllowedModesFeatureProbe(modeDescriptor, resourceDescriptor = null) {
     const payload = structuredClone(currentGetHealPayload);
     const skillDescriptor = payload.me.skills[0];
     delete skillDescriptor.allowed_modes;
@@ -5672,6 +5672,40 @@ async function main() {
       skillDescriptor.allowed_modes = modeDescriptor.value;
     }
     if (modeDescriptor.alsoModes !== undefined) skillDescriptor.modes = modeDescriptor.alsoModes;
+
+    // Optional R422 descriptor mutations share the same source response,
+    // Native candidate, R244 freezer, and R266 selector clone as page modes.
+    // They are observation-only inputs and are deliberately kept separate
+    // from action legality/resource arithmetic.
+    if (resourceDescriptor !== null) {
+      const resourceAliases = [
+        'resource_cost', 'resCost', 'requires_full_resource', 'full'
+      ];
+      for (const field of resourceAliases) delete skillDescriptor[field];
+      const values = resourceDescriptor.values || {};
+      for (const field of resourceAliases) {
+        if (Object.prototype.hasOwnProperty.call(values, field)) {
+          skillDescriptor[field] = values[field];
+        }
+      }
+      for (const field of resourceDescriptor.nonEnumerableFields || []) {
+        const value = skillDescriptor[field];
+        delete skillDescriptor[field];
+        Object.defineProperty(skillDescriptor, field, {
+          enumerable: false, configurable: true, writable: true, value
+        });
+      }
+      if (resourceDescriptor.inheritedFields) {
+        const inherited = Object.create(Object.getPrototypeOf(skillDescriptor));
+        for (const [field, value] of Object.entries(resourceDescriptor.inheritedFields)) {
+          delete skillDescriptor[field];
+          Object.defineProperty(inherited, field, {
+            enumerable: true, configurable: true, writable: true, value
+          });
+        }
+        Object.setPrototypeOf(skillDescriptor, inherited);
+      }
+    }
 
     const normalizedState = gameClientState.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1',
@@ -5752,6 +5786,10 @@ async function main() {
     const selectorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
       selectorInput.observation, selectorCandidate
     );
+    const resourceDescriptorObservations =
+      StrategicObservation.readCurrentViewerSkillResourceDescriptorObservations(
+        selectorCandidate, selectorInput.observation
+      );
     return {
       payload,
       bridge,
@@ -5763,9 +5801,135 @@ async function main() {
       selectorInput,
       selectorCandidate,
       selectorAllowedModes,
-      selectorFeatures
+      selectorFeatures,
+      resourceDescriptorObservations
     };
   }
+
+  // R422 resource cost/full-resource fields are descriptive same-response
+  // observations for the owner-private action-value model, not alternate
+  // legality or Engine arithmetic inputs.
+  const zeroCostFalseFullResource = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: 0, requires_full_resource: false } }
+  );
+  assert.equal(zeroCostFalseFullResource.legalActions.length, 1,
+    'resource-descriptor observations must not remove the independently legal Native Heal candidate');
+  assert.equal(zeroCostFalseFullResource.legalActions[0].skill.name, 'Heal');
+  assert.deepEqual(zeroCostFalseFullResource.resourceDescriptorObservations, {
+    bindingStatus: 'bound',
+    descriptorResourceCost: { category: 'number_zero', value: 0, sourceState: 'number_zero' },
+    requiresFullResource: { category: 'false', value: 0, sourceState: 'boolean_false' }
+  }, 'R422 binds exact zero and false wire values separately to the current actor and skill');
+  assert.equal(zeroCostFalseFullResource.selectorFeatures.actorPrivateR422_resourceDescriptorBindingBound, 1);
+  assert.equal(zeroCostFalseFullResource.selectorFeatures.actorPrivateR422_descriptorResourceCostKnown, 1);
+  assert.equal(zeroCostFalseFullResource.selectorFeatures.actorPrivateR422_descriptorResourceCostZero, 1);
+  assert.equal(zeroCostFalseFullResource.selectorFeatures.actorPrivateR422_requiresFullResourceFalse, 1);
+  assert.equal(zeroCostFalseFullResource.selectorFeatures.actorPrivateR422_requiresFullResourceNumberZero, 0);
+  assert.equal(Object.hasOwn(zeroCostFalseFullResource.selectorCandidate, 'resourceDescriptorSourceStates'), false,
+    'raw source knownness must stay in the opaque capability, not the public candidate record');
+
+  const numericStringResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: '2', requires_full_resource: '0' } }
+  );
+  assert.equal(numericStringResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'numeric_string_positive');
+  assert.equal(numericStringResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNumericStringPositive, 1);
+  assert.equal(numericStringResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'numeric_string_zero');
+  assert.equal(numericStringResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringZero, 1);
+
+  const falseAndBooleanCostDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: false, requires_full_resource: '1' } }
+  );
+  assert.equal(falseAndBooleanCostDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'false');
+  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostFalse, 1);
+  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostKnown, 0,
+    'boolean false must not become numeric zero through Number(false)');
+  assert.equal(falseAndBooleanCostDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'numeric_string_one');
+  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringOne, 1);
+
+  const nullResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: null, requires_full_resource: null } }
+  );
+  assert.equal(nullResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNull, 1);
+  assert.equal(nullResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNull, 1);
+
+  const emptyResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: '', requires_full_resource: '' } }
+  );
+  assert.equal(emptyResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostEmptyString, 1);
+  assert.equal(emptyResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceEmptyString, 1);
+
+  const missingResourceDescriptor = pageAllowedModesFeatureProbe({ present: false }, {});
+  assert.equal(missingResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'missing');
+  assert.equal(missingResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'missing');
+  assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMissing, 1);
+  assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMissing, 1);
+
+  const inheritedResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { inheritedFields: { resource_cost: 1, requires_full_resource: true } }
+  );
+  assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'inherited');
+  assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'inherited');
+  assert.equal(inheritedResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostInherited, 1);
+  assert.equal(inheritedResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceInherited, 1);
+
+  const nonEnumerableResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    {
+      values: { resource_cost: 0, requires_full_resource: false },
+      nonEnumerableFields: ['resource_cost', 'requires_full_resource']
+    }
+  );
+  assert.equal(nonEnumerableResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNonEnumerable, 1);
+  assert.equal(nonEnumerableResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNonEnumerable, 1);
+
+  const multipleAliasResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    {
+      values: { resource_cost: 0, resCost: 0, requires_full_resource: false, full: false }
+    }
+  );
+  assert.equal(multipleAliasResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'multiple_aliases');
+  assert.equal(multipleAliasResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'multiple_aliases');
+  assert.equal(multipleAliasResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMultipleAliases, 1);
+  assert.equal(multipleAliasResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMultipleAliases, 1);
+
+  const staleResourceDescriptorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    missingResourceDescriptor.selectorInput.observation,
+    zeroCostFalseFullResource.selectorCandidate
+  );
+  assert.equal(staleResourceDescriptorFeatures.actorPrivateR422_resourceDescriptorBindingStale, 1);
+  assert.equal(staleResourceDescriptorFeatures.actorPrivateR422_descriptorResourceCostKnown, 0);
+  assert.equal(staleResourceDescriptorFeatures.actorPrivateR422_requiresFullResourceFalse, 0,
+    'resource descriptor observations from another GET response must not cross actor-response identity');
+
+  let resourceCostGetterCalls = 0;
+  const accessorResourceDescriptor = {};
+  Object.defineProperty(accessorResourceDescriptor, 'resource_cost', {
+    configurable: true, enumerable: true,
+    get() { resourceCostGetterCalls += 1; return 0; }
+  });
+  assert.throws(
+    () => R420.normalizeDescriptorMetadata(accessorResourceDescriptor, 0),
+    error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+  );
+  assert.equal(resourceCostGetterCalls, 0,
+    'R422 resource descriptor accessors are rejected without invoking their getters');
 
   const teamOnlyPageMode = pageAllowedModesFeatureProbe({
     present: true,
