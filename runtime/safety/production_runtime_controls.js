@@ -29,6 +29,31 @@
     ambiguousOutcome: 'fresh_state_required',
     explicitRejection: 'record_and_wait_for_new_turn'
   });
+  const R459_OBJECT = Object;
+  const R459_ARRAY = Array;
+  const R459_REGEXP = RegExp;
+  const R459_STRING = String;
+  const R459_REFLECT = Reflect;
+  const R459_ERROR = Error;
+  const R459_ERROR_PROTOTYPE = Error.prototype;
+  const R459_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = R459_OBJECT.getOwnPropertyDescriptor;
+  const R459_OBJECT_GET_PROTOTYPE_OF = R459_OBJECT.getPrototypeOf;
+  const R459_OBJECT_CREATE = R459_OBJECT.create;
+  const R459_OBJECT_FREEZE = R459_OBJECT.freeze;
+  const R459_OBJECT_DEFINE_PROPERTY = R459_OBJECT.defineProperty;
+  const R459_OBJECT_PROTOTYPE = R459_OBJECT.prototype;
+  const R459_OBJECT_HAS_OWN_PROPERTY = R459_OBJECT_PROTOTYPE.hasOwnProperty;
+  const R459_ARRAY_IS_ARRAY = R459_ARRAY.isArray;
+  const R459_ARRAY_PROTOTYPE = R459_ARRAY.prototype;
+  const R459_ARRAY_PUSH = R459_ARRAY_PROTOTYPE.push;
+  const R459_ARRAY_JOIN = R459_ARRAY_PROTOTYPE.join;
+  const R459_NUMBER = Number;
+  const R459_NUMBER_IS_SAFE_INTEGER = R459_NUMBER.isSafeInteger;
+  const R459_REGEXP_TEST = R459_REGEXP.prototype.test;
+  const R459_STRING_TRIM = R459_STRING.prototype.trim;
+  const R459_REFLECT_APPLY = R459_REFLECT.apply;
+  const R459_MATCH_ID_RE = /^[1-9][0-9]*$/;
+  const R459_UNSIGNED_INTEGER_RE = /^(?:0|[1-9][0-9]*)$/;
   
   function isRecord(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -233,26 +258,204 @@
     } catch (_) { return false; }
   }
   
-  function inspectActionRequestContractR459({ request, requestId } = {}) {
+  function r459IntrinsicIntegrityIntact() {
+    return Object === R459_OBJECT
+      && R459_OBJECT.getOwnPropertyDescriptor === R459_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+      && R459_OBJECT.getPrototypeOf === R459_OBJECT_GET_PROTOTYPE_OF
+      && R459_OBJECT.create === R459_OBJECT_CREATE
+      && R459_OBJECT.freeze === R459_OBJECT_FREEZE
+      && R459_OBJECT.defineProperty === R459_OBJECT_DEFINE_PROPERTY
+      && R459_OBJECT.prototype === R459_OBJECT_PROTOTYPE
+      && R459_OBJECT_PROTOTYPE.hasOwnProperty === R459_OBJECT_HAS_OWN_PROPERTY
+      && Array === R459_ARRAY
+      && R459_ARRAY.isArray === R459_ARRAY_IS_ARRAY
+      && R459_ARRAY.prototype === R459_ARRAY_PROTOTYPE
+      && R459_ARRAY_PROTOTYPE.push === R459_ARRAY_PUSH
+      && R459_ARRAY_PROTOTYPE.join === R459_ARRAY_JOIN
+      && Number === R459_NUMBER
+      && R459_NUMBER.isSafeInteger === R459_NUMBER_IS_SAFE_INTEGER
+      && RegExp === R459_REGEXP
+      && R459_REGEXP.prototype.test === R459_REGEXP_TEST
+      && String === R459_STRING
+      && R459_STRING.prototype.trim === R459_STRING_TRIM
+      && Reflect === R459_REFLECT
+      && R459_REFLECT.apply === R459_REFLECT_APPLY
+      && Error === R459_ERROR
+      && R459_ERROR.prototype === R459_ERROR_PROTOTYPE;
+  }
+
+  function r459EnsureIntrinsicIntegrity() {
+    if (r459IntrinsicIntegrityIntact()) return;
+    const error = new R459_ERROR('R459 request validation detected same-realm intrinsic mutation');
+    R459_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'R459_INTRINSIC_MUTATION_DETECTED',
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    throw error;
+  }
+
+  function r459AddIssue(issues, issue) {
+    r459EnsureIntrinsicIntegrity();
+    // Define the local array slot directly so a newly installed inherited
+    // numeric setter cannot observe or redirect validator bookkeeping.
+    R459_OBJECT_DEFINE_PROPERTY(issues, R459_STRING(issues.length), {
+      value: issue,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+
+  function r459Apply(fn, receiver, args) {
+    return R459_REFLECT_APPLY(fn, receiver, args);
+  }
+
+  function r459RegexTest(pattern, value) {
+    return r459Apply(R459_REGEXP_TEST, pattern, [value]);
+  }
+
+  function r459OwnDataField(record, field) {
+    let descriptor;
+    try {
+      descriptor = R459_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    } catch (_) {
+      // Proxy traps can run even when reflection throws. Revalidate before
+      // returning to any code that may use captured/ambient shared intrinsics.
+      r459EnsureIntrinsicIntegrity();
+      return { status: 'uninspectable' };
+    }
+    // This check is required after both successful and throwing Proxy traps.
+    r459EnsureIntrinsicIntegrity();
+    if (!descriptor) return { status: 'missing' };
+    if (!r459Apply(R459_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return { status: 'accessor' };
+    }
+    return { status: 'data', value: descriptor.value };
+  }
+
+  function r459IsPlainRecord(value) {
+    if (value === null || typeof value !== 'object') return false;
+
+    let isArray;
+    try {
+      isArray = R459_ARRAY_IS_ARRAY(value);
+    } catch (_) {
+      r459EnsureIntrinsicIntegrity();
+      return false;
+    }
+    r459EnsureIntrinsicIntegrity();
+    if (isArray) return false;
+
+    let prototype;
+    try {
+      prototype = R459_OBJECT_GET_PROTOTYPE_OF(value);
+    } catch (_) {
+      r459EnsureIntrinsicIntegrity();
+      return false;
+    }
+    r459EnsureIntrinsicIntegrity();
+    return prototype === R459_OBJECT_PROTOTYPE || prototype === null;
+  }
+
+  function r459IsCanonicalSafeDecimal(value, allowZero) {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 16) return false;
+    const pattern = allowZero ? R459_UNSIGNED_INTEGER_RE : R459_MATCH_ID_RE;
+    if (!r459RegexTest(pattern, value)) return false;
+    const numeric = R459_NUMBER(value);
+    return R459_NUMBER_IS_SAFE_INTEGER(numeric) && (allowZero || numeric > 0);
+  }
+
+  function inspectActionRequestContractR459(options = {}) {
+    r459EnsureIntrinsicIntegrity();
     const issues = [];
-    if (!isRecord(request)) issues.push('request_must_be_an_object');
-    const row = isRecord(request) ? request : {};
-    if (typeof requestId !== 'string' || !/^[a-f0-9]{32}$/i.test(requestId)) issues.push('request_id_must_be_32_hex_characters');
-    if (!/^\d+$/.test(String(row.matchId ?? '')) || Number(row.matchId) < 1) issues.push('match_id_must_be_positive_integer');
-    if (!/^\d+$/.test(String(row.sinceLogId ?? ''))) issues.push('since_log_id_must_be_nonnegative_integer');
-    if (row.action !== 'use_skill') issues.push('action_must_be_use_skill');
-    if (typeof row.skillId !== 'string' || row.skillId.trim() === '') issues.push('skill_id_required');
-    if (typeof row.targetKey !== 'string') issues.push('target_key_must_be_string');
-    if (!/^\d+$/.test(String(row.expectedTurn ?? ''))) issues.push('expected_turn_must_be_nonnegative_integer');
+    let request = null;
+    let requestId = null;
+
+    if (!r459IsPlainRecord(options)) {
+      r459AddIssue(issues, 'options_must_be_a_plain_object');
+    } else {
+      const requestOption = r459OwnDataField(options, 'request');
+      const requestIdOption = r459OwnDataField(options, 'requestId');
+      if (requestOption.status !== 'data') r459AddIssue(issues, 'request_option_must_be_own_data');
+      else request = requestOption.value;
+      if (requestIdOption.status !== 'data') r459AddIssue(issues, 'request_id_option_must_be_own_data');
+      else requestId = requestIdOption.value;
+    }
+
+    if (typeof requestId !== 'string'
+        || !r459RegexTest(/^[a-f0-9]{32}$/i, requestId)) {
+      r459AddIssue(issues, 'request_id_must_be_32_hex_characters');
+    }
+
+    const rowIsPlain = r459IsPlainRecord(request);
+    if (!rowIsPlain) r459AddIssue(issues, 'request_must_be_a_plain_object');
+    const fields = R459_OBJECT_CREATE(null);
+    if (rowIsPlain) {
+      const requiredFields = [
+        'matchId', 'sinceLogId', 'action', 'skillId', 'targetKey', 'expectedTurn'
+      ];
+      for (let index = 0; index < requiredFields.length; index += 1) {
+        const field = requiredFields[index];
+        const read = r459OwnDataField(request, field);
+        if (read.status !== 'data') {
+          r459AddIssue(issues, 'request_' + field + '_must_be_own_data');
+        } else {
+          fields[field] = read.value;
+        }
+      }
+    }
+
+    if (r459IsCanonicalSafeDecimal(fields.matchId, false) !== true) {
+      r459AddIssue(issues, 'match_id_must_be_canonical_positive_safe_integer');
+    }
+    if (r459IsCanonicalSafeDecimal(fields.sinceLogId, true) !== true) {
+      r459AddIssue(issues, 'since_log_id_must_be_canonical_nonnegative_safe_integer');
+    }
+    if (fields.action !== 'use_skill') r459AddIssue(issues, 'action_must_be_use_skill');
+    if (typeof fields.skillId !== 'string'
+        || r459Apply(R459_STRING_TRIM, fields.skillId, []).length === 0) {
+      r459AddIssue(issues, 'skill_id_required');
+    }
+    if (typeof fields.targetKey !== 'string') r459AddIssue(issues, 'target_key_must_be_string');
+    if (r459IsCanonicalSafeDecimal(fields.expectedTurn, true) !== true) {
+      r459AddIssue(issues, 'expected_turn_must_be_canonical_nonnegative_safe_integer');
+    }
+
     if (issues.length) {
-      const error = new Error(`R459 action request contract rejected: ${issues.join(', ')}`);
-      error.code = 'R459_ACTION_REQUEST_CONTRACT_REJECTED';
-      error.issues = issues;
+      r459EnsureIntrinsicIntegrity();
+      const issueText = r459Apply(R459_ARRAY_JOIN, issues, [', ']);
+      const error = new R459_ERROR(`R459 action request contract rejected: ${issueText}`);
+      R459_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'R459_ACTION_REQUEST_CONTRACT_REJECTED',
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+      R459_OBJECT_DEFINE_PROPERTY(error, 'issues', {
+        value: issues,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
       throw error;
     }
-    return deepFreeze({ valid: true, requestId, request: { ...row } });
+
+    // Return only the validated wire fields. Do not spread the caller's record
+    // or retain unvalidated nested evidence objects.
+    r459EnsureIntrinsicIntegrity();
+    const validatedRequest = R459_OBJECT_FREEZE({
+      matchId: fields.matchId,
+      sinceLogId: fields.sinceLogId,
+      action: fields.action,
+      skillId: fields.skillId,
+      targetKey: fields.targetKey,
+      expectedTurn: fields.expectedTurn
+    });
+    return R459_OBJECT_FREEZE({ valid: true, requestId, request: validatedRequest });
   }
-  
+
   function classifyActionResponseR459({ httpOk, data } = {}) {
     if (isRecord(data) && data.ok === false) return 'rejected';
     if (httpOk === true && isRecord(data) && data.ok === true && isRecord(data.match)) return 'accepted';
@@ -510,6 +713,133 @@
       assert(inspectActionRequestContractR459({ request, requestId: 'a'.repeat(32) }).valid, 'valid idempotent request contract should pass');
       let caught = null; try { inspectActionRequestContractR459({ request, requestId: '' }); } catch (error) { caught = error; }
       assert(caught?.code === 'R459_ACTION_REQUEST_CONTRACT_REJECTED', 'missing request ID must fail closed');
+    });
+    run('action request contract rejects noncanonical and unsafe decimal identities', () => {
+      const request = { matchId: '123', sinceLogId: '4', action: 'use_skill', skillId: '11', targetKey: '', expectedTurn: '9' };
+      const requestId = 'a'.repeat(32);
+      const expectRejected = (candidate, label) => {
+        let caught = null;
+        try { inspectActionRequestContractR459({ request: candidate, requestId }); }
+        catch (error) { caught = error; }
+        assert(caught?.code === 'R459_ACTION_REQUEST_CONTRACT_REJECTED',
+          label + ' must fail the action request contract');
+      };
+
+      expectRejected({ ...request, matchId: '000123' }, 'leading-zero match ID');
+      expectRejected({ ...request, matchId: '9007199254740992' }, 'unsafe match ID');
+      expectRejected({ ...request, sinceLogId: '00' }, 'leading-zero response cursor');
+      expectRejected({ ...request, sinceLogId: '9007199254740992' }, 'unsafe response cursor');
+      expectRejected({ ...request, expectedTurn: '09' }, 'leading-zero expected turn');
+      expectRejected({ ...request, expectedTurn: '9007199254740992' }, 'unsafe expected turn');
+
+      const maximumSafe = '9007199254740991';
+      const boundary = {
+        ...request, matchId: maximumSafe, sinceLogId: maximumSafe, expectedTurn: maximumSafe
+      };
+      assert(inspectActionRequestContractR459({ request: boundary, requestId }).valid,
+        'the canonical maximum safe integer is accepted for each decimal field');
+    });
+    run('action request contract reads own data only and never coerces hostile values', () => {
+      const request = { matchId: '123', sinceLogId: '4', action: 'use_skill', skillId: '11', targetKey: '', expectedTurn: '9' };
+      const requestId = 'b'.repeat(32);
+      let getterCalls = 0;
+      const accessorRequest = { ...request };
+      Object.defineProperty(accessorRequest, 'matchId', {
+        enumerable: true,
+        get() { getterCalls += 1; return '123'; }
+      });
+      let caught = null;
+      try { inspectActionRequestContractR459({ request: accessorRequest, requestId }); }
+      catch (error) { caught = error; }
+      assert(caught?.code === 'R459_ACTION_REQUEST_CONTRACT_REJECTED',
+        'an accessor-backed request field must fail closed');
+      assert(getterCalls === 0, 'request validation must not invoke an accessor');
+
+      let coercionCalls = 0;
+      const coercibleRequest = {
+        ...request,
+        matchId: { toString() { coercionCalls += 1; return '123'; } }
+      };
+      caught = null;
+      try { inspectActionRequestContractR459({ request: coercibleRequest, requestId }); }
+      catch (error) { caught = error; }
+      assert(caught?.code === 'R459_ACTION_REQUEST_CONTRACT_REJECTED',
+        'object-valued identifiers must fail closed');
+      assert(coercionCalls === 0, 'request validation must not coerce object-valued identifiers');
+
+      let optionsGetterCalls = 0;
+      const accessorOptions = {};
+      Object.defineProperty(accessorOptions, 'request', {
+        get() { optionsGetterCalls += 1; return request; }
+      });
+      caught = null;
+      try { inspectActionRequestContractR459(accessorOptions); }
+      catch (error) { caught = error; }
+      assert(caught?.code === 'R459_ACTION_REQUEST_CONTRACT_REJECTED',
+        'an accessor-backed options field must fail closed');
+      assert(optionsGetterCalls === 0, 'request options must be read through own data descriptors');
+    });
+    run('action request contract rejects Proxy traps that mutate captured intrinsics', () => {
+      const originalCreate = Object.create;
+      const originalFreeze = Object.freeze;
+      const originalDefineProperty = Object.defineProperty;
+      const originalPush = Array.prototype.push;
+      const request = { matchId: '123', sinceLogId: '4', action: 'use_skill', skillId: '11', targetKey: '', expectedTurn: '9' };
+      const requestId = 'c'.repeat(32);
+      let poisonedMethodCalls = 0;
+      const poisonIntrinsics = () => {
+        Object.create = function () { poisonedMethodCalls += 1; return {}; };
+        Object.freeze = function (value) { poisonedMethodCalls += 1; return value; };
+        Object.defineProperty = function () { poisonedMethodCalls += 1; throw new Error('poisoned defineProperty'); };
+        Array.prototype.push = function () { poisonedMethodCalls += 1; return 0; };
+      };
+      const restoreIntrinsics = () => {
+        Object.create = originalCreate;
+        Object.freeze = originalFreeze;
+        Object.defineProperty = originalDefineProperty;
+        Array.prototype.push = originalPush;
+      };
+
+      let caught = null;
+      try {
+        const optionsProxy = new Proxy({}, {
+          getPrototypeOf() {
+            poisonIntrinsics();
+            return Object.prototype;
+          }
+        });
+        inspectActionRequestContractR459(optionsProxy);
+      } catch (error) {
+        caught = error;
+      } finally {
+        restoreIntrinsics();
+      }
+      assert(caught?.code === 'R459_INTRINSIC_MUTATION_DETECTED',
+        'successful options getPrototypeOf trap mutation must abort validation');
+      assert(poisonedMethodCalls === 0,
+        'validation must not call Object.create/freeze/defineProperty or Array.push after trap mutation');
+
+      caught = null;
+      try {
+        const requestProxy = new Proxy(request, {
+          getOwnPropertyDescriptor(target, field) {
+            if (field === 'matchId') {
+              poisonIntrinsics();
+              throw new Error('descriptor trap failed after intrinsic mutation');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, field);
+          }
+        });
+        inspectActionRequestContractR459({ request: requestProxy, requestId });
+      } catch (error) {
+        caught = error;
+      } finally {
+        restoreIntrinsics();
+      }
+      assert(caught?.code === 'R459_INTRINSIC_MUTATION_DETECTED',
+        'throwing request descriptor trap mutation must abort validation');
+      assert(poisonedMethodCalls === 0,
+        'throwing proxy traps must not reach ambient projection or bookkeeping methods');
     });
     run('server response classifier distinguishes acceptance, rejection and ambiguity', () => {
       assert(classifyActionResponseR459({ httpOk: true, data: { ok: true, match: { turn_no: 9 } } }) === 'accepted', 'accepted response requires ok true and match');
