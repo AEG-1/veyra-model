@@ -2688,7 +2688,8 @@ const hypothesisGroupArrays = [
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
-    maxScenarioCount: 256
+    maxScenarioCount: 256,
+    nativeHypothesisOnlyTokenCandidates: hypothesisOnlyTokenCandidates
   });
 }
  
