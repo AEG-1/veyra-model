@@ -1348,7 +1348,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     worstCaseScore: bestScore,
     candidateCount: candidateRows.length,
     commonCandidateCount: commonRows.length,
-    excludedCandidateCount: candidateRows.length - commonRows.length,
+    excludedCandidateCount: candidateRows.length - commonCandidateCount,
     hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false
