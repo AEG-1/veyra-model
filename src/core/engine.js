@@ -1501,6 +1501,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       turns,
       valid: true,
       writable: descriptor.writable === true,
+      descriptor: { ...descriptor },
       reason: descriptor.writable === true ? null : 'not_writable'
     };
   };
@@ -1603,6 +1604,25 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     stunProcInputs.set(proc, input);
   }
+
+  // Capture an attacker-recipient Stun destination before any exchange action
+  // can mutate HP, shields, resources or status. The exact descriptor is carried
+  // through the later trigger/survival gate and into addStun's commit.
+  let attackerStunCounter = null;
+  for (const [proc, input] of stunProcInputs) {
+    if (proc.recipient !== 'attacker') continue;
+    if (attackerStunCounter === null) attackerStunCounter = inspectStunCounter(attacker);
+    if (!attackerStunCounter.valid || !attackerStunCounter.writable) {
+      const error = new TypeError('Attacker Stun proc destination requires an own writable safe-integer data counter before the exchange');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = attackerStunCounter.reason;
+      error.unitRole = 'attacker';
+      throw error;
+    }
+    input.stunCounterSnapshot = attackerStunCounter;
+  }
+
   if (attackerProbe.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
@@ -2892,8 +2912,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
     if (!procTargetAlive) continue;
-    const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
-    if (!stunCounter.valid || !stunCounter.writable) {
+    const stunCounter = targetsAttacker ? attackerStunCounter : defenderStunCounter;
+    if (!stunCounter || !stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
       error.field = 'stunTurns';
@@ -2901,6 +2921,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.unitRole = targetsAttacker ? 'attacker' : 'defender';
       throw error;
     }
+    input.stunCounterSnapshot = stunCounter;
     if (input.oathshieldRate == null || input.recipientId == null) continue;
     const recipient = previewById.get(input.recipientId);
     if (recipient && recipient.side === attackerRead.side) {
@@ -3527,7 +3548,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
-        const stunTurns = addStun(procTarget, stunInput.duration);
+        const stunTurns = addStun(procTarget, stunInput.duration,
+          stunInput.stunCounterSnapshot?.descriptor ?? null);
         applied = { status: 'applied', turns: stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
