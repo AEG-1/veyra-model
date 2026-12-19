@@ -34,11 +34,11 @@ function fighter(id, side) {
   });
 }
 
-function resolve(attacker, defender) {
+function resolve(attacker, defender, skillName = 'Slash') {
   return api.engine.resolveAttack({
     attacker,
     defender,
-    skill: { name: 'Slash' },
+    skill: { name: skillName },
     rng: new api.triggers.RandomStream(90172),
     eventKey: 'combat-stat-own-data-contract',
     procConfig: [],
@@ -351,6 +351,58 @@ expectInheritedStatRejected(true);
   const result = resolve(attacker, defender);
   assert.ok(result && typeof result === 'object',
     'missing/null channels retain the existing zero-default behavior');
+}
+
+// Final Wish's post-hit Poison burst must bind maxHP before any preview or
+// live damage. An accessor is rejected at the combat-stat boundary without
+// executing its getter or allowing the primary attack to partially commit.
+{
+  const attacker = fighter('final-wish-maxhp-attacker', 'ally');
+  const defender = fighter('final-wish-maxhp-defender', 'enemy');
+  api.effects.addPoison(defender, 2);
+  let maxHPGetterCalls = 0;
+  Object.defineProperty(defender, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      maxHPGetterCalls += 1;
+      return 100;
+    }
+  });
+  const before = unchangedState(attacker, defender);
+  let failure;
+  try {
+    resolve(attacker, defender, 'Final Wish');
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'Final Wish must reject an accessor-backed recipient maxHP');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'defender');
+  assert.equal(failure.field, 'maxHP');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(maxHPGetterCalls, 0,
+    'Final Wish must use own-data maxHP without executing the accessor');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'invalid Final Wish maxHP must reject before primary or post-hit participant mutation');
+}
+
+// A valid own-data maxHP is shared by the preview and committed Final Wish
+// burst, preserving the existing 2%-of-recipient-maxHP damage formula.
+{
+  const attacker = fighter('final-wish-snapshot-attacker', 'ally');
+  const defender = fighter('final-wish-snapshot-defender', 'enemy');
+  defender.hp = 5000;
+  defender.maxHP = 1000;
+  api.effects.addPoison(defender, 2);
+  const result = resolve(attacker, defender, 'Final Wish');
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst && burst.triggered, 'poisoned Final Wish must retain its post-hit burst');
+  assert.equal(burst.input, 20,
+    'the burst amount must remain 2% of the captured own-data maxHP');
+  assert.equal(defender.hp, burst.hpAfter,
+    'the post-hit burst must be present in the committed recipient HP result');
 }
 
 console.log('Combat stat own-data contract passed: malformed numeric channels reject before coercion or participant mutation; missing/null defaults remain compatible.');
