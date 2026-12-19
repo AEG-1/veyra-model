@@ -915,8 +915,20 @@ for (const [field, value] of [
     side: 'enemy',
     className: 'Warrior'
   });
-  const revoked = Proxy.revocable([], {});
-  revoked.revoke();
+  let revokedDuringValidation = false;
+  const revoked = Proxy.revocable([], {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key === 'length' && !revokedDuringValidation) {
+        // The canonical validator has already accepted Array.isArray(proxy).
+        // Revoke during its empty-ledger length read so the detached snapshot
+        // must normalize its own subsequent Array.isArray reflection failure.
+        revokedDuringValidation = true;
+        revoked.revoke();
+      }
+      return value;
+    }
+  });
   attacker.aegisProtections = revoked.proxy;
   const attackerBefore = {
     hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
@@ -940,6 +952,8 @@ for (const [field, value] of [
     hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
   }, attackerBefore, 'revoked Aegis input must not mutate the attacker');
   assert.deepEqual(defender, defenderBefore, 'revoked Aegis input must not mutate the defender');
+  assert.equal(revokedDuringValidation, true,
+    'the source validator must reach the array length before the snapshot sees a revoked Proxy');
   assert.equal(Object.getOwnPropertyDescriptor(attacker, 'aegisProtections').value, revoked.proxy,
     'the original revoked source reference remains untouched');
 }
