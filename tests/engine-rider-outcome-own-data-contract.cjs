@@ -2183,7 +2183,9 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     rng: new api.triggers.RandomStream(55499),
     procConfig: [],
     combatants: [plain.attacker, plain.defender],
-    resourceTransition: null,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    },
     riderOutcomes: {}
   });
 
@@ -2207,7 +2209,9 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     // Keep the original attacker in the roster: cleanup must update its
     // targetMarks projection even though Runebound uses detached attackerRead.
     combatants: [source.attacker, source.defender],
-    resourceTransition: null,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    },
     riderOutcomes: {}
   });
 
