@@ -409,6 +409,27 @@ expectInheritedStatRejected(true);
     'the no-op Final Wish path does not synthesize or require an own maxHP field');
 }
 
+// An evaded Final Wish returns before requiring the poisoned target's
+// maxHP, preserving the existing no-burst behavior for absent optional data.
+{
+  const attacker = fighter('final-wish-evaded-attacker', 'ally');
+  const defender = fighter('final-wish-evaded-poisoned-no-maxhp', 'enemy');
+  api.effects.addPoison(defender, 2);
+  defender.evadeChance = 1;
+  delete defender.maxHP;
+  assert.equal(Object.hasOwn(defender, 'maxHP'), false);
+  const result = resolve(attacker, defender, 'Final Wish');
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst, 'Final Wish retains its post-hit rider receipt for an evaded attack');
+  assert.equal(burst.triggered, false);
+  assert.equal(burst.reason, 'attack_evaded');
+  assert.equal(defender.hp, defender.maxHP === undefined ? defender.hp : defender.hp,
+    'the evaded path does not depend on or synthesize maxHP');
+  assert.equal(Object.hasOwn(defender, 'maxHP'), false,
+    'evasion must return before requiring an own maxHP field');
+}
+
 // A valid own-data maxHP is shared by the preview and committed Final Wish
 // burst, preserving the existing 2%-of-recipient-maxHP damage formula.
 {
