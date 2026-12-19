@@ -57,7 +57,7 @@ function liveMechanicsArrayIncludes(array, value) {
   return false;
 }
 function liveMechanicsArrayWrite(array, index, value) {
-  LIVE_MECHANICS_DEFINE_PROPERTY(array, LIVE_MECHANICS_STRING(index), {
+  LIVE_MECHANICS_DEFINE_PROPERTY(array, index, {
     value, enumerable: true, writable: true, configurable: true
   });
   return value;
