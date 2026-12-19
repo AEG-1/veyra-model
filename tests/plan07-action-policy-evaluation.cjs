@@ -2000,6 +2000,8 @@ try {
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const OwnerPrivateActionValueResearch =
+    require('../training/pipeline/owner_private_action_value_research.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
   const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
   const CurrentViewerSkillDescriptorMetadata =
@@ -3818,6 +3820,45 @@ try {
   assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
   assert.deepEqual(Object.keys(r244Features).sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    'veyra.owner_private_action_features.r244.v7');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 416);
+  assert.equal(OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
+    'veyra.owner_private_action_value_research_run.r244.v1');
+  assert.equal(OwnerPrivateActionValueResearch.RESEARCH_MODEL_SCHEMA,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA);
+  assert.equal(OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_ID,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_VERSION,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256);
+  assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{64}$/);
+  const publicR455Baseline = OwnerPrivateActionValueResearch.createR455BaselineDescriptor();
+  const publicR455BaselinePolicy = publicR455Baseline.createPolicy();
+  assert.equal(publicR455Baseline.id, 'veyra.public_r455_decision_baseline');
+  assert.equal(publicR455BaselinePolicy.id, publicR455Baseline.id);
+  assert.equal(publicR455BaselinePolicy.version, PolicyRuntime.MODEL_ID);
+  assert.equal(publicR455BaselinePolicy.configSha256, PolicyRuntime.MODEL_SHA256);
+  assert.equal(typeof publicR455BaselinePolicy.selectAction, 'function',
+    'the private research runner pairs the trained policy with the actual public R455 decision selector');
+  assert.throws(
+    () => PolicyRuntime.createOwnerPrivateActionValueResearchChooser({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH',
+    'the private chooser rejects unversioned and feature-schema-mismatched artifacts'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID',
+    'no opt-in chooser is returned without a completed versioned Engine research run'
+  );
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().id, PolicyRuntime.model.policyVersion,
+    'the public R455 descriptor remains the default; private research is opt-in only');
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66);
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
   assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
   assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
