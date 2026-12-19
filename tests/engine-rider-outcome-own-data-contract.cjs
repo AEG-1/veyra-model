@@ -508,8 +508,8 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
   } finally {
     testObjectDefineProperty(Array.prototype, 'filter', originalFilterDescriptor);
   }
-  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
-    'a skill Proxy that poisons an intrinsic before rider snapshotting must fail closed');
+  assert.equal(result.error?.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    'the shared attack-snapshot integrity guard rejects a skill Proxy intrinsic mutation before rider snapshotting');
   assert.equal(poisonCalls, 0,
     'no poisoned intrinsic may run after the earlier skill Proxy callback');
   assert.deepEqual([result.attacker, result.defender], result.before,
@@ -537,8 +537,8 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
   } finally {
     testObjectDefineProperty(Object, 'defineProperties', originalDefinePropertiesDescriptor);
   }
-  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
-    'a skill Proxy that poisons Object.defineProperties must fail closed');
+  assert.equal(result.error?.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    'the shared attack-snapshot integrity guard rejects skill-constructor intrinsic mutation');
   assert.equal(poisonCalls, 0,
     'the poisoned Object.defineProperties intrinsic must not run during skill snapshot materialization');
   assert.deepEqual([result.attacker, result.defender], result.before,
