@@ -43,7 +43,7 @@ function makeUnitProfile(input = {}) {
     'evadeChance', 'maxHP', 'hp', 'shield', 'resource'
   ];
   for (const k of nonNegative) {
-    if (n[k] !== undefined && (!Number.isFinite(n[k]) || n[k] < 0)) {
+    if (n[k] !== undefined && (!FINITE_MATH_IS_FINITE(n[k]) || n[k] < 0)) {
       throw new TypeError(`Invalid non-negative unit stat: ${k}`);
     }
   }
