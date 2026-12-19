@@ -116,7 +116,18 @@ function sortByWorstCaseScore(rows) {
  * then sorts the remaining candidates without rescoring or changing legality.
  */
 function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
-  const analysis = ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options);
+  return projectStrategicMovesAcrossReadinessHypothesisRankings(
+    ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options));
+}
+
+// Pure projection for callers that already hold the current-response
+// readiness analysis. This keeps UI diagnostics from repeating the full
+// mechanics-world scoring pass that produced the shared candidate set.
+function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
+  if (!analysis || typeof analysis !== 'object'
+      || !analysis.baselineAnalysis || typeof analysis.baselineAnalysis !== 'object') {
+    throw new TypeError('analysis must contain the maintained current-viewer readiness result');
+  }
   const baseline = analysis.baselineAnalysis;
   const ranking = baseline && baseline.ranking;
   const candidateRows = ranking && SAFE_ARRAY_IS_ARRAY(ranking.rankedCandidates)
@@ -211,5 +222,6 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
 module.exports = SAFE_OBJECT_FREEZE({
   RESULT_SCHEMA,
   RANKING_METRIC,
-  scoreStrategicMovesAcrossReadinessHypothesisRankings
+  scoreStrategicMovesAcrossReadinessHypothesisRankings,
+  projectStrategicMovesAcrossReadinessHypothesisRankings
 });
