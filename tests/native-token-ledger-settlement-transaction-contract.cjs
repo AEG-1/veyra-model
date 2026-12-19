@@ -549,23 +549,30 @@ function noMutationResolver({ state }) {
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
     let sourceFieldsTrapTriggered = false;
+    let identityMutationTriggered = false;
+    let costMutationTriggered = false;
     let sourceFieldsLengthTrapCalls = 0;
 
     metadata.sourceFieldsPresent = new Proxy(sourceFields, {
       getOwnPropertyDescriptor(target, key) {
-        if (key === 'length') {
-          sourceFieldsLengthTrapCalls += 1;
-        }
-        if (key === 'length' && sourceFieldsLengthTrapCalls === 2) {
+        if (key === 'length') sourceFieldsLengthTrapCalls += 1;
+        // Earlier consumers snapshot this metadata list twice (the decision
+        // scorer and R422 observational projector). Identity drift at the
+        // second traversal exercises the current-viewer pair guard.
+        if (key === 'length' && sourceFieldsLengthTrapCalls === 2 && mutateIdentity) {
           sourceFieldsTrapTriggered = true;
-          if (mutateIdentity) {
-            // Keep the top-level and nested identity values mutually bound so
-            // the earlier cross-binding guard passes; the final descriptor
-            // read-set sweep must catch both already-captured copies.
-            evidenceIdentity.matchId = '82502';
-            topLevelIdentity.matchId = '82502';
-          }
-          if (mutateCost) rawDescriptor.cost = 6;
+          identityMutationTriggered = true;
+          evidenceIdentity.matchId = '82502';
+          topLevelIdentity.matchId = '82502';
+        }
+        // The third traversal is ownStringArray(metadata, ...) inside
+        // validateCurrentViewerSkillDescriptorCost(), after raw and action
+        // skill costs have already been captured and compared. This mutation
+        // must be detected by the final three-pass descriptor confirmation.
+        if (key === 'length' && sourceFieldsLengthTrapCalls === 3 && mutateCost) {
+          sourceFieldsTrapTriggered = true;
+          costMutationTriggered = true;
+          rawDescriptor.cost = 6;
         }
         return Reflect.getOwnPropertyDescriptor(target, key);
       }
@@ -589,6 +596,8 @@ function noMutationResolver({ state }) {
       originalPushDescriptor,
       wasPushPoisoned: () => pushPoisoned,
       wasSourceFieldsTrapTriggered: () => sourceFieldsTrapTriggered,
+      wasIdentityMutationTriggered: () => identityMutationTriggered,
+      wasCostMutationTriggered: () => costMutationTriggered,
       sourceFieldsLengthTrapCalls: () => sourceFieldsLengthTrapCalls,
       restore() {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
@@ -606,6 +615,7 @@ function noMutationResolver({ state }) {
     mutateCost,
     expectedField,
     expectedReason = 'source_changed_during_snapshot',
+    expectCostMutation = mutateCost,
     invoke
   }) {
     const setup = makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost });
@@ -619,8 +629,14 @@ function noMutationResolver({ state }) {
     }
     assert.equal(setup.wasPushPoisoned(), true,
       'an early descriptor Proxy must poison ambient Array.prototype.push');
-    assert.equal(setup.wasSourceFieldsTrapTriggered(), true,
-      'the second sourceFieldsPresent length descriptor inspection must mutate during final validation');
+    if (mutateIdentity) {
+      assert.equal(setup.wasIdentityMutationTriggered(), true,
+        'the second sourceFieldsPresent traversal must mutate the detached identity pair');
+    }
+    if (expectCostMutation) {
+      assert.equal(setup.wasCostMutationTriggered(), true,
+        'the third sourceFieldsPresent traversal must mutate raw cost after canonical comparison');
+    }
     assert.ok(setup.sourceFieldsLengthTrapCalls() >= 2,
       'the sourceFieldsPresent array must be traversed before the final confirmation callback');
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
@@ -680,6 +696,7 @@ function noMutationResolver({ state }) {
     let nativeResolverCalls = 0;
     runDescriptorReadSetDriftCase({
       ...testCase,
+      expectCostMutation: testCase.mutateIdentity ? false : testCase.mutateCost,
       invoke(candidate) {
         transitionWith(args => {
           nativeResolverCalls += 1;
