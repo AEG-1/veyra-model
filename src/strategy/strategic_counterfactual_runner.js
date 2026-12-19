@@ -36,6 +36,8 @@ const R824_SET_CONSTRUCTOR = Set;
 const R824_SET_HAS = Set.prototype.has;
 const R824_SET_ADD = Set.prototype.add;
 const R824_REFLECT_APPLY = Reflect.apply;
+const R824_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const R824_ARRAY_PROTOTYPE = Array.prototype;
 const R824_TYPE_ERROR = TypeError;
 const R824_NUMBER_IS_FINITE = Number.isFinite;
 const R824_NUMBER_IS_INTEGER = Number.isInteger;
@@ -1092,127 +1094,151 @@ const TARGET_MARK_RULES = Object.freeze({
   Condemn: Object.freeze({ multiplier: 1.15, turns: 1, className: 'Inquisitor' })
 });
 
-function validateTargetMarks(unit, index) {
-  const label = `combatants[${index}].targetMarks`;
-  let targetMarksDescriptor;
+function readValidatedTargetMarks(unit, index) {
+  const label = 'combatants[' + index + '].targetMarks';
+  let unitDescriptor;
+  let unitPrototype;
   try {
-    targetMarksDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'targetMarks');
+    unitPrototype = R824_OBJECT_GET_PROTOTYPE_OF(unit);
+    unitDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'targetMarks');
   } catch (_reflectionError) {
-    throw new R824_TYPE_ERROR(`${label} descriptor could not be inspected`);
+    assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+    throw new R824_TYPE_ERROR(label + ' could not be inspected');
   }
   assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
-  if (!targetMarksDescriptor || !R824_OBJECT_HAS_OWN(targetMarksDescriptor, 'value')
-      || targetMarksDescriptor.enumerable !== true) {
-    throw new R824_TYPE_ERROR(`${label} must be an own enumerable data-property array`);
+  if (!unitDescriptor || !R824_OBJECT_HAS_OWN(unitDescriptor, 'value')
+      || unitDescriptor.enumerable !== true) {
+    throw new R824_TYPE_ERROR(label + ' must be an explicit own enumerable array');
   }
-  const targetMarks = targetMarksDescriptor.value;
-  if (!R824_ARRAY_IS_ARRAY(targetMarks)) {
-    throw new R824_TYPE_ERROR(`${label} must be an explicit array`);
-  }
-  let arrayPrototype;
+
+  const marksValue = unitDescriptor.value;
+  let marksIsArray;
+  let marksPrototype;
   let lengthDescriptor;
+  let markKeys;
   try {
-    arrayPrototype = R824_OBJECT_GET_PROTOTYPE_OF(targetMarks);
-    lengthDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetMarks, 'length');
-  } catch (_arrayReflectionError) {
-    throw new R824_TYPE_ERROR(`${label} array descriptors could not be inspected`);
+    marksIsArray = R824_ARRAY_IS_ARRAY(marksValue);
+    marksPrototype = R824_OBJECT_GET_PROTOTYPE_OF(marksValue);
+    lengthDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(marksValue, 'length');
+    markKeys = R824_REFLECT_OWN_KEYS(marksValue);
+  } catch (_reflectionError) {
+    assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+    throw new R824_TYPE_ERROR(label + ' must be a safely inspectable dense array');
   }
   assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
-  if (arrayPrototype !== R824_ARRAY_CONSTRUCTOR.prototype
+
+  if (!marksIsArray || marksPrototype !== R824_ARRAY_PROTOTYPE
       || !lengthDescriptor || !R824_OBJECT_HAS_OWN(lengthDescriptor, 'value')
       || !R824_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-      || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
-    throw new R824_TYPE_ERROR(`${label} must be a bounded ordinary array`);
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 32
+      || markKeys.length !== lengthDescriptor.value + 1) {
+    throw new R824_TYPE_ERROR(label + ' must be an ordinary dense array with at most 32 marks');
   }
   const length = lengthDescriptor.value;
-  let arrayKeys;
-  try {
-    arrayKeys = R824_OBJECT_KEYS(targetMarks);
-  } catch (_arrayKeysError) {
-    throw new R824_TYPE_ERROR(`${label} keys could not be inspected`);
-  }
-  assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
-  if (arrayKeys.length !== length) {
-    throw new R824_TYPE_ERROR(`${label} must be dense and contain no enumerable side fields`);
+  for (let keyIndex = 0; keyIndex < markKeys.length; keyIndex += 1) {
+    const key = markKeys[keyIndex];
+    if (key === 'length') continue;
+    if (typeof key !== 'string' || !/^(?:0|[1-9]\d*)$/.test(key)
+        || R824_NUMBER_CONSTRUCTOR(key) >= length) {
+      throw new R824_TYPE_ERROR(label + ' must be an ordinary dense array with no extra properties');
+    }
   }
 
   const expectedKeys = ['applierId', 'multiplier', 'source', 'turns'];
-  const validatedMarks = new R824_ARRAY_CONSTRUCTOR(length);
+  const detached = new Array(length);
   for (let markIndex = 0; markIndex < length; markIndex += 1) {
-    const markLabel = `${label}[${markIndex}]`;
+    const markLabel = label + '[' + markIndex + ']';
     let markDescriptor;
     try {
-      markDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetMarks, markIndex);
-    } catch (_markRowError) {
-      throw new R824_TYPE_ERROR(`${markLabel} descriptor could not be inspected`);
+      markDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(marksValue, String(markIndex));
+    } catch (_reflectionError) {
+      assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+      throw new R824_TYPE_ERROR(markLabel + ' could not be inspected');
     }
-    assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}]`);
+    assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
     if (!markDescriptor || !R824_OBJECT_HAS_OWN(markDescriptor, 'value')
         || markDescriptor.enumerable !== true) {
-      throw new R824_TYPE_ERROR(`${markLabel} must be an own enumerable data element`);
+      throw new R824_TYPE_ERROR(markLabel + ' must be an enumerable own-data row');
     }
+
     const mark = markDescriptor.value;
     if (!mark || typeof mark !== 'object' || R824_ARRAY_IS_ARRAY(mark)) {
-      throw new R824_TYPE_ERROR(`${markLabel} must be an object`);
+      throw new R824_TYPE_ERROR(markLabel + ' must be an object');
     }
     let markPrototype;
-    let markKeys;
+    let rowKeys;
     try {
       markPrototype = R824_OBJECT_GET_PROTOTYPE_OF(mark);
-      markKeys = R824_OBJECT_KEYS(mark);
-    } catch (_markReflectionError) {
-      throw new R824_TYPE_ERROR(`${markLabel} descriptors could not be inspected`);
+      rowKeys = R824_REFLECT_OWN_KEYS(mark);
+    } catch (_reflectionError) {
+      assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+      throw new R824_TYPE_ERROR(markLabel + ' must be safely inspectable');
     }
-    assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}]`);
+    assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
     if ((markPrototype !== R824_OBJECT_PROTOTYPE && markPrototype !== null)
-        || markKeys.length !== expectedKeys.length) {
-      throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+        || rowKeys.length !== expectedKeys.length) {
+      throw new R824_TYPE_ERROR(markLabel + ' must contain exactly applierId, multiplier, source, turns');
     }
-    for (let keyIndex = 0; keyIndex < markKeys.length; keyIndex += 1) {
-      let recognized = false;
+    for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
+      const key = rowKeys[keyIndex];
+      let expected = false;
       for (let expectedIndex = 0; expectedIndex < expectedKeys.length; expectedIndex += 1) {
-        if (markKeys[keyIndex] === expectedKeys[expectedIndex]) recognized = true;
+        if (key === expectedKeys[expectedIndex]) { expected = true; break; }
       }
-      if (!recognized) {
-        throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+      if (!expected) {
+        throw new R824_TYPE_ERROR(markLabel + ' must contain exactly applierId, multiplier, source, turns');
       }
     }
 
-    const values = {};
-    for (let fieldIndex = 0; fieldIndex < expectedKeys.length; fieldIndex += 1) {
-      const field = expectedKeys[fieldIndex];
-      let fieldDescriptor;
+    const values = Object.create(null);
+    for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+      const key = expectedKeys[keyIndex];
+      let descriptor;
       try {
-        fieldDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(mark, field);
-      } catch (_markFieldError) {
-        throw new R824_TYPE_ERROR(`${markLabel}.${field} descriptor could not be inspected`);
+        descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(mark, key);
+      } catch (_reflectionError) {
+        assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+        throw new R824_TYPE_ERROR(markLabel + '.' + key + ' could not be inspected');
       }
-      assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}].${field}`);
-      if (!fieldDescriptor || !R824_OBJECT_HAS_OWN(fieldDescriptor, 'value')
-          || fieldDescriptor.enumerable !== true) {
-        throw new R824_TYPE_ERROR(`${markLabel}.${field} must be an own enumerable data property`);
+      assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+      if (!descriptor || !R824_OBJECT_HAS_OWN(descriptor, 'value')
+          || descriptor.enumerable !== true) {
+        throw new R824_TYPE_ERROR(markLabel + '.' + key + ' must be an enumerable own-data field');
       }
-      values[field] = fieldDescriptor.value;
+      R824_OBJECT_DEFINE_PROPERTY(values, key, {
+        value: descriptor.value, enumerable: true, configurable: true, writable: true
+      });
     }
 
-    const source = values.source;
-    if (typeof source !== 'string' || !R824_OBJECT_HAS_OWN(TARGET_MARK_RULES, source)) {
-      throw new R824_TYPE_ERROR(`${markLabel}.source is outside the supported source-owned mark lifecycle`);
+    const rule = TARGET_MARK_RULES[values.source];
+    if (!rule) {
+      throw new R824_TYPE_ERROR(markLabel + '.source ' + String(values.source)
+        + ' is outside the supported source-owned mark lifecycle');
     }
-    const rule = TARGET_MARK_RULES[source];
-    const applierId = values.applierId;
-    if (typeof applierId !== 'string' || applierId.length === 0) {
-      throw new R824_TYPE_ERROR(`${markLabel}.applierId must be a nonempty string`);
-    }
+    requireText(values.applierId, markLabel + '.applierId');
     if (values.multiplier !== rule.multiplier) {
-      throw new R824_TYPE_ERROR(`${markLabel}.multiplier must equal the native ${source} value ${rule.multiplier}`);
+      throw new R824_TYPE_ERROR(markLabel + '.multiplier must equal the native '
+        + values.source + ' value ' + rule.multiplier);
     }
     if (values.turns !== rule.turns) {
-      throw new R824_TYPE_ERROR(`${markLabel}.turns must equal the native next-applier-action lifetime ${rule.turns}`);
+      throw new R824_TYPE_ERROR(markLabel + '.turns must equal the native next-applier-action lifetime '
+        + rule.turns);
     }
-    validatedMarks[markIndex] = { applierId, multiplier: values.multiplier, source, turns: values.turns };
+    R824_OBJECT_DEFINE_PROPERTY(detached, String(markIndex), {
+      value: {
+        applierId: values.applierId,
+        multiplier: values.multiplier,
+        source: values.source,
+        turns: values.turns
+      },
+      enumerable: true, configurable: true, writable: true
+    });
   }
-  return validatedMarks;
+  return detached;
+}
+
+function validateTargetMarks(unit, index) {
+  readValidatedTargetMarks(unit, index);
 }
 
 function validateRosterTargetMarkOwnership(roster, validatedTargetMarksByIndex = null) {
@@ -1340,6 +1366,8 @@ function r824ValidationIntrinsicsIntact() {
     && R824_SET_CONSTRUCTOR.prototype.has === R824_SET_HAS
     && R824_SET_CONSTRUCTOR.prototype.add === R824_SET_ADD
     && R824_REFLECT_CONSTRUCTOR.apply === R824_REFLECT_APPLY
+    && R824_REFLECT_CONSTRUCTOR.ownKeys === R824_REFLECT_OWN_KEYS
+    && R824_ARRAY_CONSTRUCTOR.prototype === R824_ARRAY_PROTOTYPE
     && R824_NUMBER_CONSTRUCTOR.isFinite === R824_NUMBER_IS_FINITE
     && R824_NUMBER_CONSTRUCTOR.isInteger === R824_NUMBER_IS_INTEGER
     && R824_NUMBER_CONSTRUCTOR.isSafeInteger === R824_NUMBER_IS_SAFE_INTEGER;
@@ -2824,7 +2852,8 @@ function resolveAction(roster, action, eventId, traceEvents,
   const shieldLedgersBefore = shieldRosterSnapshot(roster);
   const aegisProtectionsBefore = aegisRosterSnapshot(roster);
   const ownerQueuesBefore = ownerQueueRosterSnapshot(roster);
-  const targetMarkMultiplier = (target.targetMarks || [])
+  const targetMarkRows = readValidatedTargetMarks(target, roster.indexOf(target));
+  const targetMarkMultiplier = targetMarkRows
     .filter(mark => String(mark.applierId) === String(actor.id) && mark.turns > 0)
     .reduce((multiplier, mark) => multiplier * mark.multiplier, 1);
 
@@ -4434,9 +4463,11 @@ function preflightCatalogAttackAction(roster, action) {
     retaliationDamage: preview.result.damage.retaliation.dealt,
     ancillaryEvents: clone(preview.result.riderEvents || []),
     targetMarkTransitions: buildTargetMarkTransitions(roster, preview.afterState.combatants, normalized.actorId),
-    targetMarksAfter: preview.afterState.combatants.flatMap(unit => (unit.targetMarks || []).map(mark => ({
-      targetId: String(unit.id), ...clone(mark)
-    }))),
+    targetMarksAfter: preview.afterState.combatants.flatMap((unit, unitIndex) =>
+      readValidatedTargetMarks(unit, unitIndex).map(mark => ({
+        targetId: String(unit.id), ...clone(mark)
+      }))
+    ),
     appliedProcs: clone(preview.result.procs || []),
     timedEffectsAfter: preview.afterState.combatants.flatMap(unit => (unit.effects || []).map(effect => ({
       unitId: unit.id,
