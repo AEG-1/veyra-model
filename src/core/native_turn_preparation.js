@@ -611,7 +611,7 @@ function validateBlackSkyRainResolutionInput(actor, roster, queueSnapshot) {
     validatedTargets.push(target);
   }
   try {
-    effects.preflightBlackSkyRainTick(actor, roster, queueSnapshot);
+    return effects.preflightBlackSkyRainTick(actor, roster, queueSnapshot);
   } catch (error) {
     fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
       actor.id + ' Black Sky rain damage batch failed its all-target preflight', {
@@ -621,7 +621,6 @@ function validateBlackSkyRainResolutionInput(actor, roster, queueSnapshot) {
         reason: error && error.reason || null
       });
   }
-  return validatedTargets;
 }
 
 function chaosEruptionValueType(value) {
@@ -2101,7 +2100,8 @@ function createNativeTurnLifecycle({
     const hasTargetOwnedDotAtStart = actor.poisonTurns > 0 || actor.burnTurns > 0
       || (actor.bleedStacks > 0 && actor.bleedTurns > 0)
       || actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0);
-    if (hasBlackSkyRainAtStart) validateBlackSkyRainResolutionInput(actor, roster, blackSkyRainQueueSnapshot);
+    const blackSkyRainTickPlan = hasBlackSkyRainAtStart
+      ? validateBlackSkyRainResolutionInput(actor, roster, blackSkyRainQueueSnapshot) : null;
     const witchHuntTarget = hasWitchHuntAtStart
       ? validateWitchHuntResolutionInput(actor, roster)
       : null;
@@ -2330,7 +2330,7 @@ function createNativeTurnLifecycle({
       // This restricted path has already rejected overlapping target-owned
       // DOTs and Meteor/Chaos phases. It remains before stun, matching every
       // observed queued-rain/stun co-occurrence in the audited cohort.
-      blackSkyRainEvents = effects.tickBlackSkyRainWhenDue(actor, roster, blackSkyRainQueueSnapshot).map(event => {
+      blackSkyRainEvents = effects.tickBlackSkyRainWhenDue(actor, roster, blackSkyRainTickPlan).map(event => {
         if (String(event.actorId) !== String(actor.id)
             || !roster.some(unit => String(unit.id) === String(event.targetId))) {
           fail('NATIVE_TURN_BLACK_SKY_RESOLUTION_INVARIANT',
