@@ -2313,7 +2313,7 @@ function validateResourceTransition(transition, skillName) {
   }
 }
 
-function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
+function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allowUnaffordable = false) {
   if (!envelope || typeof envelope !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
   }
@@ -2413,7 +2413,9 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     throw error;
   }
   ledger = prepared.tokenTransition;
-  if (!prepared.affordable) return { affordable: false, tokenTransition: ledger };
+  if (!prepared.affordable && !allowUnaffordable) {
+    return { affordable: false, tokenTransition: ledger };
+  }
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'
@@ -2527,7 +2529,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       }
     }
   }
-  return { affordable: true, tokenTransition: ledger };
+  return { affordable: prepared.affordable, tokenTransition: ledger };
 }
 
 
@@ -3985,7 +3987,8 @@ function createNativeLegalActionProvider({
           unresolvedActionEnvelope = true;
           break;
         }
-        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster);
+        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster,
+          collectHypothesisOnlyTokenCandidates && tokenReadiness.status === 'blocked');
         const tokenTransition = envelopeCheck.tokenTransition;
         if (skillName === 'Aegis Intervention') {
           const specRecipients = tokenBoundaryArraySort(tokenBoundaryArrayMap(spec.targetMetadata?.aegisRecipientIds || [], value => TOKEN_BOUNDARY_STRING(value)));
