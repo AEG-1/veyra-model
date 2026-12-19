@@ -597,8 +597,9 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         }
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
-            || Object.keys(policy).sort().join('|')
-              !== 'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+            || !['actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate']
+              .includes(Object.keys(policy).sort().join('|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
@@ -608,7 +609,11 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || !['canonical', 'free_proc'].includes(policy.costMode)
             || !['before_action', 'after_action'].includes(policy.costPhase)
             || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
-            || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
+            || typeof policy.gainOnlyIfActorAlive !== 'boolean'
+            || (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true)
+            || (policy.hypothesisOnlyCandidate === true
+              && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
+                || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
@@ -618,7 +623,8 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           costMode: policy.costMode,
           costPhase: policy.costPhase,
           gainMode: policy.gainMode,
-          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive
+          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive,
+          ...(policy.hypothesisOnlyCandidate === true ? { hypothesisOnlyCandidate: true } : {})
         });
         continue;
       }
