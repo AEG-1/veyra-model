@@ -9935,28 +9935,6 @@ function setOwnerTurnStatusDescriptorValue(expectedEntries, field, beforeDescrip
   ownerTurnStatusDescriptorFailure(field, 'missing_snapshot');
 }
 
-function captureOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
-  const captured = [];
-  for (let index = 0; index < expectedEntries.length; index += 1) {
-    const field = expectedEntries[index][0];
-    let descriptor;
-    try {
-      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-    } catch (_reflectionError) {
-      ownerTurnStatusDescriptorFailure(field);
-    }
-    if (descriptor && !effectsHasOwnProperty(descriptor, 'value')) {
-      ownerTurnStatusDescriptorFailure(field);
-    }
-    effectsAppendArrayValue(captured, [field, descriptor || null]);
-  }
-  // Descriptor traps can mutate earlier fields while the snapshot is taken.
-  // Verify the complete captured set twice after all callbacks have returned.
-  assertOwnerTurnStatusDescriptorEntries(unit, captured);
-  assertOwnerTurnStatusDescriptorEntries(unit, captured);
-  return captured;
-}
-
 function assertOwnerTurnStatusDescriptorEntries(unit, expectedEntries, { allowPendingPartyApFields = false } = {}) {
   for (let index = 0; index < expectedEntries.length; index += 1) {
     const [field, expected] = expectedEntries[index];
@@ -10580,24 +10558,87 @@ function advanceOwnerTurn(unit) {
     tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
     dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
   );
-  let ownerTurnStatusAfterDescriptors = null;
+  const ownerTurnStatusAfterDescriptors = ownerTurnStatusDescriptorEntries(
+    tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
+    dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
+  );
+  // Derive the intended post-prelude values from the original descriptor
+  // snapshots and the same plan used by the status writers. Never adopt the
+  // live descriptors after callback-capable writes as their own baseline.
+  if (tauntStateBefore.turns > 0) {
+    if (tauntStateBefore.skip) {
+      setOwnerTurnStatusDescriptorValue(
+        ownerTurnStatusAfterDescriptors, 'tauntSkipNextOwnerEnd',
+        tauntStateBefore.descriptors.tauntSkipNextOwnerEnd, false
+      );
+    } else {
+      setOwnerTurnStatusDescriptorValue(
+        ownerTurnStatusAfterDescriptors, 'tauntTurnsRemaining',
+        tauntStateBefore.descriptors.tauntTurnsRemaining, tauntStateAfter.turns
+      );
+      if (tauntStateAfter.turns === 0) {
+        setOwnerTurnStatusDescriptorValue(
+          ownerTurnStatusAfterDescriptors, 'tauntSource',
+          tauntStateBefore.descriptors.tauntSource, null
+        );
+      }
+    }
+  }
+  if (dotOwnerTurnWasPrepared && bleedTurnsBefore > 0) {
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'bleedTurns',
+      bleedStatus.turnsDescriptor, bleedTurnsAfter
+    );
+    if (bleedTurnsAfter === 0) {
+      setOwnerTurnStatusDescriptorValue(
+        ownerTurnStatusAfterDescriptors, 'bleedStacks',
+        bleedStatus.stacksDescriptor, bleedStacksAfter
+      );
+    }
+  }
+  if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'poisonTurns',
+      poisonStatus.turnsDescriptor, poisonTurnsAfter
+    );
+    if (poisonStatus.hasLegacyFlag) {
+      setOwnerTurnStatusDescriptorValue(
+        ownerTurnStatusAfterDescriptors, 'poisoned',
+        poisonStatus.poisonedDescriptor, poisonTurnsAfter > 0
+      );
+    }
+  }
+  setOwnerTurnStatusDescriptorValue(
+    ownerTurnStatusAfterDescriptors, 'burnActionPending',
+    burnStatus.descriptors.burnActionPending, false
+  );
+  if (dotOwnerTurnWasPrepared && burnTurnsBefore > 0) {
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'burnTurns',
+      burnStatus.descriptors.burnTurns, burnTurnsAfter
+    );
+  }
+  if (burnTurnsAfter === 0) {
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'burnDamagePenaltyActive',
+      burnStatus.descriptors.burnDamagePenaltyActive, false
+    );
+  }
+  if (dotOwnerTurnWasPrepared) {
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'dotOwnerStartTicksApplied',
+      dotOwnerPhase.descriptor, false
+    );
+  }
   let ownerTurnStatusAfterPartyApDescriptors = null;
   const validateOwnerTurnStatusBefore = () =>
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusBeforeDescriptors);
-  const validateOwnerTurnStatusAfter = () => {
-    if (!ownerTurnStatusAfterDescriptors) {
-      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_after_snapshot');
-    }
+  const validateOwnerTurnStatusAfter = () =>
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterDescriptors);
-  };
-  const validateOwnerTurnStatusAfterPartyApPartial = () => {
-    if (!ownerTurnStatusAfterDescriptors) {
-      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_after_snapshot');
-    }
+  const validateOwnerTurnStatusAfterPartyApPartial = () =>
     assertOwnerTurnStatusDescriptorEntries(
       unit, ownerTurnStatusAfterDescriptors, { allowPendingPartyApFields: true }
     );
-  };
   const validateOwnerTurnStatusAfterPartyAp = () => {
     if (!ownerTurnStatusAfterPartyApDescriptors) {
       ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_party_ap_snapshot');
@@ -10657,9 +10698,11 @@ function advanceOwnerTurn(unit) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
 
-    ownerTurnStatusAfterDescriptors = captureOwnerTurnStatusDescriptorEntries(
-      unit, ownerTurnStatusBeforeDescriptors
-    );
+    // The expected post-prelude set was derived from source snapshots above.
+    // Two complete reads after the final callback-capable phase write ensure
+    // that no earlier status was silently changed by that callback.
+    validateOwnerTurnStatusAfter();
+    validateOwnerTurnStatusAfter();
     // Create a second expected set for the later Party AP commit. Its Oath
     // cooldown and Miracle Thread source fields remain at the just-captured
     // values through shield/timer commits, then advance atomically with Party AP.

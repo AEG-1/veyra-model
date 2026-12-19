@@ -1168,6 +1168,64 @@ for (const kind of ['mana', 'oath']) {
   }
 }
 
+// The final callback-capable prelude write is the DoT phase marker.
+// Its Proxy trap must not be allowed to republish a valid-but-unplanned Poison
+// clock that becomes the new expected owner-turn status baseline.
+{
+  const target = fighter('owner-turn-phase-marker-mutates-poison', 'ally', []);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 1;
+  target.oathShieldCooldown = 1;
+  target.partyArmorPenTurns = 0;
+  target.partyArmorPenBuff = 0;
+  target.partyArmorPenApplierId = null;
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0;
+
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalPoisoned = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const originalPhase = Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied');
+  let crossFieldMutation = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !crossFieldMutation) {
+        crossFieldMutation = true;
+        const poisonDescriptor = Object.getOwnPropertyDescriptor(inner, 'poisonTurns');
+        Object.defineProperty(inner, 'poisonTurns', {
+          ...poisonDescriptor, value: 9
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.equal(crossFieldMutation, true,
+    'the phase-marker Proxy callback must run after the planned Poison decrement');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), originalPoison,
+    'the failed owner-turn restores the original Poison descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), originalPoisoned,
+    'the failed owner-turn retains the paired legacy Poison flag');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'), originalPhase,
+    'the failed owner-turn restores the original DoT phase marker');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.bleedTurns, 2);
+  assert.equal(target.bleedStacks, 2);
+  assert.equal(target.miracleThreadHealCut, 1);
+  assert.equal(target.oathShieldCooldown, 1);
+}
+
 // A nested Mana layer rollback callback can run after the DoT/owner-status
 // descriptors have already been restored. Revalidate those statuses after the
 // timed-effect rollback too, so a shield Proxy cannot silently republish Poison
