@@ -1998,6 +1998,8 @@ global.nativeRequire = require;
 try {
   const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+  const StrategicObservation = require('../src/strategy/strategic_observation.js');
+  const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   const makePublicUnit = (id, side, overrides = {}) => {
     const values = {
       hp: 80, maxHP: 100, alive: true, shield: 20,
@@ -3408,6 +3410,238 @@ try {
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
   }), /sourceSha256 must come from the registered public-state WPR module entry/);
+
+  // R244 owner-private current effective channels are captured only for the
+  // acting row, carry per-field knownness, and feed a separately versioned
+  // action model provider. The frozen 66-feature R455 builder is unchanged.
+  const r244Specs = StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS;
+  function makeR244Observation(overrides = {}) {
+    const sourceFieldStates = {};
+    const actor = {
+      id: 'r244-owner-actor',
+      side: 'ally',
+      position: 1,
+      class: 'Warrior',
+      role: 'fighter',
+      hp: 80,
+      maxHP: 100,
+      alive: true,
+      shield: 0,
+      tokens: 30,
+      tokensMax: 40,
+      resource: 20,
+      resourceMax: 100,
+      effects: [],
+      attackCore: 200,
+      attackEquipment: 20,
+      petAttackContribution: 5,
+      defenseCore: 100,
+      defenseEquipment: 10,
+      petDefenseContribution: 4,
+      petDefenseRaw: 2
+    };
+    for (const spec of r244Specs) {
+      const override = overrides[spec.engineField];
+      let state;
+      if (override?.state === 'absent') {
+        delete actor[spec.engineField];
+        state = 'absent';
+      } else if (override?.state === 'null') {
+        actor[spec.engineField] = null;
+        state = 'null';
+      } else if (override?.state === 'malformed') {
+        actor[spec.engineField] = 'not-a-number';
+        state = 'nonempty_string';
+      } else if (override?.state === 'accessor') {
+        Object.defineProperty(actor, spec.engineField, {
+          configurable: true,
+          enumerable: true,
+          get() { r244AccessorCalls += 1; return 123; }
+        });
+        state = 'accessor';
+      } else {
+        const value = override && Object.prototype.hasOwnProperty.call(override, 'value')
+          ? override.value : actor[spec.engineField];
+        actor[spec.engineField] = value;
+        state = value === 0 ? 'number_zero' : 'number_positive';
+      }
+      sourceFieldStates[spec.sourceField] = state;
+    }
+    actor.sourceFieldStates = sourceFieldStates;
+    const complete = r244Specs.every(spec =>
+      sourceFieldStates[spec.sourceField] === 'number_zero'
+        || sourceFieldStates[spec.sourceField] === 'number_positive');
+    actor.currentCombatProfile = {
+      schema: 'veyra.current_viewer_combat_profile.r244.v1',
+      source: 'pvp_battle_state.php',
+      temporalScope: 'current_same_response_roster_snapshot',
+      profileStage: 'current_effective_combat_channels',
+      matchId: 'private-match-id-must-not-project',
+      turnNo: 7,
+      lastLogId: 91,
+      actorUnitKey: 'private-unit-key-must-not-project',
+      actorSide: 'ally',
+      status: complete ? 'complete' : 'incomplete',
+      combatStatChannelsComplete: complete,
+      fields: r244Specs.map(spec => ({
+        engineField: spec.engineField,
+        sourceField: spec.sourceField,
+        sourcePath: 'teams.ally.players_by_num.1.' + spec.sourceField,
+        state: sourceFieldStates[spec.sourceField]
+      }))
+    };
+    const opponent = {
+      id: 'r244-opponent',
+      side: 'enemy',
+      position: 1,
+      class: 'Warrior',
+      role: 'fighter',
+      hp: 90,
+      maxHP: 100,
+      alive: true,
+      shield: 0,
+      tokens: 20,
+      tokensMax: 40,
+      resource: 0,
+      resourceMax: 100,
+      effects: []
+    };
+    return StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, opponent],
+      actorId: actor.id,
+      legalActions: [],
+      perspectiveSide: 'ally',
+      ply: 1
+    }).observation;
+  }
+  let r244AccessorCalls = 0;
+  const r244AttackCandidate = {
+    skill: 'Slash', kind: 'attack', target: 'enemy:1', targets: ['enemy:1'], targetCount: 1
+  };
+  const r244NativeCandidate = {
+    skill: 'Slash', kind: 'native', target: 'self:1', targets: ['self:1'], targetCount: 1
+  };
+  const r244HighObservation = makeR244Observation({ attackCore: { value: 200 } });
+  const r244ActorRow = r244HighObservation.units.find(row => row.ref === r244HighObservation.perspective.actorRef);
+  const r244OpponentRow = r244HighObservation.units.find(row => row.side === 'opponent');
+  assert.equal(r244ActorRow.actorPrivateProfile.schema,
+    'veyra.actor_private_combat_profile_observation.r244.v1');
+  assert.equal(r244ActorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.sourcePath,
+    'teams.ally.players_by_num.1.attack_core_effective');
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.value, 200);
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.stateCategory, 'known');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244OpponentRow, 'actorPrivateProfile'), false,
+    'owner-private profile must not be projected onto opponent rows');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.public, 'attackCore'), false,
+    'private combat profile must not enter the frozen public-value row');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.actorPrivateProfile, 'matchId'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.actorPrivateProfile, 'actorUnitKey'), false);
+
+  const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
+  const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
+  assert.equal(Object.keys(r455Features).length, PolicyRuntime.model.featureNames.length,
+    'the frozen R455 feature vector retains its exact 66-key schema');
+  assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
+  assert.deepEqual(Object.keys(r244Features).sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
+  assert.equal(r244Features.actorPrivateR244_attackCoreFractionOfMaxHP, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreAttackInteraction, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreNativeInteraction, 0);
+  const r244NativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244HighObservation, r244NativeCandidate
+  );
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreAttackInteraction, 0);
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreNativeInteraction, 2);
+
+  const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } });
+  const r244ChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244ChangedObservation, r244AttackCandidate
+  );
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreFractionOfMaxHP, 4,
+    'a changed same-response attack channel changes the model input');
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreAttackInteraction, 4,
+    'the actor-private attack channel is coupled to attack candidates');
+
+  const r244UnknownObservation = makeR244Observation({
+    attackCore: { state: 'null' },
+    attackEquipment: { state: 'absent' },
+    petAttackContribution: { state: 'malformed' },
+    defenseCore: { state: 'accessor' }
+  });
+  const r244UnknownProfile = r244UnknownObservation.units.find(row =>
+    row.ref === r244UnknownObservation.perspective.actorRef).actorPrivateProfile;
+  const r244UnknownFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244UnknownObservation, r244AttackCandidate
+  );
+  assert.equal(r244UnknownProfile.channels.attackCore.stateCategory, 'null');
+  assert.equal(r244UnknownProfile.channels.attackEquipment.stateCategory, 'missing');
+  assert.equal(r244UnknownProfile.channels.petAttackContribution.stateCategory, 'malformed');
+  assert.equal(r244UnknownProfile.channels.defenseCore.stateCategory, 'uninspectable');
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreNull, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackEquipmentMissing, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_petAttackContributionMalformed, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_defenseCoreUninspectable, 1);
+  assert.equal(r244AccessorCalls, 0, 'profile accessors are never invoked by observation or features');
+
+  // The very same extended provider schema is trainable/evaluable through the
+  // existing paired action-value pipeline; no WPR/public feature registry is
+  // modified and no static R455 coefficients are rewritten.
+  function ownerPrivateTrainingRow(cluster, attackCore) {
+    const observation = makeR244Observation({ attackCore: { value: attackCore } });
+    const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    const nativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244NativeCandidate
+    );
+    const row = makeRow(cluster);
+    const attackPreferred = attackCore > 200;
+    const attackUtility = attackPreferred ? 10 : 0;
+    const nativeUtility = attackPreferred ? 0 : 10;
+    row.actions[0].features = attackFeatures;
+    row.actions[1].features = nativeFeatures;
+    row.actions[0].meanUtility = attackUtility;
+    row.actions[1].meanUtility = nativeUtility;
+    row.actions[0].scenarioUtilities = row.actions[0].scenarioUtilities.map(item => ({
+      ...item, utility: attackUtility
+    }));
+    row.actions[1].scenarioUtilities = row.actions[1].scenarioUtilities.map(item => ({
+      ...item, utility: nativeUtility
+    }));
+    return row;
+  }
+  const r244TrainingRows = [
+    ownerPrivateTrainingRow('r244-private-train-1', 80),
+    ownerPrivateTrainingRow('r244-private-train-2', 100),
+    ownerPrivateTrainingRow('r244-private-train-3', 120),
+    ownerPrivateTrainingRow('r244-private-train-4', 400),
+    ownerPrivateTrainingRow('r244-private-train-5', 500)
+  ];
+  const r244Model = Learning.trainActionValueModel({
+    rows: r244TrainingRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    lambda: 1,
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.deepEqual(r244Model.featureNames.slice().sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  const r244EvaluationRows = [
+    ownerPrivateTrainingRow('r244-private-eval-1', 90),
+    ownerPrivateTrainingRow('r244-private-eval-2', 450)
+  ];
+  const r244Evaluation = Learning.evaluateActionPolicy({
+    model: r244Model,
+    rows: r244EvaluationRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
+  });
+  assert.ok(r244Evaluation && typeof r244Evaluation === 'object');
+
 } finally {
   if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
   else global.__require = previousGlobalRequireForPublicWpr;
