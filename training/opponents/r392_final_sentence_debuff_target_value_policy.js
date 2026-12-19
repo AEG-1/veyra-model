@@ -10,7 +10,6 @@ const R392_BASE_POLICY_VERSION = 'r376-r392-final-sentence-control-v1';
 const R392_STATE_SCHEMA = 'veyra.r392.final_sentence_debuff_target_policy_state.v1';
 const R392_SKILL = 'Final Sentence';
 const R392_ACTOR_CLASS = 'Inquisitor';
-const R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS = 8;
 const R392_OPTION_KEYS = new Set([
   'id', 'version', 'seed', 'profiles', 'defaultProfile', 'configuration'
 ]);
@@ -130,23 +129,23 @@ function r392PublicRecord(unit, readSet) {
 }
 
 // The normal actor-observation projection exposes debuffCount but deliberately
-// omits raw targetMarks/applier identifiers. For an Inquisitor, each distinct
-// recipient's own-Condemn relation is therefore unknown. Enumerate that bit
-// once per structural recipient; never give duplicate candidate handles
-// independent copies of the same recipient's hidden status.
+// omits raw targetMarks/applier identifiers. Engine transitions clear all marks
+// owned by the acting Inquisitor after its action and can add at most one new
+// Condemn mark to that action's defender. The current decision therefore has
+// either no applicable mark or one mark on one recipient. Enumerate those
+// correlated alternatives; do not invent simultaneous marks on several targets.
 function r392RobustCondemnWinner(targetRows, maxDebuffStacks) {
-  if (targetRows.length === 0 || targetRows.length > R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS) {
-    return null;
-  }
+  if (targetRows.length === 0) return null;
 
   let robustWinner = null;
-  const alternativeCount = 1 << targetRows.length;
-  for (let mask = 0; mask < alternativeCount; mask += 1) {
+  // -1 represents no Condemn mark on a current candidate; each nonnegative
+  // index represents the single recipient that carries the Inquisitor's mark.
+  for (let markedIndex = -1; markedIndex < targetRows.length; markedIndex += 1) {
     let bestIndex = -1;
     let bestScore = -1;
     let tied = false;
     for (let index = 0; index < targetRows.length; index += 1) {
-      const hasOwnCondemn = (mask & (1 << index)) !== 0;
+      const hasOwnCondemn = index === markedIndex;
       const adjustedCount = Math.max(0, targetRows[index].debuffCount - (hasOwnCondemn ? 1 : 0));
       const score = Math.min(maxDebuffStacks, adjustedCount);
       if (score > bestScore) {
@@ -364,7 +363,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
       finalSentenceDebuffCountSource:
         'same_response_current_target_public_debuffCount_enumerable_own_data_only',
       finalSentenceOwnCondemnHandling:
-        'targetMarks_and_applier_identity_are_not_in_the_current_public_projection;enumerate_one_unknown_Condemn_bit_per_structural_recipient_without_probabilities;override_only_for_a_unique_winner_in_every_combination',
+        'targetMarks_and_applier_identity_are_not_in_the_current_public_projection;enumerate_no_applicable_mark_or_one_Condemn_mark_on_one_candidate_recipient_without_probabilities;override_only_for_a_unique_winner_in_every_state',
       finalSentenceDebuffUnknownHandling:
         'when_any_current_legal_target_count_is_missing_inherited_accessor_malformed_or_unreadable_preserve_the_upstream_R376_choice',
       finalSentenceDebuffScore:
