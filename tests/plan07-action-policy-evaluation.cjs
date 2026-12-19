@@ -3663,6 +3663,8 @@ try {
     const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
     assert.ok(responseBinding,
       'R420 fixture requires the validated current-viewer R244 actor binding');
+    assert.equal(Object.prototype.hasOwnProperty.call(responseBinding, 'sourceResponseIdentity'), false,
+      'the opaque SourceResponseIdentity token never leaves the observation module');
     const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(observation);
     assert.ok(sourceContext, 'R420 candidate must retain the Native response context');
     const normalizedState = GameClientState.normalizeGameClientBattleState(sourceContext.payload, {
