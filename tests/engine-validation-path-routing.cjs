@@ -89,16 +89,21 @@ assert.ok(engineWorkflow.includes(
 assert.ok(engineWorkflow.includes('name: R508 modular draft fast feedback (not full validation)'));
 assert.ok(engineWorkflow.includes('npm run test:smoke:fast'));
 // Full R508 validation schedules every canonical group on the same exact
-// generated build: five independent groups in a bounded matrix, plus the
-// complete training-evaluation group with its existing two-worker guard.
+// merge SHA. Four runtime groups use a bounded matrix, repository integrity
+// runs in a clean checkout, and training-evaluation retains its own worker cap.
 assert.ok(engineWorkflow.includes('name: R508 modular integrity, builds and smoke tests'));
 assert.ok(engineWorkflow.includes('modular_source_smoke_groups:'));
 assert.ok(engineWorkflow.includes('max-parallel: 2'));
 assert.ok(engineWorkflow.includes('fail-fast: false'));
+assert.ok(engineWorkflow.includes('group: [mechanics, action-runtime, browser-userscript, historical-data]'));
+assert.ok(engineWorkflow.includes('modular_source_repository_integrity:'));
+assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js repository-build-integrity'));
 assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
-assert.ok(engineWorkflow.includes('veyra-generated-build-provenance-${{ github.sha }}'));
 assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
+assert.ok(engineWorkflow.includes('needs.modular_source_repository_integrity.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
+assert.ok(!engineWorkflow.includes('download-artifact@v4'),
+  'generated build artifacts must not contaminate the clean repository audit workspace');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
