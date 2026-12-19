@@ -738,8 +738,8 @@ function freshManaResidualExpiryOwner(id) {
    }
    assert.equal(shieldGetCalls, 0,
      'descriptor drift rejection must not fall back to caller-owned shield getters');
-   assert.ok(shieldDescriptorReads >= 2,
-     'the complete shield validator must recheck the original descriptor read set');
+   assert.ok(shieldDescriptorReads >= 5,
+     'the Native Stun boundary must recheck the complete source read set after owner-start preflights');
    assert.ok(failure && failure.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
        && failure.field === 'shield',
      'a changing aggregate shield descriptor must be rejected as an inconsistent source snapshot');
