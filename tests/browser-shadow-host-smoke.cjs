@@ -1548,7 +1548,7 @@ async function main() {
                       ]
                     },
                     {
-                      candidateHandle:'private-hypothesis-target',
+                      candidateHandle:'candidate:5',
                       inputOrder:1,
                       scoreRange:{min:-0.5,max:0.1},
                       rankRange:{best:1,worst:2}
@@ -1753,8 +1753,60 @@ async function main() {
   assert.deepEqual(reorderedHostRows.readinessRankings[0].candidateRankings.map(row=>row.candidateIndex),
     [2,0],
     'host handle resolution follows source inputOrder rather than score-sorted hypothesis row position');
+  assert.equal(reorderedHostRows.observationCoverage.complete,true,
+    'complete source ordinals retain the readiness coverage receipt');
+  assert.equal(reorderedHostRows.recommendation.candidateIndex,2,
+    'the recommendation uses the same source ordinal as its score-sorted candidate row');
   assert.equal(JSON.stringify(reorderedHostRows).includes('candidate:1'),false,
     'reordered readiness rows still strip opaque candidate handles');
+
+  // Duplicate source ordinals make candidate identity ambiguous. Fail closed
+  // rather than emitting a partial ranking under a complete-coverage label.
+  diagnosticOnResult({
+    status:'shadow_only', actorId:'private-actor-id', actorBattleKey:'private-battle-key', turnNo:4,
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'complete_live_analysis',worldCount:1,
+        hypothesisSet:{complete:true,assumptions:[]},probabilitiesAssigned:false,
+        recommendation:{status:'not_observed',candidateHandle:null,liveSubmissionAuthorized:false},
+        rankedCandidates:[
+          {candidateHandle:'candidate:1',inputOrder:0,status:'ranked'},
+          {candidateHandle:'candidate:0',inputOrder:0,status:'ranked'}
+        ]
+      },
+      liveCurrentViewerReadinessRankings:{
+        schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+        status:'stable_across_enumerated_readiness_interpretations',
+        source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        authority:'observational_only_not_legality',
+        rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+        observationCoverage:{
+          complete:true,totalCandidateCount:2,boundCandidateCount:2,
+          fullyObservedCandidateCount:2,unknownFields:[]
+        },
+        readinessRankings:[{
+          id:'descriptor_ignored',status:'unique_best_under_interpretation',
+          candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+          unscoredCandidateHandles:[],unknownFields:[],
+          candidateRankings:[
+            {candidateHandle:'candidate:1',candidateIndex:0,rank:1,worstCaseScore:0.8},
+            {candidateHandle:'candidate:0',candidateIndex:0,rank:2,worstCaseScore:0.2}
+          ]
+        }],
+        recommendation:{
+          status:'stable_across_enumerated_readiness_interpretations',
+          candidateHandle:'candidate:1',liveSubmissionAuthorized:false
+        },
+        probabilitiesAssigned:false,liveSubmissionAuthorized:false
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const duplicateOrdinalReadiness = diagnosticHost.getStatus().lastResult.currentViewerReadinessRankings;
+  assert.equal(duplicateOrdinalReadiness.status,'withheld_incomplete_candidate_coverage');
+  assert.equal(duplicateOrdinalReadiness.observationCoverage.complete,false);
+  assert.deepEqual(duplicateOrdinalReadiness.readinessRankings,[],
+    'ambiguous source ordinals withdraw the whole readiness ranking set');
 
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
     'an observed candidate count is not itself a completeness receipt');
