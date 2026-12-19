@@ -1742,9 +1742,9 @@ tauntCaster.sourceFieldStates = {
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
 
-// R246 can project a passive/status Taunt effect without an identifiable
-// skill. The effect label alone must never fabricate ordinary one-action Taunt
-// when skill identity is absent, null, malformed, accessor-backed or unrelated.
+// R246 can project a passive/status Taunt effect without an identified
+// skill. Missing/null or well-formed but unrecognized identity remains
+// unmodeled evidence; malformed and accessor-backed records invalidate input.
 function assertUnidentifiedTauntSkillRemainsUnmodeled(label, mutateObservation) {
   const observation = { ...tauntObservation };
   mutateObservation(observation);
@@ -1805,11 +1805,15 @@ assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observatio
       return 'Taunt';
     }
   });
-  assertUnidentifiedTauntSkillRemainsUnmodeled('accessor-backed skill name', observation => {
-    observation.skill = malformedSkill;
-  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [{ ...tauntObservation, skill: malformedSkill }]
+    }
+  }), null, 'an accessor-backed nested skill name is invalid input, not an unmodeled typed event');
   assert.equal(nameGetterCalls, 0,
-    'an accessor-backed nested skill name remains unmodeled without invoking the getter');
+    'an accessor-backed nested skill name must be rejected without invoking the getter');
 }
 const projectedTauntObservation = { ...tauntObservation };
 delete projectedTauntObservation.skill;
