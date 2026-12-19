@@ -3257,7 +3257,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     next = prepareNextScheduledActor(roster, initiativeOrder, null,
       String(scenario.initialActorId), lifecycle, traceEvents, `${branchId}:schedule`);
   }
-  const currentActorId = next?.actorId || null;
+  let currentActorId = next?.actorId || null;
   const preparedRootDecisionStateSha256 = next?.preparedStateSha256 ?? null;
 
   while (actionCount < maxPlies && currentActorId) {
