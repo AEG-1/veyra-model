@@ -2199,7 +2199,10 @@ const rampageHowlAttackObservation = {
   const attackResult = buildLiveMechanicsHypothesisSet({
     ...tauntInput,
     eventEvidence: {
-      ...rampageHowlEvidence,
+      ...tauntEvidence,
+      cursor: { sinceLogId: 47, lastLogId: 48, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 48, kind: 'attack', hasDetails: true, hasFormula: true }],
+      effectObservations: [],
       attackObservations: [hostileAttack]
     }
   });
