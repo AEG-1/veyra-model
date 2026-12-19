@@ -5365,6 +5365,81 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'the provider must classify nested Frostfire source accessors without invoking them');
 }
 
+// A status-provider descriptor trap runs before the legacy Array membership
+// checks below. It must not be able to turn an attack row into a status row and
+// mint a Frostfire sensitivity from a mismatched event kind.
+{
+  const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const savedDefineProperty = Object.defineProperty;
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let poisonInstalled = false;
+  let poisonedIncludesCalls = 0;
+  const sourceRow = {
+    ...poisonObservation,
+    logId: 45,
+    kind: 'attack',
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const hostileRow = new Proxy(sourceRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'source' && !poisonInstalled) {
+        poisonInstalled = true;
+        savedDefineProperty(Array.prototype, 'includes', {
+          ...originalIncludesDescriptor,
+          value() {
+            poisonedIncludesCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  const captureDecision = { buildLiveHypothesisSet(options) { return options; } };
+  const baseline = buildLiveMechanicsHypothesisSet({
+    ...input,
+    decisionModule: captureDecision
+  });
+  let result = null;
+  let failure = null;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...eventEvidence,
+        cursor: { ...eventEvidence.cursor, lastLogId: 45 },
+        logRows: [
+          ...eventEvidence.logRows,
+          { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
+        ],
+        effectObservations: [hostileRow]
+      },
+      decisionModule: captureDecision
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      savedDefineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+    }
+  }
+  assert.equal(poisonInstalled, true,
+    'the event-row descriptor callback must exercise the page-prototype mutation seam');
+  assert.equal(failure, null,
+    'a hostile includes replacement must not turn provider analysis into an implementation failure');
+  assert.equal(poisonedIncludesCalls, 0,
+    'live mechanics classification must use indexed membership after caller-owned descriptor traps');
+  assert.ok(result, 'the original Aegis evidence remains available');
+  assert.deepEqual(result.hypothesisGroups, baseline.hypothesisGroups,
+    'an attack-kind event must not acquire a Frostfire hypothesis through poisoned membership');
+  assert.deepEqual(result.unmodeledMechanics, baseline.unmodeledMechanics,
+    'the mismatched attack observation must not be relabelled as status-mechanic evidence');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludesDescriptor,
+    'the page-owned Array membership method descriptor is restored exactly');
+}
+
 // The formula descriptor callback is caller-controlled and can poison page
 // Number/String/Math intrinsics before the provider materializes historical
 // rate and clock options. Those post-callback operations stay on captured APIs.
