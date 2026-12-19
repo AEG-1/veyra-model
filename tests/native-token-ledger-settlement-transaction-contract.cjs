@@ -884,9 +884,9 @@ function noMutationResolver({ state }) {
       action: crossFieldAction,
       transition: prepared
     }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === 'action.tokenTransition.cost'
-      && error.reason === 'source_changed_during_snapshot',
-    'the final source descriptor confirmation rejects a cost changed during readiness');
+      && error.field === 'tokenTransition.cost'
+      && error.reason === 'prepared_transition_mismatch',
+    'the source/prepared transition comparison rejects cost drift before later confirmation');
     assert.equal(gainDescriptorReads >= 1, true,
       'the cost mutation must occur in the validator source-read-set traversal');
     assert.equal(rawLedger.cost, 6,
