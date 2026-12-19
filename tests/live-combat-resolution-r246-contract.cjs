@@ -2,6 +2,10 @@
 
 require('../scripts/test-support/register-source-loader.cjs');
 
+global.__nativeRequire = require;
+global.nativeRequire = require;
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const SkillRules = require('../src/core/skill_rules.js');
 const assert = require('node:assert/strict');
 const {
   extractLiveCombatStatObservationsResearch246,
@@ -178,4 +182,93 @@ assert.equal(resolveCrit(101, true, 1), 101);
 assert.throws(() => resolveCrit(Number.NaN, true, 1.5), /Invalid crit inputs/);
 assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid crit inputs/);
 
-console.log('R246 resolution-stage projection contract passed; 31 fields, absent/null/zero/false, non-attack exclusion and crit helper boundaries verified');
+// Astral Cataclysm's secondary splash is a separate base-skill calculation.
+// It ignores the primary exchange's critical/global multipliers, applies the
+// explicit 1.5x rider only to Engine-recognized debuffed recipients, and hits
+// every other living opponent (not the direct target or allies).
+{
+  const astral = SkillRules.getSkill('Astral Cataclysm');
+  assert.equal(astral.exchangeMultiplier, 12);
+  assert.equal(astral.riders.splashSkillDamageMultiplier, 12);
+  assert.equal(astral.riders.debuffedSplashMultiplier, 1.5);
+  assert.equal(astral.riders.splashIgnoresCritAndGlobal, true);
+
+  function fighter({
+    id, side, hp = 100000, attackCore = 1600, defenseCore = 100,
+    critChance = 0, critMultiplier = 1, poisonTurns = 0, stunTurns = 0
+  }) {
+    return api.effects.makeCombatant({
+      id, side, class: side === 'ally' ? 'Grand Mage' : 'Warrior',
+      maxHP: 100000, hp, shield: 0,
+      attackCore, attackEquipment: 0,
+      defenseCore, defenseEquipment: 0,
+      critChance, critMultiplier,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Mana',
+      tokens: 100, tokensMax: 100, chaosMarks: 0,
+      poisonTurns, poisoned: poisonTurns > 0, stunTurns
+    });
+  }
+
+  function resolveAstral({ critChance, critMultiplier, globalDamageMultiplier, seed }) {
+    const attacker = fighter({
+      id: 'astral-attacker', side: 'ally', critChance, critMultiplier
+    });
+    const primary = fighter({ id: 'astral-primary', side: 'enemy' });
+    const plain = fighter({ id: 'astral-plain-secondary', side: 'enemy' });
+    const poisoned = fighter({
+      id: 'astral-poisoned-secondary', side: 'enemy', poisonTurns: 2
+    });
+    const stunnedOnly = fighter({
+      id: 'astral-stunned-secondary', side: 'enemy', stunTurns: 2
+    });
+    const ally = fighter({ id: 'astral-ally', side: 'ally' });
+    const primaryHpBefore = primary.hp;
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender: primary,
+      skill: { name: 'Astral Cataclysm' },
+      modifiers: { globalDamageMultiplier },
+      eventKey: 'astral-splash-' + seed,
+      rng: new api.triggers.RandomStream(seed),
+      combatants: [attacker, primary, plain, poisoned, stunnedOnly, ally],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+    const splash = result.riderEvents
+      .filter(event => event.tag === 'astral_splash')
+      .map(event => ({ targetId: event.targetId, dealt: event.dealt }))
+      .sort((left, right) => left.targetId.localeCompare(right.targetId));
+    return {
+      primaryDamage: primaryHpBefore - primary.hp,
+      splash
+    };
+  }
+
+  const ordinaryPrimary = resolveAstral({
+    critChance: 0, critMultiplier: 1, globalDamageMultiplier: 0.25, seed: 60401
+  });
+  const boostedPrimary = resolveAstral({
+    critChance: 1, critMultiplier: 2, globalDamageMultiplier: 1.25, seed: 60402
+  });
+
+  assert.notEqual(ordinaryPrimary.primaryDamage, boostedPrimary.primaryDamage,
+    'the primary exchange must respond to its critical/global formula inputs');
+  const expectedSplash = [
+    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
+    { targetId: 'astral-plain-secondary', dealt: 19200 },
+    { targetId: 'astral-stunned-secondary', dealt: 19200 }
+  ];
+  assert.deepEqual(ordinaryPrimary.splash, expectedSplash);
+  assert.deepEqual(boostedPrimary.splash, expectedSplash,
+    'secondary splash must remain independent of primary critical/global multipliers');
+  assert.equal(ordinaryPrimary.splash.some(event =>
+    event.targetId === 'astral-primary' || event.targetId === 'astral-ally'), false);
+  assert.equal(ordinaryPrimary.splash.some(event =>
+    event.targetId === 'astral-stunned-secondary' && event.dealt === 28800), false,
+  'Stun alone is not counted as an Astral splash debuff');
+}
+
+console.log('R246 resolution-stage projection and Astral splash contract passed; 31 source fields, absent/null/zero/false, non-attack exclusion, crit helper boundaries and per-recipient splash formula verified');
