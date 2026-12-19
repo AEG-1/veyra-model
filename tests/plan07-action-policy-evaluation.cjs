@@ -3415,11 +3415,14 @@ try {
   // acting row, carry per-field knownness, and feed a separately versioned
   // action model provider. The frozen 66-feature R455 builder is unchanged.
   const r244Specs = StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS;
-  function makeR244Observation(overrides = {}) {
+  function makeR244Observation(overrides = {}, profileOptions = {}) {
+    const actorSide = profileOptions.actorSide || 'ally';
+    const profileActorSide = profileOptions.profileActorSide || actorSide;
+    const profileSourceSide = profileOptions.profileSourceSide || profileActorSide;
     const sourceFieldStates = {};
     const actor = {
       id: 'r244-owner-actor',
-      side: 'ally',
+      side: actorSide,
       position: 1,
       class: 'Warrior',
       role: 'fighter',
@@ -3480,19 +3483,19 @@ try {
       turnNo: 7,
       lastLogId: 91,
       actorUnitKey: 'private-unit-key-must-not-project',
-      actorSide: 'ally',
+      actorSide: profileActorSide,
       status: complete ? 'complete' : 'incomplete',
       combatStatChannelsComplete: complete,
       fields: r244Specs.map(spec => ({
         engineField: spec.engineField,
         sourceField: spec.sourceField,
-        sourcePath: 'teams.ally.players_by_num.1.' + spec.sourceField,
+        sourcePath: 'teams.' + profileSourceSide + '.players_by_num.1.' + spec.sourceField,
         state: sourceFieldStates[spec.sourceField]
       }))
     };
     const opponent = {
       id: 'r244-opponent',
-      side: 'enemy',
+      side: actorSide === 'ally' ? 'enemy' : 'ally',
       position: 1,
       class: 'Warrior',
       role: 'fighter',
@@ -3510,7 +3513,7 @@ try {
       roster: [actor, opponent],
       actorId: actor.id,
       legalActions: [],
-      perspectiveSide: 'ally',
+      perspectiveSide: actorSide,
       ply: 1
     }).observation;
   }
@@ -3563,6 +3566,33 @@ try {
     'a changed same-response attack channel changes the model input');
   assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreAttackInteraction, 4,
     'the actor-private attack channel is coupled to attack candidates');
+
+  // A profile cannot establish its own team identity by declaring an actorSide
+  // and then repeating that declaration in every sourcePath. Bind the profile
+  // to the independently observed roster-row side in both directions. Since
+  // sourceFieldStates still contains the original numeric values, this also
+  // verifies that invalid present metadata cannot fall back to known numbers.
+  for (const mismatch of [
+    { actorSide: 'ally', profileActorSide: 'enemy', profileSourceSide: 'enemy' },
+    { actorSide: 'enemy', profileActorSide: 'ally', profileSourceSide: 'ally' }
+  ]) {
+    const mismatchedObservation = makeR244Observation({}, mismatch);
+    const mismatchedActorRow = mismatchedObservation.units.find(row =>
+      row.ref === mismatchedObservation.perspective.actorRef);
+    assert.equal(mismatchedActorRow.actorPrivateProfile.provenance,
+      'invalid_r244_profile_uninspectable');
+    for (const spec of r244Specs) {
+      assert.equal(mismatchedActorRow.actorPrivateProfile.channels[spec.engineField].stateCategory,
+        'uninspectable',
+        spec.engineField + ': a side-transplanted profile must not be promoted from sourceFieldStates');
+    }
+    const mismatchedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      mismatchedObservation, mismatch.actorSide === 'ally' ? r244AttackCandidate : r244NativeCandidate
+    );
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreKnown, 0);
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreUninspectable, 1);
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreFractionOfMaxHP, 0);
+  }
 
   const r244UnknownObservation = makeR244Observation({
     attackCore: { state: 'null' },
