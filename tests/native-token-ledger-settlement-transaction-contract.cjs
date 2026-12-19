@@ -618,9 +618,16 @@ function noMutationResolver({ state }) {
   }
 
   function runDescriptorReadSetDriftCase({
-    mutateIdentity, mutateCost, expectedField, expectedReason = 'source_changed_during_snapshot', invoke
+    mutateIdentity,
+    mutateCost,
+    mutateCostAfterSnapshot = false,
+    expectedField,
+    expectedReason = 'source_changed_during_snapshot',
+    invoke
   }) {
-    const setup = makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost });
+    const setup = makeDescriptorReadSetDriftCandidate({
+      mutateIdentity, mutateCost, mutateCostAfterSnapshot
+    });
     let failure = null;
     try {
       invoke(setup.candidate);
