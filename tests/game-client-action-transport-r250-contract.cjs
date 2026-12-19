@@ -10565,7 +10565,9 @@ async function main() {
   // selection. The transport may choose only a candidate already returned by
   // the Native provider and stable across every mechanics and readiness world.
   async function runReadinessSelectionFixture(cooldownRemaining) {
-    const fixture = currentGetReviveCase({}, [2], payload => {
+    const fixture = currentGetReviveCase({
+      reviveShieldAmount: 0, reviveShieldTurns: 0
+    }, [2], payload => {
       payload.me.skills[0].cooldown_remaining = cooldownRemaining;
       payload.me.skills[0].charges_remaining = 1;
       payload.me.skills[0].available = true;
