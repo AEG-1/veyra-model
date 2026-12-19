@@ -529,6 +529,79 @@ function noMutationResolver({ state }) {
       'restore the exact original global String descriptor after the regression');
   }
 
+  // The sourceFieldsPresent Proxy is a callback boundary: it can mutate
+  // identity fields that were validated earlier in the same decision. Both
+  // Native and StrategicPolicy must keep the same response identity bound
+  // until the final read-set confirmation, before resolver work can begin.
+  function makeIdentityDriftCandidate() {
+    const candidate = structuredClone(supplied);
+    const metadata = candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+    let trapTriggered = false;
+    const sourceFields = metadata.sourceFieldsPresent;
+    metadata.sourceFieldsPresent = new Proxy(sourceFields, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'length' && !trapTriggered) {
+          trapTriggered = true;
+          candidate.legalityEvidence.currentViewerSkillDescriptor.identity.matchId = '82502';
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    return { candidate, wasTriggered: () => trapTriggered };
+  }
+
+  {
+    const { candidate, wasTriggered } = makeIdentityDriftCandidate();
+    const nativeRoster = makeRoster();
+    nativeRoster[0].tokens = 9;
+    const nativeBefore = structuredClone(nativeRoster);
+    let nativeResolverCalls = 0;
+    assert.throws(() => transitionWith(args => {
+      nativeResolverCalls += 1;
+      return noMutationResolver(args);
+    })(nativeRoster, candidate, {
+      rng: new RandomStream(734), eventKey: 'native-r244-identity-readset-drift'
+    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'currentViewerSkillDescriptor.identity.matchId'
+      && error.reason === 'source_changed_during_snapshot',
+    'Native must reject identity mutation triggered by the later sourceFieldsPresent Proxy callback');
+    assert.equal(wasTriggered(), true,
+      'the sourceFieldsPresent length callback must mutate the earlier identity');
+    assert.equal(nativeResolverCalls, 0,
+      'Native must reject the drift before resolver execution');
+    assert.deepEqual(nativeRoster, nativeBefore,
+      'Native must leave the actor/roster unchanged after identity read-set drift');
+  }
+
+  {
+    const { candidate, wasTriggered } = makeIdentityDriftCandidate();
+    const policyRoster = makeRoster();
+    policyRoster[0].tokens = 9;
+    const policyBefore = structuredClone(policyRoster);
+    let policyResolverCalls = 0;
+    assert.throws(() => StrategicPolicy.chooseStrategicMove({
+      state: { combatants: policyRoster },
+      actorId: 'token-ledger-owner',
+      legalActions: [candidate],
+      actionResolvers: {
+        Heal(args) {
+          policyResolverCalls += 1;
+          return noMutationResolver(args);
+        }
+      },
+      luckSamples: 0
+    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'currentViewerSkillDescriptor.identity.matchId'
+      && error.reason === 'source_changed_during_snapshot',
+    'StrategicPolicy must reject the same-response identity drift before scoring');
+    assert.equal(wasTriggered(), true,
+      'StrategicPolicy must reach the sourceFieldsPresent Proxy boundary before confirming the identity read set');
+    assert.equal(policyResolverCalls, 0,
+      'StrategicPolicy must not score a candidate after identity read-set drift');
+    assert.deepEqual(policyRoster, policyBefore,
+      'StrategicPolicy must leave its input actor/roster unchanged after identity drift');
+  }
+
   // A candidate can be admitted by the current-viewer provider and then have
   // its detached descriptor graph changed before Engine execution. Recheck
   // the exact source cost at both maintained consumers, before resolver work
