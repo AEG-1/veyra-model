@@ -2190,7 +2190,7 @@ const aegisObservedLogIds = [];
             tauntSource: 'Rampage Howl'
           }
         }]
-      };
+      });
       liveMechanicsArrayAppend(options, {
         id: 'active-caster-owned-empowered-rampage-howl',
         assumption: 'Simulator alternative: Rampage Howl consumed full Rage before its resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
@@ -2207,7 +2207,7 @@ const aegisObservedLogIds = [];
             tauntSource: 'Rampage Howl'
           }
         }]
-      };
+      });
     } else {
       liveMechanicsArrayAppend(options, {
         id: 'active-caster-owned-one-action-taunt',
@@ -2225,7 +2225,7 @@ const aegisObservedLogIds = [];
             tauntSource: 'Taunt'
           }
         }]
-      };
+      });
     }
     liveMechanicsArrayAppend(tauntHypothesisGroups, {
       id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
