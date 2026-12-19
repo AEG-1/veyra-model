@@ -1780,23 +1780,16 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   const repeatedCasterSet = buildLiveMechanicsHypothesisSet({
     ...tauntInput, eventEvidence: repeatedCasterEvidence
   });
-  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 1);
-  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 3);
-  assert.equal(repeatedCasterSet.coverage.theoreticalScenarioCount, 3);
+  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 0,
+    'multiple candidate events from one caster cannot establish a refresh/replace chronology');
+  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 1,
+    'an ambiguous same-caster chain preserves only the baseline world');
+  assert.equal(repeatedCasterSet.coverage.theoreticalScenarioCount, 1);
   assert.equal(repeatedCasterSet.coverage.optionCoverageComplete, true);
   assert.equal(repeatedCasterSet.coverage.mechanicCoverageComplete, false);
   assert.equal(repeatedCasterSet.hiddenStateSet.probabilitiesAssigned, false);
-  assert.deepEqual(repeatedCasterSet.scenarios.map(scenario => [
-    scenario.hypothesisTrace[0].groupId,
-    scenario.hypothesisTrace[0].optionId,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
-  ]), [
-    ['taunt-caster-rogue-1-logs-47-50', 'not-applied-or-expired-before-decision', 0, false, null],
-    ['taunt-caster-rogue-1-logs-47-50', 'active-caster-owned-one-action-taunt-fresh-latch', 1, true, 'Taunt'],
-    ['taunt-caster-rogue-1-logs-47-50', 'active-caster-owned-one-action-taunt-after-first-owner-end', 1, false, 'Taunt']
-  ]);
+  assert.deepEqual(repeatedCasterSet.scenarios.map(scenario => scenario.hypothesisTrace), [[]],
+    'same-caster candidate chains must not emit a guessed Taunt lifecycle group');
   assert.deepEqual([...new Set(repeatedCasterSet.coverage.unmodeledMechanics
     .filter(row => row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1')
     .flatMap(row => row.eventLogIds))].sort(), [47, 50],
