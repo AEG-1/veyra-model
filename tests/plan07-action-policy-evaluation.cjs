@@ -3810,7 +3810,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v7');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v8');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -3832,6 +3832,12 @@ try {
     'unbound synthetic/source-ledger observations cannot invent current-viewer allowed_modes');
   assert.equal(r244Features.actorPrivateR422_pageAllowedModesUninspectable, 1,
     'page mode fields remain uninspectable when the exact R420 response capability is absent');
+  assert.equal(r244Features.actorPrivateR422_resourceDescriptorBindingUninspectable, 1,
+    'resource descriptor features require the exact R420 response capability');
+  assert.equal(r244Features.actorPrivateR422_descriptorResourceCostUninspectable, 1,
+    'an unbound resource-cost descriptor is never converted into missing evidence');
+  assert.equal(r244Features.actorPrivateR422_requiresFullResourceUninspectable, 1,
+    'an unbound full-resource flag is never borrowed from another skill or response');
   assert.equal(r244Features.actorPrivateR244_poisonTurnsUninspectable, 1);
   assert.equal(r244Features.actorPrivateR244_poisonTurnsMissing, 0,
     'unbound effect-state fields are not converted into source-missing claims');
@@ -4124,10 +4130,10 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v7');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
+    'veyra.owner_private_action_features.r244.v8');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 386);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 416);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 452);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
