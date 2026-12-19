@@ -3791,7 +3791,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v4');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v5');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -4101,10 +4101,10 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v4');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 297);
+    'veyra.owner_private_action_features.r244.v5');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 321);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 363);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 387);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
@@ -4146,6 +4146,95 @@ try {
   assert.equal(boundReadinessFeatures.isAttack, 1,
     'an observed false availability flag is not converted into a candidate-legality filter');
 
+  // Raw free-token descriptor fields enter only the private feature path via
+  // the exact same-response actor/skill capability; they are not proc rules.
+  const tokenChanceObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: {
+        free_token_chance: 0.375,
+        free_token_chance_mode: 'captured-but-uninterpreted'
+      }
+    }
+  );
+  const tokenChanceCandidate = makeR420ReadinessCandidate(
+    tokenChanceObservation, r244AttackCandidate
+  );
+  const tokenChanceDescriptorRead =
+    StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+      tokenChanceCandidate, tokenChanceObservation
+    );
+  assert.ok(tokenChanceDescriptorRead,
+    'the selector candidate must retain its opaque token-descriptor response capability');
+  assert.equal(tokenChanceDescriptorRead.bindingStatus, 'bound',
+    'the token descriptor must bind to the exact registered response: '
+      + JSON.stringify(tokenChanceDescriptorRead));
+  const tokenChanceFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    tokenChanceObservation, tokenChanceCandidate
+  );
+  assert.equal(tokenChanceFeatures.actorPrivateR422_tokenDescriptorBindingBound, 1);
+  assert.equal(tokenChanceFeatures.actorPrivateR422_freeTokenChanceKnown, 1);
+  assert.equal(tokenChanceFeatures.actorPrivateR422_freeTokenChanceValue, 0.375);
+  assert.equal(tokenChanceFeatures.actorPrivateR422_freeTokenChanceModeObserved, 1);
+  assert.equal(tokenChanceFeatures.actorPrivateR422_freeTokenChanceModeMalformed, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(tokenChanceCandidate,
+    'currentViewerSkillDescriptor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(tokenChanceCandidate, 'legalityEvidence'), false);
+
+  assert.equal(boundReadinessFeatures.actorPrivateR422_tokenDescriptorBindingBound, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR422_freeTokenChanceMissing, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR422_freeTokenChanceModeMissing, 1);
+
+  const nullTokenChanceObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: null, free_token_chance_mode: null }
+    }
+  );
+  const nullTokenChanceFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    nullTokenChanceObservation,
+    makeR420ReadinessCandidate(nullTokenChanceObservation, r244AttackCandidate)
+  );
+  assert.equal(nullTokenChanceFeatures.actorPrivateR422_freeTokenChanceNull, 1);
+  assert.equal(nullTokenChanceFeatures.actorPrivateR422_freeTokenChanceModeNull, 1);
+
+  const nonEnumerableTokenChanceObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: 0.625 },
+      nonEnumerableFields: ['free_token_chance']
+    }
+  );
+  const nonEnumerableTokenChanceFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    nonEnumerableTokenChanceObservation,
+    makeR420ReadinessCandidate(nonEnumerableTokenChanceObservation, r244AttackCandidate)
+  );
+  assert.equal(nonEnumerableTokenChanceFeatures.actorPrivateR422_freeTokenChanceNonEnumerable, 1);
+  assert.equal(nonEnumerableTokenChanceFeatures.actorPrivateR422_freeTokenChanceKnown, 0);
+
+  const inheritedTokenModeObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      inheritedFields: { free_token_chance_mode: 'inherited-mode-label' }
+    }
+  );
+  const inheritedTokenModeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    inheritedTokenModeObservation,
+    makeR420ReadinessCandidate(inheritedTokenModeObservation, r244AttackCandidate)
+  );
+  assert.equal(inheritedTokenModeFeatures.actorPrivateR422_freeTokenChanceModeInherited, 1);
+
+  const secondTokenChanceObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: 0.9, free_token_chance_mode: 'other-poll' }
+    }
+  );
+  const secondTokenChanceCandidate = makeR420ReadinessCandidate(
+    secondTokenChanceObservation, r244AttackCandidate
+  );
+  const staleTokenChanceFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    tokenChanceObservation, secondTokenChanceCandidate
+  );
+  assert.equal(staleTokenChanceFeatures.actorPrivateR422_tokenDescriptorBindingStale, 1);
+  assert.equal(staleTokenChanceFeatures.actorPrivateR422_freeTokenChanceKnown, 0);
+  assert.equal(staleTokenChanceFeatures.actorPrivateR422_freeTokenChanceValue, 0);
+
   // The feature callback receives only the projected candidate. The raw
   // R420 descriptor and legality echo are stripped; readiness arrives solely
   // through the private capability sidecar.
@@ -4177,6 +4266,8 @@ try {
   assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_readinessBindingUninspectable, 1,
     'a model candidate without the Native source capability is not confused with an absent wire field');
   assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR422_tokenDescriptorBindingUninspectable, 1);
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR422_freeTokenChanceUninspectable, 1);
 
   // Re-normalizing the same raw payload after mutating readiness reuses its
   // SourceResponseIdentity token, but it is not the transport-registered
@@ -4209,6 +4300,8 @@ try {
   assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0,
     'mutated readiness from an unregistered re-normalization never enters action features');
   assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR422_tokenDescriptorBindingUninspectable, 1);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR422_freeTokenChanceUninspectable, 1);
 
   // Same visible watermarks do not make two different polls interchangeable.
   // A candidate projected from the second payload must not be paired with the
@@ -4237,6 +4330,8 @@ try {
   );
   assert.equal(mismatchedSkillFeatures.actorPrivateR420_readinessBindingSkillMismatch, 1);
   assert.equal(mismatchedSkillFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+  assert.equal(mismatchedSkillFeatures.actorPrivateR422_tokenDescriptorBindingSkillMismatch, 1);
+  assert.equal(mismatchedSkillFeatures.actorPrivateR422_freeTokenChanceUninspectable, 1);
 
   const nullObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
     values: { cooldown_remaining: null, charges_remaining: null, available: null }
