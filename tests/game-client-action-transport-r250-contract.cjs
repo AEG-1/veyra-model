@@ -5943,6 +5943,49 @@ async function main() {
   assert.equal(r422ResourceCostGetterCalls, 0,
     'R422 resource descriptor accessors are rejected without invoking their getters');
 
+  // A page-owned descriptor Proxy may replace the ambient Object.freeze while
+  // R420 inspects its own-data fields. Descriptor snapshots must use the
+  // module-captured freeze intrinsic after that hostile callback.
+  const r422OriginalObjectFreeze = Object.freeze;
+  let r422PoisonedDuringDescriptorRead = false;
+  let r422PoisonedFreezeCalls = 0;
+  let r422PoisonedMetadata = null;
+  let r422DescriptorFreezeFailure = null;
+  const r422HostileFreezeSource = new Proxy({
+    resource_cost: 0,
+    requires_full_resource: false
+  }, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'resource_cost' && !r422PoisonedDuringDescriptorRead) {
+        r422PoisonedDuringDescriptorRead = true;
+        Object.freeze = function () {
+          r422PoisonedFreezeCalls += 1;
+          throw new Error('poisoned ambient Object.freeze during R420 descriptor snapshot');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  try {
+    r422PoisonedMetadata = R420.normalizeDescriptorMetadata(r422HostileFreezeSource, 0);
+  } catch (error) {
+    r422DescriptorFreezeFailure = error;
+  } finally {
+    Object.freeze = r422OriginalObjectFreeze;
+  }
+  assert.equal(r422PoisonedDuringDescriptorRead, true,
+    'the descriptor fixture must replace ambient freeze from inside its own-data inspection trap');
+  assert.equal(r422PoisonedFreezeCalls, 0,
+    'R420 must not dispatch any descriptor snapshot freeze through the poisoned ambient global');
+  assert.equal(r422DescriptorFreezeFailure, null,
+    'the module-captured freeze intrinsic must allow a supported descriptor snapshot to complete');
+  const r422ResourceSidecarDescriptor = Object.getOwnPropertyDescriptor(
+    r422PoisonedMetadata, 'resourceDescriptorSourceStates'
+  );
+  assert.ok(r422ResourceSidecarDescriptor && Object.isFrozen(r422ResourceSidecarDescriptor.value));
+  assert.equal(r422PoisonedMetadata.descriptorResourceCost, 0);
+  assert.equal(r422PoisonedMetadata.requiresFullResource, false);
+
   const teamOnlyPageMode = pageAllowedModesFeatureProbe({
     present: true,
     value: ['team']
