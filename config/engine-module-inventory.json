@@ -422,11 +422,6 @@
       "type": "js"
     },
     {
-      "id": "training/pipeline/owner_private_action_value_research.js",
-      "oldId": null,
-      "type": "js"
-    },
-    {
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js"
@@ -444,6 +439,11 @@
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",
       "oldId": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
+      "type": "js"
+    },
+    {
+      "id": "training/pipeline/owner_private_action_value_research.js",
+      "oldId": null,
       "type": "js"
     },
     {
