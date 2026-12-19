@@ -3703,6 +3703,26 @@ assert.deepEqual(roster[1].effects, [],
   assert.equal(sourcePresent.coverage.hypothesisGroupCount, 0,
     'a source-present effects ledger must never be replaced by an Elemental Dominion sensitivity');
 
+  const multipleElementalDominionCandidates = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: {
+      ...elementalDominionEvidence,
+      cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+      logRows: [
+        { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true },
+        { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [
+        elementalDominionAttackObservation,
+        { ...elementalDominionAttackObservation, logId: 45 }
+      ]
+    }
+  });
+  assert.equal(multipleElementalDominionCandidates.coverage.hypothesisGroupCount, 0,
+    'multiple same-response Elemental Dominion candidates must not select a final event by position');
+
   const nonFinalEvidence = {
     ...elementalDominionEvidence,
     cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
