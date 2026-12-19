@@ -510,7 +510,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'tests/opponent-runtime-state-belief-contract.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-poison-synergy-r824.cjs',
-  // Bind the native Revive response regression that compares max-HP and R394 public damageDealt target policies.
+  // Bind the native Revive response regression that compares max-HP and R394 supplied public damageDealt target policies.
   'tests/opponent-policy-engine-revive-response-r824.cjs',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training_r557_v4.js',
