@@ -562,7 +562,14 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
     );
     assert.ok(firstResponse, 'the simulated Assassin must execute its legal Venom Rend response');
     assert.equal(firstResponse.skill, 'Venom Rend');
-    const expectedTarget = cell.opponentPolicyIdentity.id === descriptor.id ? ROOT_ID : FRONT_ID;
+    const expectedPolicy = cell.opponentPolicyIdentity.id === descriptor.id
+      ? descriptor
+      : cell.opponentPolicyIdentity.id === baseline.id ? baseline : null;
+    assert.ok(expectedPolicy,
+      'every world-policy cell must retain exactly the scheduled baseline or R395 identity');
+    assert.equal(cell.opponentPolicyIdentity.version, expectedPolicy.version);
+    assert.equal(cell.opponentPolicyIdentity.configSha256, expectedPolicy.configSha256);
+    const expectedTarget = expectedPolicy === descriptor ? ROOT_ID : FRONT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
       'the R395 rollout must compose Poison and maxHP rider targeting; matched R376 retains the low-HP control');
     if (expectedTarget === ROOT_ID) {
