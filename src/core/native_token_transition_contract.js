@@ -697,8 +697,15 @@ function validateCurrentViewerSkillDescriptorCost({
   readSets.push(rawDescriptorReadSet);
   const raw = rawDescriptorReadSet.values;
 
-  const actionReadSet = captureOwnDataReadSet(action, ['skill'], 'action');
+  const actionReadSet = captureOwnDataReadSet(
+    action, ['skill', 'tokenTransition'], 'action'
+  );
   readSets.push(actionReadSet);
+  const sourceTransitionReadSet = captureTokenTransitionReadSet(
+    actionReadSet.values.tokenTransition, 'action.tokenTransition'
+  );
+  const preparedTransitionReadSet = captureTokenTransitionReadSet(transition, 'transition');
+  readSets.push(sourceTransitionReadSet, preparedTransitionReadSet);
   const skill = actionReadSet.values.skill;
   if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
     tokenReadinessFailure('action.skill', 'missing_or_invalid');
@@ -722,9 +729,7 @@ function validateCurrentViewerSkillDescriptorCost({
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
       'canonical_skill_cost_mismatch');
   }
-  const transitionReadSet = captureOwnDataReadSet(transition, ['cost'], 'transition');
-  readSets.push(transitionReadSet);
-  const ledgerCost = transitionReadSet.values.cost;
+  const ledgerCost = preparedTransitionReadSet.values.cost;
   if (!NUMBER_IS_SAFE_INTEGER(ledgerCost) || ledgerCost < 0 || ledgerCost !== rawCost) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
       'source_cost_mismatch');
