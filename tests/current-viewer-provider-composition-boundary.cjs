@@ -127,6 +127,37 @@ assert.equal(
   assert.equal(ownKeysCalls, 1);
   assert.equal(getCalls, 0);
 }
+// The public invalid-options path must also use the module-captured TypeError,
+// even when the page replaces the global after this provider module is loaded.
+{
+  const defineProperty = Object.defineProperty;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  const originalTypeError = TypeError;
+  let poisonedCalls = 0;
+  defineProperty(globalThis, 'TypeError', {
+    configurable: true,
+    writable: true,
+    value() {
+      poisonedCalls += 1;
+      return new originalTypeError('page-owned TypeError must not run');
+    }
+  });
+  let rejected;
+  try {
+    try {
+      currentViewerProvider.createCurrentViewerNativeLegalActionProvider(null);
+    } catch (error) {
+      rejected = error;
+    }
+  } finally {
+    defineProperty(globalThis, 'TypeError', originalDescriptor);
+  }
+  assert.ok(rejected instanceof originalTypeError
+    && rejected.message === 'current-viewer provider options must be an object',
+  'invalid provider options must reject through the captured TypeError constructor');
+  assert.equal(poisonedCalls, 0, 'page-owned TypeError must not run');
+}
+
 // A caller-controlled ownKeys trap runs before the old filter-based
 // allowlist check. If it poisons Array.prototype.filter to hide the supplied
 // "catalog" key, the former implementation forwarded that override into the
