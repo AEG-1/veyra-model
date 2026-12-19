@@ -262,8 +262,11 @@ assert.equal(
 
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const CurrentViewerSkillDescriptorMetadata =
   require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
 
 // The viewer-level me.tokens value is a client button precheck, not the
 // Native per-unit token ledger. A disabled optimistic button must not suppress
@@ -289,7 +292,10 @@ const CurrentViewerSkillDescriptorMetadata =
         target: 'ally_alive',
         cost: 5,
         resource_cost: 0,
-        requires_full_resource: 0
+        requires_full_resource: 0,
+        cooldown_remaining: 3,
+        charges_remaining: 2,
+        available: false
       }]
     },
     viewer: {
@@ -306,6 +312,7 @@ const CurrentViewerSkillDescriptorMetadata =
         alive: true,
         hp: 100,
         hp_max: 100,
+        shield: 0,
         role: 'Cleric',
         advanced_class_name: 'Cleric',
         tokens: 6,
@@ -337,6 +344,26 @@ const CurrentViewerSkillDescriptorMetadata =
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
+  // Reproduce the transport's trusted pre-callback boundary exactly. The
+  // production Native provider can issue R420 readiness only from this frozen,
+  // source-response-registered normalized state.
+  gameClientState.freezeNormalizedR244State(normalized);
+  assert.equal(
+    SourceResponseIdentity.registerPreCallbackNormalizedR244State(normalized, payload),
+    true,
+    'the production provider fixture registers the exact response snapshot before Native callbacks'
+  );
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(normalized), true,
+    'transport registration also marks the exact normalized snapshot for later payload-redacted consumers');
+  const laterUnregisteredSnapshot = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.equal(
+    SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(laterUnregisteredSnapshot),
+    false,
+    're-normalizing the same payload cannot inherit the original snapshot registration'
+  );
   const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Heal');
   assert.ok(uiCandidate, 'the UI affordance remains visible for the current skill');
   assert.equal(uiCandidate.clientButtonEnabledAfterTargetSelection, false,
@@ -345,6 +372,7 @@ const CurrentViewerSkillDescriptorMetadata =
 
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload,
+    normalizedState: normalized,
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -396,6 +424,126 @@ const CurrentViewerSkillDescriptorMetadata =
     gameClientActorUserId: 'u-1',
     gameClientPageUserId: 'u-1'
   };
+  // Capability issuance itself occurs after source snapshot registration.
+  // Poison page-realm Array intrinsics before the resolver runs, not merely
+  // before the later WeakMap read, to cover the pre-mint trust boundary.
+  const preMintSourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  const preMintOwnerProfileBinding = {
+    sourceResponseIdentity: preMintSourceResponseIdentity,
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorUnitKey: normalized.turn.key,
+    actorSide: normalized.turn.side,
+    viewerUserId: normalized.me.userId,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    actorId: bridge.actorId
+  };
+  const preMintIntrinsicDescriptors = {
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    includes: Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    some: Object.getOwnPropertyDescriptor(Array.prototype, 'some')
+  };
+  let preMintPoisonedCalls = 0;
+  let descriptorResolvedUnderPoisonedIntrinsics = null;
+  const poisonPreMintIntrinsic = name => function poisonedPreMintPageIntrinsic() {
+    preMintPoisonedCalls += 1;
+    throw new Error('page-replaced ' + name + ' must not run while minting R420 readiness');
+  };
+  try {
+    Object.defineProperty(Array, 'isArray', {
+      ...preMintIntrinsicDescriptors.arrayIsArray,
+      value: poisonPreMintIntrinsic('Array.isArray')
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...preMintIntrinsicDescriptors.arrayIterator,
+      value: poisonPreMintIntrinsic('Array.prototype[Symbol.iterator]')
+    });
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...preMintIntrinsicDescriptors.includes,
+      value: poisonPreMintIntrinsic('Array.prototype.includes')
+    });
+    Object.defineProperty(Array.prototype, 'map', {
+      ...preMintIntrinsicDescriptors.map,
+      value: poisonPreMintIntrinsic('Array.prototype.map')
+    });
+    Object.defineProperty(Array.prototype, 'filter', {
+      ...preMintIntrinsicDescriptors.filter,
+      value: poisonPreMintIntrinsic('Array.prototype.filter')
+    });
+    Object.defineProperty(Array.prototype, 'some', {
+      ...preMintIntrinsicDescriptors.some,
+      value: poisonPreMintIntrinsic('Array.prototype.some')
+    });
+    const descriptorIdentity = currentViewerSkillDescriptorBinding.identity;
+    const rebuiltBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      matchId: descriptorIdentity.matchId,
+      lastLogId: descriptorIdentity.lastLogId,
+      turnNo: descriptorIdentity.turnNo,
+      actorBattleKey: descriptorIdentity.actorBattleKey,
+      viewerUserId: descriptorIdentity.viewerUserId,
+      viewerSide: descriptorIdentity.viewerSide,
+      pageUserId: descriptorIdentity.pageUserId,
+      pageUserIdType: descriptorIdentity.pageUserIdType,
+      skills: currentViewerSkillDescriptorBinding.skills
+    });
+    context.currentViewerSkillDescriptorBinding = rebuiltBinding;
+    assert.equal(
+      CurrentViewerSkillDescriptorMetadata.assertCurrentViewerSkillInventoryBinding(
+        context, bridge.actorId, ['Heal']
+      ),
+      true,
+      'descriptor/inventory reconciliation must avoid page-replaced Array methods'
+    );
+    descriptorResolvedUnderPoisonedIntrinsics =
+      CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+        context, bridge.actorId, 'Heal'
+      );
+  } finally {
+    Object.defineProperty(Array, 'isArray', preMintIntrinsicDescriptors.arrayIsArray);
+    Object.defineProperty(Array.prototype, Symbol.iterator, preMintIntrinsicDescriptors.arrayIterator);
+    Object.defineProperty(Array.prototype, 'includes', preMintIntrinsicDescriptors.includes);
+    Object.defineProperty(Array.prototype, 'map', preMintIntrinsicDescriptors.map);
+    Object.defineProperty(Array.prototype, 'filter', preMintIntrinsicDescriptors.filter);
+    Object.defineProperty(Array.prototype, 'some', preMintIntrinsicDescriptors.some);
+  }
+  assert.equal(preMintPoisonedCalls, 0,
+    'descriptor creation, inventory validation and capability minting must not dispatch through page-replaced Array methods');
+  assert.ok(descriptorResolvedUnderPoisonedIntrinsics,
+    'the exact transport-registered descriptor still resolves under poisoned page intrinsics');
+  assert.deepEqual(
+    CurrentViewerSkillDescriptorMetadata.readBoundCurrentViewerSkillReadiness(
+      descriptorResolvedUnderPoisonedIntrinsics,
+      preMintOwnerProfileBinding,
+      bridge.actorId,
+      'Heal'
+    ),
+    {
+      bindingStatus: 'bound',
+      cooldownRemaining: { category: 'known', value: 3 },
+      chargesRemaining: { category: 'known', value: 2 },
+      available: { category: 'false', value: 0 }
+    },
+    'the resolver must mint the exact source-bound capability despite post-load intrinsic replacement'
+  );
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    preMintIntrinsicDescriptors.arrayIsArray, 'pre-mint Array.isArray descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    preMintIntrinsicDescriptors.arrayIterator, 'pre-mint array iterator descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    preMintIntrinsicDescriptors.includes, 'pre-mint includes descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    preMintIntrinsicDescriptors.map, 'pre-mint map descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    preMintIntrinsicDescriptors.filter, 'pre-mint filter descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'some'),
+    preMintIntrinsicDescriptors.some, 'pre-mint some descriptor is restored exactly');
+
   const actions = provider(bridge.roster, bridge.actorId, context);
   const healDisposition = actions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Heal');
@@ -406,6 +554,111 @@ const CurrentViewerSkillDescriptorMetadata =
   assert.equal(actions[0].tokenTransition.cost, 5);
   assert.equal(actions[0].resourceTransition, null,
     'R189 explicitly defines Heal with no Advanced Resource transition');
+
+  // The Native provider has already minted the readiness capability from the
+  // transport-registered descriptor. Poison page-realm globals only now, then
+  // exercise the capability reader directly so this regression isolates its
+  // late-read trust boundary from unrelated projection code.
+  const sourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  assert.ok(sourceResponseIdentity, 'the fixture must retain the exact normalized response identity');
+  const ownerProfileBinding = {
+    sourceResponseIdentity,
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorUnitKey: normalized.turn.key,
+    actorSide: normalized.turn.side,
+    viewerUserId: normalized.me.userId,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    actorId: bridge.actorId
+  };
+  const originalIntrinsicDescriptors = {
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    numberIsSafeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    string: Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)
+  };
+  let poisonedIntrinsicCalls = 0;
+  let readinessUnderPoisonedIntrinsics = null;
+  const poisonIntrinsic = name => function poisonedPageIntrinsic() {
+    poisonedIntrinsicCalls += 1;
+    throw new Error('page-replaced ' + name + ' must not run after capability issuance');
+  };
+  try {
+    Object.defineProperty(Array, 'isArray', {
+      ...originalIntrinsicDescriptors.arrayIsArray,
+      value: poisonIntrinsic('Array.isArray')
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originalIntrinsicDescriptors.numberIsSafeInteger,
+      value: poisonIntrinsic('Number.isSafeInteger')
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originalIntrinsicDescriptors.string,
+      value: poisonIntrinsic('String')
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIntrinsicDescriptors.arrayIterator,
+      value: poisonIntrinsic('Array.prototype[Symbol.iterator]')
+    });
+    readinessUnderPoisonedIntrinsics =
+      CurrentViewerSkillDescriptorMetadata.readBoundCurrentViewerSkillReadiness(
+        actions[0], ownerProfileBinding, bridge.actorId, 'Heal'
+      );
+  } finally {
+    Object.defineProperty(Array, 'isArray', originalIntrinsicDescriptors.arrayIsArray);
+    Object.defineProperty(Number, 'isSafeInteger', originalIntrinsicDescriptors.numberIsSafeInteger);
+    Object.defineProperty(globalThis, 'String', originalIntrinsicDescriptors.string);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIntrinsicDescriptors.arrayIterator);
+  }
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'late readiness extraction must use module-captured intrinsics and indexed loops');
+  assert.deepEqual(readinessUnderPoisonedIntrinsics, {
+    bindingStatus: 'bound',
+    cooldownRemaining: { category: 'known', value: 3 },
+    chargesRemaining: { category: 'known', value: 2 },
+    available: { category: 'false', value: 0 }
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    originalIntrinsicDescriptors.arrayIsArray, 'Array.isArray descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalIntrinsicDescriptors.numberIsSafeInteger, 'Number.isSafeInteger descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    originalIntrinsicDescriptors.string, 'global String descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIntrinsicDescriptors.arrayIterator, 'Array iterator descriptor is restored exactly');
+
+  // Exercise the actual Native catalog capability transfer, not a test-side
+  // call to copyCurrentViewerSkillReadinessCapability. The model-visible
+  // candidate is structural only; raw descriptor and legality evidence stay
+  // outside its enumerable graph while the feature provider receives the
+  // source-bound values through StrategicObservation's private WeakMap.
+  const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+    roster: bridge.roster,
+    actorId: bridge.actorId,
+    legalActions: actions,
+    perspectiveSide: 'ally',
+    ply: 1
+  });
+  assert.equal(selectorInput.candidates.length, 1);
+  const projectedHeal = selectorInput.candidates[0];
+  assert.equal(Object.prototype.hasOwnProperty.call(projectedHeal, 'currentViewerSkillDescriptor'), false,
+    'Native readiness descriptor is not exposed on the actor-observable candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(projectedHeal, 'legalityEvidence'), false,
+    'Native legality evidence is not exposed on the actor-observable candidate');
+  const readinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    selectorInput.observation, projectedHeal
+  );
+  assert.equal(readinessFeatures.actorPrivateR420_readinessBindingBound, 1,
+    'the production Native provider must transfer the exact R244/R420 capability into the model feature path');
+  assert.equal(readinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(readinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
+  assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingValue, 2);
+  assert.equal(readinessFeatures.actorPrivateR420_availableFalse, 1,
+    'available:false remains descriptive and does not remove the Native-legal Heal candidate');
 
   // An unaffordable Heal must remain absent from the legal array while the
   // Native catalog retains a separate, issuer-branded proposal after rerunning
