@@ -3573,6 +3573,98 @@ try {
   assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 4,
     'the source-ledger attack channel is coupled to attack candidates');
 
+  // Simulator-owned combat fields use a separate numeric slot; changing the
+  // source provenance cannot silently alias simulator values into the source
+  // evidence feature family.
+  const r244EngineObservation = makeR244Observation(
+    { attackCore: { value: 300 } },
+    { omitProfile: true, omitSourceLedger: true }
+  );
+  const r244EngineActor = r244EngineObservation.units.find(row =>
+    row.ref === r244EngineObservation.perspective.actorRef);
+  const r244EngineFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244EngineObservation, r244AttackCandidate
+  );
+  assert.equal(r244EngineActor.actorPrivateProfile.provenance, 'engine_state_projection');
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 1);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceR244, 0);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 3);
+
+  // A valid channel without a valid own-data maxHP does not get divided by a
+  // fabricated 1. Six distinct scale failures all suppress normalized values.
+  const invalidScaleCases = [
+    ['missing', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      delete actor.public.maxHP;
+    }, 'Missing'],
+    ['null', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = null;
+    }, 'Null'],
+    ['accessor', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      let getterCalls = 0;
+      Object.defineProperty(actor.public, 'maxHP', {
+        configurable: true, enumerable: true,
+        get() { getterCalls += 1; return 100; }
+      });
+      observation.__scaleGetterCounter = getterCalls;
+    }, 'Uninspectable'],
+    ['malformed', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = '100';
+    }, 'Malformed'],
+    ['non_finite', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = Infinity;
+    }, 'Malformed'],
+    ['nonpositive', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = 0;
+    }, 'Malformed']
+  ];
+  for (const [label, mutate] of invalidScaleCases) {
+    const observation = structuredClone(r244HighObservation);
+    mutate(observation);
+    const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleKnown, 0, label + ': maxHP scale is not known');
+    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleMissing
+      + scaleFeatures.actorPrivateR244_maxHpScaleNull
+      + scaleFeatures.actorPrivateR244_maxHpScaleMalformed
+      + scaleFeatures.actorPrivateR244_maxHpScaleUninspectable, 1,
+    label + ': exactly one invalid scale state is emitted');
+    assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
+      label + ': source normalized value is suppressed');
+    assert.equal(scaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+      label + ': engine normalized value is suppressed');
+  }
+  let invalidScaleAccessorCalls = 0;
+  const accessorScaleObservation = structuredClone(r244HighObservation);
+  const accessorScaleActor = accessorScaleObservation.units.find(row =>
+    row.ref === accessorScaleObservation.perspective.actorRef);
+  Object.defineProperty(accessorScaleActor.public, 'maxHP', {
+    configurable: true, enumerable: true,
+    get() { invalidScaleAccessorCalls += 1; return 100; }
+  });
+  const accessorScaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    accessorScaleObservation, r244AttackCandidate
+  );
+  assert.equal(accessorScaleFeatures.actorPrivateR244_maxHpScaleUninspectable, 1);
+  assert.equal(invalidScaleAccessorCalls, 0, 'maxHP accessor is never invoked while classifying scale');
+
+  // A caller-created profile envelope is not a SourceResponseIdentity
+  // capability. Plausible match/turn/log/actor strings remain untrusted when
+  // the Native adapter did not mint and attach the opaque response binding.
+  const forgedProfileFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    makeR244Observation(), r244AttackCandidate
+  );
+  assert.equal(forgedProfileFeatures.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(forgedProfileFeatures.actorPrivateR244_attackCoreProvenanceInvalid, 1);
+
   // A profile cannot establish its own team identity by declaring an actorSide
   // and then repeating that declaration in every sourcePath. Bind the profile
   // to the independently observed roster-row side in both directions. Since
