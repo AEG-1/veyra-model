@@ -1094,40 +1094,141 @@ const TARGET_MARK_RULES = Object.freeze({
 
 function validateTargetMarks(unit, index) {
   const label = `combatants[${index}].targetMarks`;
-  if (!Array.isArray(unit.targetMarks)) throw new TypeError(`${label} must be an explicit array`);
-  for (const [markIndex, mark] of unit.targetMarks.entries()) {
-    const markLabel = `${label}[${markIndex}]`;
-    if (!mark || typeof mark !== 'object' || Array.isArray(mark)) {
-      throw new TypeError(`${markLabel} must be an object`);
-    }
-    const expectedKeys = ['applierId', 'multiplier', 'source', 'turns'];
-    if (Object.keys(mark).sort().join('|') !== expectedKeys.join('|')) {
-      throw new TypeError(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
-    }
-    const rule = TARGET_MARK_RULES[mark.source];
-    if (!rule) throw new TypeError(`${markLabel}.source ${String(mark.source)} is outside the supported source-owned mark lifecycle`);
-    requireText(String(mark.applierId ?? ''), `${markLabel}.applierId`);
-    if (mark.multiplier !== rule.multiplier) {
-      throw new TypeError(`${markLabel}.multiplier must equal the native ${mark.source} value ${rule.multiplier}`);
-    }
-    if (mark.turns !== rule.turns) {
-      throw new TypeError(`${markLabel}.turns must equal the native next-applier-action lifetime ${rule.turns}`);
-    }
+  let targetMarksDescriptor;
+  try {
+    targetMarksDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'targetMarks');
+  } catch (_reflectionError) {
+    throw new R824_TYPE_ERROR(`${label} descriptor could not be inspected`);
   }
+  assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+  if (!targetMarksDescriptor || !R824_OBJECT_HAS_OWN(targetMarksDescriptor, 'value')
+      || targetMarksDescriptor.enumerable !== true) {
+    throw new R824_TYPE_ERROR(`${label} must be an own enumerable data-property array`);
+  }
+  const targetMarks = targetMarksDescriptor.value;
+  if (!R824_ARRAY_IS_ARRAY(targetMarks)) {
+    throw new R824_TYPE_ERROR(`${label} must be an explicit array`);
+  }
+  let arrayPrototype;
+  let lengthDescriptor;
+  try {
+    arrayPrototype = R824_OBJECT_GET_PROTOTYPE_OF(targetMarks);
+    lengthDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetMarks, 'length');
+  } catch (_arrayReflectionError) {
+    throw new R824_TYPE_ERROR(`${label} array descriptors could not be inspected`);
+  }
+  assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+  if (arrayPrototype !== R824_ARRAY_CONSTRUCTOR.prototype
+      || !lengthDescriptor || !R824_OBJECT_HAS_OWN(lengthDescriptor, 'value')
+      || !R824_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
+    throw new R824_TYPE_ERROR(`${label} must be a bounded ordinary array`);
+  }
+  const length = lengthDescriptor.value;
+  let arrayKeys;
+  try {
+    arrayKeys = R824_OBJECT_KEYS(targetMarks);
+  } catch (_arrayKeysError) {
+    throw new R824_TYPE_ERROR(`${label} keys could not be inspected`);
+  }
+  assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
+  if (arrayKeys.length !== length) {
+    throw new R824_TYPE_ERROR(`${label} must be dense and contain no enumerable side fields`);
+  }
+
+  const expectedKeys = ['applierId', 'multiplier', 'source', 'turns'];
+  const validatedMarks = new R824_ARRAY_CONSTRUCTOR(length);
+  for (let markIndex = 0; markIndex < length; markIndex += 1) {
+    const markLabel = `${label}[${markIndex}]`;
+    let markDescriptor;
+    try {
+      markDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetMarks, markIndex);
+    } catch (_markRowError) {
+      throw new R824_TYPE_ERROR(`${markLabel} descriptor could not be inspected`);
+    }
+    assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}]`);
+    if (!markDescriptor || !R824_OBJECT_HAS_OWN(markDescriptor, 'value')
+        || markDescriptor.enumerable !== true) {
+      throw new R824_TYPE_ERROR(`${markLabel} must be an own enumerable data element`);
+    }
+    const mark = markDescriptor.value;
+    if (!mark || typeof mark !== 'object' || R824_ARRAY_IS_ARRAY(mark)) {
+      throw new R824_TYPE_ERROR(`${markLabel} must be an object`);
+    }
+    let markPrototype;
+    let markKeys;
+    try {
+      markPrototype = R824_OBJECT_GET_PROTOTYPE_OF(mark);
+      markKeys = R824_OBJECT_KEYS(mark);
+    } catch (_markReflectionError) {
+      throw new R824_TYPE_ERROR(`${markLabel} descriptors could not be inspected`);
+    }
+    assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}]`);
+    if ((markPrototype !== R824_OBJECT_PROTOTYPE && markPrototype !== null)
+        || markKeys.length !== expectedKeys.length) {
+      throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+    }
+    for (let keyIndex = 0; keyIndex < markKeys.length; keyIndex += 1) {
+      let recognized = false;
+      for (let expectedIndex = 0; expectedIndex < expectedKeys.length; expectedIndex += 1) {
+        if (markKeys[keyIndex] === expectedKeys[expectedIndex]) recognized = true;
+      }
+      if (!recognized) {
+        throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+      }
+    }
+
+    const values = {};
+    for (let fieldIndex = 0; fieldIndex < expectedKeys.length; fieldIndex += 1) {
+      const field = expectedKeys[fieldIndex];
+      let fieldDescriptor;
+      try {
+        fieldDescriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(mark, field);
+      } catch (_markFieldError) {
+        throw new R824_TYPE_ERROR(`${markLabel}.${field} descriptor could not be inspected`);
+      }
+      assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}].${field}`);
+      if (!fieldDescriptor || !R824_OBJECT_HAS_OWN(fieldDescriptor, 'value')
+          || fieldDescriptor.enumerable !== true) {
+        throw new R824_TYPE_ERROR(`${markLabel}.${field} must be an own enumerable data property`);
+      }
+      values[field] = fieldDescriptor.value;
+    }
+
+    const source = values.source;
+    if (typeof source !== 'string' || !R824_OBJECT_HAS_OWN(TARGET_MARK_RULES, source)) {
+      throw new R824_TYPE_ERROR(`${markLabel}.source is outside the supported source-owned mark lifecycle`);
+    }
+    const rule = TARGET_MARK_RULES[source];
+    const applierId = values.applierId;
+    if (typeof applierId !== 'string' || applierId.length === 0) {
+      throw new R824_TYPE_ERROR(`${markLabel}.applierId must be a nonempty string`);
+    }
+    if (values.multiplier !== rule.multiplier) {
+      throw new R824_TYPE_ERROR(`${markLabel}.multiplier must equal the native ${source} value ${rule.multiplier}`);
+    }
+    if (values.turns !== rule.turns) {
+      throw new R824_TYPE_ERROR(`${markLabel}.turns must equal the native next-applier-action lifetime ${rule.turns}`);
+    }
+    validatedMarks[markIndex] = { applierId, multiplier: values.multiplier, source, turns: values.turns };
+  }
+  return validatedMarks;
 }
 
-function validateRosterTargetMarkOwnership(roster) {
+function validateRosterTargetMarkOwnership(roster, validatedTargetMarksByIndex = null) {
   const byId = new Map(roster.map(unit => [String(unit.id), unit]));
-  for (const unit of roster) {
-    for (const mark of unit.targetMarks) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const marks = validatedTargetMarksByIndex
+      ? validatedTargetMarksByIndex[unitIndex] : validateTargetMarks(roster[unitIndex], unitIndex);
+    for (const mark of marks) {
       const applier = byId.get(String(mark.applierId));
-      if (!applier) throw new TypeError(`target mark ${mark.source} references missing applier ${mark.applierId}`);
+      if (!applier) throw new R824_TYPE_ERROR(`target mark ${mark.source} references missing applier ${mark.applierId}`);
       const expected = TARGET_MARK_RULES[mark.source];
       if (applier.class !== expected.className) {
-        throw new TypeError(`target mark ${mark.source} requires a ${expected.className} applier, got ${applier.class}`);
+        throw new R824_TYPE_ERROR(`target mark ${mark.source} requires a ${expected.className} applier, got ${applier.class}`);
       }
       if (mark.source !== 'Condemn' && !classesForSkill(mark.source).includes(applier.class)) {
-        throw new TypeError(`target mark ${mark.source} is not catalogued for applier class ${applier.class}`);
+        throw new R824_TYPE_ERROR(`target mark ${mark.source} is not catalogued for applier class ${applier.class}`);
       }
     }
   }
@@ -1135,10 +1236,12 @@ function validateRosterTargetMarkOwnership(roster) {
 
 function targetMarksByApplier(roster, applierId) {
   const marks = [];
-  for (const unit of roster) {
-    for (const mark of unit.targetMarks || []) {
-      if (String(mark.applierId) === String(applierId)) {
-        marks.push({ targetId: String(unit.id), mark: clone(mark) });
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    const targetMarks = validateTargetMarks(unit, unitIndex);
+    for (const mark of targetMarks) {
+      if (mark.applierId === String(applierId)) {
+        marks[marks.length] = { targetId: String(unit.id), mark: clone(mark) };
       }
     }
   }
@@ -1425,7 +1528,7 @@ function validateCombatant(unit, index) {
       throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an explicit empty array in the bounded lifecycle scope`);
     }
   }
-  validateTargetMarks(unit, index);
+  const validatedTargetMarks = validateTargetMarks(unit, index);
   if (!R824_ARRAY_IS_ARRAY(unit.frostfireEffects) || unit.frostfireEffects.length > 1) {
     throw new R824_TYPE_ERROR(`combatants[${index}].frostfireEffects must be an explicit array with at most one target-scoped effect`);
   }
@@ -1501,7 +1604,10 @@ function validateCombatant(unit, index) {
         throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must equal canonical inert value ${String(expected)}`);
       }
     }
-    for (const field of ['effects', 'frostfireEffects', 'targetMarks', 'meteorQueue', 'chaosRecoveryChains',
+    if (validatedTargetMarks.length !== 0) {
+      throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.targetMarks must be an empty array`);
+    }
+    for (const field of ['effects', 'frostfireEffects', 'meteorQueue', 'chaosRecoveryChains',
       'blackSkyRainQueue', 'aegisProtections']) {
       if (!R824_ARRAY_IS_ARRAY(unit[field]) || unit[field].length !== 0) {
         throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must be an empty array`);
@@ -1534,6 +1640,7 @@ function validateCombatant(unit, index) {
   } else if (String(unit.id).startsWith('__veyra_vacant_slot__:')) {
     throw new R824_TYPE_ERROR(`reserved vacant-slot ID ${unit.id} requires slotVacant=true`);
   }
+  return validatedTargetMarks;
 }
 
 function validateRosterPartyArmorPenOwnership(roster) {
@@ -1561,8 +1668,9 @@ function validateInitialRoster(roster) {
   if (!Array.isArray(roster) || roster.length < 2) throw new TypeError('initialState must contain at least two combatants');
   const ids = new Set();
   const sides = new Set();
+  const validatedTargetMarksByIndex = new R824_ARRAY_CONSTRUCTOR(roster.length);
   roster.forEach((unit, index) => {
-    validateCombatant(unit, index);
+    validatedTargetMarksByIndex[index] = validateCombatant(unit, index);
     const id = String(unit.id);
     if (ids.has(id)) throw new TypeError(`duplicate combatant ID ${id}`);
     ids.add(id);
@@ -1587,7 +1695,7 @@ function validateInitialRoster(roster) {
   roster.forEach((unit, index) => validateTimedModifierEffects(unit, index, ids));
   validateRosterEffectOwnership(roster);
   validateRosterPartyArmorPenOwnership(roster);
-  validateRosterTargetMarkOwnership(roster);
+  validateRosterTargetMarkOwnership(roster, validatedTargetMarksByIndex);
   validateRosterAegisProtectionOwnership(roster);
   validateRosterOwnerQueueOwnership(roster);
   return roster;
