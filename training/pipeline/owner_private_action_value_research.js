@@ -9,6 +9,9 @@ const Pipeline = __require('training/pipeline/engine_learning_pipeline.js');
 const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 
+const SAFE_ARRAY_IS_ARRAY = Array.isArray;
+const SAFE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+
 const RESEARCH_RUN_SCHEMA = 'veyra.owner_private_action_value_research_run.r244.v1';
 const RESEARCH_MODEL_SCHEMA = PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA;
 const FEATURE_SCHEMA = PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA;
@@ -67,7 +70,7 @@ function validateFeatureSchema(featureNames) {
 function hasCompletePairedR455Baseline(summary, oracleRows) {
   const selection = summary?.selection;
   const coverage = summary?.candidateSetCoverage;
-  return Number.isSafeInteger(oracleRows) && oracleRows > 0
+  return SAFE_NUMBER_IS_SAFE_INTEGER(oracleRows) && oracleRows > 0
     && summary?.policy?.id === R455_BASELINE_ID
     && summary.policy.version === R455_BASELINE_VERSION
     && summary.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
@@ -176,48 +179,56 @@ function runOwnerPrivateActionValueResearch(options = {}) {
 }
 
 function createOwnerPrivateActionValueResearchRuntime(researchRun) {
-  if (!researchRun || researchRun.schema !== RESEARCH_RUN_SCHEMA
-      || researchRun.featureSchema !== FEATURE_SCHEMA
-      || researchRun.providerId !== PROVIDER_ID
-      || researchRun.providerVersion !== PROVIDER_VERSION
-      || researchRun.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
-      || !researchRun.modelArtifact || !researchRun.result
-      || researchRun.modelArtifact.providerId !== PROVIDER_ID
-      || researchRun.modelArtifact.providerVersion !== PROVIDER_VERSION
-      || researchRun.modelArtifact.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
-      || researchRun.result.schema !== 'veyra.engine_learning_pipeline_r369.v1') {
+  const capturedRun = PolicyRuntime.snapshotOwnerPrivateActionValueResearchGraph(researchRun);
+  if (!capturedRun || capturedRun.schema !== RESEARCH_RUN_SCHEMA
+      || capturedRun.featureSchema !== FEATURE_SCHEMA
+      || capturedRun.providerId !== PROVIDER_ID
+      || capturedRun.providerVersion !== PROVIDER_VERSION
+      || capturedRun.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
+      || !capturedRun.modelArtifact || !capturedRun.result
+      || capturedRun.modelArtifact.providerId !== PROVIDER_ID
+      || capturedRun.modelArtifact.providerVersion !== PROVIDER_VERSION
+      || capturedRun.modelArtifact.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
+      || capturedRun.result.schema !== 'veyra.engine_learning_pipeline_r369.v1') {
     fail('a completed, version-matched owner-private action-value research run is required',
       'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID');
   }
-  const pairedBaseline = researchRun.pairedPublicR455Baseline;
-  const oracleRows = researchRun.result.evaluation?.oracleRows;
-  const resultBaselines = researchRun.result.evaluation?.decisionBaselines;
-  const resultBaseline = Array.isArray(resultBaselines)
-    ? resultBaselines.find(row => row?.policy?.id === R455_BASELINE_ID
-      && row.policy.version === R455_BASELINE_VERSION
-      && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256)
-    : null;
-  const baselineIsComplete = researchRun.baselineDisposition?.status === 'paired_complete'
-    && researchRun.baselineDisposition.reason === null
-    && researchRun.publicR455BaselineDiagnostic == null
+  const pairedBaseline = capturedRun.pairedPublicR455Baseline;
+  const oracleRows = capturedRun.result.evaluation?.oracleRows;
+  const resultBaselines = capturedRun.result.evaluation?.decisionBaselines;
+  let resultBaseline = null;
+  if (SAFE_ARRAY_IS_ARRAY(resultBaselines)) {
+    for (let index = 0; index < resultBaselines.length; index += 1) {
+      const row = resultBaselines[index];
+      if (row && row.policy?.id === R455_BASELINE_ID
+          && row.policy.version === R455_BASELINE_VERSION
+          && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256) {
+        resultBaseline = row;
+        break;
+      }
+    }
+  }
+  const baselineIsComplete = capturedRun.baselineDisposition?.status === 'paired_complete'
+    && capturedRun.baselineDisposition.reason === null
+    && capturedRun.publicR455BaselineDiagnostic == null
     && hasCompletePairedR455Baseline(pairedBaseline, oracleRows)
     && hasCompletePairedR455Baseline(resultBaseline, oracleRows);
-  const resultBinding = researchRun.result.providerBindings?.actionFeatures;
+  const resultBinding = capturedRun.result.providerBindings?.actionFeatures;
   if (!baselineIsComplete
       || !resultBinding || resultBinding.id !== PROVIDER_ID
       || resultBinding.configSha256 !== PROVIDER_CONFIG_SHA256
       || resultBinding.implementationSha256
         !== PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256
-      || resultBinding.implementationSha256 !== researchRun.modelArtifact.providerBinding?.implementationSha256
-      || researchRun.result.artifacts?.actionValue?.model?.modelSha256
-        !== researchRun.modelArtifact.model?.modelSha256) {
+      || resultBinding.implementationSha256 !== capturedRun.modelArtifact.providerBinding?.implementationSha256
+      || capturedRun.result.artifacts?.actionValue?.model?.modelSha256
+        !== capturedRun.modelArtifact.model?.modelSha256) {
     fail('private model runtime is missing its exact provider binding or paired R455 held-out baseline',
       'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID');
   }
   const chooseMove = PolicyRuntime.createOwnerPrivateActionValueResearchChooser(
-    researchRun.modelArtifact
+    capturedRun.modelArtifact
   );
-  const model = researchRun.modelArtifact.model;
+  const model = capturedRun.modelArtifact.model;
   return Object.freeze({
     schema: 'veyra.owner_private_action_value_research_runtime.r244.v1',
     policy: Object.freeze({
@@ -230,9 +241,9 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
     activation: 'explicit_opt_in_research_only',
     defaultR455RuntimeChanged: false,
     productionSubmissionEligible: false,
-    qualification: researchRun.result.qualification,
-    evaluation: researchRun.result.evaluation,
-    modelArtifact: researchRun.modelArtifact
+    qualification: capturedRun.result.qualification,
+    evaluation: capturedRun.result.evaluation,
+    modelArtifact: capturedRun.modelArtifact
   });
 }
 
