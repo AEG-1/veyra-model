@@ -4622,7 +4622,12 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
 
 function getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(actions) {
   if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)) return TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES;
-  const descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
+  let descriptor;
+  try {
+    descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
+  } catch (_reflectionError) {
+    return TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES;
+  }
   if (!descriptor || descriptor.enumerable !== false
       || !tokenBoundaryHasOwn(descriptor, 'value')
       || !verifyNativeDecisionMetadataForIssuedActionSet(actions, descriptor.value)) {
