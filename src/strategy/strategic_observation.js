@@ -1072,8 +1072,8 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
       || profileStage.status !== 'data' || profileStage.value !== 'current_effective_combat_channels'
       || status.status !== 'data' || !['complete', 'incomplete'].includes(status.value)
       || completeFlag.status !== 'data' || typeof completeFlag.value !== 'boolean'
-      || actorSide.status !== 'data' || side.status !== 'data' || actorSide.value !== side.value
-      || !['ally', 'enemy'].includes(String(side.value))
+      || actorSide.status !== 'data' || !['ally', 'enemy'].includes(String(actorSide.value))
+      || side.status !== 'data' || !['self', 'opponent', 'ally', 'enemy'].includes(String(side.value))
       || position.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(position.value)
       || position.value < 1 || position.value > 5
       || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)
@@ -1096,7 +1096,7 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
     if (engineField.status !== 'data' || engineField.value !== spec.engineField
         || sourceField.status !== 'data' || sourceField.value !== spec.sourceField
         || sourcePath.status !== 'data'
-        || sourcePath.value !== 'teams.' + side.value + '.players_by_num.' + position.value + '.' + spec.sourceField
+        || sourcePath.value !== 'teams.' + actorSide.value + '.players_by_num.' + position.value + '.' + spec.sourceField
         || state.status !== 'data' || typeof state.value !== 'string'
         || actorObservationHasOwn(seen, spec.sourceField)) return null;
     const capturedState = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
