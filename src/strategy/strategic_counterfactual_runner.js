@@ -1296,6 +1296,12 @@ function validateOptionalOwnBooleanField(unit, index, field) {
   assertR824ValidationIntrinsicsIntact(index, field);
 }
 
+function r824HasOwnUnitField(unit, index, field) {
+  const present = r824HasOwnUnitField(unit, index, field);
+  assertR824ValidationIntrinsicsIntact(index, field);
+  return present;
+}
+
 function validateCombatant(unit, index) {
   if (!unit || typeof unit !== 'object' || R824_ARRAY_IS_ARRAY(unit)) {
     throw new R824_TYPE_ERROR(`combatants[${index}] must be an object`);
@@ -1305,6 +1311,7 @@ function validateCombatant(unit, index) {
   // module-captured reflection, collection and error constructors above.
   validateOptionalOwnBooleanField(unit, index, 'exploitTrait');
   const ownKeys = R824_OBJECT_KEYS(unit);
+  assertR824ValidationIntrinsicsIntact(index, 'exploitTrait');
   const unknownFields = [];
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
     if (!R824_REFLECT_APPLY(R824_SET_HAS, ALLOWED_UNIT_FIELDS, [ownKeys[keyIndex]])) {
@@ -1317,7 +1324,7 @@ function validateCombatant(unit, index) {
   }
   const missing = [];
   for (let fieldIndex = 0; fieldIndex < REQUIRED_UNIT_FIELDS.length; fieldIndex += 1) {
-    if (!R824_OBJECT_HAS_OWN(unit, REQUIRED_UNIT_FIELDS[fieldIndex])) missing.push(REQUIRED_UNIT_FIELDS[fieldIndex]);
+    if (!r824HasOwnUnitField(unit, index, REQUIRED_UNIT_FIELDS[fieldIndex])) missing.push(REQUIRED_UNIT_FIELDS[fieldIndex]);
   }
   if (missing.length) throw new R824_TYPE_ERROR(`combatants[${index}] missing deterministic fields: ${missing.join(', ')}`);
   for (const field of REQUIRED_UNIT_FIELDS) {
@@ -1328,10 +1335,10 @@ function validateCombatant(unit, index) {
     }
   }
   if (!R824_REFLECT_APPLY(R824_SET_HAS, SIDES, [unit.side])) throw new R824_TYPE_ERROR(`combatants[${index}].side must be ally or enemy`);
-  if (R824_OBJECT_HAS_OWN(unit, 'position') && (!R824_NUMBER_IS_INTEGER(unit.position) || unit.position < 1 || unit.position > 5)) {
+  if (r824HasOwnUnitField(unit, index, 'position') && (!R824_NUMBER_IS_INTEGER(unit.position) || unit.position < 1 || unit.position > 5)) {
     throw new R824_TYPE_ERROR(`combatants[${index}].position must be an integer from 1 through 5`);
   }
-  if (R824_OBJECT_HAS_OWN(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+  if (r824HasOwnUnitField(unit, index, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
     throw new R824_TYPE_ERROR(`combatants[${index}].slotVacant must be an explicit boolean when supplied`);
   }
   if (unit.class === 'Saint' && typeof unit.miracleThreadUsed !== 'boolean') {
@@ -1343,7 +1350,7 @@ function validateCombatant(unit, index) {
   if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0) {
     throw new R824_TYPE_ERROR(`combatants[${index}] has invalid HP or shield state`);
   }
-  if (R824_OBJECT_HAS_OWN(unit, 'damageTakenMultiplier')
+  if (r824HasOwnUnitField(unit, index, 'damageTakenMultiplier')
       && (typeof unit.damageTakenMultiplier !== 'number' || !R824_NUMBER_IS_FINITE(unit.damageTakenMultiplier)
         || unit.damageTakenMultiplier <= 0)) {
     throw new R824_TYPE_ERROR(`combatants[${index}].damageTakenMultiplier must be finite and positive when supplied`);
@@ -1352,7 +1359,7 @@ function validateCombatant(unit, index) {
     requireInteger(unit[field], `combatants[${index}].${field}`);
     if (unit[field] > 20) throw new R824_TYPE_ERROR(`combatants[${index}].${field} exceeds the bounded status clock (20)`);
   }
-  if (R824_OBJECT_HAS_OWN(unit, 'poisoned')) {
+  if (r824HasOwnUnitField(unit, index, 'poisoned')) {
     if (typeof unit.poisoned !== 'boolean') {
       throw new R824_TYPE_ERROR(`combatants[${index}].poisoned must be an own boolean projection`);
     }
@@ -1411,8 +1418,8 @@ function validateCombatant(unit, index) {
       && String(unit.advancedResourceName ?? unit.advanced_resource_name).trim() === '') {
     throw new R824_TYPE_ERROR(`combatants[${index}] advanced-resource name cannot be blank`);
   }
-  const hasTokens = R824_OBJECT_HAS_OWN(unit, 'tokens');
-  const hasTokensMax = R824_OBJECT_HAS_OWN(unit, 'tokensMax');
+  const hasTokens = r824HasOwnUnitField(unit, index, 'tokens');
+  const hasTokensMax = r824HasOwnUnitField(unit, index, 'tokensMax');
   if (hasTokens !== hasTokensMax) throw new R824_TYPE_ERROR(`combatants[${index}] must provide tokens and tokensMax together`);
   if (hasTokens && (!R824_NUMBER_IS_SAFE_INTEGER(unit.tokens) || !R824_NUMBER_IS_SAFE_INTEGER(unit.tokensMax)
       || unit.tokensMax <= 0 || unit.tokens < 0 || unit.tokens > unit.tokensMax)) {
@@ -1450,7 +1457,7 @@ function validateCombatant(unit, index) {
     for (const field of SHIELD_LAYER_FIELDS) {
       if (unit[field] !== null) throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must be null`);
     }
-    if (R824_OBJECT_HAS_OWN(unit, 'position') === false || unit.id !== vacantSlotId(unit.side, unit.position)) {
+    if (r824HasOwnUnitField(unit, index, 'position') === false || unit.id !== vacantSlotId(unit.side, unit.position)) {
       throw new R824_TYPE_ERROR(`vacant slot ${unit.id} must use its reserved side/position identity`);
     }
     const alternateResourceFields = [
@@ -1458,6 +1465,7 @@ function validateCombatant(unit, index) {
       'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name', 'resource_max'
     ];
     const vacancyOwnKeys = R824_OBJECT_KEYS(unit);
+    assertR824ValidationIntrinsicsIntact(index, 'slotVacant');
     let hasAlternateResourceField = false;
     for (let keyIndex = 0; keyIndex < vacancyOwnKeys.length && !hasAlternateResourceField; keyIndex += 1) {
       for (let fieldIndex = 0; fieldIndex < alternateResourceFields.length; fieldIndex += 1) {
