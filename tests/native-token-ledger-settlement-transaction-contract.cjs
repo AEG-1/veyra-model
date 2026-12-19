@@ -2126,7 +2126,6 @@ function noMutationResolver({ state }) {
   let poisoned = false;
   let failure = null;
   const roster = makeRoster();
-  const before = structuredClone(roster);
   const attacker = roster[0];
   Object.assign(attacker, {
     attackCore: 100,
@@ -2145,6 +2144,7 @@ function noMutationResolver({ state }) {
     petDefenseContribution: 0,
     petDefenseRaw: 0
   });
+  const before = structuredClone(roster);
   const attackSkill = skillRules.getSkill('Slash');
   const attackAction = {
     ...action(),
