@@ -859,16 +859,20 @@ export function mountVeyraStatusPanel({
       const replay = cycle.status === 'exact_replay_idempotent';
       const unassigned = cycle.unassignedEventCount === null
         ? '' : '; ' + String(cycle.unassignedEventCount) + ' unassigned events';
+      const pluralize = (count, singular, plural) =>
+        String(count) + ' ' + (count === 1 ? singular : plural);
       lines.push('Turn-cycle observations (R439; log segments only): '
-        + String(cycle.observedOwnerTurnCount) + ' owner-turn segments; '
-        + String(cycle.actionCount) + ' actions; '
-        + String(cycle.timeoutMarkerCount) + ' timeout markers; '
-        + String(cycle.explicitSkipCount) + ' explicit skips'
+        + pluralize(cycle.observedOwnerTurnCount, 'owner-turn segment', 'owner-turn segments') + '; '
+        + pluralize(cycle.actionCount, 'action', 'actions') + '; '
+        + pluralize(cycle.timeoutMarkerCount, 'timeout marker', 'timeout markers') + '; '
+        + pluralize(cycle.explicitSkipCount, 'explicit skip', 'explicit skips')
         + unassigned + (replay ? ' (exact replay).' : '.'));
 
       const observedClassifications = [];
       for (let index = 0; index < TURN_CYCLE_DISPLAY_CLASSIFICATIONS.length; index += 1) {
-        const [key, label] = TURN_CYCLE_DISPLAY_CLASSIFICATIONS[index];
+        const classification = TURN_CYCLE_DISPLAY_CLASSIFICATIONS[index];
+        const key = classification[0];
+        const label = classification[1];
         const count = cycle.classificationCounts[key];
         if (count > 0) observedClassifications.push(String(count) + ' ' + label);
       }
@@ -899,7 +903,7 @@ export function mountVeyraStatusPanel({
     const result = ownDataValue(snapshot, 'lastResult');
     if (!isDisplayRecord(result)) {
       lines.push('No decision preview yet. Start Shadow to inspect a current response.');
-      decisionPreviewText.textContent = lines.join('\\n');
+      decisionPreviewText.textContent = lines.join('\n');
       return;
     }
 
