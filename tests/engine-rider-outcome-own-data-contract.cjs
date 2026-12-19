@@ -1266,7 +1266,8 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
     'unknown resource code must remain own data after skill descriptor callbacks');
   assert.ok(fieldsDescriptor && Object.prototype.hasOwnProperty.call(fieldsDescriptor, 'value'),
     'unknown resource fields must remain own data after skill descriptor callbacks');
-  assert.deepEqual(unknown.unknownFields, ['advancedResourceName', 'advanced_resource_name']);
+  assert.deepEqual(unknown.unknownFields, ['advancedResourceName'],
+    'an entirely absent identity reports the canonical resource-name input as unknown');
 }
 
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
