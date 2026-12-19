@@ -490,6 +490,44 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 assert.equal(hostileErrorGetterCalls, 0,
   'snapshot error normalization must not execute properties on a caller-thrown object');
 
+// A Proxy reflection callback must not be able to poison an Array intrinsic
+// and have the WPR snapshot invoke it before the model trust boundary returns.
+{
+  const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
+  let poisonedSomeCalls = 0;
+  let snapshotError = null;
+  const intrinsicPoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      Object.defineProperty(Array.prototype, 'some', {
+        value() {
+          poisonedSomeCalls += 1;
+          throw new Error('poisoned Array.prototype.some must never run');
+        },
+        enumerable: originalSome.enumerable,
+        configurable: originalSome.configurable,
+        writable: originalSome.writable
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    inference.createPopulationBoundWprEvaluator({
+      boundModel: intrinsicPoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } catch (error) {
+    snapshotError = error;
+  } finally {
+    Object.defineProperty(Array.prototype, 'some', originalSome);
+  }
+  assert.equal(snapshotError?.code, 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+    'intrinsic mutation during caller-owned reflection must fail closed at the snapshot boundary');
+  assert.equal(poisonedSomeCalls, 0,
+    'the snapshot and its error path must not call a same-realm intrinsic after a Proxy poisons it');
+}
+
 let providerOutputGetterCalls = 0;
 const accessorOutputProvider = (observation, context) => {
   const output = { ...featureProvider(observation, context) };
