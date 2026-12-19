@@ -144,6 +144,7 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
     const candidateIndex = candidate && candidate.inputOrder;
     if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)
         || !SAFE_NUMBER_IS_SAFE_INTEGER(candidateIndex) || candidateIndex < 0
+        || candidateIndex >= candidateRows.length
         || setHas(seenCandidateIndexes, candidateIndex)) {
       fail('R422_READINESS_RANKING_CANDIDATE_IDENTITY_INVALID',
         'baseline mechanics ranking must retain unique candidate handles and source input ordinals');
