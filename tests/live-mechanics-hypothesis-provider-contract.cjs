@@ -5591,33 +5591,8 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...input,
     decisionModule: captureDecision
   });
-  const controlSession = createLiveMechanicsHypothesisSession({
-    decisionModule: LiveHypothesisDecision
-  });
-  controlSession(input);
-  const controlSupersessionRoster = structuredClone(roster);
-  controlSupersessionRoster[1].aegisProtections = [];
-  const supersessionEvidence = {
-    ...eventEvidence,
-    turnNo: 5,
-    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
-    attackObservations: [],
-    supportObservations: []
-  };
-  const controlSupersessionOutput = controlSession({
-    ...input,
-    turnNo: 5,
-    currentRoster: controlSupersessionRoster,
-    eventEvidence: supersessionEvidence
-  });
-  assert.equal(controlSupersessionOutput, null,
-    'the ordinary source-ledger supersession control removes its retained Aegis relation');
-  assert.equal(controlSession.getStatus().activeRecipientCount, 0);
   let result = null;
   let failure = null;
-  let hostileSession = null;
-  let hostileSessionOutput = undefined;
-  let hostileSessionFailure = null;
   try {
     result = buildLiveMechanicsHypothesisSet({
       ...input,
@@ -5633,34 +5608,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       decisionModule: captureDecision
     });
 
-    // The same descriptor callback that poisons the collection methods also
-    // precedes a real retained-session removal. A source-owned Aegis ledger on
-    // the current recipient supersedes the saved hypothesis; Map.delete must
-    // go through the captured wrapper, and the output/status must match the
-    // unpoisoned control above.
-    hostileSession = createLiveMechanicsHypothesisSession({
-      decisionModule: LiveHypothesisDecision
-    });
-    hostileSession(input);
-    const hostileSupersessionRoster = structuredClone(roster);
-    hostileSupersessionRoster[1].aegisProtections = [];
-    const hostileRecipient = new Proxy(hostileSupersessionRoster[1], {
-      getOwnPropertyDescriptor(target, key) {
-        if (key === 'aegisProtections') installPoison();
-        return savedGetOwnPropertyDescriptor(target, key);
-      }
-    });
-    hostileSupersessionRoster[1] = hostileRecipient;
-    try {
-      hostileSessionOutput = hostileSession({
-        ...input,
-        turnNo: 5,
-        currentRoster: hostileSupersessionRoster,
-        eventEvidence: supersessionEvidence
-      });
-    } catch (error) {
-      hostileSessionFailure = error;
-    }
   } catch (error) {
     failure = error;
   } finally {
@@ -5698,14 +5645,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, name), originalMapDescriptors[name],
       'Map.prototype.' + String(name) + ' is restored with its exact descriptor');
   }
-  assert.equal(poisonedCalls['Map.delete'], 0,
-    'Aegis session supersession must use its captured Map.prototype.delete operation');
-  assert.equal(hostileSessionFailure, null,
-    'captured Map.delete keeps source-ledger supersession on the valid session path');
-  assert.equal(hostileSessionOutput, controlSupersessionOutput,
-    'hostile and ordinary source-ledger supersession return the same hypothesis result');
-  assert.equal(hostileSession.getStatus().activeRecipientCount, 0,
-    'captured Map.delete must retire the retained Aegis relation');
   assert.equal(poisonedCalls.objectEntries, 0,
     'live mechanics must use its captured Object.entries implementation');
   assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'entries'), originalObjectEntriesDescriptor,
@@ -5722,6 +5661,89 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'an attack-kind event must not acquire a Frostfire hypothesis through poisoned collection methods');
   assert.deepEqual(result.unmodeledMechanics, baseline.unmodeledMechanics,
     'the mismatched attack observation must not be relabelled as status-mechanic evidence');
+}
+
+// Aegis session relation retirement must use the captured Map.delete
+// operation when a source-owned recipient ledger supersedes the hypothesis.
+// The poison is installed by that exact own-descriptor callback (not by a
+// different event-row trap), and the result is compared with an ordinary run.
+{
+  const supersessionEvidence = {
+    ...eventEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    attackObservations: [],
+    supportObservations: []
+  };
+  const controlSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  controlSession(input);
+  const controlRoster = structuredClone(roster);
+  controlRoster[1].aegisProtections = [];
+  const controlOutput = controlSession({
+    ...input,
+    turnNo: 5,
+    currentRoster: controlRoster,
+    eventEvidence: supersessionEvidence
+  });
+  assert.equal(controlOutput, null);
+  assert.equal(controlSession.getStatus().activeRecipientCount, 0);
+
+  const savedDefineProperty = Object.defineProperty;
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDeleteDescriptor = savedGetOwnPropertyDescriptor(Map.prototype, 'delete');
+  let poisonInstalled = false;
+  let poisonedDeleteCalls = 0;
+  const hostileSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  hostileSession(input);
+  const hostileRoster = structuredClone(roster);
+  hostileRoster[1].aegisProtections = [];
+  const hostileRecipient = new Proxy(hostileRoster[1], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections' && !poisonInstalled) {
+        poisonInstalled = true;
+        savedDefineProperty(Map.prototype, 'delete', {
+          ...originalDeleteDescriptor,
+          value() {
+            poisonedDeleteCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  hostileRoster[1] = hostileRecipient;
+  let hostileOutput = undefined;
+  let failure = null;
+  try {
+    hostileOutput = hostileSession({
+      ...input,
+      turnNo: 5,
+      currentRoster: hostileRoster,
+      eventEvidence: supersessionEvidence
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    savedDefineProperty(Map.prototype, 'delete', originalDeleteDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source-owned aegisProtections descriptor installs the poisoned Map.delete');
+  assert.equal(failure, null,
+    'session supersession remains valid while Map.prototype.delete is poisoned');
+  assert.equal(poisonedDeleteCalls, 0,
+    'retained Aegis relation removal uses the captured Map.delete intrinsic');
+  assert.equal(hostileOutput, controlOutput,
+    'hostile and ordinary sessions produce identical supersession results');
+  assert.equal(hostileSession.getStatus().activeRecipientCount, 0,
+    'the captured delete removes the retained relation from the session');
+  assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'delete'), originalDeleteDescriptor,
+    'Map.prototype.delete is restored with its exact descriptor');
 }
 
 // The formula descriptor callback is caller-controlled and can poison page
