@@ -296,8 +296,8 @@ function descriptorSnapshot(unit) {
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
-  }), error => error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
-    && error.role === 'attacker'
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
     && error.field === 'armorPenBuff'
     && error.reason === 'own_accessor');
   assert.equal(getterCalls, 0,
@@ -415,8 +415,8 @@ function descriptorSnapshot(unit) {
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
-  }), error => error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
-    && error.role === 'attacker'
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
     && error.field === 'armorPenBuff'
     && error.reason === 'invalid_value');
   assert.equal(coercionCalls, 0);
