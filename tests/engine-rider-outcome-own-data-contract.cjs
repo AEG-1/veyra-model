@@ -1463,7 +1463,8 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
 {
   const attacker = fighter('effect-array-poison-attacker', 'ally');
   const defender = fighter('effect-array-poison-defender', 'enemy');
-  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalIndexZero = testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = testObjectGetOwnPropertyDescriptor(Array.prototype, 'length');
   let descriptorTrapCalls = 0;
   let inheritedSetterCalls = 0;
   const effects = new Proxy([{ key: 'proof', turns: 1, multiplier: 1 }], {
@@ -1495,7 +1496,13 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
   } finally {
     if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
     else delete Array.prototype[0];
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLength);
   }
+  assert.deepEqual(
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayLength,
+    'effect-array Proxy cleanup must restore the exact Array.prototype length descriptor'
+  );
   assert.ok(thrown, 'an effect-array Proxy that mutates Array.prototype must be rejected');
   assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
   assert.equal(thrown.reason, 'intrinsic_mutation');
@@ -1521,6 +1528,8 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
   });
   const originalIndexZero =
     testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength =
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length');
   let sourceDescriptorReads = 0;
   let inheritedSetterCalls = 0;
   const poisonedIndexZeroSetter = function () {
@@ -1575,7 +1584,13 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
   } finally {
     if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
     else delete Array.prototype[0];
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLength);
   }
+  assert.deepEqual(
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayLength,
+    ledgerOwner + ': Aegis Proxy cleanup must restore the exact Array.prototype length descriptor'
+  );
 
   // Assert the typed integrity boundary first. If another preflight rejects
   // before the Proxy callback, its actual code/field/stack remains visible
