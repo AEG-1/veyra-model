@@ -1522,12 +1522,17 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     }
     const pair = [];
     const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
+    let priorRowValue = null;
     for (let index = 0; index < 2; index += 1) {
       const rowDescriptor = arrayDescriptors[index];
       if (!hasOwnValue(rowDescriptor) || !rowDescriptor.enumerable
           || !rowDescriptor.value || typeof rowDescriptor.value !== 'object') {
         throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
       }
+      if (rowDescriptor.value === priorRowValue) {
+        throw new TypeError('Elemental Dominion effects must contain two distinct row records');
+      }
+      priorRowValue = rowDescriptor.value;
       let rowIsArray;
       let rowPrototype;
       try {
