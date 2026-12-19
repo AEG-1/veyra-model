@@ -10674,8 +10674,9 @@ async function main() {
     'withheld_incomplete_readiness_evidence');
   assert.equal(unknownReadinessDecision.result.decision.chosenAction.skill.name, 'Revive',
     'unknown cooldown knownness preserves the already-selected mechanics candidate');
-  assert.equal(unknownReadinessDecision.result.decision.selectionStatus, undefined,
-    'the readiness overlay does not manufacture a new selection status when it is incomplete');
+  assert.equal(unknownReadinessDecision.result.decision.selectionStatus,
+    'selected_hypothesis_world_union_candidate',
+    'incomplete readiness preserves the existing mechanics-world selection status');
   assert.equal(unknownReadinessDecision.result.submission.status, 'disabled');
   assert.equal(unknownReadinessDecision.result.submission.requestSent, false);
   assert.equal(unknownReadinessDecision.submitCalls, 0);
