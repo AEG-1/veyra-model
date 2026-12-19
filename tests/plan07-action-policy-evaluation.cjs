@@ -3470,11 +3470,11 @@ try {
       }
       sourceFieldStates[spec.sourceField] = state;
     }
-    actor.sourceFieldStates = sourceFieldStates;
+    if (profileOptions.omitSourceLedger !== true) actor.sourceFieldStates = sourceFieldStates;
     const complete = r244Specs.every(spec =>
       sourceFieldStates[spec.sourceField] === 'number_zero'
         || sourceFieldStates[spec.sourceField] === 'number_positive');
-    actor.currentCombatProfile = {
+    if (profileOptions.omitProfile !== true) actor.currentCombatProfile = {
       schema: 'veyra.current_viewer_combat_profile.r244.v1',
       source: 'pvp_battle_state.php',
       temporalScope: 'current_same_response_roster_snapshot',
@@ -3526,14 +3526,14 @@ try {
   const r244NativeCandidate = {
     skill: 'Slash', kind: 'native', target: 'self:1', targets: ['self:1'], targetCount: 1
   };
-  const r244HighObservation = makeR244Observation({ attackCore: { value: 200 } });
+  const r244HighObservation = makeR244Observation({ attackCore: { value: 200 } }, { omitProfile: true });
   const r244ActorRow = r244HighObservation.units.find(row => row.ref === r244HighObservation.perspective.actorRef);
   const r244OpponentRow = r244HighObservation.units.find(row => row.side === 'opponent');
   assert.equal(r244ActorRow.actorPrivateProfile.schema,
     'veyra.actor_private_combat_profile_observation.r244.v1');
-  assert.equal(r244ActorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
-  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.sourcePath,
-    'teams.ally.players_by_num.1.attack_core_effective');
+  assert.equal(r244ActorRow.actorPrivateProfile.provenance, 'source_field_state_projection');
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.sourcePath, null,
+    'a source-field ledger without the opaque response capability is not promoted to a same-response profile');
   assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.value, 200);
   assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.stateCategory, 'known');
   assert.equal(Object.prototype.hasOwnProperty.call(r244OpponentRow, 'actorPrivateProfile'), false,
@@ -3551,23 +3551,27 @@ try {
   assert.deepEqual(Object.keys(r244Features).sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
-  assert.equal(r244Features.actorPrivateR244_attackCoreFractionOfMaxHP, 2);
-  assert.equal(r244Features.actorPrivateR244_attackCoreAttackInteraction, 2);
-  assert.equal(r244Features.actorPrivateR244_attackCoreNativeInteraction, 0);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+    'source-ledger values never enter the simulator-only numeric slot');
+  assert.equal(r244Features.actorPrivateR244_attackCoreProvenanceSourceFieldState, 1);
+  assert.equal(r244Features.actorPrivateR244_attackCoreProvenanceR244, 0);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceNativeInteraction, 0);
   const r244NativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     r244HighObservation, r244NativeCandidate
   );
-  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreAttackInteraction, 0);
-  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreNativeInteraction, 2);
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 0);
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceNativeInteraction, 2);
 
   const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } });
   const r244ChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     r244ChangedObservation, r244AttackCandidate
   );
-  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreFractionOfMaxHP, 4,
-    'a changed same-response attack channel changes the model input');
-  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreAttackInteraction, 4,
-    'the actor-private attack channel is coupled to attack candidates');
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 4,
+    'a changed source-ledger attack channel changes the source-state feature slot');
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 4,
+    'the source-ledger attack channel is coupled to attack candidates');
 
   // A profile cannot establish its own team identity by declaring an actorSide
   // and then repeating that declaration in every sourcePath. Bind the profile
@@ -3622,7 +3626,7 @@ try {
     attackEquipment: { state: 'absent' },
     petAttackContribution: { state: 'malformed' },
     defenseCore: { state: 'accessor' }
-  });
+  }, { omitProfile: true });
   const r244UnknownProfile = r244UnknownObservation.units.find(row =>
     row.ref === r244UnknownObservation.perspective.actorRef).actorPrivateProfile;
   const r244UnknownFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
@@ -3637,13 +3641,14 @@ try {
   assert.equal(r244UnknownFeatures.actorPrivateR244_attackEquipmentMissing, 1);
   assert.equal(r244UnknownFeatures.actorPrivateR244_petAttackContributionMalformed, 1);
   assert.equal(r244UnknownFeatures.actorPrivateR244_defenseCoreUninspectable, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 1);
   assert.equal(r244AccessorCalls, 0, 'profile accessors are never invoked by observation or features');
 
   // The very same extended provider schema is trainable/evaluable through the
   // existing paired action-value pipeline; no WPR/public feature registry is
   // modified and no static R455 coefficients are rewritten.
   function ownerPrivateTrainingRow(cluster, attackCore) {
-    const observation = makeR244Observation({ attackCore: { value: attackCore } });
+    const observation = makeR244Observation({ attackCore: { value: attackCore } }, { omitProfile: true });
     const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244AttackCandidate
     );
