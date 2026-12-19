@@ -24,7 +24,13 @@ assert.deepEqual(TEST_GROUP_ORDER, EXPECTED_GROUPS);
 const engineWorkflow = fs.readFileSync(
   path.join(ROOT, '.github/workflows/engine-validation.yml'), 'utf8'
 );
+const modularBuildJobStart = engineWorkflow.indexOf('  modular_source_build:');
 const smokeGroupJobStart = engineWorkflow.indexOf('  modular_source_smoke_groups:');
+assert.ok(modularBuildJobStart >= 0 && smokeGroupJobStart > modularBuildJobStart,
+  'the full modular build must complete before its smoke consumers');
+const modularBuildJob = engineWorkflow.slice(modularBuildJobStart, smokeGroupJobStart);
+assert.ok(modularBuildJob.includes('data/r173_simulator_identity.json'),
+  'the refreshed R173 simulator identity manifest must travel with the generated module registry and source sums');
 const smokeGroupJobEnd = engineWorkflow.indexOf('  modular_source_repository_integrity:', smokeGroupJobStart);
 assert.ok(smokeGroupJobStart >= 0 && smokeGroupJobEnd > smokeGroupJobStart,
   'full modular validation must define the isolated runtime smoke-group matrix');
