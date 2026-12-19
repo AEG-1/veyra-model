@@ -1210,6 +1210,91 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.dotOwnerStartTicksApplied, false);
 }
 
+// The public standalone Burn consumer must roll back its prior damage
+// when the final-action latch setter acknowledges a no-op. The latch write is
+// intentionally after applyDamage, so the failure below proves HP and shield
+// state return to their exact pre-tick descriptors.
+{
+  const target = makeTarget('burn-direct-tick-noop-latch', {
+    hp: 1000,
+    shield: 4,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeShield = Object.getOwnPropertyDescriptor(target, 'shield');
+  const beforeBurn = snapshotBurnDescriptors(target);
+  let damagePrecededLatch = false;
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'burnActionPending') {
+        damagePrecededLatch = inner.hp < 1000 || inner.shield < 4;
+        return true;
+      }
+      return Reflect.set(inner, field, value, receiver);
+    }
+  });
+
+  assert.throws(() => effects.tickBurnWhenDue(proxy, {
+    outgoingPenaltyForAction: true
+  }), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'write_failure');
+  assert.equal(damagePrecededLatch, true,
+    'the Proxy latch callback must run after the standalone Burn tick damaged its target');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp,
+    'a rejected standalone latch write restores the already-applied Burn HP damage');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), beforeShield,
+    'a rejected standalone latch write restores shield consumed by the tick');
+  assert.deepEqual(snapshotBurnDescriptors(target), beforeBurn,
+    'the Burn tuple remains at its original descriptor set');
+}
+
+// A Burn latch setter can also publish the attempted value and then throw.
+// The Burn tuple writer restores its own fields; the outer direct-tick boundary
+// must additionally restore damage applied before that callback.
+{
+  const target = makeTarget('burn-direct-tick-throw-after-latch', {
+    hp: 1000,
+    shield: 4,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeShield = Object.getOwnPropertyDescriptor(target, 'shield');
+  const beforeBurn = snapshotBurnDescriptors(target);
+  let damagePrecededLatch = false;
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'burnActionPending') {
+        damagePrecededLatch = inner.hp < 1000 || inner.shield < 4;
+        Reflect.defineProperty(inner, field, {
+          ...Object.getOwnPropertyDescriptor(inner, field), value
+        });
+        throw new Error('injected standalone Burn latch write failure after damage');
+      }
+      return Reflect.set(inner, field, value, receiver);
+    }
+  });
+
+  assert.throws(() => effects.tickBurnWhenDue(proxy, {
+    outgoingPenaltyForAction: true
+  }), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'write_failure');
+  assert.equal(damagePrecededLatch, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp,
+    'throw-after-write restores Burn tick HP damage');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), beforeShield,
+    'throw-after-write restores shield consumed by Burn tick');
+  assert.deepEqual(snapshotBurnDescriptors(target), beforeBurn,
+    'throw-after-write restores the complete Burn status tuple');
+}
+
 // The owner-end receipt must reuse the captured Burn write value instead of
 // reading burnActionPending back through a caller Proxy after the tuple commit.
 {
