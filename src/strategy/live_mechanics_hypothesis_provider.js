@@ -1358,7 +1358,13 @@ const aegisObservedLogIds = [];
       if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
       liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
       const skillNameField = readObservedTauntSkillName(row);
-      const isExplicitTauntSkill = skillNameField.valid && skillNameField.present
+      // A caller-supplied malformed/accessor-backed raw skill record is not a
+      // typed Taunt event. Preserve the provider's null/no-candidate contract
+      // rather than retaining it as if the R246 own-data minimizer had approved
+      // a scalar marker. Missing/unknown but well-formed identity remains
+      // unmodeled evidence and never creates a lifecycle patch.
+      if (!skillNameField.valid) return null;
+      const isExplicitTauntSkill = skillNameField.present
         && (skillNameField.value === 'Taunt' || skillNameField.value === 'Rampage Howl');
       if (!isExplicitTauntSkill) {
         // The R246 passive/status effect label alone does not identify which
