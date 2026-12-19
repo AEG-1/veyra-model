@@ -62,10 +62,8 @@ function activeLink(protectorId) {
 {
   const deadProtector = fighter({
     id: 'r560-dead-protector',
-    side: 'ally',
-    hp: 0
+    side: 'ally'
   });
-  deadProtector.alive = false;
   const recipient = fighter({
     id: 'r560-dormant-recipient',
     side: 'ally',
@@ -75,6 +73,13 @@ function activeLink(protectorId) {
     sacredOathExtended: false
   });
   assert.equal(protection.actionsRemaining, 1);
+  const defeat = api.effects.applyDamage(deadProtector, deadProtector.hp, {
+    source: 'r560-protector-defeat',
+    tag: 'protector_defeat'
+  });
+  assert.equal(defeat.killed, true);
+  assert.equal(deadProtector.alive, false);
+  assert.equal(deadProtector.hp, 0);
   const hostile = fighter({
     id: 'r560-hostile-attacker',
     side: 'enemy',
