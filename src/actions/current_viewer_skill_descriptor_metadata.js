@@ -21,7 +21,11 @@
   const R420_NUMBER = Number;
   const R420_NUMBER_IS_FINITE = Number.isFinite;
   const R420_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+  const R420_ARRAY_IS_ARRAY = Array.isArray;
   const R420_STRING = String;
+  const R420_READINESS_FIELDS = Object.freeze([
+    'cooldownRemaining', 'chargesRemaining', 'available'
+  ]);
   const R420_STRING_TRIM = String.prototype.trim;
 
   function own(value, key) {
@@ -886,38 +890,43 @@
   }
 
   function readinessRawWireValue(metadata, field) {
-    const aliases = field === 'cooldownRemaining'
-      ? ['cooldown_remaining', 'cooldownRemaining']
-      : field === 'chargesRemaining'
-        ? ['charges_remaining', 'chargesRemaining'] : ['available'];
+    const firstAlias = field === 'cooldownRemaining' ? 'cooldown_remaining'
+      : field === 'chargesRemaining' ? 'charges_remaining' : 'available';
+    const secondAlias = field === 'cooldownRemaining' ? 'cooldownRemaining'
+      : field === 'chargesRemaining' ? 'chargesRemaining' : null;
+    const aliasCount = secondAlias === null ? 1 : 2;
     const rawDescriptorField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'rawDescriptor');
     const sourceFieldsField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'sourceFieldsPresent');
     if (!rawDescriptorField || !own(rawDescriptorField, 'value')
         || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
         || !sourceFieldsField || !own(sourceFieldsField, 'value')
-        || !Array.isArray(sourceFieldsField.value)) {
+        || !R420_REFLECT_APPLY(R420_ARRAY_IS_ARRAY, Array, [sourceFieldsField.value])) {
       return { status: 'uninspectable', value: undefined };
     }
     const sourceFields = sourceFieldsField.value;
     const lengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, 'length');
     if (!lengthDescriptor || !own(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || !R420_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
         || lengthDescriptor.value > 128) {
       return { status: 'uninspectable', value: undefined };
     }
     let selectedAlias = null;
     let matches = 0;
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
-      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, String(index));
+      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceFields, R420_STRING(index)
+      );
       if (!fieldDescriptor || !own(fieldDescriptor, 'value')
           || typeof fieldDescriptor.value !== 'string') {
         return { status: 'uninspectable', value: undefined };
       }
-      for (const alias of aliases) {
-        if (fieldDescriptor.value === alias) {
-          matches += 1;
-          selectedAlias = alias;
-        }
+      if (fieldDescriptor.value === firstAlias) {
+        matches += 1;
+        selectedAlias = firstAlias;
+      }
+      if (aliasCount === 2 && fieldDescriptor.value === secondAlias) {
+        matches += 1;
+        selectedAlias = secondAlias;
       }
     }
     if (matches !== 1) return { status: 'uninspectable', value: undefined };
@@ -1027,7 +1036,8 @@
       };
     }
     const readiness = {};
-    for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+    for (let fieldIndex = 0; fieldIndex < R420_READINESS_FIELDS.length; fieldIndex += 1) {
+      const field = R420_READINESS_FIELDS[fieldIndex];
       const fieldValue = capability.readiness[field];
       const rawWire = readinessRawWireValue(capability.descriptorMetadata, field);
       readiness[field] = readinessCategory(
