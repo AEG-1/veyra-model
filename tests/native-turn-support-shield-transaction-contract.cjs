@@ -925,8 +925,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the descriptor-backed row snapshot preserves the ordinary owner-start outcome');
   assert.equal(source.target.hp, control.target.hp,
     'the Proxy row cannot replace the preflight multiplier with a later 30x value');
-  assert.equal(source.target.hp, 100000 - (100000 - control.target.hp),
-    'the resolved target state is derived from the same canonical multiplier as control');
+  assert.ok(source.target.hp < 100000,
+    'the captured multiplier still applies the expected nonzero delayed hit');
   assert.equal(source.actor.meteorQueue.length, 0,
     'the successfully resolved delayed row is consumed once');
   assert.equal(sourceResult.events.some(event => event.status === 'unresolved_queue_row'), false,
