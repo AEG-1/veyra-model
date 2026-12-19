@@ -5875,6 +5875,18 @@ async function main() {
   assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMissing, 1);
   assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMissing, 1);
 
+  const undefinedResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: undefined, requires_full_resource: undefined } }
+  );
+  assert.equal(undefinedResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'malformed');
+  assert.equal(undefinedResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'malformed');
+  assert.equal(undefinedResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMalformed, 1);
+  assert.equal(undefinedResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMalformed, 1,
+    'an explicitly present undefined field is not silently rewritten as source-missing');
+
   const inheritedResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
     { inheritedFields: { resource_cost: 1, requires_full_resource: true } }
