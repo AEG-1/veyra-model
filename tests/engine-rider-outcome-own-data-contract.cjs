@@ -1705,6 +1705,12 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
 // execute an accessor several levels inside its value.
 {
   const attacker = { ...fighter('aegis-nested-accessor-attacker', 'ally') };
+  attacker.aegisProtections = [{
+    protectorId: 'aegis-nested-accessor-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }];
   const defender = fighter('aegis-nested-accessor-defender', 'enemy');
   let nestedGetterCalls = 0;
   const nested = { ordinary: true };
