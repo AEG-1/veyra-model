@@ -2163,9 +2163,6 @@ async function main() {
     );
   }
 
-  // Validate raw Engine stat channels before clash scoring and multiplier
-  // derivation. A downstream finite-damage guard is too late for strings or
-  // objects that JavaScript could coerce during the earlier formulas.
   for (const scenario of [
     {
       role: 'attacker',
