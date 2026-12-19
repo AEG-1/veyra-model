@@ -239,6 +239,6 @@ const poisonedOverflowFailure = captureDamageFailureWithPoisonedObjectEntries({
 });
 assert.ok(poisonedOverflowFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
-assert.match(poisonedOverflowFailure.message, /damage\\.stages\\.afterSkill must be a finite number/);
+assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
 
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
