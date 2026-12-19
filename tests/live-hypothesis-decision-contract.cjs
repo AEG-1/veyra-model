@@ -262,11 +262,37 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
   'Taunt hypotheses require the normalizer-bound own-data life-state ledger');
 
-  const invalidTauntValues = [
+  // Every reachable latch form emitted by the maintained Effects lifecycle
+  // must pass the same public hypothesis-builder validator. The fresh latch
+  // preserves the action count at owner-end; the consumed latch is the state
+  // after that first owner-end. Empowered Rampage also retains its two-action
+  // count after latch consumption before the next owner-end decrement.
+  const validTauntValues = [
     tauntTuple(1, true, 'Taunt'),
+    tauntTuple(1, false, 'Taunt'),
+    tauntTuple(1, true, 'Rampage Howl'),
+    tauntTuple(2, true, 'Rampage Howl'),
+    tauntTuple(1, false, 'Rampage Howl'),
+    tauntTuple(2, false, 'Rampage Howl')
+  ];
+  for (const value of validTauntValues) {
+    const valid = structuredClone(tauntGroups);
+    valid[0].options[1].patches[0].value = value;
+    const validSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: tauntBaseline, sourceCursor, hypothesisGroups: valid
+    });
+    const caster = validSet.scenarios[1].initialState.find(unit => unit.id === 'enemy');
+    assert.deepEqual([
+      caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+    ], [
+      value.tauntTurnsRemaining, value.tauntSkipNextOwnerEnd, value.tauntSource
+    ], 'the public hypothesis builder must preserve supported Taunt lifecycle tuple ' + JSON.stringify(value));
+  }
+
+  const invalidTauntValues = [
     tauntTuple(0, true, null),
     tauntTuple(2, true, 'Taunt'),
-    tauntTuple(1, true, 'Rampage Howl'),
     tauntTuple(0, false, 'Rampage Howl'),
     tauntTuple(3, false, 'Rampage Howl'),
     tauntTuple(1, false, 'Observed')
