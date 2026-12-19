@@ -9,9 +9,19 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Effects = global.__require('src/core/effects.js');
 const skillRules = global.__require('src/core/skill_rules.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
+const Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const Observation = global.__require('src/strategy/strategic_observation.js');
 
 const RATE = skillRules.getSkill('Heal').healRate;
+assert.equal(Ensemble.createR391AppliedHealValuePolicyDescriptor({
+  id: 'r824-r391-version-pinned-probe'
+}).version, GameAI.R391_APPLIED_HEAL_POLICY_VERSION,
+'R824 exposes the exact version-pinned Engine-applied Heal policy');
+assert.throws(() => Ensemble.createR391AppliedHealValuePolicyDescriptor({
+  id: 'r824-r391-disabled-probe',
+  configuration: { appliedHealTargetPreference: false }
+}), error => error?.code === 'R391_POLICY_CONFIGURATION_INVALID',
+'R824 must not expose an adapter that disables the R391 applied-Heal rule');
 const MULTIPLIER = 1.3;
 
 function makeUnit({ id, side, className, position, hp, maxHP }) {
@@ -110,7 +120,7 @@ function makeFixture({
   };
 }
 
-const descriptor = GameAI.createR391AppliedHealValuePolicyDescriptor({
+const descriptor = Ensemble.createR391AppliedHealValuePolicyDescriptor({
   id: 'r824-r391-native-applied-heal-target-value',
   defaultProfile: { rotationSlots: ['Heal'] }
 });
