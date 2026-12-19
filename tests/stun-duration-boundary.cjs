@@ -581,6 +581,52 @@ for (const [name, overrides, expectedCode] of [
     'the applier cooldown is rolled back');
 }
 
+// The Oathshield transaction's private destination list must not use an
+// inherited Array index setter installed by recipient-controlled descriptor code.
+{
+  const owner = effects.makeCombatant({
+    id: 'oathshield-array-setter-owner', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const rawRecipient = effects.makeCombatant({
+    id: 'oathshield-array-setter-recipient', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const previousIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let installed = false;
+  const recipient = new Proxy(rawRecipient, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'id' && !installed) {
+        installed = true;
+        Object.defineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          set() { setterCalls += 1; }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  let applied;
+  try {
+    applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  } finally {
+    if (previousIndexZero) {
+      Object.defineProperty(Array.prototype, '0', previousIndexZero);
+    } else {
+      delete Array.prototype[0];
+    }
+  }
+  assert.equal(installed, true,
+    'the recipient descriptor callback must install the inherited setter before transaction entry capture');
+  assert.equal(setterCalls, 0,
+    'the transaction destination array must publish each entry as an own data slot');
+  assert.equal(applied.activated, true);
+  assert.equal(applied.recipientId, rawRecipient.id);
+  assert.equal(rawRecipient.shield, 12000);
+  assert.equal(rawRecipient.oathShieldLayer.remaining, 12000);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
 // An absent optional layer ledger retains the existing no-layer behavior;
 // the transaction creates it as an own data property and can delete it on rollback.
 {
