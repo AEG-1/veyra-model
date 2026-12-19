@@ -3092,6 +3092,58 @@ function addCombatProfile(row, values = {}) {
     'defender.petDefenseRaw'));
   assert.equal(partialTarget.sourceFieldStates.pet_defense_raw_total, 'absent');
 
+  // The current actor's raw pet-defense total is not an input to its outgoing
+  // Slash exchange. Keep that source field absent (and the full profile
+  // explicitly incomplete), but allow the exact attack forecast to proceed.
+  const outgoingActorMissingPetDefensePayload = battlePayload();
+  // This positive forecast also needs the independent Engine mechanic-state
+  // tuple to be known. Keep it explicit on both same-response rows so this
+  // regression isolates only the unused actor-side raw-defense input.
+  const knownMechanicState = {
+    poisonTurns: 0,
+    poisoned: false,
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  };
+  Object.assign(outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1'],
+    knownMechanicState);
+  Object.assign(outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1'],
+    knownMechanicState);
+  outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1'].shield = 0;
+  outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1'].shield = 0;
+  const outgoingActorMissingPetDefenseRow = addCombatProfile(outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1']);
+  delete outgoingActorMissingPetDefenseRow.pet_defense_raw_total;
+  addCombatProfile(outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1']);
+  normalize(outgoingActorMissingPetDefensePayload);
+  const outgoingActorMissingPetDefenseBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: outgoingActorMissingPetDefensePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const outgoingActorMissingPetDefense = outgoingActorMissingPetDefenseBridge.roster.find(unit => unit.id === outgoingActorMissingPetDefenseBridge.actorId);
+  const completeOutgoingAttackTarget = outgoingActorMissingPetDefenseBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(outgoingActorMissingPetDefense.currentCombatProfile.status, 'incomplete',
+    'unused actor defense knownness must not be promoted to a complete profile');
+  assert.equal(outgoingActorMissingPetDefense.sourceFieldStates.pet_defense_raw_total, 'absent');
+  assert.equal(Object.hasOwn(outgoingActorMissingPetDefense, 'petDefenseRaw'), false,
+    'the absent actor pet-defense value remains missing rather than becoming zero');
+  const outgoingActorMissingPetDefenseDecision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: outgoingActorMissingPetDefenseBridge.roster },
+    actorId: outgoingActorMissingPetDefenseBridge.actorId,
+    legalActions: [{
+      actorId: outgoingActorMissingPetDefenseBridge.actorId,
+      targetId: completeOutgoingAttackTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(outgoingActorMissingPetDefenseDecision.rankedActions.length, 1);
+  assert.equal(outgoingActorMissingPetDefenseDecision.rankedActions[0].rankingEligible, true,
+    'an exact outgoing attack is rankable when only the acting row raw pet-defense total is absent');
+  assert.notEqual(outgoingActorMissingPetDefenseDecision.rankedActions[0].deterministic.status, 'outcome_unresolved');
+
   // A present sidecar with inherited-only knownness must not be mistaken for
   // a legacy roster with no R244 profile. Keep every Engine channel numeric,
   // but move one actor attack tag and one target defense tag onto custom
