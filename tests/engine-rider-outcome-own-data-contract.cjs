@@ -1560,7 +1560,9 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
   assert.equal(inheritedSetterCalls, 0,
     'Aegis row snapshot publication must bypass a poisoned inherited array-index setter');
   assert.equal(sourceDescriptorReads, 2,
-    'the Aegis row mutation must occur during detached own-data row capture');
+    'the Aegis row mutation must occur during detached own-data row capture; reads='
+      + String(sourceDescriptorReads) + '; inheritedSetterCalls=' + String(inheritedSetterCalls)
+      + '; thrown=' + String(thrown && thrown.stack));
   assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
   assert.equal(thrown.field, 'aegisProtections',
     'Aegis intrinsic mutation must reject at the row boundary before the wider combatant snapshot; stack: '
