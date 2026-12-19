@@ -14050,6 +14050,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   assertShieldDamageResolvable, inspectShieldLedger,
   validateRunicMomentumLayerState, assertNoActiveRunicMomentumShieldLayer, runicMomentumShieldAmount, applyRunicMomentumShield,
   validateCompleteShieldLedgerState,
+  assertShieldLedgerSourceSnapshotStable: assertShieldLedgerSourceStable,
   validateRuneboundSlashLayerState, assertNoActiveRuneboundSlashShieldLayer, runeboundSlashShieldAmount,
   assertRuneboundSlashGrantReady, applyRuneboundSlashShield,
   runicSkillCoGrantSpec, applyRunicSkillShieldCoGrantBundle, validateRunicSkillCoGrantBundleState,
