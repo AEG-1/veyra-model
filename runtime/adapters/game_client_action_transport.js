@@ -2903,8 +2903,11 @@ async function runGameClientEngineTurn({
         })),
         effectObservations: observed.effectObservations.map(row => ({
           ...actorTarget(row, { includeSkill: false }),
-          // Preserve only a boolean indicator for the one recognized Taunt
-          // skill family. Never forward the raw skill name from an effect row.
+          // Preserve only the two source-qualified Taunt skill identities.
+          // Arbitrary/private skill names never cross into policy input.
+          tauntSkill: row.effect === 'Taunt'
+            && (row.skill?.name === 'Taunt' || row.skill?.name === 'Rampage Howl')
+            ? row.skill.name : null,
           rampageHowl: row.effect === 'Taunt' && row.skill?.name === 'Rampage Howl',
           // Preserve only the typed event identity needed by the same-match
           // hypothesis consumer. Raw details, formulas, names and account

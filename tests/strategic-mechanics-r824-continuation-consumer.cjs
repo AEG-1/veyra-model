@@ -89,6 +89,123 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+// R244 raw pet-defense provenance is an optional own-data numeric field in
+// the R824 schema: absence remains distinct from an explicit zero, while
+// malformed, accessor-backed and inherited values are rejected without reads.
+{
+  const absent = structuredClone(baseScenario);
+  delete absent.initialState[0].petDefenseRaw;
+  assert.doesNotThrow(() => Runner.validateScenario(absent, 0),
+    'absence of optional raw pet-defense state remains valid');
+  assert.equal(Object.hasOwn(absent.initialState[0], 'petDefenseRaw'), false,
+    'validation preserves absence rather than filling in zero');
+
+  const explicitZero = structuredClone(baseScenario);
+  explicitZero.initialState[0].petDefenseRaw = 0;
+  assert.doesNotThrow(() => Runner.validateScenario(explicitZero, 0),
+    'explicit own-data zero remains distinct from absent raw pet-defense state');
+  assert.equal(Object.hasOwn(explicitZero.initialState[0], 'petDefenseRaw'), true);
+  assert.equal(explicitZero.initialState[0].petDefenseRaw, 0,
+    'validation preserves explicit zero as an own data value');
+
+  let getterCalls = 0;
+  const accessor = structuredClone(baseScenario);
+  Object.defineProperty(accessor.initialState[0], 'petDefenseRaw', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 0;
+    }
+  });
+  assert.throws(() => Runner.validateScenario(accessor, 0),
+    /petDefenseRaw must be an own enumerable nonnegative finite-number data property/,
+    'accessor-backed optional raw pet defense is rejected');
+  assert.equal(getterCalls, 0,
+    'optional pet-defense validation never invokes an accessor');
+
+  const nonEnumerable = structuredClone(baseScenario);
+  Object.defineProperty(nonEnumerable.initialState[0], 'petDefenseRaw', {
+    value: 0, enumerable: false, configurable: true
+  });
+  assert.throws(() => Runner.validateScenario(nonEnumerable, 0),
+    /petDefenseRaw must be an own enumerable nonnegative finite-number data property/,
+    'non-enumerable raw pet-defense values are not source-owned state');
+
+  const inherited = structuredClone(baseScenario);
+  const inheritedUnit = inherited.initialState[0];
+  delete inheritedUnit.petDefenseRaw;
+  Object.setPrototypeOf(inheritedUnit, Object.create(Object.prototype, {
+    petDefenseRaw: { value: 0, enumerable: true, configurable: true }
+  }));
+  assert.throws(() => Runner.validateScenario(inherited, 0),
+    /petDefenseRaw must not be inherited/,
+    'inherited raw pet defense cannot satisfy an optional source channel');
+
+  for (const value of [NaN, -1, '0', null]) {
+    const malformed = structuredClone(baseScenario);
+    malformed.initialState[0].petDefenseRaw = value;
+    assert.throws(() => Runner.validateScenario(malformed, 0),
+      /petDefenseRaw must be an own enumerable nonnegative finite-number data property/,
+      'malformed optional raw pet-defense value is rejected: ' + String(value));
+  }
+}
+
+// A raw-pet-defense descriptor trap cannot poison the reflection and Set
+// operations that the validator needs after inspecting caller-owned state.
+{
+  const scenario = structuredClone(baseScenario);
+  const row = scenario.initialState[0];
+  delete row.petDefenseRaw;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetPrototypeDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'getPrototypeOf');
+  const originalSetHasDescriptor =
+    originalGetOwnPropertyDescriptor(Set.prototype, 'has');
+  let descriptorTrapCalls = 0;
+  let poisonedPrototypeCalls = 0;
+  let poisonedSetHasCalls = 0;
+  scenario.initialState[0] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'petDefenseRaw') {
+        descriptorTrapCalls += 1;
+        originalDefineProperty(Object, 'getPrototypeOf', {
+          ...originalGetPrototypeDescriptor,
+          value() {
+            poisonedPrototypeCalls += 1;
+            throw new Error('replacement Object.getPrototypeOf must never run');
+          }
+        });
+        originalDefineProperty(Set.prototype, 'has', {
+          ...originalSetHasDescriptor,
+          value() {
+            poisonedSetHasCalls += 1;
+            throw new Error('replacement Set.prototype.has must never run');
+          }
+        });
+      }
+      return originalGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    assert.throws(
+      () => Runner.validateScenario(scenario, 0),
+      error => error instanceof TypeError
+        && /combatants\[0\]\.petDefenseRaw changed validation intrinsics/.test(error.message),
+      'a raw-defense descriptor callback that changes validation intrinsics must fail closed'
+    );
+    assert.equal(descriptorTrapCalls, 1);
+    assert.equal(poisonedPrototypeCalls, 0,
+      'validation must not invoke replaced Object.getPrototypeOf');
+    assert.equal(poisonedSetHasCalls, 0,
+      'validation must not invoke replaced Set.prototype.has');
+  } finally {
+    originalDefineProperty(Object, 'getPrototypeOf', originalGetPrototypeDescriptor);
+    originalDefineProperty(Set.prototype, 'has', originalSetHasDescriptor);
+  }
+}
+
 assert.equal(baseScenario.initialState.length, 10,
   'the R824 continuation fixture must retain the complete 5v5 roster');
 assert.ok(baseScenario.initialState.every(unit =>

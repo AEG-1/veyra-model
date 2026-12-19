@@ -6915,7 +6915,7 @@ async function main() {
         kind: 'passive',
         actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_TAUNT_ACTOR' },
         target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_TAUNT_LOGGED_TARGET' },
-        skill: { name: 'PRIVATE_TAUNT_SKILL' },
+        skill: { name: 'Taunt' },
         formula: {
           effect: 'Taunt',
           privateFormulaField: 'PRIVATE_TAUNT_FORMULA'
@@ -6997,6 +6997,18 @@ async function main() {
         const joinedPoisonLog = options.eventEvidence.logRows.find(row => row.logId === 14);
         assert.ok(joinedPoisonEvent, 'the same-response Poison event must reach the R245 hypothesis callback');
         assert.ok(joinedPoisonLog, 'the exact Poison event log row must accompany its typed projection');
+        const joinedTauntEvent = options.eventEvidence.effectObservations.find(row => row.logId === 16);
+        assert.ok(joinedTauntEvent, 'the earlier Taunt event must retain its minimized effect observation');
+        assert.equal(joinedTauntEvent.tauntSkill, 'Taunt',
+          'R246 may carry only an allowlisted minimized Taunt skill identity into effect observations');
+        assert.equal(Object.hasOwn(joinedPoisonEvent, 'tauntSkill'), false,
+          'unrelated Poison skill labels must not be projected as Taunt identity');
+        for (const unknownLogId of [15, 17, 18]) {
+          const unknownEvent = options.eventEvidence.effectObservations.find(row => row.logId === unknownLogId);
+          assert.ok(unknownEvent, 'unknown effect observation remains available as bounded evidence: ' + unknownLogId);
+          assert.equal(Object.hasOwn(unknownEvent, 'tauntSkill'), false,
+            'private or unrelated skill labels must not cross the minimized effect projection: ' + unknownLogId);
+        }
         assert.equal(joinedPoisonLog.kind, joinedPoisonEvent.kind);
         assert.equal(joinedPoisonLog.hasDetails, true);
         assert.equal(joinedPoisonLog.hasFormula, true);
@@ -7251,6 +7263,8 @@ async function main() {
     assert.ok(tauntEvent, 'same-response Taunt passive evidence must reach the R245 hypothesis callback');
     assert.equal(tauntEvent.kind, 'passive');
     assert.equal(tauntEvent.effect, 'Taunt');
+    assert.equal(tauntEvent.tauntSkill, 'Taunt',
+      'R250 carries only the exact allowlisted Taunt skill identity needed by the provider');
     assert.equal(tauntEvent.rampageHowl, false);
     assert.equal(Object.hasOwn(tauntEvent, 'skill'), false,
       'the minimized effect projection never retains the raw skill name');
