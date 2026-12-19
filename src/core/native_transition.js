@@ -675,14 +675,16 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     throw new TypeError(`resolver for ${action.skill.name} must return an afterState roster array`);
   }
   if (afterRoster.length !== beforeRoster.length) {
-    const error = new Error(`resolver for ${action.skill.name} changed roster size from ${beforeRoster.length} to ${afterRoster.length}`);
-    error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED',
+      `resolver for ${action.skill.name} changed roster size from ${beforeRoster.length} to ${afterRoster.length}`
+    );
   }
   if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.mutations)) {
-    const error = new Error(`resolver for ${action.skill.name} must return an explicit mutations manifest`);
-    error.code = 'STRATEGY_RESOLVER_MUTATION_MANIFEST_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_MUTATION_MANIFEST_MISSING',
+      `resolver for ${action.skill.name} must return an explicit mutations manifest`
+    );
   }
 
   const beforeById = new NATIVE_SNAPSHOT_MAP();
@@ -708,9 +710,10 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     if (!nativeSnapshotMapHas(afterById, beforeIds[index])) identityMismatch = true;
   }
   if (identityMismatch) {
-    const error = new Error(`resolver for ${action.skill.name} changed the roster identity set`);
-    error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED',
+      `resolver for ${action.skill.name} changed the roster identity set`
+    );
   }
 
   const allowed = new NATIVE_SNAPSHOT_MAP();
@@ -748,11 +751,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     for (let immutableIndex = 0; immutableIndex < immutableFields.length; immutableIndex += 1) {
       const field = immutableFields[immutableIndex];
       if (!isDeepStrictEqual(before[field], after[field])) {
-        const error = new Error(`resolver for ${action.skill.name} changed immutable ${field} on ${id}`);
-        error.code = 'STRATEGY_RESOLVER_IDENTITY_FIELD_CHANGED';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_IDENTITY_FIELD_CHANGED',
+          `resolver for ${action.skill.name} changed immutable ${field} on ${id}`,
+          { unitId: id, field }
+        );
       }
     }
     let afterAlive;
@@ -774,16 +777,18 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
         || afterAlive !== (after.hp > 0)) {
-      const error = new Error(`resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_HP_STATE_INVALID';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_HP_STATE_INVALID',
+        `resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`,
+        { unitId: id }
+      );
     }
     if (after.shield != null && (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.shield) || after.shield < 0)) {
-      const error = new Error(`resolver for ${action.skill.name} returned invalid shield for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_SHIELD_STATE_INVALID';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_SHIELD_STATE_INVALID',
+        `resolver for ${action.skill.name} returned invalid shield for ${id}`,
+        { unitId: id }
+      );
     }
     // Token fields cross a later bridge-managed settlement boundary. Inspect
     // own descriptors instead of reading caller-controlled accessors: a resolver
