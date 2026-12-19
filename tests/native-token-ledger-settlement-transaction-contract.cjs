@@ -134,6 +134,91 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// A subsequent Native candidate must consume the previous action's settled
+// balance, not the earlier decision snapshot. Heal settles 10 - 5 + 4 = 9;
+// a following canonical Revive costs 10 and must therefore be rejected
+// before its resolver runs. The original caller-owned root remains unchanged.
+{
+  const initialRoster = makeRoster();
+  let healResolverCalls = 0;
+  const healTransition = transitionWith(({ state }) => {
+    healResolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  });
+  const healResult = healTransition(initialRoster, action(), {
+    rng: new RandomStream(760), eventKey: 'native-token-sequential-heal-settlement'
+  });
+
+  assert.equal(healResolverCalls, 1);
+  assert.equal(initialRoster[0].tokens, 10,
+    'the first Native transition keeps its caller-owned input roster unchanged');
+  assert.equal(healResult.afterState[0].tokens, 9,
+    'the first action publishes the canonical settled balance');
+
+  const nextAction = {
+    actorId: 'token-ledger-owner',
+    targetId: 'token-ledger-target',
+    skill: skillRules.getSkill('Revive'),
+    turnBonus: 0,
+    resourceTransition: null,
+    tokenTransition: {
+      cost: 10,
+      gain: 0,
+      max: 40,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const staleSnapshotPreparation = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: nextAction.tokenTransition,
+    skillName: 'Revive',
+    canonicalCost: nextAction.skill.cost,
+    suppliedSkillCost: nextAction.skill.cost,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorId: nextAction.actorId,
+    actorTokens: initialRoster[0].tokens,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  const settledPreparation = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: nextAction.tokenTransition,
+    skillName: 'Revive',
+    canonicalCost: nextAction.skill.cost,
+    suppliedSkillCost: nextAction.skill.cost,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorId: nextAction.actorId,
+    actorTokens: healResult.afterState[0].tokens,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(staleSnapshotPreparation.affordable, true,
+    'the pre-action balance would incorrectly admit Revive at exactly 10 tokens');
+  assert.equal(settledPreparation.affordable, false,
+    'the settled post-Heal balance of 9 correctly fails the 10-token readiness check');
+
+  let reviveResolverCalls = 0;
+  const reviveTransition = NativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      Revive({ state }) {
+        reviveResolverCalls += 1;
+        return { afterState: state.slice(), mutations: [], uncertainty: [] };
+      }
+    }
+  });
+  const settledRosterBeforeNextDecision = structuredClone(healResult.afterState);
+  assert.throws(() => reviveTransition(healResult.afterState, nextAction, {
+    rng: new RandomStream(761), eventKey: 'native-token-sequential-revive-shortfall'
+  }), error => error?.code === 'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+  'the next Native action preflight rejects against the previous action\'s settled ledger');
+  assert.equal(reviveResolverCalls, 0,
+    'an unaffordable next action is rejected before any resolver or side effect');
+  assert.deepEqual(healResult.afterState, settledRosterBeforeNextDecision,
+    'a rejected next decision preserves the previously committed settled roster exactly');
+}
+
 // Both maintained consumers share this pure post-action projection. Exercise
 // cost phases, survival gating, cap headroom and safe-integer overflow here;
 // the Native and StrategicPolicy integration checks below then prove both
