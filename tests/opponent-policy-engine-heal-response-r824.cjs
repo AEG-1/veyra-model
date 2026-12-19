@@ -411,6 +411,8 @@ assert.notEqual(nominalBaseHealPolicy.configSha256, attackPolicy.configSha256,
   'the R390 nominal-base-heal policy and attack-only control must have distinct immutable identities');
 const nominalBaseHealDescription = nominalBaseHealPolicy.createPolicy().describe();
 assert.equal(nominalBaseHealDescription.policyFamily, 'r390_nominal_base_heal_value');
+assert.equal(nominalBaseHealPolicy.version, 'r390-nominal-base-heal-value-neutral-assumption-v3',
+  'the stricter knownness contract must have a new immutable R390 policy version');
 assert.equal(nominalBaseHealDescription.supportTargetRule, 'highest_nominal_base_heal');
 assert.equal(nominalBaseHealDescription.healRateSource, 'src/core/skill_rules.js canonical Heal entry');
 assert.equal(nominalBaseHealDescription.healValueInterpretation,
@@ -488,6 +490,42 @@ assert.match(nominalBaseHealDescription.healValueUnknowns,
   assert.deepEqual(policy.snapshotState(), stateBefore,
     'known Miracle Thread reduction must not advance or mutate R390 policy state');
 }
+
+
+ // Missing modifier state is unknown, never an implicit zero. R390 must
+ // preserve its actor profile when any legal Heal recipient lacks the exact
+ // public input needed by the neutral-assumption base-heal estimate.
+for (const missingField of ['poisonTurns', 'miracleThreadHealCut']) {
+  const input = makeHealTargetSelectionInput();
+  delete input.observation.units[1].public[missingField];
+  const policy = nominalBaseHealPolicy.createPolicy();
+  const stateBefore = policy.snapshotState();
+  const expectedUnknown = missingField === 'poisonTurns'
+    ? 'poison_state_unknown' : 'miracle_thread_heal_cut_unknown';
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R390_HEAL_MODIFIERS_UNMODELED'
+      && error.targetRef === 'self:2'
+      && error.unmodeledRecipientModifiers.includes(expectedUnknown),
+  'missing ' + missingField + ' must block nominal base-heal ranking');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'missing ' + missingField + ' must not advance or mutate R390 policy state');
+}
+
+{
+  const input = makeHealTargetSelectionInput();
+  input.observation.units[1].public.poisonTurns = '0';
+  const policy = nominalBaseHealPolicy.createPolicy();
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R390_HEAL_MODIFIERS_UNMODELED'
+      && error.targetRef === 'self:2'
+      && error.unmodeledRecipientModifiers.includes('poison_state_unknown'),
+  'malformed Poison duration must not be treated as an explicit neutral state');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'malformed Poison duration must not advance or mutate R390 policy state');
+}
+
+
 
 assert.notEqual(tokenConservationPolicy.configSha256, triagePolicy.configSha256,
   'R381 token conservation must have its own immutable policy identity');
@@ -775,17 +813,26 @@ function makeHealTargetSelectionInput() {
         {
           ref: 'self:1',
           side: 'self',
-          public: { alive: true, hp: 80, maxHP: 100 }
+          public: {
+            alive: true, hp: 80, maxHP: 100,
+            poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+          }
         },
         {
           ref: 'self:2',
           side: 'self',
-          public: { alive: true, hp: 10, maxHP: 100 }
+          public: {
+            alive: true, hp: 10, maxHP: 100,
+            poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+          }
         },
         {
           ref: 'self:3',
           side: 'self',
-          public: { alive: true, hp: 50, maxHP: 100 }
+          public: {
+            alive: true, hp: 50, maxHP: 100,
+            poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+          }
         }
       ]
     },
