@@ -89,6 +89,7 @@ for (const file of [
   'tests/opponent-policy-engine-shield-synergy-r824.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-poison-synergy-r824.cjs',
+  'tests/opponent-policy-engine-revive-response-r824.cjs',
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
