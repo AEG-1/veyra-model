@@ -204,12 +204,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  modular-source-validation:
-    name: R508 modular integrity, builds and smoke tests
+  modular-source-build:
+    name: R508 modular build and release gate
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -226,8 +226,6 @@ jobs:
         run: npm run build:refresh
       - name: Verify generated source and build outputs
         run: npm run build:verify
-      - name: Run module smoke and equivalence tests
-        run: npm run test:smoke
       - name: Confirm release build remains fail-closed
         shell: bash
         run: |
@@ -240,16 +238,47 @@ jobs:
             exit 1
           fi
           test ! -e dist/veyra-player-userscript-r508.js
-
-      - name: Upload exact generated source/build provenance
+      - name: Upload the exact generated build for isolated test groups
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-generated-build-provenance-${{ github.sha }}
+          name: veyra-modular-build-${{ github.sha }}
           path: |
-            build/module-registry.json
+            build/
+            dist/
             SHA256SUMS_SOURCE.txt
-            build/SHA256SUMS_DIST.txt
             work/CURRENT_ENGINE.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+
+  modular-source-tests:
+    name: R508 modular smoke tests (${{ matrix.test_group }})
+    needs: [repository-preflight, modular-source-build]
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        test_group:
+          - mechanics
+          - action-runtime
+          - browser-userscript
+          - training-evaluation
+          - historical-data
+          - repository-build-integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the exact-head generated build
+        uses: actions/download-artifact@v4
+        with:
+          name: veyra-modular-build-${{ github.sha }}
+          path: .
+      - name: Run the complete canonical test group
+        run: node scripts/run-test-groups.js "${{ matrix.test_group }}"
