@@ -5975,14 +5975,20 @@ async function main() {
     'malformed');
 
 
-  const inheritedResourceDescriptor = pageAllowedModesFeatureProbe(
-    { present: false },
-    { inheritedFields: { resource_cost: 1, requires_full_resource: true }, observationOnly: true }
-  );
-  assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
-    'inherited');
-  assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
-    'inherited');
+  const inheritedResourceRaw = Object.create({
+    resource_cost: 1,
+    requires_full_resource: true
+  });
+  Object.defineProperties(inheritedResourceRaw, {
+    id: { value: 'skill-heal', enumerable: true },
+    name: { value: 'Heal', enumerable: true }
+  });
+  const inheritedResourceMetadata = R420.normalizeDescriptorMetadata(inheritedResourceRaw, 0);
+  const inheritedResourceSourceStates =
+    Object.getOwnPropertyDescriptor(inheritedResourceMetadata, 'resourceDescriptorSourceStates').value;
+  assert.equal(inheritedResourceSourceStates.descriptorResourceCost, 'inherited');
+  assert.equal(inheritedResourceSourceStates.requiresFullResource, 'inherited',
+    'R420 records inherited fields while the R244 adapter rejects them before a Native candidate can exist');
 
 
   const nonEnumerableResourceDescriptor = pageAllowedModesFeatureProbe(
