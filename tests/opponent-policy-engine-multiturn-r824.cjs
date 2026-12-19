@@ -3218,6 +3218,25 @@ const r389ControlPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischargePolicyDescriptor({
   id: 'r824-r389-full-meter-ultimate-discharge'
 });
+
+// StrategicMechanicsR824 intentionally accepts only its own-data policy
+// descriptor contract (id/version/configSha256/createPolicy). The broader
+// Ensemble descriptor also exposes describe(), which is metadata API rather
+// than a rollout input. Adapt at this consumer boundary instead of widening
+// normalizeContext() to accept arbitrary methods or metadata.
+const r389StrategicConsumerPolicy = Object.freeze({
+  id: r389UltimatePolicy.id,
+  version: r389UltimatePolicy.version,
+  configSha256: r389UltimatePolicy.configSha256,
+  createPolicy: r389UltimatePolicy.createPolicy
+});
+assert.deepEqual(Object.keys(r389StrategicConsumerPolicy).sort(),
+  ['configSha256', 'createPolicy', 'id', 'version'],
+  'R389 Strategic Move adapter must expose only the bounded R824 descriptor contract');
+assert.equal(Object.prototype.hasOwnProperty.call(r389StrategicConsumerPolicy, 'describe'), false,
+  'R389 metadata methods must not leak into the strict rollout context');
+assert.equal(r389StrategicConsumerPolicy.createPolicy, r389UltimatePolicy.createPolicy,
+  'R389 Strategic Move adapter must preserve the original stateful policy factory');
 assert.equal(skillRules.getSkill('Deadeye Release').ultimate, false);
 assert.equal(skillRules.getSkill('Piercing Starshot').ultimate, true);
 assert.equal(R389UltimatePolicy.R389_SUPPORTED_ULTIMATES.includes('Piercing Starshot'), true);
@@ -3993,7 +4012,7 @@ const r389StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
   hypothesisSet: r389ConsumerHypotheses,
   baselineLegalActions: r389PreparedRootCandidates,
   stateWorlds: r389Worlds,
-  opponentPolicies: [r389ControlPolicy, r389UltimatePolicy],
+  opponentPolicies: [r389ControlPolicy, r389StrategicConsumerPolicy],
   legalActionsProvider: r389ResponseLegalActionsProvider,
   legalActionProviderIdentity: r389ProviderIdentity,
   maxCells: 4
