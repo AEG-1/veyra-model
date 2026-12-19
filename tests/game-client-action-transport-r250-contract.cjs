@@ -5930,17 +5930,17 @@ async function main() {
   assert.equal(staleResourceDescriptorFeatures.actorPrivateR422_requiresFullResourceFalse, 0,
     'resource descriptor observations from another GET response must not cross actor-response identity');
 
-  let resourceCostGetterCalls = 0;
+  let r422ResourceCostGetterCalls = 0;
   const accessorResourceDescriptor = {};
   Object.defineProperty(accessorResourceDescriptor, 'resource_cost', {
     configurable: true, enumerable: true,
-    get() { resourceCostGetterCalls += 1; return 0; }
+    get() { r422ResourceCostGetterCalls += 1; return 0; }
   });
   assert.throws(
     () => R420.normalizeDescriptorMetadata(accessorResourceDescriptor, 0),
     error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
   );
-  assert.equal(resourceCostGetterCalls, 0,
+  assert.equal(r422ResourceCostGetterCalls, 0,
     'R422 resource descriptor accessors are rejected without invoking their getters');
 
   const teamOnlyPageMode = pageAllowedModesFeatureProbe({
