@@ -67,6 +67,14 @@ assert.ok(selectionRunnerSource.includes(
   'getR557V4SelectionTrainingAuthorization(plan, runtime)'
 ), 'reservation helpers must consume the source capability through the digest-validating authorization boundary');
 
+assert.ok(selectionRunnerSource.includes(
+  "requireR557V4SelectionPlanCapability(plan, 'model-selection attempt reservation', runtime)"
+), 'attempt reservation must verify plan integrity before writing the marker');
+assert.ok(selectionRunnerSource.includes(
+  "requireR557V4SelectionPlanCapability(plan, 'model-selection attempt validation', runtime)"
+), 'attempt validation must verify plan integrity before accepting the marker');
+
+
 
 
 {
