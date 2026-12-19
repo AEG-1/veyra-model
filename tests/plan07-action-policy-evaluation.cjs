@@ -4078,19 +4078,21 @@ try {
       return Reflect.ownKeys(source);
     }
   });
+  let poisonedArtifactError = null;
   try {
-    assert.throws(
-      () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(
-        poisonArtifactIntrinsics(privateResearchModelArtifact)
-      ),
-      error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
-      'a root Proxy that poisons ambient descriptor and array intrinsics is rejected'
+    PolicyRuntime.validateOwnerPrivateActionValueResearchModel(
+      poisonArtifactIntrinsics(privateResearchModelArtifact)
     );
+  } catch (error) {
+    poisonedArtifactError = error;
   } finally {
     Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
     Array.isArray = originalArrayIsArray;
     Array.prototype.slice = originalArraySlice;
   }
+  assert.equal(poisonedArtifactError?.code, 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a root Proxy that poisons ambient descriptor and array intrinsics is rejected');
+
 
   const mutableResearchRun = {
     ...syntheticResearchRun,
@@ -4118,17 +4120,81 @@ try {
       providerBindings: poisonArtifactIntrinsics(syntheticResearchResult.providerBindings)
     }
   };
+  let nestedProxyRunError = null;
   try {
-    assert.throws(
-      () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(nestedProxyRun),
-      error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
-      'a nested result/provider-binding Proxy that poisons ambient intrinsics is rejected'
-    );
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(nestedProxyRun);
+  } catch (error) {
+    nestedProxyRunError = error;
   } finally {
     Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
     Array.isArray = originalArrayIsArray;
     Array.prototype.slice = originalArraySlice;
   }
+  assert.equal(nestedProxyRunError?.code, 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a nested result/provider-binding Proxy that poisons ambient intrinsics is rejected');
+
+
+  let descriptorDriftReads = 0;
+  const descriptorDriftArtifact = new Proxy(privateResearchModelArtifact, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'schema' && descriptorDriftReads++ > 0) {
+        return { ...descriptor, value: 'veyra.owner_private_action_value_research_model.tampered' };
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(descriptorDriftArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a Proxy that changes a previously captured own descriptor is rejected'
+  );
+
+  let ownKeysDriftReads = 0;
+  const ownKeysDriftArtifact = new Proxy({ ...privateResearchModelArtifact }, {
+    ownKeys(target) {
+      ownKeysDriftReads += 1;
+      const keys = Reflect.ownKeys(target);
+      return ownKeysDriftReads === 1 ? keys : [...keys, 'lateInjectedField'];
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(ownKeysDriftArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a Proxy that changes its own-key set during the snapshot is rejected'
+  );
+
+  const cyclicResearchArtifact = { ...privateResearchModelArtifact };
+  cyclicResearchArtifact.self = cyclicResearchArtifact;
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(cyclicResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'cyclic research artifacts are rejected instead of being partially retained'
+  );
+
+  const sparseFeatureNames = new Array(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
+  sparseFeatureNames[0] = PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES[0];
+  const sparseResearchArtifact = {
+    ...privateResearchModelArtifact,
+    featureNames: sparseFeatureNames
+  };
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(sparseResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'sparse feature-name arrays are rejected at artifact ingress'
+  );
+
+  const exoticFeatureNames = PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice();
+  Object.setPrototypeOf(exoticFeatureNames, { inheritedFeatureName: 'not-allowed' });
+  const exoticResearchArtifact = {
+    ...privateResearchModelArtifact,
+    featureNames: exoticFeatureNames
+  };
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(exoticResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'arrays with an inherited/exotic prototype are rejected at artifact ingress'
+  );
 
   const accessorResearchRun = { ...syntheticResearchRun };
   Object.defineProperty(accessorResearchRun, 'providerVersion', {
