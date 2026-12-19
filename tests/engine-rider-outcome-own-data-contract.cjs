@@ -132,10 +132,13 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
     'attacker and defender modifiers come from the descriptor-backed effect rows rather than Proxy [[Get]] alternatives');
   assert.equal(actual.damage.retaliation.dealt, expected.damage.retaliation.dealt,
     'retaliation formula also consumes detached defender modifier rows');
-  assert.strictEqual(source.attacker.effects, attackerEffects,
-    'the caller-owned attacker effect array remains present on the original combatant');
-  assert.strictEqual(source.defender.effects, defenderEffects,
-    'the caller-owned defender effect array remains present on the original combatant');
+  // The owner-action clock may publish new effect arrays as it consumes
+  // timed rows. Compare the post-action rows with the plain control instead
+  // of requiring Proxy-array reference identity after a legitimate clock write.
+  assert.deepEqual(source.attacker.effects, plain.attacker.effects,
+    'attacker effect rows after the action match the ordinary descriptor-snapshot control');
+  assert.deepEqual(source.defender.effects, plain.defender.effects,
+    'defender effect rows after the action match the ordinary descriptor-snapshot control');
 }
 
 // A descriptor callback while copying ordinary Slash effect rows must not
