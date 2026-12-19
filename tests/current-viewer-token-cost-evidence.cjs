@@ -100,6 +100,8 @@ const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
+const LiveMechanicsHypothesisProvider = __require('src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 const NativeTransition = __require('src/core/native_transition.js');
 const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
@@ -1871,6 +1873,131 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'data/skill_book.json',
     'data/skill_cost_reference_2026-11-06.json'
   ]);
+}
+
+// End-to-end lifecycle hypothesis admission: the actual strict R244 factory
+// preserves same-response lifecycle field presence/type only in its private
+// Native sidecar. The candidate never enters the ordinary legal-action list;
+// the live mechanics provider emits only unweighted field-family-compatible
+// alternatives bound to that exact Native-issued candidate and decision key.
+{
+  const payload = battlePayload('Fireball', 6);
+  payload.me.tokens = 40;
+  payload.teams.ally.players_by_num['1'].tokens = 40;
+  payload.teams.ally.players_by_num['1'].tokens_max = 40;
+  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Mage';
+  payload.teams.ally.players_by_num['1'].role = 'Mage';
+  payload.me.skills[0].free_token_proc = false;
+  payload.me.skills[0].token_refund = 0;
+
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.ok(actor);
+  assert.equal(actor.class, 'Mage');
+  assert.equal(actor.tokens, 40);
+  assert.equal(actor.tokensMax, 40);
+
+  const provider =
+    CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const context = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.equal(legal.length, 0,
+    'a lifecycle-bearing action is not admitted to ordinary live/legal candidates');
+  const sidecars = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(legal);
+  assert.equal(sidecars.length, 1,
+    'the exact independently validated lifecycle action is retained only in Native private metadata');
+  const candidate = sidecars[0];
+  assert.equal(candidate.skill.name, 'Fireball');
+  assert.equal(candidate.tokenTransition.cost, 6,
+    'the canonical Native debit remains the baseline transition');
+  assert.deepEqual(candidate.legalityEvidence.tokenLifecycleObservation, {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: [
+      { name: 'free_token_proc', valueState: 'boolean_false' },
+      { name: 'token_refund', valueState: 'number_zero' }
+    ]
+  });
+  assert.equal(candidate.legalityEvidence.hypothesisOnlyTokenCandidateKind,
+    'token_lifecycle_unresolved');
+  assert.equal(candidate.legalityEvidence.tokenCost.readiness.status, 'satisfied');
+  const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(candidate);
+  assert.equal(issuerBinding.candidateKind, 'token_lifecycle_unresolved');
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    candidate, bridge.actorId, 40, 40, 6, issuerBinding.decisionKey,
+    'token_lifecycle_unresolved'), true);
+
+  const hypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: bridge.actorId,
+    currentRoster: bridge.roster,
+    currentLegalActions: legal,
+    nativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    eventEvidence: {
+      matchId: 7001,
+      turnNo: 4,
+      cursor: {
+        sinceLogId: normalized.stream.lastLogId,
+        lastLogId: normalized.stream.lastLogId,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [],
+      supportObservations: [],
+      attackObservations: [],
+      effectObservations: []
+    },
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.ok(hypothesisSet,
+    'the live mechanics path must materialize decision-bound simulator worlds for the Native lifecycle sidecar');
+  assert.equal(hypothesisSet.coverage.probabilitiesAssigned, false);
+  assert.equal(hypothesisSet.coverage.truncated, false);
+  const tokenPolicies = [];
+  for (const scenario of hypothesisSet.scenarios) {
+    const trace = scenario.hypothesisTrace.find(row =>
+      row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
+    if (!trace) continue;
+    tokenPolicies.push(trace.engineAssumptions.tokenTransitionPolicy);
+    assert.equal(trace.evidenceClass, 'simulator_assumption');
+    assert.equal(scenario.initialState.find(unit => unit.id === bridge.actorId).tokens, 40,
+      'simulator assumptions never patch the observed token ledger');
+  }
+  assert.equal(tokenPolicies.length, 4,
+    'the field-bound unweighted worlds include baseline, after-action debit, free-proc, and two refund survival alternatives');
+  assert.ok(tokenPolicies.every(policy =>
+    policy.hypothesisOnlyCandidate === true
+      && policy.hypothesisOnlyCandidateKind === 'token_lifecycle_unresolved'
+      && policy.nativeDecisionKey === issuerBinding.decisionKey
+      && policy.actorId === bridge.actorId
+      && policy.canonicalCost === 6
+  ), 'every settlement policy retains the exact candidate/decision/actor/canonical-cost identity');
+  assert.deepEqual(
+    tokenPolicies.map(policy => policy.gainMode).sort(),
+    ['none', 'none', 'refund_cost', 'refund_cost']
+  );
+  assert.equal(hypothesisSet.coverage.liveSubmissionAuthorized, false,
+    'the counterfactual token transition path never authorizes a live write');
 }
 
 // End-to-end token-settlement provenance from the real current-viewer
