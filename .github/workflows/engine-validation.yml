@@ -293,12 +293,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Regenerate exact-head source manifests in the clean checkout
+      - name: Refresh exact-head source manifests and deterministic build outputs in the clean checkout
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/refresh-source-manifests.js
-      - name: Run repository/build-integrity group in a clean source checkout
+        run: npm run build:refresh
+      - name: Run repository/build-integrity group in the refreshed source checkout
         run: node scripts/run-test-groups.js repository-build-integrity
 
   modular_source_training_evaluation:
