@@ -494,12 +494,18 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     },
     ranking,
     candidateOutcomeExpansion: {
-      status: outcomeExpansion.status,
+      status: ranking.providerOutcomeExpansion?.status
+          === 'provider_produced_spellbreaker_candidate_not_expanded'
+        ? ranking.providerOutcomeExpansion.status : outcomeExpansion.status,
       addedGroupCount: outcomeExpansion.addedGroupCount,
       candidateCount: outcomeExpansion.candidateCount,
       baseScenarioCount: outcomeExpansion.baseScenarioCount,
       generatedScenarioCount: outcomeExpansion.generatedScenarioCount,
       maximumScenarioCount: outcomeExpansion.maximumScenarioCount ?? 256,
+      providerUnsupportedCandidateCount:
+        ranking.providerOutcomeExpansion?.unsupportedCandidateCount ?? 0,
+      providerAffectedWorldIndexes:
+        ranking.providerOutcomeExpansion?.affectedWorldIndexes ?? [],
       probabilitiesAssigned: false
     },
     candidateProvider: {
