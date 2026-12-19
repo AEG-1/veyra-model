@@ -645,8 +645,13 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
       const validChannels = channelsField.status === 'data' && channelsField.value
         && typeof channelsField.value === 'object'
         && !runtimeArrayIsArray(channelsField.value);
-      if (validSchema && provenanceField.status === 'data'
-          && typeof provenanceField.value === 'string' && validChannels) {
+      const validProvenance = provenanceField.status === 'data'
+        && runtimeArrayIncludes([
+          'r244_same_response_declared', 'source_field_state_projection',
+          'engine_state_projection', 'invalid_r244_profile_uninspectable',
+          'source_ledger_uninspectable'
+        ], provenanceField.value);
+      if (validSchema && validProvenance && validChannels) {
         profileState = 'data';
         profileProvenance = provenanceField.value;
         channels = channelsField.value;
