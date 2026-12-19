@@ -413,6 +413,33 @@ assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),tr
   'the panel shows reconciliation status');
 assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),false,
   'unrecognized source-wire labels and unrelated descriptor fields are withheld');
+// The view layer independently bounds an ordinal against the same source
+// candidate-union count. A malformed or stale upstream projection must not
+// display a candidate that does not exist in the current response.
+{
+  const readiness = status.lastResult.currentViewerReadinessRankings;
+  const originalCoverage = readiness.observationCoverage;
+  const originalProfiles = readiness.readinessRankings;
+  readiness.observationCoverage = {
+    ...originalCoverage,
+    complete: true,
+    totalCandidateCount: 1
+  };
+  readiness.readinessRankings = [{
+    id: 'descriptor_ignored',
+    status: 'unique_best_under_interpretation',
+    candidateCount: 1,
+    rankedCandidateCount: 1,
+    candidateRankings: [{ candidateIndex: 1, rank: 1, worstCaseScore: 0.9 }]
+  }];
+  panel.refresh();
+  assert.doesNotMatch(decisionPreviewText.textContent, /Candidate 2: readiness rank 1/,
+    'the panel must suppress ordinals outside the source candidate union');
+  readiness.observationCoverage = originalCoverage;
+  readiness.readinessRankings = originalProfiles;
+  panel.refresh();
+}
+
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
   'Actor mapping: verified for turn 4.',
