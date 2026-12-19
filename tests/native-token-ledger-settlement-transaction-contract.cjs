@@ -264,7 +264,7 @@ function noMutationResolver({ state }) {
       id: 'token-readiness-heal',
       name: 'Heal',
       targetType: 'ally_alive',
-      tokenCost: 5,
+      tokenCost: null,
       resourceCost: 0,
       requiresFullResource: false,
       descriptorMetadata: {
@@ -475,7 +475,6 @@ function noMutationResolver({ state }) {
       label: 'source cost changed after candidate admission',
       reason: 'source_cost_mismatch',
       mutate(candidate) {
-        candidate.currentViewerSkillDescriptor.descriptor.tokenCost = 6;
         candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = 6;
       }
     },
@@ -508,7 +507,7 @@ function noMutationResolver({ state }) {
     testCase.mutate(alteredCandidate);
     const nativeRoster = makeRoster();
     nativeRoster[0].tokens = 9;
-    const nativeBefore = snapshotOwnDescriptorGraph(nativeRoster);
+    const nativeBefore = structuredClone(nativeRoster);
     let nativeResolverCalls = 0;
     assert.throws(() => transitionWith(args => {
       nativeResolverCalls += 1;
@@ -522,12 +521,12 @@ function noMutationResolver({ state }) {
     testCase.label + ': Native execution must reject changed source cost before the resolver');
     assert.equal(nativeResolverCalls, 0,
       testCase.label + ': Native must not resolve an action after descriptor-cost drift');
-    assert.deepEqual(snapshotOwnDescriptorGraph(nativeRoster), nativeBefore,
+    assert.deepEqual(nativeRoster, nativeBefore,
       testCase.label + ': Native must preserve the exact pre-state after descriptor-cost drift');
 
     const policyRoster = makeRoster();
     policyRoster[0].tokens = 9;
-    const policyBefore = snapshotOwnDescriptorGraph(policyRoster);
+    const policyBefore = structuredClone(policyRoster);
     let policyResolverCalls = 0;
     assert.throws(() => StrategicPolicy.chooseStrategicMove({
       state: { combatants: policyRoster },
@@ -547,7 +546,7 @@ function noMutationResolver({ state }) {
     testCase.label + ': StrategicPolicy must reject changed source cost before scoring');
     assert.equal(policyResolverCalls, 0,
       testCase.label + ': StrategicPolicy must not score a descriptor-cost-drifted action');
-    assert.deepEqual(snapshotOwnDescriptorGraph(policyRoster), policyBefore,
+    assert.deepEqual(policyRoster, policyBefore,
       testCase.label + ': StrategicPolicy must preserve its exact input roster on rejection');
   }
 

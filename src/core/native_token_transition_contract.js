@@ -598,9 +598,15 @@ function validateCurrentViewerSkillDescriptorCost({
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
       'not_nonnegative_safe_integer');
   }
-  const normalizedCost = ownEnumerableDataValue(skillDescriptor, 'tokenCost', label + '.descriptor.tokenCost');
-  if (!NUMBER_IS_SAFE_INTEGER(normalizedCost) || normalizedCost < 0 || normalizedCost !== rawCost) {
-    tokenReadinessFailure(label + '.descriptor.tokenCost', 'normalized_cost_mismatch');
+  // tokenCost is an optional adapter convenience projection. Some R244
+  // evidence paths deliberately leave it null to preserve raw descriptor
+  // typing; it is not an authority or a condition for accepting raw JSON data.
+  // Bind the preserved wire cost directly to the canonical action skill and
+  // the prepared transaction instead.
+  const actionSkillCost = ownEnumerableDataValue(skill, 'cost', 'action.skill.cost');
+  if (!NUMBER_IS_SAFE_INTEGER(actionSkillCost) || actionSkillCost < 0 || actionSkillCost !== rawCost) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'canonical_skill_cost_mismatch');
   }
   const ledgerCost = ownEnumerableDataValue(transition, 'cost', 'transition.cost');
   if (!NUMBER_IS_SAFE_INTEGER(ledgerCost) || ledgerCost < 0 || ledgerCost !== rawCost) {
