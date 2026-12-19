@@ -1,5 +1,7 @@
 'use strict';
 
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
+
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 
@@ -557,7 +559,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   return LIVE_PROVIDER_OBJECT_FREEZE(value);
 }
 
- function engineAssumptionsFromTrustedTrace(trace) {
+ function engineAssumptionsFromTrustedTrace(trace, nativeHypothesisOnlyTokenCandidates = []) {
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) {
     throw new TypeError('trusted hypothesis trace must be an array');
   }
@@ -615,6 +617,15 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
               && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
                 || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
+        }
+        if (policy.hypothesisOnlyCandidate === true) {
+          if (!LIVE_EMPTY_ARRAY_IS_ARRAY(nativeHypothesisOnlyTokenCandidates)
+              || !nativeHypothesisOnlyTokenCandidates.some(candidate =>
+                NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+                  candidate, policy.actorId, undefined, undefined, policy.canonicalCost)
+                && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity)) {
+            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
+          }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
           actorId: policy.actorId,
@@ -2055,7 +2066,8 @@ function buildLiveHypothesisSet({
   sourceCursor,
   hypothesisGroups,
   unmodeledMechanics = [],
-  maxScenarioCount = 64
+  maxScenarioCount = 64,
+  nativeHypothesisOnlyTokenCandidates = []
 } = {}) {
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(matchId)) || LIVE_EMPTY_NUMBER(matchId) < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(turnNo)) || LIVE_EMPTY_NUMBER(turnNo) < 0
@@ -2262,7 +2274,9 @@ function buildLiveHypothesisSet({
       hypothesisOnly: true,
       hypothesisTrace: trace
     };
-    const engineAssumptions = engineAssumptionsFromTrustedTrace(trace);
+    const engineAssumptions = engineAssumptionsFromTrustedTrace(
+      trace, nativeHypothesisOnlyTokenCandidates
+    );
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, engineAssumptions.aegisOverkillPolicy
     );
