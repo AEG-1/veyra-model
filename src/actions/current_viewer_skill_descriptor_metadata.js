@@ -15,6 +15,7 @@
   const R420_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
   const R420_GET_PROTOTYPE_OF = Object.getPrototypeOf;
   const R420_SET_HAS = R420_SET.prototype.has;
+  const R420_SET_SIZE_GET = R420_GET_OWN_PROPERTY_DESCRIPTOR(R420_SET.prototype, 'size').get;
   const R420_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
   const R420_ERROR = Error;
   const R420_DEFINE_PROPERTY = Object.defineProperty;
