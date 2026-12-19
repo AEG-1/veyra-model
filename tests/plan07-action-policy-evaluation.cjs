@@ -2001,6 +2001,8 @@ try {
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+  const CurrentViewerSkillDescriptorMetadata =
+    require('../src/actions/current_viewer_skill_descriptor_metadata.js');
   const makePublicUnit = (id, side, overrides = {}) => {
     const values = {
       hp: 80, maxHP: 100, alive: true, shield: 20,
@@ -3529,7 +3531,8 @@ try {
       me: {
         user_id: 'u-1', in_match: true, alive: true,
         skills: [{ id: 'live-skill-1', name: 'Slash', target: 'enemy',
-          cost: 0, resource_cost: 0, requires_full_resource: 0 }]
+          cost: 0, resource_cost: 0, requires_full_resource: 0,
+          cooldown_remaining: 2, charges_remaining: 0, available: false }]
       },
       turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
       teams: {
@@ -3583,6 +3586,64 @@ try {
       'same-response actor observation retains the explicit aggregate shield input');
     return observation;
   }
+  function makeR420ReadinessCandidate(observation, baseCandidate, rawReadiness = {
+    cooldown_remaining: 2, charges_remaining: 0, available: false
+  }, descriptorSkillName = 'Slash') {
+    const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
+    assert.ok(responseBinding, 'R420 fixture requires the opaque same-response R244 actor capability');
+    const rawDescriptor = {
+      id: 'live-skill-1',
+      name: descriptorSkillName,
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0,
+      ...rawReadiness
+    };
+    const metadata = CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0);
+    const descriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      matchId: String(responseBinding.matchId),
+      lastLogId: responseBinding.lastLogId,
+      turnNo: responseBinding.turnNo,
+      actorBattleKey: responseBinding.actorUnitKey,
+      viewerUserId: responseBinding.viewerUserId,
+      viewerSide: responseBinding.actorSide,
+      pageUserId: responseBinding.pageUserId,
+      pageUserIdType: responseBinding.pageUserIdType,
+      skills: [{
+        id: 'live-skill-1',
+        name: descriptorSkillName,
+        targetType: 'enemy',
+        tokenCost: 0,
+        resourceCost: 0,
+        requiresFullResource: false,
+        descriptorMetadata: metadata
+      }]
+    });
+    const skill = descriptorBinding.skills[0];
+    return {
+      ...baseCandidate,
+      currentViewerSkillDescriptor: {
+        schema: descriptorBinding.schema,
+        source: descriptorBinding.source,
+        identity: descriptorBinding.identity,
+        descriptor: {
+          id: skill.id,
+          name: skill.name,
+          descriptorMetadata: skill.descriptorMetadata
+        }
+      },
+      legalityEvidence: {
+        ...(baseCandidate.legalityEvidence || {}),
+        currentViewerSkillDescriptor: {
+          source: descriptorBinding.source,
+          identity: { ...descriptorBinding.identity },
+          descriptorSchema: metadata.descriptorSchema,
+          sourceFieldsPresent: metadata.sourceFieldsPresent
+        }
+      }
+    };
+  }
 
   let r244AccessorCalls = 0;
   const r244AttackCandidate = {
@@ -3610,7 +3671,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v2');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v3');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -3915,10 +3976,10 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v2');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 129);
+    'veyra.owner_private_action_features.r244.v3');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 168);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 195);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 234);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
@@ -3941,6 +4002,105 @@ try {
   assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 0);
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleMissing, 0);
+
+  const boundReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  const boundReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, boundReadinessCandidate
+  );
+  assert.equal(boundReadinessFeatures.actorPrivateR420_readinessBindingBound, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_readinessBindingMissing, 0);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 2);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1,
+    'observed zero charges remain known rather than becoming missing');
+  assert.equal(boundReadinessFeatures.actorPrivateR420_availableFalse, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_availableTrue, 0,
+    'explicit false availability remains distinct from missing');
+  assert.equal(boundReadinessFeatures.isAttack, 1,
+    'an observed false availability flag is not converted into a candidate-legality filter');
+
+  const noReadinessDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, r244AttackCandidate
+  );
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_readinessBindingMissing, 1);
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+
+  const staleReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  staleReadinessCandidate.currentViewerSkillDescriptor.identity.matchId = '7002';
+  const staleReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, staleReadinessCandidate
+  );
+  assert.equal(staleReadinessFeatures.actorPrivateR420_readinessBindingStale, 1);
+  assert.equal(staleReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0,
+    'stale descriptor readiness must not enter action features');
+
+  const mismatchedSkillCandidate = makeR420ReadinessCandidate(
+    boundObservation, r244AttackCandidate,
+    { cooldown_remaining: 4, charges_remaining: 1, available: true }, 'Heal'
+  );
+  const mismatchedSkillFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, mismatchedSkillCandidate
+  );
+  assert.equal(mismatchedSkillFeatures.actorPrivateR420_readinessBindingSkillMismatch, 1);
+  assert.equal(mismatchedSkillFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+
+  const nullReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
+    cooldown_remaining: null, charges_remaining: null, available: null
+  });
+  const nullReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, nullReadinessCandidate
+  );
+  assert.equal(nullReadinessFeatures.actorPrivateR420_cooldownRemainingNull, 1);
+  assert.equal(nullReadinessFeatures.actorPrivateR420_chargesRemainingNull, 1);
+  assert.equal(nullReadinessFeatures.actorPrivateR420_availableNull, 1);
+
+  const missingReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {});
+  const missingReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, missingReadinessCandidate
+  );
+  assert.equal(missingReadinessFeatures.actorPrivateR420_cooldownRemainingMissing, 1);
+  assert.equal(missingReadinessFeatures.actorPrivateR420_chargesRemainingMissing, 1);
+  assert.equal(missingReadinessFeatures.actorPrivateR420_availableMissing, 1);
+
+  const numericStringReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
+    cooldown_remaining: '3', charges_remaining: '0', available: '1'
+  });
+  const numericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, numericStringReadinessCandidate
+  );
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
+
+  let readinessGetterCalls = 0;
+  const accessorReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  Object.defineProperty(
+    accessorReadinessCandidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
+    'cooldownRemaining',
+    { configurable: true, enumerable: true, get() {
+      readinessGetterCalls += 1;
+      return 5;
+    } }
+  );
+  const accessorReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, accessorReadinessCandidate
+  );
+  assert.equal(readinessGetterCalls, 0,
+    'R420 readiness accessors are never invoked by the model feature provider');
+  assert.equal(accessorReadinessFeatures.actorPrivateR420_cooldownRemainingAccessor, 1);
+
+  const inheritedReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  const inheritedMetadata = inheritedReadinessCandidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+  delete inheritedMetadata.cooldownRemaining;
+  Object.setPrototypeOf(inheritedMetadata, { cooldownRemaining: 2 });
+  const inheritedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, inheritedReadinessCandidate
+  );
+  assert.equal(inheritedReadinessFeatures.actorPrivateR420_cooldownRemainingInherited, 1,
+    'inherited readiness values never become observed features');
 
   const differentEngineScaleObservation = makeSourceBoundR244TrainingObservation(200, null, 200);
   const differentEngineActor = differentEngineScaleObservation.units.find(row =>
@@ -3987,8 +4147,11 @@ try {
       : makeR244Observation({ attackCore: { value: attackCore } }, {
         omitProfile: true, omitSourceLedger: provenance === 'engine_state'
       });
+    const attackCandidate = provenance === 'r244'
+      ? makeR420ReadinessCandidate(observation, r244AttackCandidate)
+      : r244AttackCandidate;
     const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-      observation, r244AttackCandidate
+      observation, attackCandidate
     );
     const nativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244NativeCandidate
@@ -3999,6 +4162,13 @@ try {
     const nativeUtility = attackPreferred ? 0 : 10;
     row.actions[0].features = attackFeatures;
     row.actions[1].features = nativeFeatures;
+    if (provenance === 'r244') {
+      assert.equal(attackFeatures.actorPrivateR420_readinessBindingBound, 1,
+        'same-response R420 readiness features reach the paired action model row');
+      assert.equal(attackFeatures.actorPrivateR420_cooldownRemainingValue, 2);
+      assert.equal(attackFeatures.actorPrivateR420_chargesRemainingZero, 1);
+      assert.equal(attackFeatures.actorPrivateR420_availableFalse, 1);
+    }
     row.actions[0].meanUtility = attackUtility;
     row.actions[1].meanUtility = nativeUtility;
     row.actions[0].scenarioUtilities = row.actions[0].scenarioUtilities.map(item => ({
