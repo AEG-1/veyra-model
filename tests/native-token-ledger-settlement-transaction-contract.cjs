@@ -534,7 +534,9 @@ function noMutationResolver({ state }) {
   // The sourceFieldsPresent length trap then mutates already-read identity and/or
   // raw source cost; the final confirmation must reject before either consumer
   // reaches resolver work and without changing the action graph or actor roster.
-  function makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost }) {
+  function makeDescriptorReadSetDriftCandidate({
+    mutateIdentity, mutateCost, mutateCostAfterSnapshot = false
+  }) {
     const candidate = structuredClone(supplied);
     const before = structuredClone(candidate);
     const originalBinding = candidate.currentViewerSkillDescriptor;
@@ -543,12 +545,29 @@ function noMutationResolver({ state }) {
     const evidenceIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
     const topLevelIdentity = originalBinding.identity;
     const rawDescriptor = metadata.rawDescriptor;
+    const originalSkill = candidate.skill;
     const originalMatchId = evidenceIdentity.matchId;
     const originalTopLevelMatchId = topLevelIdentity.matchId;
     const originalRawCost = rawDescriptor.cost;
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
     let sourceFieldsTrapTriggered = false;
+    let skillCostTrapTriggered = false;
+
+    // This later callback runs only after rawDescriptor.cost has been captured
+    // and compared with the canonical skill cost. The final descriptor sweep
+    // must detect the raw source field changing underneath that accepted view.
+    if (mutateCostAfterSnapshot) {
+      candidate.skill = new Proxy(originalSkill, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'cost' && !skillCostTrapTriggered) {
+            skillCostTrapTriggered = true;
+            rawDescriptor.cost = 6;
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      });
+    }
 
     metadata.sourceFieldsPresent = new Proxy(sourceFields, {
       getOwnPropertyDescriptor(target, key) {
@@ -585,12 +604,14 @@ function noMutationResolver({ state }) {
       originalPushDescriptor,
       wasPushPoisoned: () => pushPoisoned,
       wasSourceFieldsTrapTriggered: () => sourceFieldsTrapTriggered,
+      wasSkillCostTrapTriggered: () => skillCostTrapTriggered,
       restore() {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
         metadata.sourceFieldsPresent = sourceFields;
         evidenceIdentity.matchId = originalMatchId;
         topLevelIdentity.matchId = originalTopLevelMatchId;
         rawDescriptor.cost = originalRawCost;
+        candidate.skill = originalSkill;
         candidate.currentViewerSkillDescriptor = originalBinding;
       }
     };
@@ -611,7 +632,11 @@ function noMutationResolver({ state }) {
     assert.equal(setup.wasPushPoisoned(), true,
       'an early descriptor Proxy must poison ambient Array.prototype.push');
     assert.equal(setup.wasSourceFieldsTrapTriggered(), true,
-      'the later sourceFieldsPresent length Proxy must perform the selected mutation');
+      'the later sourceFieldsPresent length Proxy must run during descriptor validation');
+    if (mutateCostAfterSnapshot) {
+      assert.equal(setup.wasSkillCostTrapTriggered(), true,
+        'the action skill cost descriptor callback must mutate the raw cost after it was captured');
+    }
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
     assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
     assert.equal(failure.field, expectedField);
@@ -639,17 +664,17 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: true,
-      // Native sees the detached top-level/nested identity mismatch first;
-      // StrategicPolicy's scoring-sidecar read order confirms the raw cost
-      // before its identity pair check. Both reject before resolver execution.
-      expectedField: 'decisionSourceBinding',
-      expectedReason: 'current_viewer_identity_mismatch',
+      // The source-field list callback runs before rawCost is captured, so
+      // changing both values is rejected as a canonical skill-cost mismatch.
+      expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
+      expectedReason: 'canonical_skill_cost_mismatch',
       expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
-      expectedPolicyReason: 'source_changed_during_snapshot'
+      expectedPolicyReason: 'canonical_skill_cost_mismatch'
     },
     {
       mutateIdentity: false,
-      mutateCost: true,
+      mutateCost: false,
+      mutateCostAfterSnapshot: true,
       expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
     }
   ];
