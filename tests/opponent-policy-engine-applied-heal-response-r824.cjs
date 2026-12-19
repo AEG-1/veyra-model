@@ -251,6 +251,34 @@ for (const scenario of [
     'R391 must preserve upstream selection when no single applied-heal winner is robust across unknown Miracle Thread states');
 }
 
+// The unknown Miracle Thread alternative belongs to a recipient, not to a
+// candidate row. Two distinct legal Heal candidates for the same recipient
+// must share one hidden-state bit; otherwise impossible cross-candidate states
+// can suppress a winner that is stable for the actual recipient.
+{
+  const fixture = makeFixture({
+    poisonedHP: 2850, poisonedMaxHP: 3000,
+    cleanHP: 100, cleanMaxHP: 700
+  });
+  const input = structuredClone(fixture.input);
+  const clean = input.observation.units.find(unit => unit.ref === 'self:3');
+  clean.public = { ...clean.public, miracleThreadHealCut: 0 };
+  const [healPoisoned, healClean] = input.candidates;
+  const cleanFirst = { ...healClean, handle: 'candidate:0' };
+  const poisonedFirst = {
+    ...healPoisoned, handle: 'candidate:1', variant: 'poisoned-recipient-option-a'
+  };
+  const poisonedSecond = {
+    ...healPoisoned, handle: 'candidate:2', variant: 'poisoned-recipient-option-b'
+  };
+  input.candidates = [cleanFirst, poisonedFirst, poisonedSecond];
+
+  const policy = descriptor.createPolicy();
+  const selected = policy.selectAction(input);
+  assert.equal(selected, 'candidate:1',
+    'same-recipient candidate variants must share the same unknown Miracle Thread state and keep the robust lower-index winner');
+}
+
 // An inherited Miracle Thread value is neither an own-data observation nor
 // an absent field. The prototype-chain snapshot must reject it without reading it.
 {
