@@ -2503,7 +2503,7 @@ function createGameAiBehaviorPolicy(options = {}) {
   }
   const appliedHealTargetPreferenceEnabled = configuration.appliedHealTargetPreference === true;
   const isR391AppliedHealValueVersion = version === R391_APPLIED_HEAL_POLICY_VERSION;
-  const isR394ReviveAttackContributionVersion = version === R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION;
+  const isR394ReviveDamageDealtVersion = version === R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION;
   if (appliedHealTargetPreferenceEnabled !== isR391AppliedHealValueVersion) {
     r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
       'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
@@ -2538,12 +2538,12 @@ function createGameAiBehaviorPolicy(options = {}) {
       'R391 profiles must use the version-pinned highest_applied_heal support-target rule');
   }
   const reviveProfiles = [normalizedDefault, ...Object.values(normalizedProfiles)];
-  if (!isR394ReviveAttackContributionVersion
+  if (!isR394ReviveDamageDealtVersion
       && reviveProfiles.some(profile => profile.reviveTargetRule === 'highest_cumulative_damage_dealt')) {
     r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
       'highest_cumulative_damage_dealt requires the exact R394 policy version');
   }
-  if (isR394ReviveAttackContributionVersion
+  if (isR394ReviveDamageDealtVersion
       && reviveProfiles.some(profile => profile.reviveTargetRule !== 'highest_cumulative_damage_dealt')) {
     r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
       'R394 profiles must retain the version-pinned highest_cumulative_damage_dealt Revive rule');
@@ -2630,12 +2630,12 @@ function createGameAiBehaviorPolicy(options = {}) {
           r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
             'restored highest_applied_heal state requires the exact R391 policy version');
         }
-        if (isR394ReviveAttackContributionVersion
+        if (isR394ReviveDamageDealtVersion
             && restoredProfile.reviveTargetRule !== 'highest_cumulative_damage_dealt') {
           r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
             'restored R394 actor state must retain the version-pinned cumulative damage-dealt Revive rule');
         }
-        if (!isR394ReviveAttackContributionVersion
+        if (!isR394ReviveDamageDealtVersion
             && restoredProfile.reviveTargetRule === 'highest_cumulative_damage_dealt') {
           r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
             'restored highest_cumulative_damage_dealt state requires the exact R394 policy version');
@@ -2701,7 +2701,7 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
-        policyFamily: isR394ReviveAttackContributionVersion
+        policyFamily: isR394ReviveDamageDealtVersion
           ? 'r394_revive_cumulative_damage_dealt'
           : configuration.appliedHealTargetPreference === true
           ? 'r391_applied_heal_value'
@@ -2720,7 +2720,7 @@ function createGameAiBehaviorPolicy(options = {}) {
         defaultReviveTargetRule: normalizedDefault.reviveTargetRule,
         actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
           .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
-        reviveTargetRuleQualification: isR394ReviveAttackContributionVersion
+        reviveTargetRuleQualification: isR394ReviveDamageDealtVersion
           ? 'simulator_only_cumulative_public_damageDealt; own-data decision-time value already present in PUBLIC_UNIT_FIELDS; not a future damage forecast, observed opponent targeting, or server target legality'
           : 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
