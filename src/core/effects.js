@@ -5263,11 +5263,8 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
   const events = [];
   if (!unit.alive) return events;
-  const poisonStatus = inspectPoisonStatus(unit);
-  // Capture all target-owned DoT clocks before any owner-start effect can
-  // mutate HP, shields, counters or the phase marker.
-  const burnStatus = inspectBurnStatus(unit);
-  const bleedStatus = inspectBleedStatus(unit);
+  // Reject duplicate entry before invoking any status descriptor/Proxy hooks;
+  // the Native lifecycle uses the same marker to enforce one owner-start phase.
   const ownerStartPhase = inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
   if (ownerStartPhase.value === true) {
     dotOwnerStartStateFailure(
@@ -5276,6 +5273,11 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
       'DoT owner-start phase has already been applied for this owner turn'
     );
   }
+  const poisonStatus = inspectPoisonStatus(unit);
+  // Capture all target-owned DoT clocks before any owner-start effect can
+  // mutate HP, shields, counters or the phase marker.
+  const burnStatus = inspectBurnStatus(unit);
+  const bleedStatus = inspectBleedStatus(unit);
   const ownerStartReadSet = captureDotOwnerStartReadSet(
     unit, poisonStatus, burnStatus, bleedStatus
   );
