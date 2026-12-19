@@ -1150,6 +1150,9 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
       || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStates)) return null;
   const length = actorObservationReadOwnDataField(fieldsRead.value, 'length');
   if (length.status !== 'data' || length.value !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return null;
+  const responseChannelSnapshots = responseBinding.profileChannelSnapshots;
+  if (!ACTOR_OBSERVATION_ARRAY_IS_ARRAY(responseChannelSnapshots)
+      || responseChannelSnapshots.length !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return null;
   const fieldProofs = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   const seen = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   let allNumericKnown = true;
@@ -1170,9 +1173,30 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
         || actorObservationHasOwn(seen, spec.sourceField)) return null;
     const capturedState = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
     if (capturedState.status !== 'data' || capturedState.value !== state.value) return null;
+    const responseChannel = responseChannelSnapshots[index];
+    const boundEngineField = actorObservationReadOwnDataField(responseChannel, 'engineField');
+    const boundSourceField = actorObservationReadOwnDataField(responseChannel, 'sourceField');
+    const boundState = actorObservationReadOwnDataField(responseChannel, 'state');
+    const boundValue = actorObservationReadOwnDataField(responseChannel, 'value');
+    if (!responseChannel || boundEngineField.status !== 'data'
+        || boundEngineField.value !== spec.engineField
+        || boundSourceField.status !== 'data' || boundSourceField.value !== spec.sourceField
+        || boundState.status !== 'data' || boundState.value !== state.value) return null;
+    const unitValue = actorObservationReadOwnDataField(unit, spec.engineField);
+    if (state.value === 'number_zero' || state.value === 'number_positive') {
+      if (boundValue.status !== 'data' || typeof boundValue.value !== 'number'
+          || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(boundValue.value) || boundValue.value < 0
+          || unitValue.status !== 'data' || unitValue.value !== boundValue.value
+          || (state.value === 'number_zero' ? boundValue.value !== 0 : boundValue.value <= 0)) return null;
+    } else if (boundValue.status !== 'missing') {
+      return null;
+    }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
-      value: Object.freeze({ sourcePath: sourcePath.value, state: state.value })
+      value: Object.freeze({
+        sourcePath: sourcePath.value, state: state.value,
+        ...(boundValue.status === 'data' ? { value: boundValue.value } : {})
+      })
     });
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(seen, spec.sourceField, {
       configurable: false, enumerable: true, writable: false, value: true
@@ -1241,6 +1265,7 @@ function projectActorPrivateCombatProfile(unit) {
     if (state === 'number_zero' || state === 'number_positive') {
       const validNumericValue = valueRead.status === 'data' && typeof valueRead.value === 'number'
         && ACTOR_OBSERVATION_NUMBER_IS_FINITE(valueRead.value) && valueRead.value >= 0
+        && (!proof || proof.value === valueRead.value)
         && (state === 'number_zero' ? valueRead.value === 0 : valueRead.value > 0);
       if (!validNumericValue) state = 'source_value_mismatch';
       else { value = valueRead.value; knownCount += 1; }
