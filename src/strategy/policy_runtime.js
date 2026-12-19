@@ -167,6 +167,7 @@ function runtimeUniqueStrings(values) {
 }
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
+const StrategicObservation = __require("src/strategy/strategic_observation.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -178,6 +179,28 @@ if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !
 const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
+
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v1';
+const OWNER_PRIVATE_ACTION_FEATURE_NAMES = [];
+const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
+  'FractionOfMaxHP', 'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
+  'AttackInteraction', 'NativeInteraction'
+]);
+for (let profileIndex = 0;
+    profileIndex < StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length;
+    profileIndex += 1) {
+  const channelName = StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[profileIndex].engineField;
+  for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES.length; suffixIndex += 1) {
+    OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+      'actorPrivateR244_' + channelName + OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES[suffixIndex]
+    );
+  }
+}
+Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
+const OWNER_PRIVATE_ACTION_FEATURE_NAMES_SET = runtimeBuildSet(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
+const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
+  Object.freeze(runtimeArrayConcat(model.featureNames, OWNER_PRIVATE_ACTION_FEATURE_NAMES));
+
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
@@ -535,6 +558,115 @@ function buildActionValueFeatures(observation, candidate) {
   for (let index = 0; index < skillFeatures.length; index += 1) {
     const feature = skillFeatures[index];
     features[feature] = feature === skillFeature ? 1 : 0;
+  }
+  return features;
+}
+
+
+function captureOwnerPrivateActionActor(observation) {
+  const unitsField = policyReadOwnDataField(observation, 'units');
+  const unitsSnapshot = unitsField.status === 'data'
+    ? policySnapshotDenseArray(unitsField.value)
+    : { status: unitsField.status, value: [] };
+  if (unitsSnapshot.status !== 'data') return { status: 'uninspectable', actor: null };
+  const perspectiveField = policyReadOwnDataField(observation, 'perspective');
+  const actorRefField = perspectiveField.status === 'data'
+    ? policyReadOwnDataField(perspectiveField.value, 'actorRef')
+    : { status: perspectiveField.status, value: undefined };
+  if (actorRefField.status !== 'data' || typeof actorRefField.value !== 'string') {
+    return { status: 'uninspectable', actor: null };
+  }
+  let actor = null;
+  let matches = 0;
+  for (let index = 0; index < unitsSnapshot.value.length; index += 1) {
+    const row = unitsSnapshot.value[index];
+    const ref = policyReadOwnDataField(row, 'ref');
+    if (ref.status === 'data' && ref.value === actorRefField.value) {
+      actor = row;
+      matches += 1;
+    }
+  }
+  return matches === 1 ? { status: 'data', actor }
+    : { status: 'uninspectable', actor: null };
+}
+
+function buildOwnerPrivateActionValueFeatures(observation, candidate) {
+  // Keep the frozen R455 projection byte-for-byte in shape. This separately
+  // versioned feature map is for newly trained action-value models only.
+  const features = buildActionValueFeatures(observation, candidate);
+  const actorCapture = captureOwnerPrivateActionActor(observation);
+  let profileState = 'missing';
+  let channels = null;
+  let maxHp = 1;
+  if (actorCapture.status === 'data') {
+    const publicField = policyReadOwnDataField(actorCapture.actor, 'public');
+    const maxHpField = publicField.status === 'data'
+      ? policyReadOwnDataField(publicField.value, 'maxHP')
+      : { status: publicField.status, value: undefined };
+    if (maxHpField.status === 'data' && typeof maxHpField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(maxHpField.value) && maxHpField.value > 0) {
+      maxHp = maxHpField.value;
+    }
+    const profileField = policyReadOwnDataField(actorCapture.actor, 'actorPrivateProfile');
+    if (profileField.status === 'data') {
+      const schemaField = policyReadOwnDataField(profileField.value, 'schema');
+      const channelsField = policyReadOwnDataField(profileField.value, 'channels');
+      const validSchema = schemaField.status === 'data'
+        && schemaField.value === StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA;
+      const validChannels = channelsField.status === 'data' && channelsField.value
+        && typeof channelsField.value === 'object'
+        && !runtimeArrayIsArray(channelsField.value);
+      if (validSchema && validChannels) {
+        profileState = 'data';
+        channels = channelsField.value;
+      } else {
+        profileState = 'uninspectable';
+      }
+    } else if (profileField.status !== 'missing') {
+      profileState = 'uninspectable';
+    }
+  } else {
+    profileState = 'uninspectable';
+  }
+
+  const candidateIsAttack = features.isAttack === 1;
+  const candidateIsNative = features.isNative === 1;
+  for (let index = 0;
+      index < StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length;
+      index += 1) {
+    const spec = StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
+    let category = profileState === 'data' ? 'uninspectable' : profileState;
+    let value = 0;
+    if (profileState === 'data') {
+      const channelField = policyReadOwnDataField(channels, spec.engineField);
+      if (channelField.status === 'data') {
+        const categoryField = policyReadOwnDataField(channelField.value, 'stateCategory');
+        const valueField = policyReadOwnDataField(channelField.value, 'value');
+        const proposedCategory = categoryField.status === 'data' ? categoryField.value : null;
+        if (['known', 'missing', 'null', 'malformed', 'uninspectable'].includes(proposedCategory)) {
+          category = proposedCategory;
+        } else {
+          category = 'uninspectable';
+        }
+        if (category === 'known') {
+          if (valueField.status === 'data' && typeof valueField.value === 'number'
+              && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueField.value) && valueField.value >= 0) {
+            value = valueField.value / maxHp;
+          } else {
+            category = 'malformed';
+          }
+        }
+      }
+    }
+    const prefix = 'actorPrivateR244_' + spec.engineField;
+    features[prefix + 'FractionOfMaxHP'] = value;
+    features[prefix + 'Known'] = category === 'known' ? 1 : 0;
+    features[prefix + 'Missing'] = category === 'missing' ? 1 : 0;
+    features[prefix + 'Null'] = category === 'null' ? 1 : 0;
+    features[prefix + 'Malformed'] = category === 'malformed' ? 1 : 0;
+    features[prefix + 'Uninspectable'] = category === 'uninspectable' ? 1 : 0;
+    features[prefix + 'AttackInteraction'] = candidateIsAttack ? value : 0;
+    features[prefix + 'NativeInteraction'] = candidateIsNative ? value : 0;
   }
   return features;
 }
@@ -1027,6 +1159,10 @@ module.exports = Object.freeze({
   MODEL_SHA256,
   model,
   buildActionValueFeatures,
+  buildOwnerPrivateActionValueFeatures,
+  OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES,
+  OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
   assertActorFeatureKnownness,
   chooseStrategicMove,
   chooseMechanicsMove,
