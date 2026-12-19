@@ -1600,7 +1600,10 @@ function mechanicsWorldSemanticFingerprint(worlds) {
 
 assert.ok(result.worldPolicyEvaluations.every(world =>
   world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false
-    && world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === false),
+    && world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === false
+    && world.producerDiagnostics?.cells?.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === false
+        && cell.preparedRootDecisionReuse.reusedBranchCount === 0)),
 'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
 
 // Opting in reaches the maintained R824 producer. The same synthetic mechanics,
@@ -1646,8 +1649,12 @@ const reusedPreparedRootResult = MechanicsR824.evaluateStrategicMovesAcrossMecha
   })
 });
 assert.ok(reusedPreparedRootResult.worldPolicyEvaluations.every(world =>
-  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === true),
-'prepared root-state reuse opt-in must reach every mechanics-world R824 producer cell');
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === true
+    && world.producerDiagnostics?.cells?.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === true
+        && cell.preparedRootDecisionReuse.candidateBranchCount === cell.candidateCount
+        && cell.preparedRootDecisionReuse.reusedBranchCount === cell.candidateCount)),
+'prepared root-state reuse must reach every forced-root candidate branch in every mechanics-world R824 producer cell');
 assert.deepEqual(
   mechanicsWorldSemanticFingerprint(reusedPreparedRootResult.worldPolicyEvaluations),
   mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
