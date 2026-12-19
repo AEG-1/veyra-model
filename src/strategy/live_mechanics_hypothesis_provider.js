@@ -1491,6 +1491,15 @@ const aegisObservedLogIds = [];
       };
       liveMechanicsMapSet(statusSensitivityByMechanicRecipient, sensitivityKey, sensitivity);
     }
+    // R246 preserves the strictly increasing new_logs[] order when it
+    // projects effectObservations. Require that same order within each
+    // mechanic/recipient set before building a multi-event envelope; a
+    // caller-reordered or duplicate event list remains unmodeled.
+    const priorStatusEvent = sensitivity.events.length > 0
+      ? sensitivity.events[sensitivity.events.length - 1] : null;
+    if (priorStatusEvent && row.logId <= priorStatusEvent.logId) {
+      sensitivity.patchEligible = false;
+    }
     liveMechanicsArrayAppend(sensitivity.events, {
       logId: row.logId,
       sourceActorId: actorId,
@@ -1501,28 +1510,50 @@ const aegisObservedLogIds = [];
 
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
       row.effect === 'Poison'
-        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). The event duration is not a remaining clock; a prior longer clock and intervening owner-turn chronology remain unresolved. A bounded sensitivity is emitted only for one event with explicit absence of both source Poison fields.'
+        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
         : row.effect === 'Bleed'
-          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. The event duration is not a remaining clock; a prior longer clock, stack count and intervening owner-turn chronology remain unresolved. Bounded sensitivities require one event, explicit absence of both source fields and a clock inside the supported patch range.'
-          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. The event duration is not a current remaining clock. Bounded alternatives require one event and explicit absence of all three R244 Burn tuple fields; repeated refresh chronology remains unresolved.',
+          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
+          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.',
       actorId);
   }
 
-  // One bounded option group is safe only for a single current-response event
-  // with explicit source absence. Multiple events may include refreshes, but
-  // their event order does not establish the exact retained duration/stack
-  // state. Keep them in unmodeled coverage rather than choosing an arbitrary
-  // max/min row. These are unweighted simulator sensitivities, never observed
-  // counters or claims of accepted candidate legality.
+  // A single event and a repeated same-recipient event set can both support a
+  // bounded sensitivity when every row is source-joined, the event IDs retain
+  // R246's strict new_logs[] order, and the recipient's status tuple is absent.
+  // For repeats, max(existingClock, appliedDuration) makes the maximum
+  // observed application duration an upper-envelope world; recipient owner-end
+  // ticks between/after rows are still unknown, so an expired world remains
+  // mandatory and neither branch is a reconstructed current counter. These
+  // remain unweighted simulator sensitivities, never legality or chronology proof.
   // A truly unscoped status cannot be assigned to a candidate recipient.
   // Fail the full candidate set closed rather than scoring a partial baseline.
   if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
       if (liveMechanicsSetHas(incompleteStatusRecipients, sensitivity.recipientId)
-          || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
-      const event = sensitivity.events[0];
-      const evidenceRefs = [event.evidenceRef];
+          || !sensitivity.patchEligible || sensitivity.events.length === 0) continue;
+      const eventCount = sensitivity.events.length;
+      const event = sensitivity.events[eventCount - 1];
+      let durationFullTurns = 0;
+      const evidenceRefs = [];
+      for (let eventIndex = 0; eventIndex < eventCount; eventIndex += 1) {
+        const sourceEvent = sensitivity.events[eventIndex];
+        if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(sourceEvent.durationFullTurns)
+            || sourceEvent.durationFullTurns < 1
+            || (eventIndex > 0
+              && sourceEvent.logId <= sensitivity.events[eventIndex - 1].logId)) {
+          durationFullTurns = 0;
+          break;
+        }
+        if (sourceEvent.durationFullTurns > durationFullTurns) {
+          durationFullTurns = sourceEvent.durationFullTurns;
+        }
+        liveMechanicsArrayAppend(evidenceRefs, sourceEvent.evidenceRef);
+      }
+      if (durationFullTurns < 1 || evidenceRefs.length !== eventCount) continue;
+      const isMultiEvent = eventCount > 1;
+      const activeDurationLabel = isMultiEvent
+        ? 'max-observed-application-duration' : 'applied-duration';
       let options;
       if (sensitivity.mechanic === 'Poison') {
         options = [
@@ -1540,9 +1571,12 @@ const aegisObservedLogIds = [];
             }]
           },
           {
-            id: 'active-at-applied-duration',
-            assumption: 'Simulator alternative: Poison remains active at the event duration ('
-              + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: Poison remains active at the maximum same-response application duration ('
+                + durationFullTurns + ' turns), assuming no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: Poison remains active at the event duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1550,7 +1584,7 @@ const aegisObservedLogIds = [];
               unitId: sensitivity.recipientId,
               path: ['poisonTurns'],
               op: 'set',
-              value: event.durationFullTurns
+              value: durationFullTurns
             }]
           }
         ];
@@ -1570,9 +1604,12 @@ const aegisObservedLogIds = [];
         }];
         for (let stacks = 1; stacks <= 3; stacks += 1) {
           options[options.length] = {
-            id: 'active-' + stacks + '-stack-at-applied-duration',
-            assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
-              + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-' + stacks + '-stack-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the maximum same-response application duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1580,7 +1617,7 @@ const aegisObservedLogIds = [];
               unitId: sensitivity.recipientId,
               path: ['bleedStacks', 'bleedTurns'],
               op: 'set',
-              value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
+              value: { bleedStacks: stacks, bleedTurns: durationFullTurns }
             }]
           };
         }
@@ -1601,13 +1638,16 @@ const aegisObservedLogIds = [];
             patches: [burnPatch(0, false, false)]
           },
           {
-            id: 'active-at-applied-duration',
-            assumption: 'Simulator alternative: Burn remains active at the event duration ('
-              + event.durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: Burn remains active at the maximum same-response application duration ('
+                + durationFullTurns + ' owner turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: Burn remains active at the event duration ('
+                + durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns, true, false)]
+            patches: [burnPatch(durationFullTurns, true, false)]
           },
           ...(event.durationFullTurns > 1 ? [{
             id: 'one-recipient-owner-turn-already-consumed',
@@ -1639,9 +1679,17 @@ const aegisObservedLogIds = [];
         continue;
       }
       liveMechanicsArrayAppend(statusHypothesisGroups, {
-        id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
-        rationale: 'A same-response status event binds source actor ' + event.sourceActorId
-          + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
+        id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId
+          + (isMultiEvent
+            ? '-logs-' + sensitivity.events[0].logId + '-' + event.logId
+            : '-log-' + event.logId),
+        rationale: isMultiEvent
+          ? sensitivity.events.length + ' same-response ' + sensitivity.mechanic
+            + ' application/refresh events bind this recipient in strictly increasing R246 log-ID order ('
+            + sensitivity.events[0].logId + ' through ' + event.logId
+            + '). The maintained Engine keeps the maximum applied duration; the maximum observed event duration is therefore used only as an upper-envelope simulator world, paired with expiry and existing stack/penalty alternatives. The GET response does not reveal recipient owner-end ticks between or after events, a pre-existing longer clock, or cleanse chronology. All options remain unweighted assumptions.'
+          : 'A same-response status event binds source actor ' + event.sourceActorId
+            + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
         evidenceRefs,
         options
       });
