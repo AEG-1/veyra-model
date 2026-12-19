@@ -4265,10 +4265,10 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
 
-  // The capability is issued from a transport-registered normalized snapshot,
-  // but the numeric value must still agree with the recorded original JSON
-  // wire type. A stale/mistyped normalized knownness tag cannot relabel a
-  // numeric raw value as a numeric string or vice versa.
+  // A caller-shaped descriptor binding cannot relabel the normalizer's
+  // raw JSON value type. The resolver compares the caller-provided metadata
+  // with the registered inventory snapshot and rejects a disagreement before
+  // issuing the private candidate capability or producing model features.
   const numericWireMislabelObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
       sourceStateOverrides: { cooldownRemaining: 'numeric_string_positive' }
@@ -4278,7 +4278,7 @@ try {
     () => makeR420ReadinessCandidate(numericWireMislabelObservation, r244AttackCandidate),
     error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
       && error.field === 'state.skillDescriptorMetadata',
-    'a numeric wire value cannot be rebound with a numeric-string knownness label'
+    'a numeric source value cannot be relabelled as numeric-string readiness'
   );
 
   const stringWireMislabelObservation = makeSourceBoundR244TrainingObservation(
@@ -4291,7 +4291,7 @@ try {
     () => makeR420ReadinessCandidate(stringWireMislabelObservation, r244AttackCandidate),
     error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
       && error.field === 'state.skillDescriptorMetadata',
-    'a numeric-string wire value cannot be rebound with a numeric knownness label'
+    'a numeric-string source value cannot be relabelled as numeric readiness'
   );
 
   const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
