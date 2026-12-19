@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {
   readAdvancedResource,
+  readAdvancedResourceName,
   snapshotResourceTransition,
   applyAdvancedResourceAction,
   previewResourceTransition
@@ -1645,4 +1646,63 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the exact original global String descriptor is restored');
 }
 
-console.log('advanced-resource alias and source-wire-type consistency guard passed');
+// Resource identity is an own-data contract just like the numeric meter.
+// Aliases may be present singly or agree together, but they cannot be guessed
+// from inherited, null, accessor-backed or conflicting state.
+assert.equal(readAdvancedResourceName({ advancedResourceName: 'Focus' }), 'Focus');
+assert.equal(readAdvancedResourceName({ advanced_resource_name: 'Focus' }), 'Focus');
+assert.equal(readAdvancedResourceName({
+  advancedResourceName: 'Focus',
+  advanced_resource_name: 'Focus'
+}), 'Focus');
+
+assert.throws(
+  () => readAdvancedResourceName({}),
+  error => error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownFields.includes('advancedResourceName')
+);
+assert.throws(
+  () => readAdvancedResourceName({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: null
+  }),
+  error => error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownFields.includes('advanced_resource_name')
+);
+assert.throws(
+  () => readAdvancedResourceName({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: 'Rage'
+  }),
+  error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+    && error.resourceNameFields.advancedResourceName === 'Focus'
+    && error.resourceNameFields.advanced_resource_name === 'Rage'
+);
+assert.throws(
+  () => readAdvancedResourceName({ advancedResourceName: '   ' }),
+  error => error.code === 'RESOURCE_STATE_INVALID'
+    && error.invalidFields.includes('advancedResourceName')
+);
+{
+  let getterReads = 0;
+  const unit = {};
+  Object.defineProperty(unit, 'advancedResourceName', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      return 'Focus';
+    }
+  });
+  assert.throws(() => readAdvancedResourceName(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'));
+  assert.equal(getterReads, 0, 'resource identity accessors are never invoked');
+}
+{
+  const inherited = Object.create({ advancedResourceName: 'Focus' });
+  assert.throws(() => readAdvancedResourceName(inherited), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'));
+}
+
+console.log('advanced-resource alias, identity and source-wire-type consistency guard passed');

@@ -1104,4 +1104,67 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
   }
 }
 
-console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
+// Focus scaling consumes the numeric resource value in two separate crit
+// channels. Bind that value to the explicit Focus identity before the Engine
+// uses it; a different or unknown resource must not be treated as Focus.
+function runFocusScalingAttack(resourceNameFields) {
+  const attacker = fighter('deadeye-focus-attacker', 'ally');
+  const defender = fighter('deadeye-focus-defender', 'enemy');
+  Object.assign(attacker, {
+    class: 'Archer',
+    resource: 50,
+    resourceMax: 100,
+    critChance: 0,
+    critMultiplier: 1
+  }, resourceNameFields);
+  const before = structuredClone([attacker, defender]);
+  try {
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Deadeye Release' },
+      eventKey: 'deadeye-focus-resource-identity',
+      rng: new api.triggers.RandomStream(87534),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+    return { attacker, defender, before, result, error: null };
+  } catch (error) {
+    return { attacker, defender, before, result: null, error };
+  }
+}
+
+{
+  const focus = runFocusScalingAttack({ advancedResourceName: 'Focus' });
+  assert.equal(focus.error, null,
+    'the documented Deadeye Release/Focus pair remains resolvable');
+  assert.ok(focus.result, 'the Focus-scaled attack returns a deterministic Engine result');
+}
+for (const resourceName of ['Rage', 'Grace', 'Zeal']) {
+  const wrongResource = runFocusScalingAttack({ advancedResourceName: resourceName });
+  assert.equal(wrongResource.error?.code, 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+    resourceName + ' must not drive the Focus-scaled crit formula');
+  assert.deepEqual([wrongResource.attacker, wrongResource.defender], wrongResource.before,
+    'a resource identity mismatch rejects before any exchange mutation');
+}
+{
+  const unknownResource = runFocusScalingAttack({});
+  assert.equal(unknownResource.error?.code, 'RESOURCE_STATE_UNKNOWN',
+    'a numeric balance without an explicit resource name is not Focus evidence');
+  assert.deepEqual([unknownResource.attacker, unknownResource.defender], unknownResource.before,
+    'missing resource identity rejects before any exchange mutation');
+}
+{
+  const conflictingAliases = runFocusScalingAttack({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: 'Rage'
+  });
+  assert.equal(conflictingAliases.error?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'conflicting resource-name aliases cannot be resolved by precedence');
+  assert.deepEqual([conflictingAliases.attacker, conflictingAliases.defender], conflictingAliases.before,
+    'conflicting aliases reject before any exchange mutation');
+}
+
+console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');

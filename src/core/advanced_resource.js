@@ -27,6 +27,7 @@ const RESOURCE_TRANSITION_RANGE_ERROR = RangeError;
 const RESOURCE_TRANSITION_OBJECT_KEYS = Object.keys;
 const RESOURCE_TRANSITION_READ_SET_CAPACITY = 32;
 const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
+const RESOURCE_TRANSITION_STRING_TRIM = String.prototype.trim;
 const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
 const RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS = new WeakSet();
@@ -285,6 +286,75 @@ function readOwnResourceAliases(unit, keys, sourceReadSet = null) {
     resourceArrayAppend(entries, { key, present: field.present, value: field.value, descriptor: field.descriptor });
   }
   return entries;
+}
+
+/**
+ * Read the actor's explicit Advanced Resource identity. Numeric resource
+ * aliases and identity aliases are separate inputs: a Focus-scaled rider must
+ * not consume a Rage/Grace/etc. balance merely because its numeric value is
+ * present. Missing, null, accessor-backed and conflicting aliases remain
+ * unknown; a single supported own-data alias is sufficient.
+ */
+function readAdvancedResourceName(unit) {
+  if (!unit || typeof unit !== 'object') {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
+  }
+  let isArray;
+  try {
+    isArray = RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit);
+  } catch (_reflectionError) {
+    unknownResourceField('advancedResourceName');
+  }
+  if (isArray) throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
+
+  const sourceReadSet = [];
+  const entries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS, sourceReadSet);
+  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
+
+  const names = [];
+  const unknownFields = [];
+  const resourceNameFields = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (!entry.present) continue;
+    if (entry.value == null) {
+      resourceArrayAppend(unknownFields, entry.key);
+      continue;
+    }
+    if (typeof entry.value !== 'string'
+        || RESOURCE_TRANSITION_REFLECT_APPLY(RESOURCE_TRANSITION_STRING_TRIM, entry.value, []).length === 0) {
+      throw resourceCreateTypedError(
+        RESOURCE_TRANSITION_TYPE_ERROR,
+        'Combatant Advanced Resource name must be a nonblank primitive string',
+        'RESOURCE_STATE_INVALID',
+        { invalidFields: [entry.key] }
+      );
+    }
+    resourceArrayAppend(names, entry.value);
+    resourceNameFields[entry.key] = entry.value;
+  }
+
+  if (unknownFields.length > 0 || names.length === 0) {
+    if (unknownFields.length === 0) resourceArrayAppend(unknownFields, 'advancedResourceName');
+    throw resourceCreateTypedError(
+      RESOURCE_TRANSITION_RANGE_ERROR,
+      'Combatant Advanced Resource name is not backed by an explicit own data value',
+      'RESOURCE_STATE_UNKNOWN',
+      { unknownFields, unknownResourceFields: [], unknownResourceMaxFields: [] }
+    );
+  }
+
+  for (let index = 1; index < names.length; index += 1) {
+    if (names[index] !== names[0]) {
+      throw resourceCreateTypedError(
+        RESOURCE_TRANSITION_RANGE_ERROR,
+        'Combatant Advanced Resource name aliases disagree',
+        'RESOURCE_STATE_ALIAS_CONFLICT',
+        { resourceNameFields }
+      );
+    }
+  }
+  return names[0];
 }
 
 function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false, sourceReadSet = null) {
@@ -1009,6 +1079,7 @@ function previewResourceTransition(unit, transition) {
 
 module.exports = {
   readAdvancedResource,
+  readAdvancedResourceName,
   previewInquisitorZealOwnerTurnGain,
   applyInquisitorZealOwnerTurnGain,
   applyAdvancedResourceAction,
