@@ -5610,7 +5610,13 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
 
     // Include later Poison/Burn/Bleed damage in Frostfire's own preflight,
     // then keep every committed tick inside the same rollback boundary.
-    const frostfireEvents = tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage);
+    // The earlier status snapshot callbacks may have changed liveness.
+    // Re-read the own-data decision at Frostfire's actual commit boundary, as
+    // the previous internal property guard did, without invoking [[Get]].
+    const aliveBeforeFrostfire = readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure);
+    const frostfireEvents = aliveBeforeFrostfire
+      ? tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage)
+      : [];
     // Frostfire row/parent publication may execute Proxy traps. Any changed
     // DoT source input aborts before the next ordered tick is committed.
     assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);

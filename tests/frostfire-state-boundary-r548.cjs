@@ -2255,4 +2255,47 @@ for (const mutation of [
   assert.equal(unit.dotOwnerStartTicksApplied, true);
 }
 
+
+/*
+ * Liveness can change during a caller-controlled status descriptor callback
+ * after the public owner-start entry check. Preserve the fresh pre-Frostfire
+ * decision without dispatching through the Proxy [[Get]] trap.
+ */
+{
+  const unit = makeCombatant({
+    id: 'frostfire-alive-changed-during-poison-snapshot',
+    side: 'enemy', maxHP: 1000, hp: 1000,
+    poisonTurns: 0, poisoned: false
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  const aliveDescriptor = Object.getOwnPropertyDescriptor(unit, 'alive');
+  let poisonDescriptorCalls = 0;
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns' && poisonDescriptorCalls++ === 0) {
+        Object.defineProperty(target, 'alive', { ...aliveDescriptor, value: false });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'alive') {
+        aliveGetCalls += 1;
+        throw new Error('owner-start must not read alive through Proxy [[Get]]');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  assert.equal(events.some(event => event && event.tag === 'frostfire_tick'), false,
+    'a target made dead during status snapshot must not receive the later Frostfire tick');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.equal(aliveGetCalls, 0,
+    'the fresh pre-Frostfire liveness decision must use own descriptors, not Proxy [[Get]]');
+}
+
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
