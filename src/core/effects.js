@@ -24,6 +24,7 @@ const EFFECTS_OBJECT_CREATE = Object.create;
 const EFFECTS_OBJECT_CONSTRUCTOR = Object;
 const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
 const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES = Object.getOwnPropertyNames;
 const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
@@ -7342,33 +7343,66 @@ function hasInheritedShieldLedgerField(unit, field) {
   return false;
 }
 
-function snapshotShieldLedgerRecord(value, fieldPath) {
+function captureShieldLedgerShape(sourceReadSet, target, fieldPath, prototype, names) {
+  if (!sourceReadSet) return;
+  if (sourceReadSet.length >= 4096) {
+    shieldLedgerInputFailure(null, fieldPath, 'source_read_set_too_large');
+  }
+  const capturedNames = new Array(names.length);
+  for (let index = 0; index < names.length; index += 1) capturedNames[index] = names[index];
+  effectsAppendArrayValue(sourceReadSet, {
+    kind: 'shape',
+    target,
+    fieldPath,
+    prototype,
+    names: capturedNames
+  });
+}
+
+function captureShieldLedgerDescriptor(sourceReadSet, target, field, fieldPath, descriptor) {
+  if (!sourceReadSet) return;
+  if (sourceReadSet.length >= 4096) {
+    shieldLedgerInputFailure(null, fieldPath, 'source_read_set_too_large');
+  }
+  effectsAppendArrayValue(sourceReadSet, {
+    kind: 'descriptor',
+    target,
+    field,
+    fieldPath,
+    descriptor: descriptor || null
+  });
+}
+
+function snapshotShieldLedgerRecord(value, fieldPath, sourceReadSet = null) {
   if (value == null || typeof value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(value)) return value;
   let prototype;
   let names;
   try {
-    prototype = Object.getPrototypeOf(value);
-    names = Object.getOwnPropertyNames(value);
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+    names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(value);
   } catch (_reflectionError) {
     shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
   }
   if (prototype !== Object.prototype && prototype !== null) {
     shieldLedgerInputFailure(null, fieldPath, 'non_plain_record');
   }
+  if (names.length > 128) shieldLedgerInputFailure(null, fieldPath, 'record_too_large');
+  captureShieldLedgerShape(sourceReadSet, value, fieldPath, prototype, names);
   const snapshot = Object.create(null);
   for (const key of names) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, key);
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
     } catch (_reflectionError) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'reflection_failure');
     }
+    captureShieldLedgerDescriptor(sourceReadSet, value, key, fieldPath + '.' + key, descriptor);
     if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'own_accessor');
     }
     let entry = descriptor.value;
     if (key === 'components' && EFFECTS_ARRAY_IS_ARRAY(entry)) {
-      entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components');
+      entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components', sourceReadSet);
     }
     Object.defineProperty(snapshot, key, {
       value: entry, enumerable: true, writable: true, configurable: true
@@ -7377,36 +7411,44 @@ function snapshotShieldLedgerRecord(value, fieldPath) {
   return snapshot;
 }
 
-function snapshotShieldLedgerComponents(value, fieldPath) {
+function snapshotShieldLedgerComponents(value, fieldPath, sourceReadSet = null) {
   let prototype;
+  let names;
   let lengthDescriptor;
   try {
-    prototype = Object.getPrototypeOf(value);
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+    names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(value);
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   } catch (_reflectionError) {
     shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
   }
-  if (prototype !== Array.prototype || !lengthDescriptor
+  if (prototype !== EFFECTS_ARRAY_PROTOTYPE || !lengthDescriptor
       || !effectsHasOwnProperty(lengthDescriptor, 'value')
       || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 16) {
+      || lengthDescriptor.value > 16 || names.length > 18) {
     shieldLedgerInputFailure(null, fieldPath, 'invalid_array');
   }
+  captureShieldLedgerShape(sourceReadSet, value, fieldPath, prototype, names);
+  captureShieldLedgerDescriptor(sourceReadSet, value, 'length', fieldPath + '.length', lengthDescriptor);
   const snapshot = new Array(lengthDescriptor.value);
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, EFFECTS_STRING_CONSTRUCTOR(index));
     } catch (_reflectionError) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'reflection_failure');
     }
+    captureShieldLedgerDescriptor(
+      sourceReadSet, value, EFFECTS_STRING_CONSTRUCTOR(index),
+      fieldPath + '[' + index + ']', descriptor
+    );
     if (!descriptor) continue;
     if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'own_accessor');
     }
     const entry = descriptor.value;
     snapshot[index] = entry && typeof entry === 'object' && !EFFECTS_ARRAY_IS_ARRAY(entry)
-      ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']')
+      ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']', sourceReadSet)
       : entry;
   }
   return snapshot;
@@ -7458,20 +7500,44 @@ function shieldSourceDescriptorMatches(current, expected) {
     && EFFECTS_OBJECT_IS(current.set, expected.set);
 }
 
+function shieldLedgerOwnNamesMatch(current, expected) {
+  if (!current || current.length !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (current[index] !== expected[index]) return false;
+  }
+  return true;
+}
+
 function assertShieldLedgerSourceStable(unit, sourceReadSet, knownUnitId = undefined) {
   for (let pass = 0; pass < 3; pass += 1) {
     const reverse = pass === 1;
     for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
       const index = reverse ? sourceReadSet.length - 1 - offset : offset;
       const entry = sourceReadSet[index];
+      const target = entry.target || unit;
+      const fieldPath = entry.fieldPath || entry.field;
+      if (entry.kind === 'shape') {
+        let prototype;
+        let names;
+        try {
+          prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(target);
+          names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(target);
+        } catch (_reflectionError) {
+          shieldLedgerInputFailure(unit, fieldPath, 'source_revalidation_failed', knownUnitId);
+        }
+        if (prototype !== entry.prototype || !shieldLedgerOwnNamesMatch(names, entry.names)) {
+          shieldLedgerInputFailure(unit, fieldPath, 'source_changed_during_snapshot', knownUnitId);
+        }
+        continue;
+      }
       let current;
       try {
-        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, entry.field);
       } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed', knownUnitId);
+        shieldLedgerInputFailure(unit, fieldPath, 'source_revalidation_failed', knownUnitId);
       }
       if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot', knownUnitId);
+        shieldLedgerInputFailure(unit, fieldPath, 'source_changed_during_snapshot', knownUnitId);
       }
     }
   }
@@ -7553,7 +7619,7 @@ function validateCompleteShieldLedgerState(unit, {
       shieldLedgerInputFailure(unit, field, 'own_accessor', identityDescriptor.value);
     }
     const value = ledgerFields.includes(field)
-      ? snapshotShieldLedgerRecord(descriptor.value, field)
+      ? snapshotShieldLedgerRecord(descriptor.value, field, sourceReadSet)
       : descriptor.value;
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: true, configurable: true
