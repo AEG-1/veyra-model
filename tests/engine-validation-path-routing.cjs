@@ -88,7 +88,34 @@ assert.ok(engineWorkflow.includes(
   'types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]'));
 assert.ok(engineWorkflow.includes('name: R508 modular draft fast feedback (not full validation)'));
 assert.ok(engineWorkflow.includes('npm run test:smoke:fast'));
-assert.ok(engineWorkflow.includes('npm run test:smoke'));
+// Full R508 validation schedules every canonical group on the same exact
+// merge SHA. Four runtime groups use a bounded matrix, repository integrity
+// runs in a clean checkout, and training-evaluation retains its own worker cap.
+assert.ok(engineWorkflow.includes('name: R508 modular integrity, builds and smoke tests'));
+assert.ok(engineWorkflow.includes('modular_source_smoke_groups:'));
+assert.ok(engineWorkflow.includes('max-parallel: 2'));
+assert.ok(engineWorkflow.includes('fail-fast: false'));
+assert.ok(engineWorkflow.includes('group: [mechanics, action-runtime, browser-userscript, historical-data]'));
+assert.ok(engineWorkflow.includes('modular_source_repository_integrity:'));
+assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js repository-build-integrity'));
+assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
+assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
+assert.ok(engineWorkflow.includes('needs.modular_source_repository_integrity.result'));
+assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
+const repositoryIntegrityJobStart = engineWorkflow.indexOf('  modular_source_repository_integrity:');
+const trainingEvaluationJobStart = engineWorkflow.indexOf('  modular_source_training_evaluation:', repositoryIntegrityJobStart);
+assert.ok(repositoryIntegrityJobStart >= 0 && trainingEvaluationJobStart > repositoryIntegrityJobStart,
+  'repository integrity must run in its own clean source checkout');
+const repositoryIntegrityJob = engineWorkflow.slice(repositoryIntegrityJobStart, trainingEvaluationJobStart);
+assert.ok(repositoryIntegrityJob.includes('npm run build:refresh'),
+  'clean integrity checkout must regenerate the source registry, CURRENT_ENGINE manifest and deterministic build outputs');
+assert.ok(repositoryIntegrityJob.includes('node scripts/run-test-groups.js repository-build-integrity'),
+  'clean integrity checkout must run the complete registered repository/build-integrity group');
+assert.ok(repositoryIntegrityJob.indexOf('npm run build:refresh')
+  < repositoryIntegrityJob.indexOf('node scripts/run-test-groups.js repository-build-integrity'),
+  'repository/build-integrity tests must inspect the refreshed exact-head outputs');
+assert.ok(!repositoryIntegrityJob.includes('download-artifact@v4'),
+  'generated build artifacts must be refreshed in the clean audit workspace, not overlaid from another job');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
