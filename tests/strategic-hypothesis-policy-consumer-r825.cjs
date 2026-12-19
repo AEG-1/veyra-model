@@ -4255,4 +4255,140 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(overBudget.probabilitiesAssigned, false);
 }
 
+
+/*
+ * PolicyRuntime must retain the module-captured reflection/publication
+ * intrinsics across caller-controlled state Proxy callbacks. The incomplete
+ * mechanics path deliberately returns an abstention; it must not become a
+ * thrown exception merely because the source callback mutates page globals.
+ */
+{
+  const nativeDefineProperty = Object.defineProperty;
+  const originalHasOwnProperty = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const actor = r455ActorFeatureRecord('policy-runtime-intrinsic-actor');
+  let poisonTriggered = false;
+  let poisonedHasOwnPropertyCalls = 0;
+  let poisonedDefinePropertyCalls = 0;
+  let decision = null;
+  const hostileActor = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonTriggered) {
+        poisonTriggered = true;
+        nativeDefineProperty(Object.prototype, 'hasOwnProperty', {
+          ...originalHasOwnProperty,
+          value() {
+            poisonedHasOwnPropertyCalls += 1;
+            throw new Error('ambient hasOwnProperty must not control post-Proxy policy fallback');
+          }
+        });
+        nativeDefineProperty(Object, 'defineProperty', {
+          ...originalDefineProperty,
+          value() {
+            poisonedDefinePropertyCalls += 1;
+            throw new Error('ambient defineProperty must not control post-Proxy policy fallback');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const originalChoose = StrategicPolicy.chooseStrategicMove;
+  try {
+    StrategicPolicy.chooseStrategicMove = () => {
+      const error = new TypeError('synthetic incomplete mechanic state');
+      error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+      error.field = 'hp';
+      throw error;
+    };
+    decision = PolicyRuntime.chooseMechanicsMove({
+      state: {
+        combatants: [
+          hostileActor,
+          r455ActorFeatureRecord('policy-runtime-intrinsic-enemy')
+        ]
+      },
+      actorId: 'policy-runtime-intrinsic-actor',
+      legalActions: [{
+        actionId: 'policy-runtime-intrinsic-slash',
+        actorId: 'policy-runtime-intrinsic-actor',
+        targetId: 'policy-runtime-intrinsic-enemy',
+        skill: { name: 'Slash', kind: 'atk' },
+        kind: 'atk'
+      }]
+    });
+  } finally {
+    StrategicPolicy.chooseStrategicMove = originalChoose;
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', originalHasOwnProperty);
+    nativeDefineProperty(Object, 'defineProperty', originalDefineProperty);
+  }
+  assert.equal(poisonTriggered, true,
+    'the caller-controlled actor descriptor callback must poison page intrinsics');
+  assert.equal(poisonedHasOwnPropertyCalls, 0,
+    'post-callback policy knownness checks must use captured hasOwnProperty');
+  assert.equal(poisonedDefinePropertyCalls, 0,
+    'post-callback incomplete-state row publication must use captured defineProperty');
+  assert.equal(decision.selectionStatus, 'abstain_incomplete_mechanic_state',
+    'the incomplete mechanics path must preserve its intended abstention');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].rankingEligible, false);
+}
+
+/*
+ * The selector factory and compact policy metadata may also execute after a
+ * caller Proxy's ownKeys trap. Their ownership check and frozen result must
+ * not dispatch through the mutable Object.hasOwn/Object.freeze globals.
+ */
+{
+  const nativeDefineProperty = Object.defineProperty;
+  const originalHasOwn = Object.getOwnPropertyDescriptor(Object, 'hasOwn');
+  const originalFreeze = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  let poisonTriggered = false;
+  let poisonedHasOwnCalls = 0;
+  let poisonedFreezeCalls = 0;
+  let selector = null;
+  let info = null;
+  const options = new Proxy({}, {
+    ownKeys(target) {
+      if (!poisonTriggered) {
+        poisonTriggered = true;
+        nativeDefineProperty(Object, 'hasOwn', {
+          ...originalHasOwn,
+          value() {
+            poisonedHasOwnCalls += 1;
+            throw new Error('ambient Object.hasOwn must not control post-Proxy selector setup');
+          }
+        });
+        nativeDefineProperty(Object, 'freeze', {
+          ...originalFreeze,
+          value() {
+            poisonedFreezeCalls += 1;
+            throw new Error('ambient Object.freeze must not control post-Proxy policy metadata');
+          }
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    selector = PolicyRuntime.withPolicySelector(options);
+    info = PolicyRuntime.getCompactPolicyInfo();
+  } finally {
+    nativeDefineProperty(Object, 'hasOwn', originalHasOwn);
+    nativeDefineProperty(Object, 'freeze', originalFreeze);
+  }
+  assert.equal(poisonTriggered, true,
+    'the options ownKeys callback must poison the page Object intrinsics');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'selector option checks must use the captured Object.hasOwn');
+  assert.equal(poisonedFreezeCalls, 0,
+    'compact policy info must use the captured Object.freeze');
+  assert.equal(typeof selector.chooseMove, 'function');
+  assert.equal(typeof selector.hypothesisChooseMove, 'function');
+  assert.ok(info.featureCount > 0);
+  assert.equal(Object.isFrozen(info), true,
+    'compact policy metadata remains frozen after the hostile callback');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability, advanced-resource parity, resolver-ledger conflict rejection and no probability/live-action authorization.');
