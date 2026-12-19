@@ -1928,12 +1928,12 @@ function readNativeActionRiderOutcomes(action) {
 }
 
 function nativeActionInputFailure(field, reason, cause = null) {
-  const error = new NATIVE_SNAPSHOT_TYPE_ERROR('Native action input must be an own data property');
-  error.code = 'STRATEGY_NATIVE_ACTION_INPUT_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_ACTION_INPUT_INVALID',
+    'Native action input must be an own data property',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;

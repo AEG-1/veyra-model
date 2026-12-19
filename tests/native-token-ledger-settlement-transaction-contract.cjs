@@ -1645,6 +1645,88 @@ function noMutationResolver({ state }) {
     'the exact original inherited error descriptor is restored');
 }
 
+// The action snapshot's own-data validator is also reached after caller
+// Proxy descriptor callbacks. An accessor-backed tokenTransition must retain
+// its typed metadata even when that callback poisons inherited Error setters.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'field', 'reason'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, field: 0, reason: 0 };
+  for (let index = 0; index < fields.length; index += 1) {
+    originalDescriptors[fields[index]] = nativeGetOwn(NativeError.prototype, fields[index]);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokenTransition' && !poisoned) {
+        poisoned = true;
+        for (let index = 0; index < fields.length; index += 1) {
+          const field = fields[index];
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+        // The real property is configurable, so this Proxy may safely expose
+        // an accessor descriptor without mutating the caller's action record.
+        return {
+          get() { getterCalls += 1; return target.tokenTransition; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, hostileAction, {
+      rng: new RandomStream(783),
+      eventKey: 'native-token-action-input-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the tokenTransition descriptor callback must poison Error metadata before the snapshot rejects it');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure.field, 'tokenTransition');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'the reported tokenTransition accessor must never execute');
+  assert.equal(resolverCalls, 0, 'an invalid action snapshot must reject before resolver dispatch');
+  assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+    'typed action-input metadata must not dispatch through Error.prototype setters');
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'action-input failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+  assert.ok(nativeGetOwn(sourceAction, 'tokenTransition'),
+    'the source action remains an own data record after Proxy descriptor substitution');
+}
+
 // A resolver-owned Proxy can poison Error metadata during descriptor preflight
 // and then expose a conflicting final balance at settlement. The bridge must
 // preserve the conflict code and expected/actual values without inherited
