@@ -28,6 +28,7 @@ const ENGINE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const ENGINE_OBJECT_PROTOTYPE = Object.prototype;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
@@ -1429,125 +1430,148 @@ function mutableAttackContinuationProjection(snapshot) {
 function cloneCombatantSnapshot(value) {
   const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
   if (ownedSnapshot !== null) return ownedSnapshot;
-  const safeCopies = new Map();
-  const safeRecord = unit => {
-    if (!unit || typeof unit !== 'object' || ENGINE_ARRAY_IS_ARRAY(unit)) return unit;
-    if (safeCopies.has(unit)) return safeCopies.get(unit);
-    let ownKeys;
+
+  // If the ownership-preserving snapshot rejected a caller accessor, build a
+  // complete descriptor-only detached graph. A shallow copy is insufficient:
+  // structuredClone() would still perform ordinary [[Get]] on nested proxies
+  // such as sourceFieldStates. Only a root combatant accessor is omitted here;
+  // nested accessors and accessor-backed array slots remain fail-closed.
+  const copies = new Map();
+  let visitedNodes = 0;
+  const fail = (field, reason, message) => {
+    const error = new ENGINE_TYPE_ERROR(
+      message || 'Combatant snapshot contains unsupported own-data state'
+    );
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = field || 'stunTurns';
+    error.reason = reason || 'reflection_failure';
+    throw error;
+  };
+  const ownDescriptor = (target, key, field) => {
     try {
-      ownKeys = ENGINE_REFLECT_OWN_KEYS(unit);
+      return ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
     } catch (_reflectionError) {
-      const error = new ENGINE_TYPE_ERROR('Combatant snapshot requires inspectable own properties');
-      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-      error.field = 'stunTurns';
-      error.reason = 'reflection_failure';
-      throw error;
+      fail(field, 'reflection_failure');
     }
-    const ownDescriptors = [];
-    let hasAccessor = false;
-    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
-      const key = ownKeys[keyIndex];
-      let descriptor;
-      try {
-        descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, key);
-      } catch (_reflectionError) {
-        const error = new ENGINE_TYPE_ERROR('Combatant snapshot contains an uninspectable own field');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
+  };
+  const hasValue = descriptor => descriptor != null
+    && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+
+  function cloneDataGraph(source, field, depth, allowRootAccessorOmission) {
+    if (source === null || typeof source === 'undefined'
+        || typeof source === 'string' || typeof source === 'number'
+        || typeof source === 'boolean' || typeof source === 'bigint') return source;
+    if (typeof source !== 'object') fail(field, 'unsupported_value_type');
+
+    if (copies.has(source)) return copies.get(source);
+    visitedNodes += 1;
+    if (visitedNodes > 8192 || depth > 32) fail(field, 'snapshot_graph_limit');
+
+    let array;
+    let prototype;
+    try {
+      array = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [source]);
+      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [source]);
+    } catch (_reflectionError) {
+      fail(field, 'reflection_failure');
+    }
+
+    if (array) {
+      const lengthDescriptor = ownDescriptor(source, 'length', field + '.length');
+      if (!hasValue(lengthDescriptor)
+          || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 8192) {
+        fail(field + '.length', 'invalid_value');
       }
-      if (!descriptor) continue;
-      const hasValue = ENGINE_REFLECT_APPLY(
-        ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
-      if (!hasValue) hasAccessor = true;
-      ENGINE_OBJECT_DEFINE_PROPERTY(ownDescriptors, ENGINE_STRING_CONSTRUCTOR(ownDescriptors.length), {
-        value: { key, descriptor, hasValue },
-        enumerable: true, writable: false, configurable: false
-      });
+      const output = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+      copies.set(source, output);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const slot = ownDescriptor(source, ENGINE_STRING_CONSTRUCTOR(index),
+          field + '[' + String(index) + ']');
+        if (!slot) continue;
+        if (!hasValue(slot)) {
+          fail(field + '[' + String(index) + ']', 'own_accessor');
+        }
+        ENGINE_OBJECT_DEFINE_PROPERTY(output, ENGINE_STRING_CONSTRUCTOR(index), {
+          value: cloneDataGraph(slot.value, field + '[' + String(index) + ']',
+            depth + 1, false),
+          enumerable: slot.enumerable,
+          writable: true,
+          configurable: true
+        });
+      }
+      return output;
     }
-    // Preserve the original object when it is entirely data-backed. If any
-    // own accessor exists, never pass that getter-bearing record to
-    // structuredClone(); build a detached record from own-data descriptors
-    // only, leaving the source-specific validator to report the relevant field.
-    if (!hasAccessor) {
-      safeCopies.set(unit, unit);
-      return unit;
+
+    // structuredClone normalizes ordinary/custom records to plain records.
+    // Restrict this fallback to ordinary or null-prototype records so class
+    // instances with hidden internal slots are never silently reinterpreted.
+    if (prototype !== ENGINE_OBJECT_PROTOTYPE && prototype !== null) {
+      fail(field, 'unsupported_record_prototype');
     }
-    const safe = {};
-    safeCopies.set(unit, safe);
-    for (let index = 0; index < ownDescriptors.length; index += 1) {
-      const entry = ownDescriptors[index];
-      if (!entry.hasValue) continue;
-      ENGINE_OBJECT_DEFINE_PROPERTY(safe, entry.key, {
-        value: entry.descriptor.value,
-        enumerable: entry.descriptor.enumerable,
+    let keys;
+    try {
+      keys = ENGINE_REFLECT_APPLY(ENGINE_REFLECT_OWN_KEYS, Reflect, [source]);
+    } catch (_reflectionError) {
+      fail(field, 'own_keys_reflection_failure');
+    }
+    if (keys.length > 4096) fail(field, 'too_many_members');
+    const output = ENGINE_OBJECT_CREATE(prototype === null ? null : ENGINE_OBJECT_PROTOTYPE);
+    copies.set(source, output);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (typeof key !== 'string') continue;
+      const descriptor = ownDescriptor(source, key, field + '.' + key);
+      if (!descriptor) fail(field + '.' + key, 'descriptor_missing');
+      if (descriptor.enumerable !== true) continue;
+      if (!hasValue(descriptor)) {
+        if (allowRootAccessorOmission) continue;
+        fail(field + '.' + key, 'own_accessor');
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(output, key, {
+        value: cloneDataGraph(descriptor.value, field + '.' + key, depth + 1, false),
+        enumerable: true,
         writable: true,
         configurable: true
       });
     }
-    return safe;
-  };
-  let sanitized;
+    return output;
+  }
+
   try {
-    if (ENGINE_ARRAY_IS_ARRAY(value)) {
-      let lengthDescriptor;
-      try {
-        lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
-      } catch (_reflectionError) {
-        const error = new ENGINE_TYPE_ERROR('Combatant snapshot array length must be inspectable own data');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
-      }
-      if (!lengthDescriptor
-          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+    let sanitized;
+    const isRoster = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [value]);
+    if (isRoster) {
+      const lengthDescriptor = ownDescriptor(value, 'length', 'combatants.length');
+      if (!hasValue(lengthDescriptor)
           || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-          || lengthDescriptor.value < 0) {
-        const error = new ENGINE_TYPE_ERROR('Combatant snapshot array length must be a nonnegative own-data integer');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'invalid_value';
-        throw error;
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 8192) {
+        fail('combatants.length', 'invalid_value');
       }
       sanitized = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+      copies.set(value, sanitized);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
-        const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
-        if (!descriptor) continue;
-        if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-          const error = new ENGINE_TYPE_ERROR('Combatant snapshot array slots must be own data properties');
-          error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-          error.field = 'stunTurns';
-          error.reason = 'own_accessor';
-          throw error;
-        }
+        const slot = ownDescriptor(value, ENGINE_STRING_CONSTRUCTOR(index),
+          'combatants[' + String(index) + ']');
+        if (!slot) continue;
+        if (!hasValue(slot)) fail('combatants[' + String(index) + ']', 'own_accessor');
         ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
-          value: safeRecord(descriptor.value),
-          enumerable: true, writable: true, configurable: true
+          value: cloneDataGraph(slot.value, 'combatants[' + String(index) + ']', 0, true),
+          enumerable: slot.enumerable,
+          writable: true,
+          configurable: true
         });
       }
     } else {
-      sanitized = safeRecord(value);
+      sanitized = cloneDataGraph(value, 'combatant', 0, true);
     }
+    return sanitized;
   } catch (snapshotError) {
-    if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
-    const error = new ENGINE_TYPE_ERROR('Stun status snapshot contains an uninspectable combatant graph');
-    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-    error.field = 'stunTurns';
-    error.reason = 'reflection_failure';
-    error.cause = snapshotError;
-    throw error;
-  }
-  try {
-    return structuredClone(sanitized);
-  } catch (cloneError) {
-    const error = new ENGINE_TYPE_ERROR('Stun status snapshot contains an uncloneable combatant graph');
-    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-    error.field = 'stunTurns';
-    error.reason = 'reflection_failure';
-    error.cause = cloneError;
-    throw error;
+    if (snapshotError && snapshotError.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') {
+      throw snapshotError;
+    }
+    fail('stunTurns', 'reflection_failure',
+      'Combatant snapshot contains an uninspectable combatant graph');
   }
 }
 
