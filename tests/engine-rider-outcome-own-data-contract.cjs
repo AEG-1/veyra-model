@@ -1700,4 +1700,60 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   }, beforeParticipants, 'rejected snapshot construction must precede combatant mutation');
 }
 
+// The bounded recursive snapshot must also reject nested getters. A
+// descriptor-clean top-level field is not permission for structuredClone to
+// execute an accessor several levels inside its value.
+{
+  const attacker = { ...fighter('aegis-nested-accessor-attacker', 'ally') };
+  const defender = fighter('aegis-nested-accessor-defender', 'enemy');
+  let nestedGetterCalls = 0;
+  const nested = { ordinary: true };
+  Object.defineProperty(nested, 'privateNestedValue', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedGetterCalls += 1;
+      attacker.aegisProtections[0].actionsRemaining = 0;
+      return 'must-not-be-read';
+    }
+  });
+  attacker.nestedEvidence = nested;
+  const originalLedger = structuredClone(attacker.aegisProtections);
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'aegis-nested-accessor-mutation',
+      rng: new api.triggers.RandomStream(55486),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'nested caller-owned accessors must reject before generic cloning');
+  assert.equal(failure.code, 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(nestedGetterCalls, 0,
+    'the bounded graph snapshot must reject without invoking nested caller getters');
+  assert.deepEqual(attacker.aegisProtections, originalLedger,
+    'nested getter rejection must preserve the caller-owned Aegis ledger');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'nested getter rejection must precede combatant mutation');
+}
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
