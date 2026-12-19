@@ -17,6 +17,8 @@ const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const SkillRules = require('../src/core/skill_rules.js');
 const NativeTurnPreparation = require('../src/core/native_turn_preparation.js');
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicHypothesisPolicyConsumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 
 const HISTORICAL_HEAL_REVIVE_FIELDS = [
   'actor_cleric_passive_heal',
@@ -2100,6 +2102,141 @@ async function main() {
       error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === field);
     assert.equal(getterCalls, 0, field + ' inherited accessor must not execute');
     assert.deepEqual(target, before, field + ' inherited accessor rejects before HP mutation');
+  }
+
+  // The public mechanics-hypothesis policy consumer must use the maintained
+  // capture-backed Native support resolvers when callers omit custom resolvers.
+  // Heal's pre-Poison multiplier remains an explicit decision-time input; this
+  // fixture supplies one rather than exercising any neutral/default inference.
+  {
+    const supportActor = makeCombatant('policy-default-heal-actor', 'ally', {
+      hp: 900, maxHP: 1000, tokens: 40, className: 'Cleric',
+      poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+    });
+    const supportTarget = makeCombatant('policy-default-heal-target', 'ally', {
+      hp: 200, maxHP: 1000, tokens: 40, className: 'Paladin',
+      poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+    });
+    const supportEnemy = makeCombatant('policy-default-heal-enemy', 'enemy', {
+      hp: 950, maxHP: 1000, tokens: 40, className: 'Paladin',
+      poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
+    });
+    // The observed source root must not already contain Poison fields: the two
+    // world patches below are explicit simulator alternatives, not rewrites of
+    // known source-present state.
+    delete supportEnemy.poisonTurns;
+    delete supportEnemy.poisoned;
+    const supportRoster = [supportActor, supportTarget, supportEnemy];
+    const supportRosterBefore = structuredClone(supportRoster);
+    const healSkill = SkillRules.getSkill('Heal');
+    const supportHealAction = {
+      actionId: 'policy-default-heal-target-action',
+      actorId: supportActor.id,
+      targetId: supportTarget.id,
+      targetIds: [],
+      skill: healSkill,
+      kind: 'heal',
+      tokenTransition: {
+        cost: 5,
+        gain: 0,
+        max: supportActor.tokensMax,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      resourceTransition: null,
+      turnBonus: 1,
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    };
+    const supportHypotheses = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 825492,
+      turnNo: 6,
+      actorId: supportActor.id,
+      baselineState: supportRoster,
+      sourceCursor: {
+        sinceLogId: 140,
+        lastLogId: 141,
+        status: 'contiguous_response_batch_only'
+      },
+      hypothesisGroups: [{
+        id: 'policy-default-heal-opponent-poison',
+        rationale: 'The source root omits the Poison fields, so the two worlds explicitly model the bounded 0-vs-1 Poison state without overwriting captured source.',
+        evidenceRefs: ['fixture://veyra/policy-default-heal/response-141'],
+        options: [
+          {
+            id: 'unpoisoned',
+            assumption: 'This simulator alternative has no remaining Poison turn.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: supportEnemy.id, path: ['poisonTurns'], op: 'set', value: 0
+            }]
+          },
+          {
+            id: 'poisoned',
+            assumption: 'This independent simulator alternative has one remaining Poison turn.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: supportEnemy.id, path: ['poisonTurns'], op: 'set', value: 1
+            }]
+          }
+        ]
+      }]
+    });
+    const defaultResolverDecision =
+      StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+        hypothesisSet: supportHypotheses,
+        actorId: supportActor.id,
+        legalActions: [supportHealAction]
+      });
+    assert.equal(defaultResolverDecision.worldPolicyEvaluations.length, 2);
+    assert.ok(defaultResolverDecision.worldPolicyEvaluations.every(row =>
+      row.status === 'scored'
+        && row.scoreableCandidateCount === 1
+        && row.rankingEligibleCandidateCount === 1),
+    'omitted caller resolvers still score Heal through the maintained Native resolver');
+    assert.equal(defaultResolverDecision.policy.actionResolverCount, 0,
+      'legacy resolver count continues to describe only explicit caller overrides');
+    assert.equal(defaultResolverDecision.policy.actionResolverProvenance, 'none',
+      'the adapter does not misrepresent its own defaults as caller supplied');
+    assert.equal(defaultResolverDecision.policy.effectiveActionResolverCount, 3,
+      'the effective table contains the maintained Heal, Revive and Sanctified Breach resolvers');
+    assert.equal(defaultResolverDecision.policy.effectiveActionResolverProvenance,
+      'maintained_capture_backed_defaults');
+    assert.equal(defaultResolverDecision.probabilitiesAssigned, false);
+    assert.equal(defaultResolverDecision.liveSubmissionAuthorized, false);
+    assert.deepEqual(supportRoster, supportRosterBefore,
+      'policy scoring uses detached per-world state and leaves the caller roster unchanged');
+
+    let overrideCalls = 0;
+    const explicitHealOverride = ({ state, action }) => {
+      overrideCalls += 1;
+      const afterState = structuredClone(state);
+      const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+      assert.ok(target);
+      target.hp = Math.min(target.maxHP, target.hp + 7);
+      target.alive = target.hp > 0;
+      return { afterState };
+    };
+    const overrideDecision =
+      StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+        hypothesisSet: supportHypotheses,
+        actorId: supportActor.id,
+        legalActions: [supportHealAction],
+        policyOptions: { actionResolvers: { Heal: explicitHealOverride } }
+      });
+    assert.equal(overrideCalls, 2,
+      'an explicit caller Heal resolver overrides the maintained default once in each world');
+    assert.equal(overrideDecision.policy.actionResolverCount, 1);
+    assert.equal(overrideDecision.policy.actionResolverProvenance,
+      'caller_supplied_not_authenticated_by_adapter');
+    assert.equal(overrideDecision.policy.effectiveActionResolverCount, 3);
+    assert.equal(overrideDecision.policy.effectiveActionResolverProvenance,
+      'maintained_capture_backed_defaults_with_caller_overrides_not_authenticated_by_adapter');
+    assert.ok(overrideDecision.worldPolicyEvaluations.every(row => row.status === 'scored'));
+    assert.deepEqual(supportRoster, supportRosterBefore,
+      'custom resolver scoring also leaves the observed root state unchanged');
   }
 
   console.log('Healing/revive formula support contract passed: R447 multiplier evidence and whole-set Heal quarantine verified;  13 raw-only fields preserved; native Heal/Revive resolver boundaries, status reductions, explicit multiplier and shield fail-closed behavior verified');
