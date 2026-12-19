@@ -423,6 +423,81 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   assert.equal(actions[0].resourceTransition, null,
     'R189 explicitly defines Heal with no Advanced Resource transition');
 
+  // The Native provider has already minted the readiness capability from the
+  // transport-registered descriptor. Poison page-realm globals only now, then
+  // exercise the capability reader directly so this regression isolates its
+  // late-read trust boundary from unrelated projection code.
+  const sourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  assert.ok(sourceResponseIdentity, 'the fixture must retain the exact normalized response identity');
+  const ownerProfileBinding = {
+    sourceResponseIdentity,
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorUnitKey: normalized.turn.key,
+    actorSide: normalized.turn.side,
+    viewerUserId: normalized.me.userId,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    actorId: bridge.actorId
+  };
+  const originalIntrinsicDescriptors = {
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    numberIsSafeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    string: Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)
+  };
+  let poisonedIntrinsicCalls = 0;
+  let readinessUnderPoisonedIntrinsics = null;
+  const poisonIntrinsic = name => function poisonedPageIntrinsic() {
+    poisonedIntrinsicCalls += 1;
+    throw new Error('page-replaced ' + name + ' must not run after capability issuance');
+  };
+  try {
+    Object.defineProperty(Array, 'isArray', {
+      ...originalIntrinsicDescriptors.arrayIsArray,
+      value: poisonIntrinsic('Array.isArray')
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originalIntrinsicDescriptors.numberIsSafeInteger,
+      value: poisonIntrinsic('Number.isSafeInteger')
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originalIntrinsicDescriptors.string,
+      value: poisonIntrinsic('String')
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIntrinsicDescriptors.arrayIterator,
+      value: poisonIntrinsic('Array.prototype[Symbol.iterator]')
+    });
+    readinessUnderPoisonedIntrinsics =
+      CurrentViewerSkillDescriptorMetadata.readBoundCurrentViewerSkillReadiness(
+        actions[0], ownerProfileBinding, bridge.actorId, 'Heal'
+      );
+  } finally {
+    Object.defineProperty(Array, 'isArray', originalIntrinsicDescriptors.arrayIsArray);
+    Object.defineProperty(Number, 'isSafeInteger', originalIntrinsicDescriptors.numberIsSafeInteger);
+    Object.defineProperty(globalThis, 'String', originalIntrinsicDescriptors.string);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIntrinsicDescriptors.arrayIterator);
+  }
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'late readiness extraction must use module-captured intrinsics and indexed loops');
+  assert.deepEqual(readinessUnderPoisonedIntrinsics, {
+    bindingStatus: 'bound',
+    cooldownRemaining: { category: 'known', value: 3 },
+    chargesRemaining: { category: 'known', value: 2 },
+    available: { category: 'false', value: 0 }
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    originalIntrinsicDescriptors.arrayIsArray, 'Array.isArray descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalIntrinsicDescriptors.numberIsSafeInteger, 'Number.isSafeInteger descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    originalIntrinsicDescriptors.string, 'global String descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIntrinsicDescriptors.arrayIterator, 'Array iterator descriptor is restored exactly');
+
   // Exercise the actual Native catalog capability transfer, not a test-side
   // call to copyCurrentViewerSkillReadinessCapability. The model-visible
   // candidate is structural only; raw descriptor and legality evidence stay
