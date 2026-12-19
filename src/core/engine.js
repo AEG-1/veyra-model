@@ -1237,7 +1237,14 @@ function snapshotAttackCombatantFields(unit, fields) {
     } catch (_reflectionError) {
       attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
     }
-    if (!descriptor) continue;
+    if (!descriptor) {
+      if (field === 'aegisProtections') {
+        // An absent own descriptor is not enough to classify the recipient
+        // ledger as absent: the canonical validator rejects inherited state.
+        validateAegisProtectionState(unit);
+      }
+      continue;
+    }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       attackCombatantSnapshotFailure(field, 'own_accessor', unitId);
     }
