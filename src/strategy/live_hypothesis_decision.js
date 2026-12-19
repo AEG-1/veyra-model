@@ -1503,7 +1503,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const arrayKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(arrayDescriptors);
   const lengthDescriptor = arrayDescriptors.length;
-  if (!hasOwnValue(lengthDescriptor) || lengthDescriptor.enumerable !== false) {
+  if (!hasOwnValue(lengthDescriptor)
+      || lengthDescriptor.enumerable !== false) {
     throw new TypeError('Judgment Seal effects patch array length is malformed');
   }
   const length = lengthDescriptor.value;
@@ -1621,8 +1622,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     return;
   }
   if (length !== 1 || arrayKeys.length !== 2
-      || !liveProviderArrayIncludes(arrayKeys, '0')
-      || !liveProviderArrayIncludes(arrayKeys, 'length')) {
+      || !liveProviderArrayIncludes(arrayKeys, '0') || !liveProviderArrayIncludes(arrayKeys, 'length')) {
     throw new TypeError('Judgment Seal effects alternative must contain at most one dense effect row');
   }
   const effectDescriptor = arrayDescriptors[0];
@@ -1656,15 +1656,18 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     }
     normalized[key] = descriptor.value;
   }
-  if (normalized.key !== 'damage_taken' || normalized.source !== 'Judgment Seal'
-      || normalized.multiplier !== 1.32 || normalized.turns !== 1
-      || typeof normalized.applierId !== 'string' || !liveProviderStringTrim(normalized.applierId)) {
-    throw new TypeError('Judgment Seal effects alternative does not match the supported 1.32 one-applier-action contract');
-  }
   const applier = liveProviderArrayFind(roster,
-    unit => !isExplicitlyDead(unit) && LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(normalized.applierId));
-  if (!applier || LIVE_EMPTY_STRING(applier.id) === LIVE_EMPTY_STRING(unitId)) {
-    throw new TypeError('Judgment Seal effect must reference a distinct living applier');
+    unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(normalized.applierId));
+  const applierAlive = applier?.alive === true
+    && LIVE_PROVIDER_NUMBER_IS_FINITE(applier.hp) && applier.hp > 0;
+  const applierDead = hasSourceBoundDeadLifeState(applier);
+  if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
+      || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
+      || typeof normalized.applierId !== 'string' || !liveProviderStringTrim(normalized.applierId)
+      || !applier || LIVE_EMPTY_STRING(applier.id) === LIVE_EMPTY_STRING(recipient.id)
+      || applier.side === recipient.side || (!applierAlive && !applierDead)
+      || recipient.alive !== true || !LIVE_PROVIDER_NUMBER_IS_FINITE(recipient.hp) || recipient.hp <= 0) {
+    throw new TypeError('Judgment Seal effect must bind an opposing applier with a source-valid life state and the maintained 1.32 one-action damage_taken record');
   }
 }
 
