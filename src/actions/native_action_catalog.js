@@ -226,7 +226,7 @@ function tokenBoundaryUniqueArray(values) {
   for (let index = 0; index < values.length; index += 1) {
     if (tokenBoundarySetHas(seen, values[index])) continue;
     tokenBoundarySetAdd(seen, values[index]);
-    unique[unique.length] = values[index];
+    tokenBoundaryArrayPush(unique, values[index]);
   }
   return unique;
 }
@@ -237,8 +237,8 @@ function tokenBoundaryHasOwn(target, key) {
 
 function tokenBoundaryArraySlice(values, start, end) {
   const args = [];
-  if (arguments.length > 1) args[0] = start;
-  if (arguments.length > 2) args[1] = end;
+  if (arguments.length > 1) tokenBoundaryArrayPush(args, start);
+  if (arguments.length > 2) tokenBoundaryArrayPush(args, end);
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SLICE, values, args);
 }
 
@@ -2158,7 +2158,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       const pairKey = TOKEN_BOUNDARY_STRING(targetId) + '\u0000' + TOKEN_BOUNDARY_STRING(recipientKey);
       if (!tokenBoundarySetHas(expectedPairs, pairKey)) {
         tokenBoundarySetAdd(expectedPairs, pairKey);
-        expectedPairsList[expectedPairsList.length] = pairKey;
+        tokenBoundaryArrayPush(expectedPairsList, pairKey);
         }
       }
     }
