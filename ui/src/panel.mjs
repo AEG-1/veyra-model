@@ -764,14 +764,145 @@ export function mountVeyraStatusPanel({
     live_hypothesis_conditional_world_union_min_score: 'conditional choice across candidate-union worlds'
   });
 
+  const TURN_CYCLE_DISPLAY_CLASSIFICATIONS = Object.freeze([
+    ['owner_unresolved', 'owner identity unresolved'],
+    ['owner_actor_mismatch', 'owner/actor mismatch'],
+    ['owner_action_actor_unresolved', 'action actor unresolved'],
+    ['timeout_ai_multiple_actions_observed', 'multiple actions associated with a timeout'],
+    ['multiple_actions_observed', 'multiple actions observed'],
+    ['timeout_ai_action_observed', 'timeout-associated AI action'],
+    ['action_observed', 'action observed'],
+    ['explicit_skip_observed', 'explicit skip'],
+    ['timeout_no_action_observed', 'timeout with no observed action'],
+    ['no_action_observed', 'no action observed']
+  ]);
+
+  const TURN_CYCLE_ERROR_PHASE_LABELS = Object.freeze({
+    r248_frame: 'response-frame binding',
+    r246_ledger: 'source log ledger',
+    r439_turn_cycle: 'turn-cycle classification',
+    observation_callback: 'observation callback',
+    observation_callback_async: 'asynchronous observation callback'
+  });
+
+  function projectDiagnosticTurnCycleObservation(value) {
+    if (!isDisplayRecord(value)) return null;
+    const status = displayEnum(value, 'status', ['accepted', 'exact_replay_idempotent']);
+    if (status === null
+        || displayBoolean(value, 'accepted') === null
+        || displayBoolean(value, 'observationOnly') !== true
+        || boundedDisplayInteger(ownDataValue(value, 'extraNetworkRequests'), 0, 0) !== 0
+        || displayBoolean(value, 'fullMatchHistoryCertified') !== false
+        || displayBoolean(value, 'strategicDecisionAuthorized') !== false
+        || displayBoolean(value, 'schedulerOrderCertified') !== false
+        || displayBoolean(value, 'blankRotationInferred') !== false
+        || displayBoolean(value, 'rotationPredictionAuthorized') !== false
+        || displayBoolean(value, 'futureOpponentActionPredictionAuthorized') !== false
+        || displayBoolean(value, 'serverLegalActionsEstablished') !== false
+        || displayBoolean(value, 'trainingEligible') !== false
+        || displayBoolean(value, 'realMatchQualified') !== false) return null;
+
+    const observedOwnerTurnCount = boundedDisplayInteger(
+      ownDataValue(value, 'observedOwnerTurnCount'), 0, 1000000);
+    const actionCount = boundedDisplayInteger(ownDataValue(value, 'actionCount'), 0, 1000000);
+    const timeoutMarkerCount = boundedDisplayInteger(
+      ownDataValue(value, 'timeoutMarkerCount'), 0, 1000000);
+    const explicitSkipCount = boundedDisplayInteger(
+      ownDataValue(value, 'explicitSkipCount'), 0, 1000000);
+    const observedOrderCycleCount = boundedDisplayInteger(
+      ownDataValue(value, 'observedOrderCycleCount'), 0, 1000000);
+    const historyBeginsAtLogZero = displayBoolean(value, 'historyBeginsAtLogZero');
+    const rawUnassignedCount = ownDataValue(value, 'unassignedEventCount');
+    const unassignedEventCount = rawUnassignedCount === null
+      ? null : boundedDisplayInteger(rawUnassignedCount, 0, 1000000);
+    const sourceCounts = ownDataValue(value, 'classificationCounts');
+    if (observedOwnerTurnCount === null || actionCount === null
+        || timeoutMarkerCount === null || explicitSkipCount === null
+        || observedOrderCycleCount === null || historyBeginsAtLogZero === null
+        || (rawUnassignedCount !== null && unassignedEventCount === null)
+        || !isDisplayRecord(sourceCounts)) return null;
+
+    const classificationCounts = {};
+    for (let index = 0; index < TURN_CYCLE_DISPLAY_CLASSIFICATIONS.length; index += 1) {
+      const key = TURN_CYCLE_DISPLAY_CLASSIFICATIONS[index][0];
+      const count = boundedDisplayInteger(ownDataValue(sourceCounts, key), 0, 1000000);
+      if (count === null) return null;
+      classificationCounts[key] = count;
+    }
+    return {
+      status,
+      observedOwnerTurnCount,
+      actionCount,
+      timeoutMarkerCount,
+      explicitSkipCount,
+      unassignedEventCount,
+      observedOrderCycleCount,
+      historyBeginsAtLogZero,
+      classificationCounts
+    };
+  }
+
+  function projectDiagnosticTurnCycleObservationError(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'status') !== 'rejected_observation_only'
+        || ownDataValue(value, 'requestSent') !== false) return null;
+    const phase = displayEnum(value, 'phase', Object.keys(TURN_CYCLE_ERROR_PHASE_LABELS));
+    return phase === null ? null : {
+      phase: TURN_CYCLE_ERROR_PHASE_LABELS[phase]
+    };
+  }
+
+  function appendTurnCycleDiagnostics(lines, snapshot) {
+    const cycle = projectDiagnosticTurnCycleObservation(
+      ownDataValue(snapshot, 'turnCycleObservation'));
+    if (cycle) {
+      const replay = cycle.status === 'exact_replay_idempotent';
+      const unassigned = cycle.unassignedEventCount === null
+        ? '' : '; ' + String(cycle.unassignedEventCount) + ' unassigned events';
+      lines.push('Turn-cycle observations (R439; log segments only): '
+        + String(cycle.observedOwnerTurnCount) + ' owner-turn segments; '
+        + String(cycle.actionCount) + ' actions; '
+        + String(cycle.timeoutMarkerCount) + ' timeout markers; '
+        + String(cycle.explicitSkipCount) + ' explicit skips'
+        + unassigned + (replay ? ' (exact replay).' : '.'));
+
+      const observedClassifications = [];
+      for (let index = 0; index < TURN_CYCLE_DISPLAY_CLASSIFICATIONS.length; index += 1) {
+        const [key, label] = TURN_CYCLE_DISPLAY_CLASSIFICATIONS[index];
+        const count = cycle.classificationCounts[key];
+        if (count > 0) observedClassifications.push(String(count) + ' ' + label);
+      }
+      if (observedClassifications.length) {
+        lines.push('Observed turn classifications: ' + observedClassifications.join('; ') + '.');
+      }
+      lines.push('History coverage: '
+        + (cycle.historyBeginsAtLogZero ? 'the observed batch begins at log zero' : 'the observed batch starts after log zero')
+        + '; complete match history is not certified'
+        + (cycle.observedOrderCycleCount > 0
+          ? '; ' + String(cycle.observedOrderCycleCount) + ' repeated order pattern(s) remain observational only' : '')
+        + '.');
+      lines.push('Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.');
+    }
+
+    const error = projectDiagnosticTurnCycleObservationError(
+      ownDataValue(snapshot, 'turnCycleObservationError'));
+    if (error) {
+      lines.push('Latest turn-cycle batch was rejected during ' + error.phase
+        + '; no gameplay request was sent.'
+        + (cycle ? ' The last accepted aggregate remains visible.' : ''));
+    }
+  }
+
   function renderDecisionPreview(snapshot) {
+    const lines = [];
+    appendTurnCycleDiagnostics(lines, snapshot);
     const result = ownDataValue(snapshot, 'lastResult');
     if (!isDisplayRecord(result)) {
-      decisionPreviewText.textContent = 'No decision preview yet. Start Shadow to inspect a current response.';
+      lines.push('No decision preview yet. Start Shadow to inspect a current response.');
+      decisionPreviewText.textContent = lines.join('\\n');
       return;
     }
 
-    const lines = [];
     const actorTurnStatus = ownDataValue(result, 'actorTurnStatus');
     const turnNo = boundedDisplayInteger(ownDataValue(result, 'turnNo'));
     if (actorTurnStatus === 'current_viewer_actor_verified') {
