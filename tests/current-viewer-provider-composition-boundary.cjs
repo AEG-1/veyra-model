@@ -138,9 +138,12 @@ assert.equal(
   const originalMethods = {
     filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
     map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
-    sort: Object.getOwnPropertyDescriptor(Array.prototype, 'sort')
+    sort: Object.getOwnPropertyDescriptor(Array.prototype, 'sort'),
+    error: Object.getOwnPropertyDescriptor(globalThis, 'Error'),
+    assign: Object.getOwnPropertyDescriptor(Object, 'assign')
   };
-  const methodCalls = { filter: 0, map: 0, sort: 0 };
+  const originalError = Error;
+  const methodCalls = { filter: 0, map: 0, sort: 0, error: 0, assign: 0 };
   const restoreMethod = (name, descriptor) => {
     if (descriptor) defineProperty(Array.prototype, name, descriptor);
     else delete Array.prototype[name];
@@ -173,6 +176,22 @@ assert.equal(
           throw new Error('page-owned Array.prototype.sort must not run');
         }
       });
+      defineProperty(globalThis, 'Error', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.error += 1;
+          return new originalError('page-owned Error must not run');
+        }
+      });
+      defineProperty(Object, 'assign', {
+        configurable: true,
+        writable: true,
+        value(target, ...sources) {
+          methodCalls.assign += 1;
+          throw new originalError('page-owned Object.assign must not run');
+        }
+      });
       return reflectOwnKeys(target);
     }
   });
@@ -184,12 +203,14 @@ assert.equal(
         && error.suppliedFields.includes('catalog'),
       'an ownKeys trap cannot poison the allowlist and inject a replacement Native catalog'
     );
-    assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0 },
-      'configuration validation must not dispatch through page-owned Array methods after ownKeys');
+    assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0, error: 0, assign: 0 },
+      'configuration validation and error reporting must not dispatch through page-owned intrinsics after ownKeys');
   } finally {
     restoreMethod('filter', originalMethods.filter);
     restoreMethod('map', originalMethods.map);
     restoreMethod('sort', originalMethods.sort);
+    defineProperty(globalThis, 'Error', originalMethods.error);
+    defineProperty(Object, 'assign', originalMethods.assign);
   }
 }
 
