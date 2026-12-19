@@ -366,65 +366,52 @@ function capturedHealResolver({ state, action, actor, target }) {
 function capturedReviveResolver({ state, action, actor, target }) {
   if (!target) throw new TypeError('Revive requires one targetId');
   if (String(target.id) === String(actor.id)) {
-    const error = new Error('Revive cannot target its living caster');
-    error.code = 'STRATEGY_REVIVE_SELF_TARGET_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SELF_TARGET_INVALID',
+      'Revive cannot target its living caster');
   }
   if (String(target.side) !== String(actor.side)) {
-    const error = new Error('Revive target must be on the actor\'s side');
-    error.code = 'STRATEGY_REVIVE_TARGET_NOT_ALLY';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TARGET_NOT_ALLY',
+      'Revive target must be on the actor\'s side');
   }
   if (target.alive === true || Number(target.hp) > 0) {
-    const error = new Error('Revive target must be defeated');
-    error.code = 'STRATEGY_REVIVE_TARGET_NOT_DEAD';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TARGET_NOT_DEAD',
+      'Revive target must be defeated');
   }
   const allowedClasses = nativeSnapshotClassesForSkill('Revive');
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Revive is not in the canonical ${actor.class} class kit`);
-    error.code = 'STRATEGY_REVIVE_CLASS_NOT_VALIDATED';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_CLASS_NOT_VALIDATED',
+      `Revive is not in the canonical ${actor.class} class kit`, { allowedClasses });
   }
   if (action.resourceTransition !== null) {
-    const error = new Error('Revive has no captured advanced-resource transition; resourceTransition must be explicitly null');
-    error.code = 'STRATEGY_REVIVE_RESOURCE_TRANSITION_UNSUPPORTED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_RESOURCE_TRANSITION_UNSUPPORTED',
+      'Revive has no captured advanced-resource transition; resourceTransition must be explicitly null');
   }
   if (action.expiryClock !== 'recipient_owner_turn') {
-    const error = new Error('Revive requires an explicit recipient_owner_turn shield-expiry contract');
-    error.code = 'STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED',
+      'Revive requires an explicit recipient_owner_turn shield-expiry contract');
   }
   if (action.hpRate != null && Number(action.hpRate) !== 0.10) {
-    const error = new Error(`Revive HP rate ${action.hpRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_REVIVE_HP_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_HP_RATE_MISMATCH',
+      `Revive HP rate ${action.hpRate} does not match captured 0.10`);
   }
   if (action.shieldRate != null && Number(action.shieldRate) !== 0.10) {
-    const error = new Error(`Revive shield rate ${action.shieldRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_REVIVE_SHIELD_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SHIELD_RATE_MISMATCH',
+      `Revive shield rate ${action.shieldRate} does not match captured 0.10`);
   }
   if (action.durationFullTurns != null && Number(action.durationFullTurns) !== 1) {
-    const error = new Error(`Revive shield duration ${action.durationFullTurns} does not match captured one full turn`);
-    error.code = 'STRATEGY_REVIVE_SHIELD_DURATION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SHIELD_DURATION_MISMATCH',
+      `Revive shield duration ${action.durationFullTurns} does not match captured one full turn`);
   }
   const cost = getSkill('Revive').cost;
   if (cost !== 10 || action.tokenTransition?.cost !== cost) {
-    const error = new Error(`Revive requires captured effective token cost ${cost}`);
-    error.code = 'STRATEGY_REVIVE_TOKEN_COST_MISMATCH';
-    error.expectedCost = cost;
-    error.actualCost = action.tokenTransition?.cost;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TOKEN_COST_MISMATCH',
+      `Revive requires captured effective token cost ${cost}`,
+      { expectedCost: cost, actualCost: action.tokenTransition?.cost });
   }
   const revived = reviveUnit(target, { hpRate: 0.10, shieldRate: 0.10, source: 'Revive' });
   if (!revived.revived) {
-    const error = new Error(`Revive did not restore target ${target.id}: ${revived.reason || 'unknown reason'}`);
-    error.code = 'STRATEGY_REVIVE_FAILED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_FAILED',
+      `Revive did not restore target ${target.id}: ${revived.reason || 'unknown reason'}`);
   }
   return {
     afterState: state,
