@@ -10988,7 +10988,8 @@ function ownerTurnShieldDescriptorMatches(actual, expected) {
 function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, reviveShieldState, {
   manaShieldTurnsBefore,
   manaShieldLayerForReceipt,
-  oathShieldLayerForReceipt
+  oathShieldLayerForReceipt,
+  manaShieldResidualExpiryPolicy = null
 } = {}) {
   const references = shieldLedger && shieldLedger.sourceReferences;
   const rootDescriptors = references && references.rootDescriptors;
@@ -11083,6 +11084,10 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   ]);
 
   const writes = [];
+  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
+  let shieldAggregateStaged = false;
+  let manaShieldResidualExpired = 0;
+  let manaShieldResidualRetainedAsGeneric = 0;
   const stage = (entry, value) => {
     if (!entry) ownerTurnShieldStateFailure('destination', 'missing_snapshot');
     const before = entry.beforeDescriptor;
@@ -11123,6 +11128,18 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
     if (manaShieldTurnsAfter === 0) {
       stage(root.manaShieldLayer, null);
       manaShieldLayerAfter = null;
+      if (mana.remaining > 0) {
+        if (manaShieldResidualExpiryPolicy === 'discard_residual') {
+          manaShieldResidualExpired = mana.remaining;
+          shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+            0, shieldRemainingAfterOwnerTurn - manaShieldResidualExpired
+          );
+          stage(root.shield, shieldRemainingAfterOwnerTurn);
+          shieldAggregateStaged = true;
+        } else if (manaShieldResidualExpiryPolicy === 'retain_as_generic_shield') {
+          manaShieldResidualRetainedAsGeneric = mana.remaining;
+        }
+      }
     } else {
       manaShieldLayerAfter = { ...manaShieldLayerForReceipt, turnsRemaining: manaShieldTurnsAfter };
     }
@@ -11131,8 +11148,6 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   const oathTurnsAfter = oath ? oath.turnsRemaining - 1 : null;
   let oathShieldExpired = 0;
   let oathShieldLayerAfter = oathShieldLayerForReceipt;
-  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
-  let shieldAggregateStaged = false;
   if (oath) {
     stage(nested.oathShieldLayer.turnsRemaining, oathTurnsAfter);
     if (oathTurnsAfter === 0) {
@@ -11180,6 +11195,9 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   return {
     unit, readSet, writes,
     manaShieldTurnsAfter, manaShieldLayerAfter,
+    manaShieldResidualExpiryPolicy,
+    manaShieldResidualExpired,
+    manaShieldResidualRetainedAsGeneric,
     oathShieldLayerAfter, oathShieldExpired, reviveShieldExpired,
     shieldRemainingAfterOwnerTurn
   };
@@ -11312,7 +11330,14 @@ function commitOwnerTurnShieldTransition(plan) {
   };
 }
 
-function advanceOwnerTurn(unit) {
+function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
+  if (manaShieldResidualExpiryPolicy !== null
+      && manaShieldResidualExpiryPolicy !== 'discard_residual'
+      && manaShieldResidualExpiryPolicy !== 'retain_as_generic_shield') {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Mana Shield residual-expiry policy must be discard_residual, retain_as_generic_shield, or null'
+    );
+  }
   const canTrackOwnerTurnAdvance = unit !== null
     && (typeof unit === 'object' || typeof unit === 'function');
   if (canTrackOwnerTurnAdvance) {
@@ -11415,7 +11440,8 @@ function advanceOwnerTurn(unit) {
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
-  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON) {
+  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON
+      && manaShieldResidualExpiryPolicy === null) {
     const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
     error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
     error.manaShieldRemaining = mana.remaining; throw error;
@@ -11423,7 +11449,8 @@ function advanceOwnerTurn(unit) {
 
   const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
     unit, shieldLedger, oath, mana, reviveShieldState, {
-      manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt
+      manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt,
+      manaShieldResidualExpiryPolicy
     }
   );
   let ownerTurnShieldExpectedPhase = 'before';
@@ -11758,11 +11785,16 @@ function advanceOwnerTurn(unit) {
   };
   const manaShieldTurnsAfter = ownerTurnShieldPlan.manaShieldTurnsAfter;
   const manaShieldLayerAfter = ownerTurnShieldPlan.manaShieldLayerAfter;
+  const manaShieldResidualExpired = ownerTurnShieldPlan.manaShieldResidualExpired;
+  const manaShieldResidualRetainedAsGeneric = ownerTurnShieldPlan.manaShieldResidualRetainedAsGeneric;
   const oathShieldExpired = ownerTurnShieldPlan.oathShieldExpired;
   const oathShieldLayerAfter = ownerTurnShieldPlan.oathShieldLayerAfter;
   const reviveShieldExpired = ownerTurnShieldPlan.reviveShieldExpired;
   return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
     manaShieldLayer: manaShieldLayerAfter,
+    manaShieldResidualExpiryPolicy,
+    manaShieldResidualExpired,
+    manaShieldResidualRetainedAsGeneric,
     oathShieldExpired, reviveShieldExpired,
     oathShieldLayer: oathShieldLayerAfter,
     // Use the Burn tuple's committed snapshot; its dedicated regression and
