@@ -906,7 +906,9 @@ assert.equal(tiedReadySelection.liveSubmissionAuthorized, false);
   mismatchedCandidate.availabilityByWorld[0].scenarioId = 'unrelated-mechanics-world';
   const mismatchedScenarioSelection =
     Consumer.selectRobustCandidateAcrossReadinessHypotheses(mismatchedScenarioReceipt);
-  assert.equal(mismatchedScenarioSelection.status, 'withheld_incomplete_readiness_evidence');
+  assert.equal(mismatchedScenarioSelection.status, 'withheld_incomplete_candidate_coverage');
+  assert.equal(mismatchedScenarioSelection.reasonCode,
+    'native_candidate_identity_or_mechanics_coverage_unstable');
   assert.equal(mismatchedScenarioSelection.candidateHandle, null);
 }
 
