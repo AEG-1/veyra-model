@@ -427,6 +427,181 @@ function projectOpponentResponseActionTrace(trace, rootSide) {
   };
 }
 
+function opponentPolicyIdentityKey(identity) {
+  return JSON.stringify([identity.id, identity.version, identity.configSha256]);
+}
+
+function policyDecisionPairKey(row) {
+  if (!isRecord(row)
+      || typeof row.branchId !== 'string' || !row.branchId.trim()
+      || typeof row.rootCandidateActionKey !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(row.rootCandidateActionKey)
+      || !Number.isSafeInteger(row.ply) || row.ply < 0
+      || typeof row.actorRef !== 'string' || !row.actorRef.trim()
+      || typeof row.actorSide !== 'string' || !row.actorSide.trim()
+      || typeof row.observationSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(row.observationSha256)
+      || typeof row.legalCandidateSetSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(row.legalCandidateSetSha256)
+      || typeof row.selectedCandidateSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(row.selectedCandidateSha256)) return null;
+  return JSON.stringify([
+    row.branchId,
+    row.rootCandidateActionKey.toLowerCase(),
+    row.ply,
+    row.actorRef,
+    row.actorSide,
+    row.observationSha256.toLowerCase(),
+    row.legalCandidateSetSha256.toLowerCase()
+  ]);
+}
+
+function buildPairedOpponentPolicyDecisionComparisons({ worldCells, worlds, policies }) {
+  const byWorldPolicy = new Map(worldCells.map(cell => [
+    JSON.stringify([cell.worldId, opponentPolicyIdentityKey(cell.opponentPolicyIdentity)]),
+    cell
+  ]));
+  const baselinePolicy = policies[0];
+  const comparisons = [];
+
+  for (const policy of policies.slice(1)) {
+    let pairedWorldCount = 0;
+    let missingWorldPairCount = 0;
+    let matchedDecisionCount = 0;
+    let agreedDecisionCount = 0;
+    let disagreedDecisionCount = 0;
+    let unmatchedBaselineDecisionCount = 0;
+    let unmatchedComparisonDecisionCount = 0;
+    let baselineDecisionCount = 0;
+    let comparisonDecisionCount = 0;
+    let baselineTraceComplete = true;
+    let comparisonTraceComplete = true;
+    const disagreementExamples = [];
+
+    for (const world of worlds) {
+      const baselineCell = byWorldPolicy.get(JSON.stringify([
+        world.worldId, opponentPolicyIdentityKey(baselinePolicy)
+      ]));
+      const comparisonCell = byWorldPolicy.get(JSON.stringify([
+        world.worldId, opponentPolicyIdentityKey(policy)
+      ]));
+      if (!baselineCell || !comparisonCell) {
+        missingWorldPairCount += 1;
+        continue;
+      }
+
+      pairedWorldCount += 1;
+      assert.equal(baselineCell.worldStateSha256, comparisonCell.worldStateSha256,
+        'paired opponent decisions must consume the same producer-bound world state');
+      assert.equal(baselineCell.knownnessSha256, comparisonCell.knownnessSha256,
+        'paired opponent decisions must consume the same typed-knownness identity');
+      assert.equal(baselineCell.candidateOutcomes.length, comparisonCell.candidateOutcomes.length,
+        'paired policies must retain the same controlled-owner root candidate denominator');
+      for (let index = 0; index < baselineCell.candidateOutcomes.length; index += 1) {
+        assert.equal(baselineCell.candidateOutcomes[index].candidateHandle,
+          comparisonCell.candidateOutcomes[index].candidateHandle,
+          'paired policies must retain the same ordered controlled-owner root candidate handles');
+      }
+      if (baselineCell.rootCandidateSetSha256 != null
+          || comparisonCell.rootCandidateSetSha256 != null) {
+        assert.equal(baselineCell.rootCandidateSetSha256, comparisonCell.rootCandidateSetSha256,
+          'paired policies must consume the same per-world root candidate set');
+      }
+
+      const baselineTrace = CELL_POLICY_DECISION_TRACE_CACHE.get(baselineCell) || null;
+      const comparisonTrace = CELL_POLICY_DECISION_TRACE_CACHE.get(comparisonCell) || null;
+      baselineTraceComplete = baselineTraceComplete && baselineTrace?.complete === true;
+      comparisonTraceComplete = comparisonTraceComplete && comparisonTrace?.complete === true;
+      const baselineRows = baselineTrace?.decisions || [];
+      const comparisonRows = comparisonTrace?.decisions || [];
+      baselineDecisionCount += baselineRows.length;
+      comparisonDecisionCount += comparisonRows.length;
+
+      const comparisonQueues = new Map();
+      for (const row of comparisonRows) {
+        const key = policyDecisionPairKey(row);
+        if (key === null) {
+          unmatchedComparisonDecisionCount += 1;
+          continue;
+        }
+        if (!comparisonQueues.has(key)) comparisonQueues.set(key, []);
+        comparisonQueues.get(key).push(row);
+      }
+
+      for (const row of baselineRows) {
+        const key = policyDecisionPairKey(row);
+        const queue = key === null ? null : comparisonQueues.get(key);
+        const paired = queue?.shift() || null;
+        if (!paired) {
+          unmatchedBaselineDecisionCount += 1;
+          continue;
+        }
+
+        matchedDecisionCount += 1;
+        if (row.selectedCandidateSha256 === paired.selectedCandidateSha256) {
+          agreedDecisionCount += 1;
+        } else {
+          disagreedDecisionCount += 1;
+          if (disagreementExamples.length < 4) {
+            disagreementExamples.push({
+              worldId: world.worldId,
+              branchId: row.branchId,
+              rootCandidateActionKey: row.rootCandidateActionKey,
+              ply: row.ply,
+              actorRef: row.actorRef,
+              actorSide: row.actorSide,
+              observationSha256: row.observationSha256,
+              legalCandidateSetSha256: row.legalCandidateSetSha256,
+              baselineSelectedCandidateHandle: row.selectedCandidateHandle,
+              comparisonSelectedCandidateHandle: paired.selectedCandidateHandle,
+              baselineSelectedCandidateSkill: row.selectedCandidateSkill,
+              comparisonSelectedCandidateSkill: paired.selectedCandidateSkill,
+              baselineSelectedCandidateTarget: row.selectedCandidateTarget,
+              comparisonSelectedCandidateTarget: paired.selectedCandidateTarget,
+              baselineSelectedCandidateSha256: row.selectedCandidateSha256,
+              comparisonSelectedCandidateSha256: paired.selectedCandidateSha256
+            });
+          }
+        }
+      }
+      for (const queue of comparisonQueues.values()) {
+        unmatchedComparisonDecisionCount += queue.length;
+      }
+    }
+
+    comparisons.push({
+      schema: 'veyra.r824.paired_opponent_policy_decision_comparison.v1',
+      baselinePolicyIdentity: {
+        id: baselinePolicy.id, version: baselinePolicy.version, configSha256: baselinePolicy.configSha256
+      },
+      comparisonPolicyIdentity: {
+        id: policy.id, version: policy.version, configSha256: policy.configSha256
+      },
+      pairingRule: 'same_world_same_forced_root_candidate_same_actor_observation_same_ordered_legal_candidate_set_same_ply',
+      expectedWorldCount: worlds.length,
+      pairedWorldCount,
+      missingWorldPairCount,
+      baselineDecisionCount,
+      comparisonDecisionCount,
+      matchedDecisionCount,
+      agreedDecisionCount,
+      disagreedDecisionCount,
+      unmatchedBaselineDecisionCount,
+      unmatchedComparisonDecisionCount,
+      baselineTraceComplete,
+      comparisonTraceComplete,
+      complete: missingWorldPairCount === 0 && baselineTraceComplete && comparisonTraceComplete,
+      agreementRate: matchedDecisionCount > 0
+        ? agreedDecisionCount / matchedDecisionCount : null,
+      disagreementExamples,
+      evidenceClass: 'simulator_assumption',
+      probabilitiesAssigned: false,
+      qualification: 'paired_simulator_policy_choice_behavior_only_not_observed_opponent_behavior_or_policy_quality_or_wpr'
+    });
+  }
+  return comparisons;
+}
+
 function validateWorldCellCandidateRows(cell, candidateCount) {
   if (!isRecord(cell) || !Array.isArray(cell.candidateOutcomes)
       || cell.candidateOutcomes.length !== candidateCount) {
@@ -805,7 +980,7 @@ function attachPolicyStateHooks(selector, policy, label) {
   }
   return selector;
 }
-function createActorObservableOpponentSelector(policy, label) {
+function createActorObservableOpponentSelector(policy, label, decisionTrace = null) {
   const selector = (actions,
   context) => {
     const input = context?.actorObservableInput;
@@ -826,6 +1001,31 @@ function createActorObservableOpponentSelector(policy, label) {
       const error = new RangeError(`${label} selected outside the current actor-observable legal set`);
       error.code = 'R824_POLICY_SELECTED_OUTSIDE_CANDIDATES';
       throw error;
+    }
+    if (decisionTrace && context?.phase === 'simulation') {
+      if (decisionTrace.decisions.length < MAX_POLICY_DECISION_TRACE_ROWS_PER_CELL) {
+        const selectedCandidate = input.candidates[index];
+        decisionTrace.decisions.push({
+          schema: POLICY_DECISION_TRACE_SCHEMA,
+          evidenceClass: 'simulator_assumption',
+          branchId: typeof context.branchId === 'string' ? context.branchId : null,
+          rootCandidateActionKey: typeof context.rootCandidateActionKey === 'string'
+            ? context.rootCandidateActionKey : null,
+          ply: input.ply,
+          actorRef: input.observation.perspective.actorRef,
+          actorSide: input.observation.perspective.side,
+          observationSha256: R173.hashJson(input.observation),
+          legalCandidateSetSha256: R173.hashJson(input.candidates),
+          candidateCount: input.candidates.length,
+          selectedCandidateHandle: selected,
+          selectedCandidateSkill: typeof selectedCandidate.skill === 'string'
+            ? selectedCandidate.skill : selectedCandidate.skill?.name ?? null,
+          selectedCandidateTarget: selectedCandidate.target ?? null,
+          selectedCandidateSha256: R173.hashJson(selectedCandidate)
+        });
+      } else {
+        decisionTrace.omittedDecisionCount += 1;
+      }
     }
     return actions[index];
   };
@@ -2835,6 +3035,9 @@ function deepFreeze(value) {
 const CELL_RESULT_CACHE_SCHEMA = 'veyra.r824.opponent_policy_ensemble_cell_result_cache.v1';
 const CELL_RESULT_CACHE = new Map();
 const CELL_RESPONSE_ACTION_TRACE_CACHE = new WeakMap();
+const CELL_POLICY_DECISION_TRACE_CACHE = new WeakMap();
+const POLICY_DECISION_TRACE_SCHEMA = 'veyra.r824.opponent_policy_decision_trace.v1';
+const MAX_POLICY_DECISION_TRACE_ROWS_PER_CELL = 2048;
 let CELL_RESULT_CACHE_BYTES = 0;
 
 function removeCellResultCacheEntry(key) {
@@ -3439,6 +3642,7 @@ function runOpponentPolicyEnsemble({
   resumeCursor = null,
   maxTotalBranches = 10000,
   enableCellResultCache = false,
+  captureOpponentPolicyDecisionTrace = false,
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
   reusePrevalidatedRootActionSet = false,
@@ -3452,6 +3656,9 @@ function runOpponentPolicyEnsemble({
 }
 = {
 }) {
+  if (typeof captureOpponentPolicyDecisionTrace !== 'boolean') {
+    throw new TypeError('captureOpponentPolicyDecisionTrace must be a boolean');
+  }
   if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
     throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
   }
@@ -3654,6 +3861,7 @@ function runOpponentPolicyEnsemble({
     maxCandidates,
     maxCells,
     maxTotalBranches,
+    captureOpponentPolicyDecisionTrace,
     reusePrevalidatedRootActionSet,
     reusePrevalidatedRootDecision,
     ...(chaosOwnerStartProviderIdentity
@@ -3799,6 +4007,7 @@ function runOpponentPolicyEnsemble({
       candidateActionKeysByWorld.set(world.worldId, worldVerifiedCandidateKeys.slice());
       worldCells.push(cachedCell);
       const cachedResponseActionTraces = CELL_RESPONSE_ACTION_TRACE_CACHE.get(cachedCell) || null;
+      const cachedPolicyDecisionTrace = CELL_POLICY_DECISION_TRACE_CACHE.get(cachedCell) || null;
       totalCandidateOutcomes += cachedCell.candidateOutcomes.length;
       for (let index = 0; index < cachedCell.candidateOutcomes.length; index += 1) {
         const outcome = cachedCell.candidateOutcomes[index];
@@ -3822,6 +4031,7 @@ function runOpponentPolicyEnsemble({
         status: 'complete',
         candidateCount: cachedCell.candidateOutcomes.length,
         opponentResponseActionTracesByCandidate: cachedResponseActionTraces,
+        ...(cachedPolicyDecisionTrace ? { opponentPolicyDecisionTrace: cachedPolicyDecisionTrace } : {}),
         durationMs,
         cacheStatus: 'hit'
       });
@@ -3832,8 +4042,10 @@ function runOpponentPolicyEnsemble({
     try {
       const opponentInstance = policyInstance(descriptor,
       `policy ${descriptor.id}`);
+      const policyDecisionTrace = captureOpponentPolicyDecisionTrace
+        ? { decisions: [], omittedDecisionCount: 0 } : null;
       const opponentSelector = createActorObservableOpponentSelector(opponentInstance,
-      `policy ${descriptor.id}`);
+      `policy ${descriptor.id}`, policyDecisionTrace);
       let continuationInstance = null;
       if (continuationDescriptor) {
         continuationInstance = policyInstance(continuationDescriptor,
@@ -4089,6 +4301,19 @@ function runOpponentPolicyEnsemble({
       };
       // Keep the diagnostic projection outside the strict R558 evaluation envelope.
       CELL_RESPONSE_ACTION_TRACE_CACHE.set(cell, opponentResponseActionTracesByCandidate);
+      const policyDecisionTraceSnapshot = policyDecisionTrace ? deepFreeze({
+        schema: POLICY_DECISION_TRACE_SCHEMA,
+        evidenceClass: 'simulator_assumption',
+        traceBasis: 'R173_actor_observable_selector_input_during_actual_simulation_phase',
+        maxRowsPerCell: MAX_POLICY_DECISION_TRACE_ROWS_PER_CELL,
+        complete: policyDecisionTrace.omittedDecisionCount === 0,
+        decisionCount: policyDecisionTrace.decisions.length,
+        omittedDecisionCount: policyDecisionTrace.omittedDecisionCount,
+        decisions: policyDecisionTrace.decisions
+      }) : null;
+      if (policyDecisionTraceSnapshot) {
+        CELL_POLICY_DECISION_TRACE_CACHE.set(cell, policyDecisionTraceSnapshot);
+      }
       validateWorldCellCandidateRows(cell, cellCandidateCount);
       let cellCacheStatus = 'disabled';
       if (enableCellResultCache) {
@@ -4116,6 +4341,7 @@ function runOpponentPolicyEnsemble({
         status: 'complete',
         candidateCount: candidateOutcomes.length,
         opponentResponseActionTracesByCandidate,
+        ...(policyDecisionTraceSnapshot ? { opponentPolicyDecisionTrace: policyDecisionTraceSnapshot } : {}),
         durationMs,
         preparedRootDecisionReuse: clone(preparedRootDecisionReuse),
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
@@ -4325,6 +4551,10 @@ function runOpponentPolicyEnsemble({
   }
   const candidateUnion = perWorldCandidateSetMode
     ? buildPerWorldCandidateUnion(normalizedWorlds, perWorldCandidateSets) : null;
+  const pairedOpponentPolicyDecisionComparisons = captureOpponentPolicyDecisionTrace
+    ? buildPairedOpponentPolicyDecisionComparisons({
+      worldCells, worlds: normalizedWorlds, policies: normalizedPolicies
+    }) : null;
   const evaluation = {
     schema: perWorldCandidateSetMode ? PER_WORLD_EVALUATION_SCHEMA : EVALUATION_SCHEMA,
     decisionPoint: point,
@@ -4371,6 +4601,9 @@ function runOpponentPolicyEnsemble({
       beliefProviderIdentity: belief,
       worldProvenance: normalizedWorlds.map(world => clone(world.provenance)),
       performance,
+      ...(captureOpponentPolicyDecisionTrace ? {
+        pairedOpponentPolicyDecisionComparisons
+      } : {}),
       cells: diagnostics
     }
   };

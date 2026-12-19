@@ -3889,8 +3889,11 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
           : selectPerspectiveAction({ arm, roster, actorId, legalActions: actions, scenario, legalActionsProvider,
             opponentPolicy, perspectiveSide, searchPlies, nodeBudget, weights, branchId,
             chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, searchTransitionAudit }))
-        : pickOpponentAction(actions, { actorId, scenarioId: scenario.scenarioId, arm, ply: actionCount, randomSeed: scenario.randomSeed }, opponentPolicy,
-          { roster, actorId, perspectiveSide: actor.side });
+        : pickOpponentAction(actions, {
+          actorId, scenarioId: scenario.scenarioId, arm, ply: actionCount,
+          randomSeed: scenario.randomSeed, phase: 'simulation', branchId,
+          rootCandidateActionKey: forcedRootActionKey
+        }, opponentPolicy, { roster, actorId, perspectiveSide: actor.side });
     }
     const selected = actions.find(row => String(row.actionId) === String(action.actionId));
     if (!selected) throw new Error(`policy selected unknown action ${action.actionId}`);
