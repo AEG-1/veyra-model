@@ -11638,7 +11638,7 @@ function inspectBlackSkyRainQueue(owner) {
     blackSkyRainQueueFailure('queue_reflection_failure',
       'Black Sky rain queue structure could not be inspected', 'blackSkyRainQueue');
   }
-  if (queuePrototype !== EFFECTS_ARRAY_CONSTRUCTOR.prototype
+  if (queuePrototype !== EFFECTS_ARRAY_PROTOTYPE
       || !lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
       || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0
