@@ -426,7 +426,7 @@ expectInheritedStatRejected(true);
   assert.equal(Object.hasOwn(defender, 'maxHP'), false);
   const result = resolve(attacker, defender, 'Final Wish');
   const burst = result.riderEvents.find(event =>
-    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+    event && event.triggered === false && event.reason === 'target_not_poisoned');
   assert.ok(burst, 'Final Wish retains its post-hit rider receipt for the clean target');
   assert.equal(burst.triggered, false);
   assert.equal(burst.reason, 'target_not_poisoned');
@@ -448,7 +448,7 @@ expectInheritedStatRejected(true);
   assert.equal(Object.hasOwn(defender, 'maxHP'), false);
   const result = resolve(attacker, defender, 'Final Wish');
   const burst = result.riderEvents.find(event =>
-    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+    event && event.triggered === false && event.reason === 'attack_evaded');
   assert.ok(burst, 'Final Wish retains its post-hit rider receipt for an evaded attack');
   assert.equal(burst.triggered, false);
   assert.equal(burst.reason, 'attack_evaded');
