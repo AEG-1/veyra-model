@@ -1260,7 +1260,12 @@ function targetMarksByApplier(roster, applierId) {
     const targetMarks = validateTargetMarks(unit, unitIndex);
     for (const mark of targetMarks) {
       if (mark.applierId === String(applierId)) {
-        marks[marks.length] = { targetId: String(unit.id), mark: clone(mark) };
+        R824_OBJECT_DEFINE_PROPERTY(marks, '' + marks.length, {
+          value: { targetId: String(unit.id), mark: clone(mark) },
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
       }
     }
   }
