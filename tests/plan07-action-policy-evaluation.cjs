@@ -3576,6 +3576,16 @@ try {
           configurable: true, enumerable: false, writable: true, value
         });
       }
+      if (readinessOverrides.inheritedFields) {
+        const inherited = Object.create(Object.getPrototypeOf(skillRow));
+        for (const [field, value] of Object.entries(readinessOverrides.inheritedFields)) {
+          delete skillRow[field];
+          Object.defineProperty(inherited, field, {
+            configurable: true, enumerable: true, writable: true, value
+          });
+        }
+        Object.setPrototypeOf(skillRow, inherited);
+      }
     }
     const engineInput = GameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
