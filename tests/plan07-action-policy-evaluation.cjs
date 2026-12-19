@@ -3791,7 +3791,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v5');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v6');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -4101,10 +4101,10 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v5');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 321);
+    'veyra.owner_private_action_features.r244.v6');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 327);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 387);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 393);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
@@ -4234,6 +4234,79 @@ try {
   assert.equal(staleTokenChanceFeatures.actorPrivateR422_tokenDescriptorBindingStale, 1);
   assert.equal(staleTokenChanceFeatures.actorPrivateR422_freeTokenChanceKnown, 0);
   assert.equal(staleTokenChanceFeatures.actorPrivateR422_freeTokenChanceValue, 0);
+
+  // Preserve exact source-state distinctions even where descriptor
+  // normalization would otherwise coerce values into numeric/text conveniences.
+  const falseTokenDescriptorObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: false, free_token_chance_mode: false }
+    }
+  );
+  const falseTokenDescriptorCandidate = makeR420ReadinessCandidate(
+    falseTokenDescriptorObservation, r244AttackCandidate
+  );
+  const falseTokenDescriptor = StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+    falseTokenDescriptorCandidate, falseTokenDescriptorObservation
+  );
+  const falseTokenDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    falseTokenDescriptorObservation, falseTokenDescriptorCandidate
+  );
+  assert.equal(falseTokenDescriptor.freeTokenChance.category, 'false');
+  assert.equal(falseTokenDescriptor.freeTokenChance.sourceState, 'boolean_false');
+  assert.equal(falseTokenDescriptor.freeTokenChanceMode.category, 'false');
+  assert.equal(falseTokenDescriptor.freeTokenChanceMode.sourceState, 'boolean_false');
+  assert.equal(falseTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceFalse, 1);
+  assert.equal(falseTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeFalse, 1);
+  assert.equal(falseTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceMalformed, 0);
+  assert.equal(falseTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeMalformed, 0);
+  assert.equal(falseTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceKnown, 0,
+    'false must not be learned as numeric zero after Number(false) coercion');
+
+  const emptyTokenDescriptorObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: '', free_token_chance_mode: '' }
+    }
+  );
+  const emptyTokenDescriptorCandidate = makeR420ReadinessCandidate(
+    emptyTokenDescriptorObservation, r244AttackCandidate
+  );
+  const emptyTokenDescriptor = StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+    emptyTokenDescriptorCandidate, emptyTokenDescriptorObservation
+  );
+  const emptyTokenDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    emptyTokenDescriptorObservation, emptyTokenDescriptorCandidate
+  );
+  assert.equal(emptyTokenDescriptor.freeTokenChance.category, 'empty_string');
+  assert.equal(emptyTokenDescriptor.freeTokenChance.sourceState, 'empty_string');
+  assert.equal(emptyTokenDescriptor.freeTokenChanceMode.category, 'empty_string');
+  assert.equal(emptyTokenDescriptor.freeTokenChanceMode.sourceState, 'empty_string');
+  assert.equal(emptyTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceEmptyString, 1);
+  assert.equal(emptyTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeEmptyString, 1);
+  assert.equal(emptyTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceMalformed, 0);
+  assert.equal(emptyTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeMalformed, 0);
+
+  const whitespaceTokenDescriptorObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: '  ', free_token_chance_mode: '  ' }
+    }
+  );
+  const whitespaceTokenDescriptorCandidate = makeR420ReadinessCandidate(
+    whitespaceTokenDescriptorObservation, r244AttackCandidate
+  );
+  const whitespaceTokenDescriptor = StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+    whitespaceTokenDescriptorCandidate, whitespaceTokenDescriptorObservation
+  );
+  const whitespaceTokenDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    whitespaceTokenDescriptorObservation, whitespaceTokenDescriptorCandidate
+  );
+  assert.equal(whitespaceTokenDescriptor.freeTokenChance.category, 'whitespace_string');
+  assert.equal(whitespaceTokenDescriptor.freeTokenChance.sourceState, 'whitespace_string');
+  assert.equal(whitespaceTokenDescriptor.freeTokenChanceMode.category, 'whitespace_string');
+  assert.equal(whitespaceTokenDescriptor.freeTokenChanceMode.sourceState, 'whitespace_string');
+  assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceWhitespaceString, 1);
+  assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeWhitespaceString, 1);
+  assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceMalformed, 0);
+  assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeMalformed, 0);
 
   // The feature callback receives only the projected candidate. The raw
   // R420 descriptor and legality echo are stripped; readiness arrives solely

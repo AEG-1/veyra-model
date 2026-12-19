@@ -181,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v5';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v6';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -246,12 +246,14 @@ const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_BINDING_SUFFIXES = Object.freeze([
   'Bound', 'Stale', 'SkillMismatch', 'Uninspectable'
 ]);
 const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_NUMERIC_SUFFIXES = Object.freeze([
-  'Value', 'Known', 'Zero', 'Missing', 'Null', 'Malformed',
-  'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+  'Value', 'Known', 'Zero', 'Missing', 'Null', 'False', 'EmptyString',
+  'WhitespaceString', 'Malformed', 'Accessor', 'Inherited', 'NonEnumerable',
+  'MultipleAliases', 'Uninspectable'
 ]);
 const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_MODE_SUFFIXES = Object.freeze([
-  'Observed', 'Missing', 'Null', 'Malformed',
-  'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+  'Observed', 'Missing', 'Null', 'False', 'EmptyString', 'WhitespaceString',
+  'Malformed', 'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases',
+  'Uninspectable'
 ]);
 for (let suffixIndex = 0;
   suffixIndex < OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_BINDING_SUFFIXES.length;
@@ -810,14 +812,17 @@ function policySetR422TokenDescriptorFeatures(features, descriptor) {
   features[chancePrefix + 'Zero'] = chanceKnown && chanceValueField.value === 0 ? 1 : 0;
   features[chancePrefix + 'Missing'] = chanceCategory === 'missing' ? 1 : 0;
   features[chancePrefix + 'Null'] = chanceCategory === 'null' ? 1 : 0;
+  features[chancePrefix + 'False'] = chanceCategory === 'false' ? 1 : 0;
+  features[chancePrefix + 'EmptyString'] = chanceCategory === 'empty_string' ? 1 : 0;
+  features[chancePrefix + 'WhitespaceString'] = chanceCategory === 'whitespace_string' ? 1 : 0;
   features[chancePrefix + 'Malformed'] = chanceCategory === 'malformed' ? 1 : 0;
   features[chancePrefix + 'Accessor'] = chanceCategory === 'accessor' ? 1 : 0;
   features[chancePrefix + 'Inherited'] = chanceCategory === 'inherited' ? 1 : 0;
   features[chancePrefix + 'NonEnumerable'] = chanceCategory === 'non_enumerable' ? 1 : 0;
   features[chancePrefix + 'MultipleAliases'] = chanceCategory === 'multiple_aliases' ? 1 : 0;
   features[chancePrefix + 'Uninspectable'] = !chanceKnown && ![
-    'missing', 'null', 'malformed', 'accessor', 'inherited', 'non_enumerable',
-    'multiple_aliases'
+    'missing', 'null', 'false', 'empty_string', 'whitespace_string', 'malformed',
+    'accessor', 'inherited', 'non_enumerable', 'multiple_aliases'
   ].includes(chanceCategory) ? 1 : 0;
 
   const modeField = descriptor && typeof descriptor === 'object'
@@ -830,14 +835,17 @@ function policySetR422TokenDescriptorFeatures(features, descriptor) {
   features[modePrefix + 'Observed'] = modeCategory === 'observed' ? 1 : 0;
   features[modePrefix + 'Missing'] = modeCategory === 'missing' ? 1 : 0;
   features[modePrefix + 'Null'] = modeCategory === 'null' ? 1 : 0;
+  features[modePrefix + 'False'] = modeCategory === 'false' ? 1 : 0;
+  features[modePrefix + 'EmptyString'] = modeCategory === 'empty_string' ? 1 : 0;
+  features[modePrefix + 'WhitespaceString'] = modeCategory === 'whitespace_string' ? 1 : 0;
   features[modePrefix + 'Malformed'] = modeCategory === 'malformed' ? 1 : 0;
   features[modePrefix + 'Accessor'] = modeCategory === 'accessor' ? 1 : 0;
   features[modePrefix + 'Inherited'] = modeCategory === 'inherited' ? 1 : 0;
   features[modePrefix + 'NonEnumerable'] = modeCategory === 'non_enumerable' ? 1 : 0;
   features[modePrefix + 'MultipleAliases'] = modeCategory === 'multiple_aliases' ? 1 : 0;
   features[modePrefix + 'Uninspectable'] = ![
-    'observed', 'missing', 'null', 'malformed', 'accessor', 'inherited',
-    'non_enumerable', 'multiple_aliases'
+    'observed', 'missing', 'null', 'false', 'empty_string', 'whitespace_string',
+    'malformed', 'accessor', 'inherited', 'non_enumerable', 'multiple_aliases'
   ].includes(modeCategory) ? 1 : 0;
 }
 

@@ -428,7 +428,14 @@
     const damageMultiplier = numeric('damageMultiplier', ['damage_mult']);
     const descriptorResourceCost = numeric('descriptorResourceCost', ['resource_cost', 'resCost'], { min: 0 });
     const requiresFullResource = flag('requiresFullResource', ['requires_full_resource', 'full']);
-    const freeTokenChanceMode = text('freeTokenChanceMode', ['free_token_chance_mode']);
+    const freeTokenChanceModeSourceState =
+      readinessFieldSourceState(raw, ['free_token_chance_mode'], index);
+    // Boolean false is a source classification, not a text-mode value. Keep
+    // the normalized text slot null while the private source sidecar retains
+    // the exact wire state for the opt-in feature path.
+    const freeTokenChanceMode = freeTokenChanceModeSourceState === 'boolean_false'
+      ? { value: null, sourceField: 'free_token_chance_mode', present: true }
+      : text('freeTokenChanceMode', ['free_token_chance_mode']);
     const cooldownRemaining = numeric('cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], { min: 0 });
     const chargesRemaining = numeric('chargesRemaining', ['charges_remaining', 'chargesRemaining'], { min: 0 });
     const available = flag('available', ['available']);
@@ -1038,42 +1045,47 @@
   }
 
   function tokenDescriptorFieldObservation(sourceState, rawWire, fieldKind) {
+    // Keep the exact source classifier beside the compact numeric feature
+    // category. The feature vector expands selected distinctions below, while
+    // downstream audits can still inspect every original readinessWireValueState.
+    const observed = (category, value = 0) => ({ category, value, sourceState });
     if (sourceState === 'absent' && rawWire.status === 'missing') {
-      return { category: 'missing', value: 0 };
+      return observed('missing');
     }
-    if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
-    if (sourceState === 'multiple_aliases') return { category: 'multiple_aliases', value: 0 };
+    if (sourceState === 'inherited') return observed('inherited');
+    if (sourceState === 'multiple_aliases') return observed('multiple_aliases');
     if (sourceState === 'non_enumerable' || rawWire.status === 'non_enumerable') {
-      return { category: 'non_enumerable', value: 0 };
+      return observed('non_enumerable');
     }
     if (sourceState === 'accessor' || rawWire.status === 'accessor') {
-      return { category: 'accessor', value: 0 };
+      return observed('accessor');
     }
     if (sourceState === 'reflection_error' || sourceState === 'not_reported'
         || rawWire.status === 'uninspectable') {
-      return { category: 'uninspectable', value: 0 };
+      return observed('uninspectable');
     }
-    if (rawWire.status !== 'data') return { category: 'uninspectable', value: 0 };
+    if (rawWire.status !== 'data') return observed('uninspectable');
+    if (sourceState === 'boolean_false') return observed('false');
+    if (sourceState === 'empty_string') return observed('empty_string');
+    if (sourceState === 'whitespace_string') return observed('whitespace_string');
     if (rawWire.value === null) {
-      return sourceState === 'null'
-        ? { category: 'null', value: 0 }
-        : { category: 'malformed', value: 0 };
+      return observed(sourceState === 'null' ? 'null' : 'malformed');
     }
     if (fieldKind === 'number') {
       if (typeof rawWire.value === 'number' && R420_NUMBER_IS_FINITE(rawWire.value)) {
         // Raw numeric value only: not a probability, proc rate, cost, or rule.
-        return { category: 'known', value: rawWire.value };
+        return observed('known', rawWire.value);
       }
-      return { category: 'malformed', value: 0 };
+      return observed('malformed');
     }
     if (fieldKind === 'mode') {
       if (typeof rawWire.value === 'string'
           && R420_REFLECT_APPLY(R420_STRING_TRIM, rawWire.value, []).length > 0) {
-        return { category: 'observed', value: 0 };
+        return observed('observed');
       }
-      return { category: 'malformed', value: 0 };
+      return observed('malformed');
     }
-    return { category: 'uninspectable', value: 0 };
+    return observed('uninspectable');
   }
 
   function readinessCategory(sourceState, value, field, rawWire) {
