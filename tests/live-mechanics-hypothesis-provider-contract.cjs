@@ -1717,8 +1717,17 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   const repeatedCasterSet = buildLiveMechanicsHypothesisSet({
     ...tauntInput, eventEvidence: repeatedCasterEvidence
   });
-  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 0);
-  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 1);
+  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(repeatedCasterSet.scenarios.map(scenario => [
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]), [
+    ['not-applied-or-expired-before-decision', 0, false, null],
+    ['active-caster-owned-one-action-taunt-from-event-set', 1, false, 'Taunt']
+  ], 'repeated candidate rows produce only the bounded inactive/active caster tuple choices');
   assert.ok(repeatedCasterSet.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
       && row.eventLogIds.includes(47)));
@@ -1727,11 +1736,9 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
       && row.eventLogIds.includes(50)));
 }
 
-// A repeated/ambiguous caster must not suppress a different caster whose
-// single candidate has complete identity, life and tuple-absence evidence.
-// The repeated caster remains unmodeled with both exact log IDs; only the
-// independent caster contributes a two-option group and two materialized
-// worlds. Response-array order is not used to resolve the repeated caster.
+// A repeated caster and an independent caster each receive their own
+// two-option tuple group. The Cartesian product must preserve both casters
+// without joining their event streams or using response-array order.
 {
   const mixedCasterRoster = structuredClone(tauntInput.currentRoster);
   mixedCasterRoster.push({
@@ -1780,11 +1787,11 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
     },
     eventEvidence: mixedCasterEvidence
   });
-  assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 1,
-    'only the single-event independent caster contributes a Taunt hypothesis group');
-  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 2,
-    'the valid caster remains fully enumerated despite another caster being ambiguous');
-  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 2);
+  assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 2,
+    'the repeated and independent casters each contribute one bounded Taunt tuple group');
+  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 4,
+    'the independent caster remains independently crossed with the repeated-caster tuple envelope');
+  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 4);
   assert.equal(mixedCasterSet.coverage.optionCoverageComplete, true);
   assert.equal(mixedCasterSet.coverage.mechanicCoverageComplete, false);
   assert.equal(mixedCasterSet.coverage.probabilitiesAssigned, false);
@@ -1793,22 +1800,30 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
     scenario.hypothesisTrace[0].groupId,
     scenario.hypothesisTrace[0].optionId,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
-    scenario.initialState.find(unit => unit.id === 'mage-2').tauntTurnsRemaining
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource,
+    scenario.initialState.find(unit => unit.id === 'mage-2').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'mage-2').tauntSource
   ]), [
-    [1, 'taunt-caster-mage-2-log-49', 'not-applied-or-expired-before-decision', undefined, 0],
-    [1, 'taunt-caster-mage-2-log-49', 'active-caster-owned-one-action-taunt', undefined, 1]
-  ], 'only the independently supported caster gets its two Engine-shaped alternatives');
+    [2, 'taunt-caster-rogue-1-logs-47-48', 'not-applied-or-expired-before-decision', 0, null, 0, null],
+    [2, 'taunt-caster-rogue-1-logs-47-48', 'not-applied-or-expired-before-decision', 0, null, 1, 'Taunt'],
+    [2, 'taunt-caster-rogue-1-logs-47-48', 'active-caster-owned-one-action-taunt-from-event-set', 1, 'Taunt', 0, null],
+    [2, 'taunt-caster-rogue-1-logs-47-48', 'active-caster-owned-one-action-taunt-from-event-set', 1, 'Taunt', 1, 'Taunt']
+  ], 'the two caster tuple choices form a complete independent four-world product');
   const ambiguousCasterEvents = mixedCasterSet.coverage.unmodeledMechanics.filter(row =>
     row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1');
   assert.deepEqual([...new Set(ambiguousCasterEvents.flatMap(row => row.eventLogIds))].sort(),
     [47, 48],
     'both same-caster candidate event IDs remain explicitly unmodeled');
   for (const scenario of mixedCasterSet.scenarios) {
-    const ambiguousCaster = scenario.initialState.find(unit => unit.id === 'rogue-1');
-    for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
-      assert.equal(Object.hasOwn(ambiguousCaster, field), false,
-        'the repeated caster must not receive a guessed tuple in any independent world: ' + field);
-    }
+    const repeatedCaster = scenario.initialState.find(unit => unit.id === 'rogue-1');
+    const activeRepeatedTuple = scenario.hypothesisTrace[0].optionId
+      === 'active-caster-owned-one-action-taunt-from-event-set';
+    assert.deepEqual([
+      repeatedCaster.tauntTurnsRemaining,
+      repeatedCaster.tauntSkipNextOwnerEnd,
+      repeatedCaster.tauntSource
+    ], activeRepeatedTuple ? [1, false, 'Taunt'] : [0, false, null],
+    'the repeated caster receives only an Engine-shaped tuple explicitly selected by its world');
   }
 }
 
