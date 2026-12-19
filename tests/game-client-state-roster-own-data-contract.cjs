@@ -913,24 +913,46 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
   assert.equal(stateTamperedProjection.features.actorPrivateR244_attackCoreKnown, 0);
   assert.equal(stateTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
 
-  // The source maxHP denominator is pinned independently in the same private
-  // response capability. Mutating it and its visible source state cannot
-  // rewrite the R244 profile scale.
+  // Source hp_max is an independently pinned denominator. A changed
+  // Engine/native maxHP must not rewrite it or invalidate the source channel.
   const maxHpTamperedPayload = makeProfilePayload();
   const maxHpTamperedInput = gameClientState.buildGameClientNativeEngineInput({
     payload: maxHpTamperedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const maxHpTamperedActor = maxHpTamperedInput.roster.find(unit =>
     unit.id === maxHpTamperedInput.actorId);
+  const pinnedProfileBinding = gameClientState.readNativeR244CurrentViewerProfileBinding(
+    maxHpTamperedActor, maxHpTamperedActor.currentCombatProfile
+  );
+  assert.equal(Object.isFrozen(pinnedProfileBinding.maxHpScaleSnapshot), true);
+  assert.equal(Reflect.set(pinnedProfileBinding.maxHpScaleSnapshot, 'value', 250), false);
+  assert.equal(pinnedProfileBinding.maxHpScaleSnapshot.value, 100);
   maxHpTamperedActor.maxHP = 250;
-  maxHpTamperedActor.sourceFieldStates.hp_max = 'number_positive';
   const maxHpTamperedProjection = projectProfile(maxHpTamperedInput);
   assert.equal(maxHpTamperedProjection.actorRow.actorPrivateProfile.provenance,
-    'invalid_r244_profile_uninspectable');
+    'r244_same_response_declared');
   assert.equal(maxHpTamperedProjection.actorRow.actorPrivateProfile.maxHpScale.stateCategory,
+    'known');
+  assert.equal(maxHpTamperedProjection.actorRow.actorPrivateProfile.maxHpScale.value, 100);
+  assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(maxHpTamperedProjection.features.actorHpFraction, 80 / 250);
+
+  // Rewriting the visible source-state tag does not rewrite the opaque snapshot.
+  const hpMaxStateTamperedPayload = makeProfilePayload();
+  const hpMaxStateTamperedInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: hpMaxStateTamperedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const hpMaxStateTamperedActor = hpMaxStateTamperedInput.roster.find(unit =>
+    unit.id === hpMaxStateTamperedInput.actorId);
+  hpMaxStateTamperedActor.sourceFieldStates.hp_max = 'number_zero';
+  const hpMaxStateTamperedProjection = projectProfile(hpMaxStateTamperedInput);
+  assert.equal(hpMaxStateTamperedProjection.actorRow.actorPrivateProfile.provenance,
+    'invalid_r244_profile_uninspectable');
+  assert.equal(hpMaxStateTamperedProjection.actorRow.actorPrivateProfile.maxHpScale.stateCategory,
     'uninspectable');
-  assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreProvenanceInvalid, 1);
-  assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+  assert.equal(hpMaxStateTamperedProjection.features.actorPrivateR244_attackCoreProvenanceInvalid, 1);
+  assert.equal(hpMaxStateTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
 }
 
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
