@@ -141,6 +141,23 @@ expectInvalidStat({
   accessor: true
 });
 
+{
+  let coercionCalls = 0;
+  const coercibleTargetDefense = {
+    valueOf() {
+      coercionCalls += 1;
+      return 50;
+    }
+  };
+  expectInvalidStat({
+    role: 'defender',
+    field: 'petDefenseRaw',
+    value: coercibleTargetDefense
+  });
+  assert.equal(coercionCalls, 0,
+    'target raw pet-defense objects must be rejected without invoking valueOf');
+}
+
 function expectInheritedStatRejected(useAccessor) {
   const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
   assert.equal(originalPrototypeDescriptor, undefined,
