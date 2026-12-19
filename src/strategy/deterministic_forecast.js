@@ -26,7 +26,7 @@ const REQUIRED_DEFENDER_UNIT_FIELDS = Object.freeze([
 const REQUIRED_OTHER_COMBATANT_UNIT_FIELDS = Object.freeze([
   'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
   'attackCore', 'attackEquipment', 'petAttackContribution',
-  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
 // Preserve the established exported contract as the conservative union.
 const REQUIRED_UNIT_FIELDS = REQUIRED_OTHER_COMBATANT_UNIT_FIELDS;
