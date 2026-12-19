@@ -3796,6 +3796,27 @@ assert.deepEqual(roster[1].effects, [],
   });
   assert.doesNotThrow(() => buildElementalDominionDecision(elementalDominionDecisionGroup),
     'the shared decision consumer must accept the exact atomic Elemental Dominion pair');
+  const sparseElementalDominionPair = structuredClone(elementalDominionDecisionGroup);
+  delete sparseElementalDominionPair.options[1].patches[0].value[0];
+  assert.throws(
+    () => buildElementalDominionDecision(sparseElementalDominionPair),
+    /dense pair of Engine rows/,
+    'the Elemental Dominion pair must not contain a sparse row slot'
+  );
+  const extraArrayPropertyElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  extraArrayPropertyElementalDominion.options[1].patches[0].value.extra = true;
+  assert.throws(
+    () => buildElementalDominionDecision(extraArrayPropertyElementalDominion),
+    /dense pair of Engine rows/,
+    'the Elemental Dominion pair array must not carry unrecognized own properties'
+  );
+  const extraRowFieldElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  extraRowFieldElementalDominion.options[1].patches[0].value[0].unexpected = true;
+  assert.throws(
+    () => buildElementalDominionDecision(extraRowFieldElementalDominion),
+    /exactly five own data fields/,
+    'each paired Engine row must contain exactly its five supported fields'
+  );
   const oneSidedElementalDominion = structuredClone(elementalDominionDecisionGroup);
   oneSidedElementalDominion.options[1].patches[0].value[1].multiplier = 1.19;
   assert.throws(() => buildElementalDominionDecision(oneSidedElementalDominion),
