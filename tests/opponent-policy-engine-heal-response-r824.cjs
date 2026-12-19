@@ -76,7 +76,7 @@ function makeScenario(scenarioId, healerAttackEquipment) {
       // Position 4 has the lowest absolute HP but a 40% fraction. Position 3
       // has a 30% fraction, so R380 picks it over R376's first-legal position 4.
       // Position 2 is 60% healthy but has the greatest capped 5%-of-max-HP Heal value,
-      // giving R390 a distinct effective-recovery target.
+      // giving R390 a distinct nominal-base-heal estimate target.
       hp: scaledScenarioHp(position === 1 ? 140000
         : position === 2 ? 120000
           : position === 3 ? 30000
@@ -1050,7 +1050,7 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
 assert.ok(r380DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 assert.ok(r390DistinguishedEngineTargets > 0,
-  'at least one Engine branch must distinguish R390 capped effective-HP restoration from R380 lowest-fraction triage');
+  'at least one Engine branch must distinguish R390 capped nominal base-heal estimate from R380 lowest-fraction triage');
 console.log(
   'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal Heal, R380 lowest-fraction triage, R390 nominal-base-heal-value triage, R381 token-conserving and R376 attack-only response policies; canonical costs, Engine target choice, actual Heal transitions and 50 continuation receipts validated; synthetic-only.'
 );
