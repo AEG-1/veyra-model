@@ -15,6 +15,7 @@ const R392_INTRINSICS = (() => {
   const objectKeys = Object.keys;
   const reflectOwnKeys = Reflect.ownKeys;
   const reflectApply = Reflect.apply;
+  const structuredCloneFunction = globalThis.structuredClone;
   const hasOwnProperty = Object.prototype.hasOwnProperty;
   const arrayIsArray = Array.isArray;
   const ArrayConstructor = Array;
@@ -96,7 +97,7 @@ const R392_INTRINSICS = (() => {
     objectGetPrototypeOf, objectGetOwnPropertyDescriptor, objectDefineProperty,
     objectCreate, objectFreeze, objectIs, objectKeys,
     objectPrototype: Object.prototype, arrayPrototype: Array.prototype,
-    reflectOwnKeys, reflectApply, hasOwnProperty,
+    reflectOwnKeys, reflectApply, structuredCloneFunction, hasOwnProperty,
     arrayIsArray, ArrayConstructor, NumberIsFinite, NumberIsSafeInteger,
     StringConstructor, TypeErrorConstructor, ErrorConstructor, mathMin, mathMax,
     prototypeSnapshots, constructorSnapshots, globalNames, globalDescriptors
@@ -380,9 +381,24 @@ function r392CreateDetachedInput(input) {
     input, readSet, [], { nodes: 0 }, 0
   );
   if (snapshot === R392_SNAPSHOT_FAILURE
-      || !r392ReadSetStillCurrent(readSet)
-      || !r392IntrinsicsIntact()
-      || !r392PlainRecord(snapshot)) return null;
+      || !r392PlainRecord(snapshot)
+      || !r392IntrinsicsIntact()) return null;
+
+  // A descriptor walk alone cannot prove the graph is callback-free: a Proxy
+  // nested late in the tree can mutate an earlier field from its descriptor
+  // trap after that field has already been visited. The captured structured
+  // clone operation rejects Proxy objects anywhere in the original graph.
+  // Accessors/symbols/exotic records have already been rejected by the
+  // descriptor-only snapshot above, so this probe invokes no caller getters.
+  try {
+    R392_INTRINSICS.structuredCloneFunction(input);
+  } catch (_cloneError) {
+    return null;
+  }
+  // Once cloning succeeds, the source contains no Proxy callbacks. Reconfirm
+  // the complete descriptor/prototype/key read set after the rejection probe,
+  // then return only the detached own-data projection.
+  if (!r392ReadSetStillCurrent(readSet) || !r392IntrinsicsIntact()) return null;
   return snapshot;
 }
 
@@ -433,9 +449,8 @@ function r392FindTargetRow(rows, targetRef) {
   return null;
 }
 
-function r392CollectPreferredHandles(input, selectedHandle, rider) {
-  const snapshot = r392CreateDetachedInput(input);
-  if (!snapshot) return null;
+function r392CollectPreferredHandles(snapshot, selectedHandle, rider) {
+  if (!r392PlainRecord(snapshot)) return null;
   const observation = snapshot.observation;
   const candidates = snapshot.candidates;
   if (!r392PlainRecord(observation)
@@ -523,9 +538,17 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
   const base = GameAI.createGameAiBehaviorPolicy(baseOptions);
 
   function selectAction(input) {
+    // Validate and detach before the maintained R376 selector can read any
+    // caller-owned field. Invalid/Proxy input must not be passed to R376 as a
+    // fallback because its ordinary selector intentionally reads its input.
+    const snapshot = r392CreateDetachedInput(input);
+    if (!snapshot) {
+      r392Error('R392_SELECTOR_INPUT_INVALID',
+        'R392 selector input must be a stable plain own-data tree without Proxy or accessor state');
+    }
     const stateBefore = base.snapshotState();
-    const firstHandle = base.selectAction(input);
-    const ranking = r392CollectPreferredHandles(input, firstHandle, rider);
+    const firstHandle = base.selectAction(snapshot);
+    const ranking = r392CollectPreferredHandles(snapshot, firstHandle, rider);
     if (!ranking || r392ArrayContains(ranking.preferredHandles, firstHandle)) return firstHandle;
 
     // The only records passed into replay are the descriptor-verified detached
