@@ -1658,8 +1658,9 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
             fail('STRATEGIC_R824_MANA_SHIELD_EXPIRY_POLICY_NON_SYNTHETIC_WORLD',
               'R824 Mana Shield residual-expiry assumptions may only enter synthetic Engine scenarios');
           }
-          if (Object.prototype.hasOwnProperty.call(engineScenario, 'manaShieldResidualExpiryPolicy')
-              && engineScenario.manaShieldResidualExpiryPolicy !== manaShieldResidualExpiryPolicy) {
+          if (R824_CAPTURED_REFLECT_APPLY(
+            R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, engineScenario, ['manaShieldResidualExpiryPolicy']
+          ) && engineScenario.manaShieldResidualExpiryPolicy !== manaShieldResidualExpiryPolicy) {
             fail('STRATEGIC_R824_MANA_SHIELD_EXPIRY_POLICY_MISMATCH',
               'R824 rollout context conflicts with the trusted per-world Mana Shield residual-expiry assumption');
           }
