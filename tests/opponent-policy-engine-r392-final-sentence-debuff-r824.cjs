@@ -631,6 +631,58 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
         restoreState: snapshot => policy.restoreState(snapshot),
         describe: () => policy.describe(),
         selectAction(input) {
+          const shapeIssues = [];
+          const seen = [];
+          function inspectInputTree(value, path, depth) {
+            if (value === null || value === undefined
+                || ['string', 'boolean', 'number', 'bigint'].includes(typeof value)) return;
+            if (typeof value !== 'object' || depth > 24) {
+              shapeIssues.push({ path, kind: typeof value === 'object' ? 'depth' : typeof value });
+              return;
+            }
+            if (seen.includes(value)) {
+              shapeIssues.push({ path, kind: 'cycle_or_shared_reference' });
+              return;
+            }
+            seen.push(value);
+            const array = Array.isArray(value);
+            const prototype = Object.getPrototypeOf(value);
+            if (array ? prototype !== Array.prototype
+              : prototype !== Object.prototype && prototype !== null) {
+              shapeIssues.push({
+                path,
+                kind: 'exotic_prototype',
+                prototypeName: prototype?.constructor?.name ?? null
+              });
+              seen.pop();
+              return;
+            }
+            const keys = Reflect.ownKeys(value);
+            if (keys.length > (array ? 10001 : 512)) {
+              shapeIssues.push({ path, kind: 'too_many_keys', keyCount: keys.length });
+              seen.pop();
+              return;
+            }
+            if (array && keys.length !== value.length + 1) {
+              shapeIssues.push({ path, kind: 'array_key_count', keyCount: keys.length, length: value.length });
+            }
+            for (const key of keys) {
+              if (array && key === 'length') continue;
+              if (typeof key !== 'string') {
+                shapeIssues.push({ path, kind: 'symbol_key' });
+                continue;
+              }
+              const descriptor = Object.getOwnPropertyDescriptor(value, key);
+              if (!descriptor || descriptor.enumerable !== true
+                  || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+                shapeIssues.push({ path: path + '.' + key, kind: 'accessor_or_non_enumerable' });
+                continue;
+              }
+              inspectInputTree(descriptor.value, path + '.' + key, depth + 1);
+            }
+            seen.pop();
+          }
+          inspectInputTree(input, 'input', 0);
           const observation = input.observation;
           const units = observation.units;
           const actorRef = observation.perspective.actorRef;
@@ -646,16 +698,24 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
                 alive: target?.public?.alive ?? null,
                 hp: target?.public?.hp ?? null,
                 debuffCount: target?.public?.debuffCount ?? null,
-                debuffCountPresent: !!target && Object.prototype.hasOwnProperty.call(target.public, 'debuffCount')
+                debuffCountPresent: !!target && Object.prototype.hasOwnProperty.call(target.public, 'debuffCount'),
+                targetPublicKeys: target ? Object.keys(target.public) : []
               };
             });
           r392InputTrace.push({
             actorClass: actor?.public?.class ?? null,
             actorRef,
             candidateCount: input.candidates.length,
+            inputKeys: Object.keys(input),
+            observationKeys: Object.keys(observation),
+            turnKind: observation.turn === null ? 'null' : typeof observation.turn,
+            turnKeys: observation.turn && typeof observation.turn === 'object' ? Object.keys(observation.turn) : [],
+            shapeIssues: shapeIssues.slice(0, 30),
             finalSentenceTargets
           });
-          return policy.selectAction(input);
+          const selected = policy.selectAction(input);
+          r392InputTrace[r392InputTrace.length - 1].selectedHandle = selected;
+          return selected;
         }
       });
     }
@@ -743,7 +803,8 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     const usesR392 = cell.opponentPolicyIdentity.id === r392.id;
     const expectedTarget = usesR392 ? HIGH_DEBUFF_ID : LOW_HP_ID;
     assert.equal(response.targetId, expectedTarget,
-      'R392 must select the target that wins under every admissible own-Condemn state; R376 retains its low-HP target');
+      'R392 must select the target that wins under every admissible own-Condemn state; R376 retains its low-HP target. Actual R392 input: '
+      + JSON.stringify(r392InputTrace.filter(row => row.actorClass === 'Inquisitor')));
     const targetBefore = response.stateBeforeSnapshot.find(unit =>
       String(unit.id) === expectedTarget
     );
