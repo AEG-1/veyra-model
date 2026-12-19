@@ -683,7 +683,11 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
             !!(rowSlot.value && typeof rowSlot.value === 'object'
               && effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, rowSlot.value)));
         }
-        ownedRainQueue = { queueOwned: true, rowFlags };
+        ownedRainQueue = {
+          ownerOwned: effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, participant),
+          queueOwned: true,
+          rowFlags
+        };
       }
     }
     effectsWriteArrayIndex(rainQueueOwnership, index, ownedRainQueue);
@@ -761,6 +765,9 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
           );
         }
         effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, clonedQueue);
+        if (rainOwnership.ownerOwned === true) {
+          effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, participant);
+        }
         for (let rowIndex = 0; rowIndex < rainOwnership.rowFlags.length; rowIndex += 1) {
           const rowFlagSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
             rainOwnership.rowFlags, String(rowIndex)
@@ -12526,7 +12533,7 @@ function inspectBlackSkyRainQueue(owner) {
   // however, both its owner and exact queue identity are privately branded.
   const queueOwnerBranded = effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, owner);
   const queueBranded = effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, queue);
-  if (lengthDescriptor.value === 0 && !queueOwnerBranded && !queueBranded) {
+  if (lengthDescriptor.value === 0 && !queueOwnerBranded) {
     const snapshot = EFFECTS_OBJECT_FREEZE({
       owner, ownerDescriptor, queue, queuePrototype, lengthDescriptor, rows: EFFECTS_OBJECT_FREEZE([])
     });
