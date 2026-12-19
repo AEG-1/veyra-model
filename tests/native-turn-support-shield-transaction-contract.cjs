@@ -659,9 +659,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 // The exact Native-prepared liveness descriptor must remain authoritative
-// across the owner-start shield transaction. A target Proxy changes the alive
-// descriptor on the first before-commit confirmation; the second sweep must
-// reject before the source-owned Divine Barrier recipient clock can advance.
+// through Native's alternating pre-transaction and support-shield read-set
+// sweeps. A target Proxy publishes descriptor drift after the initial snapshot;
+// the first subsequent sweep that observes it must reject before any owner-start
+// shield clock, aggregate or later phase can commit.
 {
   const applier = makeActor('r571-meteor-preflight-snapshot-applier', 'Saint');
   const actor = makeActor('r571-meteor-preflight-snapshot-owner', 'Warrior');
@@ -716,8 +717,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the target descriptor callback must mutate liveness during the support transaction pre-commit read-set confirmation');
   assert.equal(aliveDescriptorReads >= 6, true,
     'a later sweep must re-read alive after the stale descriptor callback');
-  assert.equal(failure?.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
-    'the before-commit validator must reject the descriptor drift before publishing support writes');
+  assert.equal(failure?.code, 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+    'the earliest Native read-set sweep must reject descriptor drift before publishing support writes');
+  assert.equal(failure?.field, 'alive');
+  assert.equal(failure?.reason, 'read_set_changed');
   assert.equal(target.alive, false,
     'the caller-published liveness mutation is preserved');
   assert.equal(target.hp, targetHpBefore,
