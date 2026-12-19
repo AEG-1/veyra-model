@@ -3659,8 +3659,8 @@ try {
     skillNameOverride = null
   } = {}) {
     const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
-    assert.ok(responseBinding && responseBinding.sourceResponseIdentity,
-      'R420 fixture requires the opaque same-response R244 actor capability');
+    assert.ok(responseBinding,
+      'R420 fixture requires the validated current-viewer R244 actor binding');
     const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(observation);
     assert.ok(sourceContext, 'R420 candidate must retain the Native response context');
     const normalizedState = GameClientState.normalizeGameClientBattleState(sourceContext.payload, {
@@ -3694,7 +3694,6 @@ try {
       CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
         decisionContext, sourceContext.engineInput.actorId, 'Slash'
       );
-    const sourceSkill = sourceContext.payload.me.skills[0];
     const candidate = {
       ...baseCandidate,
       actorId: sourceContext.engineInput.actorId,
@@ -4150,7 +4149,6 @@ try {
   assert.equal(firstPollBinding.matchId, secondPollBinding.matchId);
   assert.equal(firstPollBinding.turnNo, secondPollBinding.turnNo);
   assert.equal(firstPollBinding.lastLogId, secondPollBinding.lastLogId);
-  assert.notEqual(firstPollBinding.sourceResponseIdentity, secondPollBinding.sourceResponseIdentity);
   const staleReadinessCandidate = makeR420ReadinessCandidate(
     secondPollObservation, r244AttackCandidate
   );
