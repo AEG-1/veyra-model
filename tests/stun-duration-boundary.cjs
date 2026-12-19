@@ -972,12 +972,37 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
         }
         nestedDescriptorReads = descriptorReads - beforeNested;
         const beforeNestedStart = descriptorReads;
+        const NativeTypeError = TypeError;
+        const nativeDefine = Object.defineProperty;
+        const nativeGetOwn = Object.getOwnPropertyDescriptor;
+        const fields = ['code', 'field', 'reason'];
+        const originalDescriptors = {};
+        const setterCalls = { code: 0, field: 0, reason: 0 };
+        for (const field of fields) {
+          originalDescriptors[field] = nativeGetOwn(NativeTypeError.prototype, field);
+          nativeDefine(NativeTypeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
         try {
-          effects.tickStartOfOwnerTurn(proxy);
-        } catch (error) {
-          nestedStartError = error;
+          try {
+            effects.tickStartOfOwnerTurn(proxy);
+          } catch (error) {
+            nestedStartError = error;
+          }
+        } finally {
+          for (const field of fields) {
+            if (originalDescriptors[field]) {
+              nativeDefine(NativeTypeError.prototype, field, originalDescriptors[field]);
+            } else {
+              delete NativeTypeError.prototype[field];
+            }
+          }
         }
         nestedStartDescriptorReads = descriptorReads - beforeNestedStart;
+        assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+          'the nested lifecycle rejection must define own metadata instead of invoking inherited setters');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
