@@ -387,6 +387,28 @@ expectInheritedStatRejected(true);
     'invalid Final Wish maxHP must reject before primary or post-hit participant mutation');
 }
 
+// Final Wish remains a conditional Poison burst. A clean target has no
+// maxHP dependency for this rider, so an absent own-data maxHP must not block
+// the primary attack or manufacture a burst.
+{
+  const attacker = fighter('final-wish-clean-target-attacker', 'ally');
+  const defender = fighter('final-wish-clean-target-no-maxhp', 'enemy');
+  attacker.attackCore = 100;
+  const hpBefore = defender.hp;
+  delete defender.maxHP;
+  assert.equal(Object.hasOwn(defender, 'maxHP'), false);
+  const result = resolve(attacker, defender, 'Final Wish');
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst, 'Final Wish retains its post-hit rider receipt for the clean target');
+  assert.equal(burst.triggered, false);
+  assert.equal(burst.reason, 'target_not_poisoned');
+  assert.ok(defender.hp < hpBefore,
+    'the normal primary attack still resolves when no Poison burst is eligible');
+  assert.equal(Object.hasOwn(defender, 'maxHP'), false,
+    'the no-op Final Wish path does not synthesize or require an own maxHP field');
+}
+
 // A valid own-data maxHP is shared by the preview and committed Final Wish
 // burst, preserving the existing 2%-of-recipient-maxHP damage formula.
 {
