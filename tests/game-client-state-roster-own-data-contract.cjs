@@ -584,6 +584,21 @@ function coercionSentinel(counter, label) {
     'the Heal panel does not use the skillsGrid resource-cost UI check');
 }
 
+// The frontend's max-resource `Math.max(1, value || 100)` has two
+// distinct transforms. A truthy numeric string "0" bypasses the || default but
+// still triggers the minimum clamp; keep that separate from fallbackApplied.
+{
+  const payload = battlePayload();
+  payload.me.advanced_resource_max = '0';
+  const normalized = normalize(payload);
+  const candidate = normalized.clientActionCandidates[0];
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.sourceState, 'nonempty_string');
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.preClampValue, 0);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.value, 1);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.fallbackApplied, false);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.minimumClampApplied, true);
+}
+
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
 // Engine roster. Only its own same-response source row can seed native state.
 {
