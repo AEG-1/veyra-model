@@ -1419,6 +1419,13 @@ function buildPairedPolicyTerminalOutcomeComparisons({
               'paired response-policy cells disagree on ' + field + ' for world ' + worldId);
           }
         }
+        comparison.scenarioSha256 = cellA.scenarioSha256;
+        comparison.scenarioMaterializationIdentitySha256 =
+          cellA.scenarioMaterializationIdentitySha256;
+        comparison.simulatorIdentitySha256 = cellA.simulatorIdentitySha256;
+        comparison.utilityEvaluatorIdentitySha256 = cellA.utilityEvaluatorIdentitySha256;
+        comparison.rolloutConfigurationSha256 = cellA.rolloutConfigurationSha256;
+        comparison.horizonPlies = cellA.horizonPlies;
         if (cellA.candidateOutcomes.length !== candidateCount
             || cellB.candidateOutcomes.length !== candidateCount) {
           comparison.status = 'incomplete';
