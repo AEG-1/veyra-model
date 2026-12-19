@@ -1120,21 +1120,40 @@ function projectActorPrivateCombatProfile(unit) {
   const sourceStates = sourceStatesRead.status === 'data' && sourceStatesRead.value
       && typeof sourceStatesRead.value === 'object' && !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStatesRead.value)
     ? sourceStatesRead.value : null;
-  const r244Proofs = actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates);
+  let originalSourceLedgerStatus;
+  try {
+    originalSourceLedgerStatus = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS, [unit]
+    );
+  } catch (_reflectionError) {
+    originalSourceLedgerStatus = 'reflection_error';
+  }
+  // A safe snapshot always contains a reconstructed sourceFieldStates object.
+  // Consult the private origin marker so an originally absent ledger remains
+  // absent for simulator-owned training worlds.
+  const sourceStatesAuthoritative = originalSourceLedgerStatus === 'present'
+    || (originalSourceLedgerStatus === undefined && sourceStatesRead.status === 'data' && sourceStates);
+  const sourceLedgerUninspectable = originalSourceLedgerStatus !== undefined
+    && originalSourceLedgerStatus !== 'present' && originalSourceLedgerStatus !== 'absent';
+  const profileSourceStatesRead = sourceStatesAuthoritative
+    ? sourceStatesRead : { status: 'missing', value: undefined };
+  const r244Proofs = actorObservationReadR244ProfileMetadata(
+    unit, profileSourceStatesRead, sourceStatesAuthoritative ? sourceStates : null
+  );
   const channels = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   let knownCount = 0;
   for (let index = 0; index < R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length; index += 1) {
     const spec = R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
     const valueRead = actorObservationReadOwnDataField(unit, spec.engineField);
     let state;
-    if (sourceStatesRead.status === 'data' && sourceStates) {
+    if (sourceStatesAuthoritative) {
       const sourceStateRead = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
       state = sourceStateRead.status === 'data' && typeof sourceStateRead.value === 'string'
         ? sourceStateRead.value
         : sourceStateRead.status === 'missing' ? 'source_state_missing'
           : sourceStateRead.status === 'accessor' ? 'source_state_accessor' : 'source_state_reflection_error';
-    } else if (sourceStatesRead.status !== 'missing') {
-      state = sourceStatesRead.status === 'accessor' ? 'source_state_accessor' : 'source_state_reflection_error';
+    } else if (sourceLedgerUninspectable) {
+      state = 'source_state_uninspectable';
     } else {
       state = actorObservationClassifyCombatProfileValue(valueRead);
     }
@@ -1160,7 +1179,7 @@ function projectActorPrivateCombatProfile(unit) {
   return Object.freeze({
     schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
     provenance: r244Proofs ? 'r244_same_response_declared'
-      : sourceStates ? 'source_field_state_projection' : 'engine_state_projection',
+      : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection',
     status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
     knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
     channels: Object.freeze(channels)
