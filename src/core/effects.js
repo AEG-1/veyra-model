@@ -9551,12 +9551,16 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
             rollbackFailure.cause || null
           );
         }
-        if (writeFailure.write.field === 'oathShieldCooldown') {
-          const cooldownFailureReason = writeFailure.reason === 'post_write_reflection_failed'
+        if (writeFailure.write.field === 'oathShieldCooldown'
+            || writeFailure.write.field === 'miracleThreadHealCut') {
+          const failureReason = writeFailure.reason === 'post_write_reflection_failed'
             ? 'reflection_failure'
             : writeFailure.reason === 'write_threw' ? 'write_failure'
               : 'source_changed_during_snapshot';
-          ownerTurnOathShieldCooldownFailure(cooldownFailureReason);
+          if (writeFailure.write.field === 'miracleThreadHealCut') {
+            ownerTurnMiracleThreadHealCutFailure(failureReason);
+          }
+          ownerTurnOathShieldCooldownFailure(failureReason);
         }
         throw partyArmorPenTransactionError(
           'STRATEGY_PARTY_AP_WRITE_FAILED',
@@ -9649,7 +9653,8 @@ function inspectMiracleThreadHealCut(unit, {
   missingCode = errorCode,
   errorMessage = 'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property',
   missingMessage = errorMessage,
-  errorConstructor = TypeError
+  errorConstructor = TypeError,
+  returnSnapshot = false
 } = {}) {
   const field = 'miracleThreadHealCut';
   const fail = reason => {
@@ -9701,7 +9706,17 @@ function inspectMiracleThreadHealCut(unit, {
   if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     fail('invalid_value');
   }
-  return value;
+  return returnSnapshot ? { value, descriptor } : value;
+}
+
+function ownerTurnMiracleThreadHealCutFailure(reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property'
+  );
+  error.code = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID';
+  error.field = 'miracleThreadHealCut';
+  error.reason = reason;
+  throw error;
 }
 
 function ownerTurnOathShieldCooldownFailure(reason) {
@@ -9775,7 +9790,7 @@ function sameOwnerTurnOwnDataDescriptor(actual, expected) {
 
 function restoreOwnerTurnStatusDescriptors(
   unit, tauntState, bleedStatus, poisonStatus, burnStatus,
-  dotOwnerPhase, oathShieldCooldownState, cause
+  dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause
 ) {
   let rollbackFailureField = null;
   const originalDescriptors = [
@@ -9790,7 +9805,8 @@ function restoreOwnerTurnStatusDescriptors(
     ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
     ['burnActionPending', burnStatus.descriptors.burnActionPending],
     ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
-    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
+    ['oathShieldCooldown', oathShieldCooldownState.descriptor],
+    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor]
   ];
   const restore = (field, descriptor) => {
     try {
@@ -9973,7 +9989,10 @@ function advanceOwnerTurn(unit) {
   // Miracle Thread is another owner-turn countdown. A safe own-data snapshot
   // prevents coercive reads and precision-loss decrements before any owner-end
   // field is mutated.
-  const miracleThreadHealCutBefore = inspectMiracleThreadHealCut(unit);
+  const miracleThreadHealCutState = inspectMiracleThreadHealCut(unit, {
+    returnSnapshot: true
+  });
+  const miracleThreadHealCutBefore = miracleThreadHealCutState.value;
   const miracleThreadHealCutAfter = miracleThreadHealCutBefore > 0
     ? miracleThreadHealCutBefore - 1 : miracleThreadHealCutBefore;
   const dotDurationBefore = {
@@ -10043,7 +10062,9 @@ function advanceOwnerTurn(unit) {
     const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
       ['oathShieldCooldown', oathShieldCooldownState, null,
         () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState),
-        oathShieldCooldownAfter]
+        oathShieldCooldownAfter],
+      ['miracleThreadHealCut', miracleThreadHealCutState, 0, null,
+        miracleThreadHealCutAfter]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10074,7 +10095,8 @@ function advanceOwnerTurn(unit) {
   } catch (ownerTurnCommitError) {
     restoreOwnerTurnStatusDescriptors(
       unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-      dotOwnerPhase, oathShieldCooldownState, ownerTurnCommitError
+      dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
+      ownerTurnCommitError
     );
     throw ownerTurnCommitError;
   }
@@ -10084,7 +10106,6 @@ function advanceOwnerTurn(unit) {
     bleedTurns: bleedTurnsAfter,
     bleedStacks: bleedStacksAfter
   };
-  if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
   let manaShieldTurnsAfter = manaShieldTurnsBefore;
   let manaShieldLayerAfter = manaShieldLayerForReceipt;
   if (mana) {
