@@ -716,4 +716,27 @@ assert.deepEqual(
   'score sorting never changes the source-array ordinal used to resolve a candidate'
 );
 
+for (const rankedCandidates of [
+  [{ candidateHandle: 'candidate:0', status: 'ranked', worstCaseScore: 0.5, inputOrder: 1 }],
+  [
+    { candidateHandle: 'candidate:0', status: 'ranked', worstCaseScore: 0.5, inputOrder: 0 },
+    { candidateHandle: 'candidate:1', status: 'ranked', worstCaseScore: 0.4, inputOrder: 0 }
+  ]
+]) {
+  assert.throws(() => ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings({
+    status: 'withheld_readiness_interpretation_sensitivity',
+    source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+    authority: 'observational_only_not_legality',
+    readinessHypotheses: [{
+      id: 'descriptor_ignored',
+      candidateCount: rankedCandidates.length,
+      blockedCandidateHandles: [],
+      unknownCandidateHandles: [],
+      unscoredCandidateHandles: []
+    }],
+    baselineAnalysis: { ranking: { rankedCandidates } }
+  }), error => error?.code === 'R422_READINESS_RANKING_CANDIDATE_IDENTITY_INVALID',
+  'source candidate ordinals must be unique and within the original candidate-union length');
+}
+
 console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, projection reuse, source-ordinal identity, unweighted readiness sensitivity, unknown-state abstention, no inferred legality or live submission');
