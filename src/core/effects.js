@@ -267,6 +267,7 @@ const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS = new EFFECTS_WEAKSET_CONSTRUCTOR()
 const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS;
 // Queue arrays are separate capabilities: only arrays created or committed by
 // this module may be treated as replaceable Engine-owned queue containers.
+const ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new EFFECTS_WEAKSET_CONSTRUCTOR();
 const ENGINE_OWNED_BLACK_SKY_RAIN_TICK_PLANS = new EFFECTS_WEAKMAP_CONSTRUCTOR();
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS = new EFFECTS_WEAKSET_CONSTRUCTOR();
@@ -12435,6 +12436,7 @@ function commitBlackSkyRainQueue(owner, prepared) {
   // participant and this own slot is writable (or safely creatable). The
   // captured defineProperty therefore has no caller Proxy/setter path.
   EFFECTS_OBJECT_DEFINE_PROPERTY(owner, field, nextDescriptor);
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, owner);
   effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, prepared.stagedQueue);
   prepared.ownerCommitted = true;
   if (prepared.effectStaged) {
@@ -12482,8 +12484,7 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   return { rainDamage: amount, turns, queued: true, refreshed: preparedQueue.refreshed, immediate };
 }
 function inspectBlackSkyRainQueue(owner) {
-  if (!owner) return null;
-  assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) return null;
   let ownerDescriptor;
   try {
     ownerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, 'blackSkyRainQueue');
@@ -12520,6 +12521,36 @@ function inspectBlackSkyRainQueue(owner) {
   }
   EFFECTS_OBJECT_FREEZE(lengthDescriptor);
 
+  // Ordinary combatants without a Black Sky queue are valid owner-start actors.
+  // An empty unmarked queue is likewise inert. Once addRain publishes a queue,
+  // however, both its owner and exact queue identity are privately branded.
+  const queueOwnerBranded = effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, owner);
+  const queueBranded = effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, queue);
+  if (lengthDescriptor.value === 0 && !queueOwnerBranded && !queueBranded) {
+    const snapshot = EFFECTS_OBJECT_FREEZE({
+      owner, ownerDescriptor, queue, queuePrototype, lengthDescriptor, rows: EFFECTS_OBJECT_FREEZE([])
+    });
+    effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS, snapshot);
+    assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
+    return snapshot;
+  }
+  if (!queueOwnerBranded || !queueBranded) {
+    blackSkyRainQueueFailure('queue_untrusted',
+      'An active Black Sky rain queue must retain its exact Engine-owned owner/queue identity',
+      'blackSkyRainQueue');
+  }
+  let ownerPrototype;
+  try {
+    ownerPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(owner);
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('owner_reflection_failure',
+      'Black Sky rain owner prototype could not be inspected', 'blackSkyRainQueue');
+  }
+  if (ownerPrototype !== EFFECTS_OBJECT_PROTOTYPE && ownerPrototype !== null) {
+    blackSkyRainQueueFailure('participant_prototype_invalid',
+      'Black Sky rain owner must retain its ordinary Engine-owned prototype', 'blackSkyRainQueue');
+  }
+
   const rows = [];
   const seenTargetIds = [];
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
@@ -12539,9 +12570,10 @@ function inspectBlackSkyRainQueue(owner) {
     }
     EFFECTS_OBJECT_FREEZE(slotDescriptor);
     const row = slotDescriptor.value;
-    if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
+    if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)
+        || !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, row)) {
       blackSkyRainQueueFailure('queue_row_invalid',
-        'Black Sky rain queue rows must be plain own-data records', fieldPrefix);
+        'Black Sky rain queue rows must be Engine-owned own-data records', fieldPrefix);
     }
     let rowPrototype;
     try {
@@ -12727,12 +12759,16 @@ function assertBlackSkyRainPoisonReadSet(target, entries) {
 
 function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined) {
   if (!owner) return null;
-  assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
   const snapshot = queueSnapshot === undefined
     ? inspectBlackSkyRainQueue(owner) : queueSnapshot;
   if (!snapshot) return null;
   assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
   if (snapshot.rows.length === 0) return null;
+  if (!effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_OWNERS, owner)
+      || !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, snapshot.queue)) {
+    blackSkyRainQueueFailure('queue_untrusted',
+      'Active Black Sky rain ticks require the exact Engine-owned owner and queue', 'blackSkyRainQueue');
+  }
   if (!EFFECTS_ARRAY_IS_ARRAY(combatants)) {
     blackSkyRainQueueFailure('combatants_invalid',
       'Black Sky rain requires the current combatant list', 'combatants');
