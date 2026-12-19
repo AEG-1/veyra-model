@@ -1618,7 +1618,7 @@ function projectLegalActions(
     const readiness = ownerProfileBinding && actionActorId != null
       && String(actionActorId) === String(actorId)
       ? CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerSkillReadiness(
-        action, ownerProfileBinding, actorId, skillName
+        action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
       ) : null;
     if (readiness) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
