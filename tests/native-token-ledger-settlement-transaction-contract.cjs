@@ -545,24 +545,27 @@ function noMutationResolver({ state }) {
     const evidenceIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
     const topLevelIdentity = originalBinding.identity;
     const rawDescriptor = metadata.rawDescriptor;
-    const originalSkill = candidate.skill;
+    const readiness = candidate.legalityEvidence.tokenCost.readiness;
+    const originalReadinessEvidence = readiness.evidence;
     const originalMatchId = evidenceIdentity.matchId;
     const originalTopLevelMatchId = topLevelIdentity.matchId;
     const originalRawCost = rawDescriptor.cost;
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
     let sourceFieldsTrapTriggered = false;
-    let skillCostTrapTriggered = false;
+    let lateReadinessEvidenceTrapCalls = 0;
 
-    // This later callback runs only after rawDescriptor.cost has been captured
-    // and compared with the canonical skill cost. The final descriptor sweep
-    // must detect the raw source field changing underneath that accepted view.
+    // The first readiness-evidence length snapshot happens after the raw cost
+    // has been checked against the canonical skill cost. Mutating on the next
+    // length descriptor read occurs during the first final confirmation sweep:
+    // the raw-cost read set has already been checked in forward order, and the
+    // following reverse sweep must catch this newly introduced drift.
     if (mutateCostAfterSnapshot) {
-      candidate.skill = new Proxy(originalSkill, {
+      readiness.evidence = new Proxy(originalReadinessEvidence, {
         getOwnPropertyDescriptor(target, key) {
-          if (key === 'cost' && !skillCostTrapTriggered) {
-            skillCostTrapTriggered = true;
-            rawDescriptor.cost = 6;
+          if (key === 'length') {
+            lateReadinessEvidenceTrapCalls += 1;
+            if (lateReadinessEvidenceTrapCalls === 2) rawDescriptor.cost = 6;
           }
           return Reflect.getOwnPropertyDescriptor(target, key);
         }
@@ -604,14 +607,14 @@ function noMutationResolver({ state }) {
       originalPushDescriptor,
       wasPushPoisoned: () => pushPoisoned,
       wasSourceFieldsTrapTriggered: () => sourceFieldsTrapTriggered,
-      wasSkillCostTrapTriggered: () => skillCostTrapTriggered,
+      lateReadinessEvidenceTrapCalls: () => lateReadinessEvidenceTrapCalls,
       restore() {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
         metadata.sourceFieldsPresent = sourceFields;
         evidenceIdentity.matchId = originalMatchId;
         topLevelIdentity.matchId = originalTopLevelMatchId;
         rawDescriptor.cost = originalRawCost;
-        candidate.skill = originalSkill;
+        readiness.evidence = originalReadinessEvidence;
         candidate.currentViewerSkillDescriptor = originalBinding;
       }
     };
@@ -641,8 +644,8 @@ function noMutationResolver({ state }) {
     assert.equal(setup.wasSourceFieldsTrapTriggered(), true,
       'the later sourceFieldsPresent length Proxy must run during descriptor validation');
     if (mutateCostAfterSnapshot) {
-      assert.equal(setup.wasSkillCostTrapTriggered(), true,
-        'the action skill cost descriptor callback must mutate the raw cost after it was captured');
+      assert.ok(setup.lateReadinessEvidenceTrapCalls() >= 2,
+        'the readiness evidence snapshot and first confirmation sweep must both inspect the late Proxy');
     }
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
     assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
