@@ -13,6 +13,7 @@ const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesi
 const liveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 const wprModelInference = __require('src/strategy/wpr_model_inference.js');
 const strategicHypothesisPolicyConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
+const currentViewerReadinessRankings = __require('src/strategy/current_viewer_readiness_rankings.js');
 const buildLiveMechanicsHypothesisSet = options => liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   ...options,
   decisionModule: liveHypothesisDecision
@@ -55,7 +56,10 @@ module.exports = Object.freeze({
       strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses,
     READINESS_RESULT_SCHEMA: strategicHypothesisPolicyConsumer.READINESS_RESULT_SCHEMA,
     scoreStrategicMovesAcrossReadinessHypotheses:
-      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossReadinessHypotheses
+      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossReadinessHypotheses,
+    READINESS_RANKINGS_RESULT_SCHEMA: currentViewerReadinessRankings.RESULT_SCHEMA,
+    scoreStrategicMovesAcrossReadinessHypothesisRankings:
+      currentViewerReadinessRankings.scoreStrategicMovesAcrossReadinessHypothesisRankings
   }),
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
