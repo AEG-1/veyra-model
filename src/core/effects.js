@@ -9719,6 +9719,18 @@ function ownerTurnMiracleThreadHealCutFailure(reason) {
   throw error;
 }
 
+function assertOwnerTurnMiracleThreadHealCutStable(unit, snapshot) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'miracleThreadHealCut') || null;
+  } catch (_reflectionError) {
+    ownerTurnMiracleThreadHealCutFailure('reflection_failure');
+  }
+  if (!sameOwnerTurnOwnDataDescriptor(actual, snapshot.descriptor)) {
+    ownerTurnMiracleThreadHealCutFailure('source_changed_during_snapshot');
+  }
+}
+
 function ownerTurnOathShieldCooldownFailure(reason) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     'Oath Shield cooldown must be an own nonnegative safe-integer data property'
@@ -9805,8 +9817,8 @@ function restoreOwnerTurnStatusDescriptors(
     ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
     ['burnActionPending', burnStatus.descriptors.burnActionPending],
     ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
-    ['oathShieldCooldown', oathShieldCooldownState.descriptor],
-    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor]
+    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor],
+    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
   ];
   const restore = (field, descriptor) => {
     try {
@@ -10063,7 +10075,8 @@ function advanceOwnerTurn(unit) {
       ['oathShieldCooldown', oathShieldCooldownState, null,
         () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState),
         oathShieldCooldownAfter],
-      ['miracleThreadHealCut', miracleThreadHealCutState, 0, null,
+      ['miracleThreadHealCut', miracleThreadHealCutState, 0,
+        () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
         miracleThreadHealCutAfter]
     ]);
     if (tauntStateBefore.turns > 0) {
