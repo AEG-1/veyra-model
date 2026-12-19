@@ -1420,6 +1420,62 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
   return ranked[0].candidate;
 }
 
+function snapshotSupportRecipientPrototypeReadSet(publicSource, fields) {
+  const chain = [];
+  const seen = new Set();
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(publicSource);
+  } catch (_reflectionError) {
+    return null;
+  }
+  while (prototype !== null) {
+    if (chain.length >= 64 || seen.has(prototype)) return null;
+    seen.add(prototype);
+    const fieldDescriptors = Object.create(null);
+    for (const field of fields) {
+      try {
+        fieldDescriptors[field] = Object.getOwnPropertyDescriptor(prototype, field) ?? null;
+      } catch (_reflectionError) {
+        return null;
+      }
+    }
+    chain.push({ prototype, fieldDescriptors });
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return null;
+    }
+  }
+  return chain;
+}
+function sameSupportRecipientPrototypeReadSet(publicSource, captured, fields) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(publicSource);
+  } catch (_reflectionError) {
+    return false;
+  }
+  for (let index = 0; index < captured.length; index += 1) {
+    const entry = captured[index];
+    if (prototype !== entry.prototype) return false;
+    for (const field of fields) {
+      let current;
+      try {
+        current = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return false;
+    }
+  }
+  return prototype === null;
+}
 function snapshotSupportRecipientPublicState(unit, readSet) {
   let wrapperDescriptor;
   try {
@@ -1441,12 +1497,15 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
   }
   if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
+  const fields = [
+    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+  ];
+  const prototypeReadSet = snapshotSupportRecipientPrototypeReadSet(publicSource, fields);
+  if (prototypeReadSet === null) return null;
   const snapshot = Object.create(null);
   const fieldDescriptors = Object.create(null);
   const fieldReadFailures = [];
-  for (const field of [
-    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
-  ]) {
+  for (const field of fields) {
     let descriptor = null;
     let readFailed = false;
     try {
@@ -1456,6 +1515,12 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
     }
     if (readFailed) fieldReadFailures.push(field);
     fieldDescriptors[field] = descriptor;
+    // An own field shadows its prototypes. When it is absent, however, an
+    // inherited status value is not an absent source observation and must not
+    // silently become R391's documented zero Miracle Thread assumption.
+    if (!descriptor && prototypeReadSet.some(entry => entry.fieldDescriptors[field] !== null)) {
+      fieldReadFailures.push(field);
+    }
     if (!descriptor || descriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
@@ -1465,7 +1530,8 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
     wrapperDescriptor,
     publicSource,
     fieldDescriptors,
-    fieldReadFailures
+    fieldReadFailures,
+    prototypeReadSet
   });
   return snapshot;
 }
@@ -1488,9 +1554,13 @@ function confirmSupportRecipientPublicStateReadSet(readSet) {
     if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
       return false;
     }
-    for (const field of [
-      'maxHP', 'hp', 'alive', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
-    ]) {
+    const fields = [
+      'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+    ];
+    if (!sameSupportRecipientPrototypeReadSet(
+      entry.publicSource, entry.prototypeReadSet, fields
+    )) return false;
+    for (const field of fields) {
       const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
       if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
         return false;
