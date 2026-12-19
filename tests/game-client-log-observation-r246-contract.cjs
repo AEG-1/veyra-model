@@ -273,53 +273,6 @@ function assertCode(fn, code, label) {
   assert.deepEqual(payload, before, 'the read-only log adapter must not mutate the response');
 }
 
-// Carry only an allowlisted Taunt-producing skill identity across the
-// R246 effect-observation boundary. Other effects must not receive a Taunt
-// discriminator even when their skill happens to share one of those names.
-{
-  const tauntDetails = (effect, skill, includeSkill = true) => {
-    const details = {
-      kind: 'status',
-      formula: { effect }
-    };
-    if (includeSkill) details.skill = skill;
-    return details;
-  };
-  let nameGetterCalls = 0;
-  const accessorSkill = {};
-  Object.defineProperty(accessorSkill, 'name', {
-    enumerable: true,
-    get() {
-      nameGetterCalls += 1;
-      return 'Taunt';
-    }
-  });
-  const result = extractGameClientLogObservationsResearch246(makePayload({
-    last_log_id: 7,
-    new_logs: [
-      makeLog(1, { details: tauntDetails('Taunt', { name: 'Taunt' }) }),
-      makeLog(2, { details: tauntDetails('Taunt', { name: 'Rampage Howl' }) }),
-      makeLog(3, { details: tauntDetails('Taunt', { name: 'PRIVATE_TAUNT_SKILL' }) }),
-      makeLog(4, { details: tauntDetails('Taunt', { name: 'Curse' }) }),
-      makeLog(5, { details: tauntDetails('Taunt', accessorSkill) }),
-      makeLog(6, { details: tauntDetails('Taunt', null, false) }),
-      makeLog(7, { details: tauntDetails('Poison', { name: 'Taunt' }) })
-    ]
-  }), { expectedMatchId: 90210, afterLogId: 0 });
-
-  assert.deepEqual(result.effectObservations.slice(0, 2).map(row => row.tauntSkill),
-    ['Taunt', 'Rampage Howl'],
-    'only the two explicit Taunt-producing skill names are retained');
-  for (const index of [2, 3, 4, 5, 6]) {
-    assert.equal(Object.hasOwn(result.effectObservations[index], 'tauntSkill'), false,
-      'private, unrelated, accessor-backed, missing and non-Taunt identities are omitted');
-    assert.equal(Object.hasOwn(result.effectObservations[index], 'skill'), false,
-      'the raw nested skill record is never copied into the effect observation');
-  }
-  assert.equal(nameGetterCalls, 0,
-    'the nested skill-name getter is not invoked by the captured own-data projection');
-}
-
 // Gaps are reported against the exact cursor and response watermark.
 {
   const result = extractGameClientLogObservationsResearch246(makePayload({

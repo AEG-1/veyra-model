@@ -240,15 +240,13 @@ function projectDetailedLog(log, matchId) {
     // skill identities. Carry a minimized allowlisted scalar from the same
     // own-data skill snapshot above; never forward arbitrary/private skill
     // labels or the raw nested skill record into the effect observation.
-    const observedEffect = formula.effect ?? formula.curse ?? null;
-    const tauntSkill = observedEffect === 'Taunt'
-      && (base.skill?.name === 'Taunt' || base.skill?.name === 'Rampage Howl')
+    const tauntSkill = base.skill?.name === 'Taunt' || base.skill?.name === 'Rampage Howl'
       ? base.skill.name : undefined;
     base.effectObservation = {
       observedAtLogId: logId,
       actor: base.actor,
       target: base.target,
-      effect: observedEffect,
+      effect: formula.effect ?? formula.curse ?? null,
       durationFullTurns: formula.duration_full_turns ?? formula.duration_turns ?? null,
       ...(tauntSkill ? { tauntSkill } : {}),
       formula

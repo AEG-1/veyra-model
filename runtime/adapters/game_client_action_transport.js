@@ -2906,10 +2906,10 @@ async function runGameClientEngineTurn({
           // Preserve only the two source-qualified Taunt skill identities.
           // Arbitrary/private skill names never cross into policy input.
           ...(row.effect === 'Taunt'
-            && (row.skill?.name === 'Taunt' || row.skill?.name === 'Rampage Howl')
+            && (row.tauntSkill === 'Taunt' || row.tauntSkill === 'Rampage Howl')
             ? {
-              tauntSkill: row.skill.name,
-              rampageHowl: row.skill.name === 'Rampage Howl'
+              tauntSkill: row.tauntSkill,
+              rampageHowl: row.tauntSkill === 'Rampage Howl'
             }
             : {}),
           // Preserve only the typed event identity needed by the same-match
