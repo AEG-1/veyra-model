@@ -9882,12 +9882,32 @@ function restoreOwnerTurnStatusDescriptors(
     for (let index = 0; index < rollbackRows.length; index += 1) {
       const row = rollbackRows[index];
       const actual = readDescriptor(row.field);
-      if (!sameOwnerTurnOwnDataDescriptor(actual, row.expectedFinal)) {
-        row.expectedFinal = actual;
-        row.shouldRestore = false;
-        row.protected = true;
-        markConflict(row.field);
+      if (row.shouldRestore && !row.protected) {
+        // A transaction-owned field is still expected to hold its planned
+        // post-value until the reverse write below. Comparing it with the
+        // original descriptor here would misclassify every ordinary planned
+        // decrement/clear (for example a fresh Taunt skip latch true -> false)
+        // as callback-published drift and skip the rollback itself.
+        if (sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)) continue;
+        if (sameOwnerTurnOwnDataDescriptor(actual, row.beforeDescriptor)) {
+          // Another callback may already have restored the exact original
+          // descriptor. Treat that as completed rollback, not a conflict.
+          row.expectedFinal = row.beforeDescriptor;
+          row.shouldRestore = false;
+          continue;
+        }
+      } else if (sameOwnerTurnOwnDataDescriptor(actual, row.expectedFinal)) {
+        continue;
       }
+
+      // Only a descriptor which is neither this transaction's postcondition
+      // nor its original value is a competing caller-published update. Keep
+      // that value reachable and surface a rollback conflict rather than
+      // overwriting it.
+      row.expectedFinal = actual;
+      row.shouldRestore = false;
+      row.protected = true;
+      markConflict(row.field);
     }
   }
 
