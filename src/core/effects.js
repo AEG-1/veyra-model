@@ -13155,14 +13155,15 @@ function assertBlackSkyRainTargetStateReadSet(plan,
         first.descriptor
       );
     } catch (error) {
-      attachBlackSkyRainTargetPlanIndex(error, firstConflictTargetIndex);
+      // Attach the complete conflict receipt before the identity helper throws
+      // the same typed error back to the transaction rollback boundary.
       EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'blackSkyRainTargetReadSetConflicts', {
         value: targetConflicts,
         writable: false,
         enumerable: false,
         configurable: false
       });
-      throw error;
+      attachBlackSkyRainTargetPlanIndex(error, firstConflictTargetIndex);
     }
   }
 }
