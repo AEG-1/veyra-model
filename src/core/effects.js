@@ -4009,7 +4009,7 @@ function frostfireCounterStateError(index, field, reason) {
 // Liveness is a decision-time input, not a convenience property read. A
 // caller-owned Proxy get trap or accessor must not decide whether an owner-start
 // tick runs; use the same own-data boundary as the status and damage snapshots.
-function readOwnerStartAliveOwnData(unit, onFailure) {
+function readOwnerStartAliveDescriptor(unit, onFailure) {
   let descriptor;
   try {
     descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'alive') || null;
@@ -4023,12 +4023,67 @@ function readOwnerStartAliveOwnData(unit, onFailure) {
     }
     if (inherited.present) onFailure('alive', 'inherited_value');
     // Preserve the historic no-op for a record with no liveness field.
-    return false;
+    return null;
   }
   if (!effectsHasOwnProperty(descriptor, 'value')) {
     onFailure('alive', 'accessor');
   }
-  return !!descriptor.value;
+  return descriptor;
+}
+
+function readOwnerStartAliveOwnData(unit, onFailure) {
+  const descriptor = readOwnerStartAliveDescriptor(unit, onFailure);
+  return descriptor === null ? false : !!descriptor.value;
+}
+
+// Bind standalone Burn/Frostfire liveness to the exact transaction snapshot.
+// Snapshot construction invokes caller-owned descriptor traps, so a Boolean
+// captured before it must not authorize a tick against the later snapshot.
+// Reconfirm the bounded root/layer descriptor set after the post-snapshot
+// liveness read to reject any mixed HP/alive/shield state before damage.
+function bindOwnerStartAliveToTransaction(unit, snapshot) {
+  let aliveEntry = null;
+  for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+    if (snapshot.rootEntries[index].key === 'alive') {
+      aliveEntry = snapshot.rootEntries[index];
+      break;
+    }
+  }
+  const expectedDescriptor = aliveEntry ? aliveEntry.descriptor : null;
+  const latestDescriptor = readOwnerStartAliveDescriptor(unit,
+    (field, reason) => dotOwnerStartStateFailure(field, reason));
+  if (!sameDotOwnerStartDescriptor(latestDescriptor, expectedDescriptor)) {
+    dotOwnerStartStateFailure('alive', 'read_set_changed_after_preflight',
+      'Standalone DoT liveness changed while binding to its transaction snapshot',
+      latestDescriptor);
+  }
+
+  const rootCount = snapshot.rootEntries.length;
+  const layerCount = snapshot.layerEntries.length;
+  const total = rootCount + layerCount;
+  // Alternate directions so a descriptor callback cannot mutate a field that
+  // was already confirmed earlier in the same sweep and still authorize tick.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass !== 1;
+    for (let offset = 0; offset < total; offset += 1) {
+      const combinedIndex = reverse ? total - 1 - offset : offset;
+      const entry = combinedIndex < rootCount
+        ? snapshot.rootEntries[combinedIndex]
+        : snapshot.layerEntries[combinedIndex - rootCount];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null;
+      } catch (_reflectionError) {
+        dotOwnerStartStateFailure(entry.field, 'reflection_failure');
+      }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+        dotOwnerStartStateFailure(entry.field, 'read_set_changed_after_preflight',
+          'Standalone DoT transaction input changed while binding liveness: ' + entry.field,
+          actual);
+      }
+    }
+  }
+  return latestDescriptor === null ? false : !!latestDescriptor.value;
 }
 
 function frostfireParentIsInherited(target) {
@@ -5178,6 +5233,8 @@ function tickFrostfireWhenDue(unit) {
   })) return [];
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
+    const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    if (!snapshotAlive) return [];
     return tickFrostfireWhenDueInternal(unit, 0);
   } catch (frostfireError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, frostfireError);
@@ -5732,8 +5789,10 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   // Burn latch write cannot leave its already-applied tick damage committed.
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
+    const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    if (!snapshotAlive || statusSnapshot.turns <= 0) return null;
     return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot, hasAliveSnapshot: true
+      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot: snapshotAlive, hasAliveSnapshot: true
     });
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);
