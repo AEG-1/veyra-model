@@ -546,18 +546,18 @@ for (const [name, overrides, expectedCode] of [
 {
   const owner = fighter('oathshield-accessor-id-owner', 'ally');
   const recipient = fighter('oathshield-accessor-id-recipient', 'ally');
-  const idBefore = Object.getOwnPropertyDescriptor(recipient, 'id');
   const shieldBefore = Object.getOwnPropertyDescriptor(recipient, 'shield');
   const layerBefore = Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer');
   const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
   let idGetterCalls = 0;
+  const hostileIdGetter = () => {
+    idGetterCalls += 1;
+    throw new Error('Oathshield must not invoke an accessor-backed recipient identity');
+  };
   Object.defineProperty(recipient, 'id', {
     enumerable: true,
     configurable: true,
-    get() {
-      idGetterCalls += 1;
-      throw new Error('Oathshield must not invoke an accessor-backed recipient identity');
-    }
+    get: hostileIdGetter
   });
   const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
   assert.deepEqual(applied, { activated: false, reason: 'recipient_required' });
@@ -566,13 +566,7 @@ for (const [name, overrides, expectedCode] of [
   assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'shield'), shieldBefore);
   assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer'), layerBefore);
   assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore);
-  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'id'), {
-    get: Object.getOwnPropertyDescriptor(recipient, 'id').get,
-    set: undefined,
-    enumerable: true,
-    configurable: true
-  });
-  assert.ok(idBefore && idBefore.value === 'oathshield-accessor-id-recipient');
+  assert.equal(Object.getOwnPropertyDescriptor(recipient, 'id').get, hostileIdGetter);
 }
 
 {
