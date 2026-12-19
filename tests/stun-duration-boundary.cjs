@@ -954,8 +954,10 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
 
   let attemptedNestedCall = false;
   let nestedError = null;
+  let nestedStartError = null;
   let descriptorReads = 0;
   let nestedDescriptorReads = null;
+  let nestedStartDescriptorReads = null;
   let proxy;
   proxy = new Proxy(actor, {
     getOwnPropertyDescriptor(target, key) {
@@ -969,6 +971,13 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
           nestedError = error;
         }
         nestedDescriptorReads = descriptorReads - beforeNested;
+        const beforeNestedStart = descriptorReads;
+        try {
+          effects.tickStartOfOwnerTurn(proxy);
+        } catch (error) {
+          nestedStartError = error;
+        }
+        nestedStartDescriptorReads = descriptorReads - beforeNestedStart;
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
@@ -983,6 +992,12 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(nestedError?.reason, 'in_progress');
   assert.equal(nestedDescriptorReads, 0,
     'the nested owner-end call must reject before it performs any descriptor read');
+  assert.equal(nestedStartError?.code, 'STRATEGY_DOT_OWNER_START_STATE_INVALID',
+    'owner-start cannot re-enter while owner-end is consuming the recipient clock');
+  assert.equal(nestedStartError?.field, 'dotOwnerStartTicksApplied');
+  assert.equal(nestedStartError?.reason, 'in_progress');
+  assert.equal(nestedStartDescriptorReads, 0,
+    'cross-phase owner-start must reject before its first status descriptor read');
   assert.ok(descriptorReads > 0,
     'the outer owner-end transition must continue through the supplied Proxy');
   assert.equal(actor.poisonTurns, 1,
