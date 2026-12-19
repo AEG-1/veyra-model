@@ -4,6 +4,9 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const currentViewerProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const LiveMechanics = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 
 function assertOwnedConfigurationFailure(options, field) {
   assert.throws(
@@ -280,6 +283,115 @@ const CurrentViewerSkillDescriptorMetadata =
   assert.equal(actions[0].tokenTransition.cost, 5);
   assert.equal(actions[0].resourceTransition, null,
     'R189 explicitly defines Heal with no Advanced Resource transition');
+
+  // An unaffordable Heal must remain absent from the legal array while the
+  // Native catalog retains a separate, issuer-branded proposal after rerunning
+  // availability, target coverage and the complete action-envelope contract.
+  const blockedPayload = structuredClone(payload);
+  blockedPayload.teams.ally.players_by_num['1'].tokens = 4;
+  const blockedNormalized = gameClientState.normalizeGameClientBattleState(blockedPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const blockedBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: blockedPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const blockedSourceSkill = blockedPayload.me.skills[0];
+  const blockedDescriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: blockedNormalized.match.matchId,
+    lastLogId: blockedNormalized.stream.lastLogId,
+    turnNo: blockedNormalized.match.turnNo,
+    actorBattleKey: blockedNormalized.turn.key,
+    viewerUserId: blockedNormalized.me.userId,
+    viewerSide: blockedNormalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: blockedNormalized.decision.pageUserIdType,
+    skills: [{
+      id: blockedSourceSkill.id,
+      name: blockedSourceSkill.name,
+      targetType: blockedSourceSkill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(blockedSourceSkill, 0)
+    }]
+  });
+  const blockedContext = {
+    ...blockedBridge.context,
+    rootConstruction: {
+      matchId: blockedNormalized.match.matchId,
+      lastLogId: blockedNormalized.stream.lastLogId,
+      turnNo: blockedNormalized.match.turnNo,
+      actorBattleKey: blockedNormalized.turn.key,
+      viewerUserId: blockedNormalized.me.userId,
+      viewerSide: blockedNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: blockedDescriptorBinding,
+    gameClientState: blockedPayload,
+    gameClientNormalizedState: blockedNormalized,
+    gameClientNativeIdToBattleKey: blockedBridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: blockedBridge.actorBattleKey,
+    gameClientActorId: blockedBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const blockedProvider = currentViewerProvider.createCurrentViewerNativeLegalActionProvider();
+  const blockedActions = blockedProvider(blockedBridge.roster, blockedBridge.actorId, blockedContext);
+  const conditionalCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(blockedActions);
+  assert.equal(blockedActions.length, 0,
+    'a token-blocked action must never enter the ordinary Native legal-action array');
+  assert.equal(conditionalCandidates.length, 1,
+    'a token-blocked but otherwise validated candidate is retained in the private hypothesis-only pool');
+  assert.equal(conditionalCandidates[0].skill.name, 'Heal');
+  assert.equal(conditionalCandidates[0].tokenTransition.cost, 5);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.status, 'blocked');
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.currentTokens, 4);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.requiredTokens, 5);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.remainingAfterCost, null);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    conditionalCandidates[0], blockedBridge.actorId, 4, 40, 5), true,
+  'the sidecar candidate carries a private Native issuer binding to actor, balance, cap and cost');
+  assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    blockedActions, blockedActions._nativeDecisionMetadata), true,
+  'the ordinary empty set retains its verified Native disposition and private candidate pool');
+
+  const tokenHypotheses = LiveMechanics.buildLiveMechanicsHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: blockedBridge.actorId,
+    currentRoster: blockedBridge.roster,
+    currentLegalActions: blockedActions,
+    nativeIdToBattleKey: blockedBridge.nativeIdToBattleKey,
+    eventEvidence: {
+      matchId: '7001',
+      turnNo: 4,
+      cursor: {
+        sinceLogId: 12,
+        lastLogId: 12,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [],
+      attackObservations: [],
+      supportObservations: [],
+      effectObservations: []
+    },
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.ok(tokenHypotheses,
+    'an issuer-bound blocked candidate creates a bounded mechanics hypothesis set');
+  const conditionalPolicies = tokenHypotheses.scenarios.map(scenario =>
+    LiveHypothesisDecision.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario))
+    .filter(policy => policy && policy.hypothesisOnlyCandidate === true);
+  assert.equal(conditionalPolicies.length, 1,
+    'only the exact free-proc scenario receives the conditional-admission capability');
+  assert.equal(conditionalPolicies[0].candidateExecutionIdentity,
+    LiveHypothesisDecision.candidateExecutionIdentity(conditionalCandidates[0]));
+  assert.equal(conditionalPolicies[0].costMode, 'free_proc');
+  assert.equal(conditionalPolicies[0].gainMode, 'none');
 }
 
 console.log('PASS current-viewer provider composition boundary');
