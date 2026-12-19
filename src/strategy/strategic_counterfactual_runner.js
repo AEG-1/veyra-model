@@ -18,6 +18,19 @@
  */
 const crypto = __nativeRequire("crypto");
 const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const R824_OBJECT_KEYS = Object.keys;
+const R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const R824_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const R824_OBJECT_HAS_OWN = Object.hasOwn;
+const R824_ARRAY_IS_ARRAY = Array.isArray;
+const R824_ARRAY_SORT = Array.prototype.sort;
+const R824_SET_CONSTRUCTOR = Set;
+const R824_SET_HAS = Set.prototype.has;
+const R824_SET_ADD = Set.prototype.add;
+const R824_REFLECT_APPLY = Reflect.apply;
+const R824_TYPE_ERROR = TypeError;
+const R824_NUMBER_IS_FINITE = Number.isFinite;
+const R824_NUMBER_IS_INTEGER = Number.isInteger;
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -1194,105 +1207,121 @@ function validateFrostfireSourceFieldState(unit, index) {
 function validateOptionalOwnBooleanField(unit, index, field) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (_reflectionError) {
-    throw new TypeError(`combatants[${index}].${field} could not be inspected`);
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} could not be inspected`);
   }
   if (!descriptor) {
     let prototype;
     try {
-      prototype = Object.getPrototypeOf(unit);
+      prototype = R824_OBJECT_GET_PROTOTYPE_OF(unit);
     } catch (_prototypeError) {
-      throw new TypeError(`combatants[${index}].${field} prototype could not be inspected`);
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype could not be inspected`);
     }
-    const seen = new Set([unit]);
+    const seen = new R824_SET_CONSTRUCTOR();
+    R824_REFLECT_APPLY(R824_SET_ADD, seen, [unit]);
     let depth = 0;
     while (prototype !== null) {
-      if (seen.has(prototype) || depth >= 128) {
-        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      if (R824_REFLECT_APPLY(R824_SET_HAS, seen, [prototype]) || depth >= 128) {
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype chain is not inspectable`);
       }
-      seen.add(prototype);
+      R824_REFLECT_APPLY(R824_SET_ADD, seen, [prototype]);
       depth += 1;
       let inherited;
       try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+        inherited = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
       } catch (_inheritedError) {
-        throw new TypeError(`combatants[${index}].${field} inherited descriptor could not be inspected`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} inherited descriptor could not be inspected`);
       }
       if (inherited) {
-        throw new TypeError(`combatants[${index}].${field} must not be inherited`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} must not be inherited`);
       }
       try {
-        prototype = Object.getPrototypeOf(prototype);
+        prototype = R824_OBJECT_GET_PROTOTYPE_OF(prototype);
       } catch (_nextPrototypeError) {
-        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype chain is not inspectable`);
       }
     }
     return;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+  if (!R824_OBJECT_HAS_OWN(descriptor, 'value')
       || descriptor.enumerable !== true || typeof descriptor.value !== 'boolean') {
-    throw new TypeError(`combatants[${index}].${field} must be an own enumerable boolean data property`);
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an own enumerable boolean data property`);
   }
 }
 
 function validateCombatant(unit, index) {
-  const unknownFields = Object.keys(unit || {}).filter(field => !ALLOWED_UNIT_FIELDS.has(field));
-  if (unknownFields.length) {
-    throw new TypeError(`combatants[${index}] contains unsupported state fields: ${unknownFields.sort().join(', ')}`);
+  if (!unit || typeof unit !== 'object' || R824_ARRAY_IS_ARRAY(unit)) {
+    throw new R824_TYPE_ERROR(`combatants[${index}] must be an object`);
   }
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError(`combatants[${index}] must be an object`);
+  // Inspect the optional trait before enumerating caller-owned keys. Proxy
+  // descriptor traps may mutate same-realm intrinsics; this path uses the
+  // module-captured reflection, collection and error constructors above.
   validateOptionalOwnBooleanField(unit, index, 'exploitTrait');
-  const missing = REQUIRED_UNIT_FIELDS.filter(field => !Object.hasOwn(unit, field));
-  if (missing.length) throw new TypeError(`combatants[${index}] missing deterministic fields: ${missing.join(', ')}`);
+  const ownKeys = R824_OBJECT_KEYS(unit);
+  const unknownFields = [];
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    if (!R824_REFLECT_APPLY(R824_SET_HAS, ALLOWED_UNIT_FIELDS, [ownKeys[keyIndex]])) {
+      unknownFields.push(ownKeys[keyIndex]);
+    }
+  }
+  if (unknownFields.length) {
+    R824_REFLECT_APPLY(R824_ARRAY_SORT, unknownFields, []);
+    throw new R824_TYPE_ERROR(`combatants[${index}] contains unsupported state fields: ${unknownFields.join(', ')}`);
+  }
+  const missing = [];
+  for (let fieldIndex = 0; fieldIndex < REQUIRED_UNIT_FIELDS.length; fieldIndex += 1) {
+    if (!R824_OBJECT_HAS_OWN(unit, REQUIRED_UNIT_FIELDS[fieldIndex])) missing.push(REQUIRED_UNIT_FIELDS[fieldIndex]);
+  }
+  if (missing.length) throw new R824_TYPE_ERROR(`combatants[${index}] missing deterministic fields: ${missing.join(', ')}`);
   for (const field of REQUIRED_UNIT_FIELDS) {
     if (field === 'id' || field === 'side' || field === 'class') {
       requireText(String(unit[field] ?? ''), `combatants[${index}].${field}`);
-    } else if (typeof unit[field] !== 'number' || !Number.isFinite(unit[field])) {
-      throw new TypeError(`combatants[${index}].${field} must be finite`);
+    } else if (typeof unit[field] !== 'number' || !R824_NUMBER_IS_FINITE(unit[field])) {
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be finite`);
     }
   }
-  if (!SIDES.has(unit.side)) throw new TypeError(`combatants[${index}].side must be ally or enemy`);
-  if (Object.hasOwn(unit, 'position') && (!Number.isInteger(unit.position) || unit.position < 1 || unit.position > 5)) {
-    throw new TypeError(`combatants[${index}].position must be an integer from 1 through 5`);
+  if (!R824_REFLECT_APPLY(R824_SET_HAS, SIDES, [unit.side])) throw new R824_TYPE_ERROR(`combatants[${index}].side must be ally or enemy`);
+  if (R824_OBJECT_HAS_OWN(unit, 'position') && (!R824_NUMBER_IS_INTEGER(unit.position) || unit.position < 1 || unit.position > 5)) {
+    throw new R824_TYPE_ERROR(`combatants[${index}].position must be an integer from 1 through 5`);
   }
-  if (Object.hasOwn(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
-    throw new TypeError(`combatants[${index}].slotVacant must be an explicit boolean when supplied`);
+  if (R824_OBJECT_HAS_OWN(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+    throw new R824_TYPE_ERROR(`combatants[${index}].slotVacant must be an explicit boolean when supplied`);
   }
   if (unit.class === 'Saint' && typeof unit.miracleThreadUsed !== 'boolean') {
-    throw new TypeError(`combatants[${index}].miracleThreadUsed must be explicit for Saint state`);
+    throw new R824_TYPE_ERROR(`combatants[${index}].miracleThreadUsed must be explicit for Saint state`);
   }
   if (typeof unit.alive !== 'boolean' || unit.alive !== (unit.hp > 0)) {
-    throw new TypeError(`combatants[${index}] has inconsistent alive/HP state`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] has inconsistent alive/HP state`);
   }
   if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0) {
-    throw new TypeError(`combatants[${index}] has invalid HP or shield state`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] has invalid HP or shield state`);
   }
-  if (Object.hasOwn(unit, 'damageTakenMultiplier')
-      && (typeof unit.damageTakenMultiplier !== 'number' || !Number.isFinite(unit.damageTakenMultiplier)
+  if (R824_OBJECT_HAS_OWN(unit, 'damageTakenMultiplier')
+      && (typeof unit.damageTakenMultiplier !== 'number' || !R824_NUMBER_IS_FINITE(unit.damageTakenMultiplier)
         || unit.damageTakenMultiplier <= 0)) {
-    throw new TypeError(`combatants[${index}].damageTakenMultiplier must be finite and positive when supplied`);
+    throw new R824_TYPE_ERROR(`combatants[${index}].damageTakenMultiplier must be finite and positive when supplied`);
   }
   for (const field of STATUS_COUNTER_FIELDS) {
     requireInteger(unit[field], `combatants[${index}].${field}`);
-    if (unit[field] > 20) throw new TypeError(`combatants[${index}].${field} exceeds the bounded status clock (20)`);
+    if (unit[field] > 20) throw new R824_TYPE_ERROR(`combatants[${index}].${field} exceeds the bounded status clock (20)`);
   }
-  if (Object.hasOwn(unit, 'poisoned')) {
+  if (R824_OBJECT_HAS_OWN(unit, 'poisoned')) {
     if (typeof unit.poisoned !== 'boolean') {
-      throw new TypeError(`combatants[${index}].poisoned must be an own boolean projection`);
+      throw new R824_TYPE_ERROR(`combatants[${index}].poisoned must be an own boolean projection`);
     }
     if ((unit.poisonTurns > 0) !== unit.poisoned) {
-      throw new TypeError(`combatants[${index}] has inconsistent poisonTurns/poisoned state`);
+      throw new R824_TYPE_ERROR(`combatants[${index}] has inconsistent poisonTurns/poisoned state`);
     }
   }
   for (const field of EMPTY_COLLECTION_FIELDS) {
-    if (!Array.isArray(unit[field]) || unit[field].length !== 0) {
-      throw new TypeError(`combatants[${index}].${field} must be an explicit empty array in the bounded lifecycle scope`);
+    if (!R824_ARRAY_IS_ARRAY(unit[field]) || unit[field].length !== 0) {
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an explicit empty array in the bounded lifecycle scope`);
     }
   }
   validateTargetMarks(unit, index);
-  if (!Array.isArray(unit.frostfireEffects) || unit.frostfireEffects.length > 1) {
-    throw new TypeError(`combatants[${index}].frostfireEffects must be an explicit array with at most one target-scoped effect`);
+  if (!R824_ARRAY_IS_ARRAY(unit.frostfireEffects) || unit.frostfireEffects.length > 1) {
+    throw new R824_TYPE_ERROR(`combatants[${index}].frostfireEffects must be an explicit array with at most one target-scoped effect`);
   }
   // This is provenance about the observed R244 input, not the simulator's
   // current Frostfire ledger. A mechanics hypothesis may add, remove or vary
@@ -1301,47 +1330,47 @@ function validateCombatant(unit, index) {
   // effect state or candidate legality on the captured source label.
   validateFrostfireSourceFieldState(unit, index);
   for (const [effectIndex, effect] of unit.frostfireEffects.entries()) {
-    if (!effect || typeof effect !== 'object' || Array.isArray(effect)
+    if (!effect || typeof effect !== 'object' || R824_ARRAY_IS_ARRAY(effect)
         || !Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 0
         || !Number.isSafeInteger(effect.turnsRemaining) || effect.turnsRemaining < 0
         || !Number.isSafeInteger(effect.totalDamage) || effect.totalDamage < effect.remainingDamage
         || !Number.isSafeInteger(effect.turns) || effect.turns < 1 || effect.turns > 20
         || effect.turnsRemaining > effect.turns) {
-      throw new TypeError(`combatants[${index}].frostfireEffects[${effectIndex}] is not a complete deterministic status ledger`);
+      throw new R824_TYPE_ERROR(`combatants[${index}].frostfireEffects[${effectIndex}] is not a complete deterministic status ledger`);
     }
   }
   if (unit.burnTurns > 0 && unit.burnDamagePenaltyActive !== true) {
-    throw new TypeError(`combatants[${index}] active Burn must carry its explicit outgoing penalty flag`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] active Burn must carry its explicit outgoing penalty flag`);
   }
   if (unit.burnTurns === 0 && unit.burnActionPending === true && unit.burnDamagePenaltyActive !== true) {
-    throw new TypeError(`combatants[${index}] pending final-Burn action penalty lacks its active penalty flag`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] pending final-Burn action penalty lacks its active penalty flag`);
   }
   validateLifecycleSupportState(unit, index);
   validateTauntState(unit, `combatants[${index}]`);
   for (const field of ['critChance', 'retaliationCritChance', 'evadeChance']) {
-    if (typeof unit[field] !== 'number' || !Number.isFinite(unit[field]) || unit[field] < 0 || unit[field] > 1) {
-      throw new TypeError(`combatants[${index}].${field} must be an explicit probability in [0,1]`);
+    if (typeof unit[field] !== 'number' || !R824_NUMBER_IS_FINITE(unit[field]) || unit[field] < 0 || unit[field] > 1) {
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an explicit probability in [0,1]`);
     }
   }
   for (const field of ['critMultiplier', 'retaliationCritMultiplier']) {
-    if (typeof unit[field] !== 'number' || !Number.isFinite(unit[field]) || unit[field] < 1) {
-      throw new TypeError(`combatants[${index}].${field} must be an explicit multiplier >= 1`);
+    if (typeof unit[field] !== 'number' || !R824_NUMBER_IS_FINITE(unit[field]) || unit[field] < 1) {
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an explicit multiplier >= 1`);
     }
   }
   const resourceState = readAdvancedResource(unit);
-  if (!Number.isFinite(resourceState.value) || resourceState.value < 0 || resourceState.value > resourceState.max) {
-    throw new TypeError(`combatants[${index}] has invalid advanced-resource state`);
+  if (!R824_NUMBER_IS_FINITE(resourceState.value) || resourceState.value < 0 || resourceState.value > resourceState.max) {
+    throw new R824_TYPE_ERROR(`combatants[${index}] has invalid advanced-resource state`);
   }
   if ((unit.advancedResourceName != null || unit.advanced_resource_name != null)
       && String(unit.advancedResourceName ?? unit.advanced_resource_name).trim() === '') {
-    throw new TypeError(`combatants[${index}] advanced-resource name cannot be blank`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] advanced-resource name cannot be blank`);
   }
-  const hasTokens = Object.hasOwn(unit, 'tokens');
-  const hasTokensMax = Object.hasOwn(unit, 'tokensMax');
-  if (hasTokens !== hasTokensMax) throw new TypeError(`combatants[${index}] must provide tokens and tokensMax together`);
+  const hasTokens = R824_OBJECT_HAS_OWN(unit, 'tokens');
+  const hasTokensMax = R824_OBJECT_HAS_OWN(unit, 'tokensMax');
+  if (hasTokens !== hasTokensMax) throw new R824_TYPE_ERROR(`combatants[${index}] must provide tokens and tokensMax together`);
   if (hasTokens && (!Number.isSafeInteger(unit.tokens) || !Number.isSafeInteger(unit.tokensMax)
       || unit.tokensMax <= 0 || unit.tokens < 0 || unit.tokens > unit.tokensMax)) {
-    throw new TypeError(`combatants[${index}] has invalid token state`);
+    throw new R824_TYPE_ERROR(`combatants[${index}] has invalid token state`);
   }
   if (unit.slotVacant === true) {
     const exact = {
@@ -1359,26 +1388,26 @@ function validateCombatant(unit, index) {
       tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
     };
     for (const [field, expected] of Object.entries(exact)) {
-      if (unit[field] !== expected) throw new TypeError(`vacant slot ${unit.id}.${field} must equal canonical inert value ${String(expected)}`);
+      if (unit[field] !== expected) throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must equal canonical inert value ${String(expected)}`);
     }
     for (const field of ['effects', 'frostfireEffects', 'targetMarks', 'meteorQueue', 'chaosRecoveryChains',
       'blackSkyRainQueue', 'aegisProtections']) {
-      if (!Array.isArray(unit[field]) || unit[field].length !== 0) {
-        throw new TypeError(`vacant slot ${unit.id}.${field} must be an empty array`);
+      if (!R824_ARRAY_IS_ARRAY(unit[field]) || unit[field].length !== 0) {
+        throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must be an empty array`);
       }
     }
     for (const field of SHIELD_LAYER_FIELDS) {
-      if (unit[field] !== null) throw new TypeError(`vacant slot ${unit.id}.${field} must be null`);
+      if (unit[field] !== null) throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must be null`);
     }
-    if (Object.hasOwn(unit, 'position') === false || unit.id !== vacantSlotId(unit.side, unit.position)) {
-      throw new TypeError(`vacant slot ${unit.id} must use its reserved side/position identity`);
+    if (R824_OBJECT_HAS_OWN(unit, 'position') === false || unit.id !== vacantSlotId(unit.side, unit.position)) {
+      throw new R824_TYPE_ERROR(`vacant slot ${unit.id} must use its reserved side/position identity`);
     }
     if (Object.keys(unit).some(field => ['advancedResource', 'advanced_resource', 'advancedResourceMax',
       'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name', 'resource_max'].includes(field))) {
-      throw new TypeError(`vacant slot ${unit.id} cannot carry alternate advanced-resource fields`);
+      throw new R824_TYPE_ERROR(`vacant slot ${unit.id} cannot carry alternate advanced-resource fields`);
     }
   } else if (String(unit.id).startsWith('__veyra_vacant_slot__:')) {
-    throw new TypeError(`reserved vacant-slot ID ${unit.id} requires slotVacant=true`);
+    throw new R824_TYPE_ERROR(`reserved vacant-slot ID ${unit.id} requires slotVacant=true`);
   }
 }
 
@@ -1388,17 +1417,17 @@ function validateRosterPartyArmorPenOwnership(roster) {
     const applierId = unit.partyArmorPenApplierId == null ? null : String(unit.partyArmorPenApplierId);
     if (Number(unit.partyArmorPenTurns) > 0) {
       if (!applierId) {
-        throw new TypeError(`combatant ${unit.id} active party armor penetration requires an explicit source applierId`);
+        throw new R824_TYPE_ERROR(`combatant ${unit.id} active party armor penetration requires an explicit source applierId`);
       }
       const applier = byId.get(applierId);
       if (!applier || String(applier.side) !== String(unit.side)) {
-        throw new TypeError(`combatant ${unit.id} party armor penetration applier must exist on the same side`);
+        throw new R824_TYPE_ERROR(`combatant ${unit.id} party armor penetration applier must exist on the same side`);
       }
       if (unit.partyArmorPenSkipNextOwnerEnd === true && applierId !== String(unit.id)) {
-        throw new TypeError(`combatant ${unit.id} may skip its application owner-end only when it is the applier`);
+        throw new R824_TYPE_ERROR(`combatant ${unit.id} may skip its application owner-end only when it is the applier`);
       }
     } else if (applierId != null) {
-      throw new TypeError(`combatant ${unit.id} has stale partyArmorPenApplierId without an active partyArmorPenTurns clock`);
+      throw new R824_TYPE_ERROR(`combatant ${unit.id} has stale partyArmorPenApplierId without an active partyArmorPenTurns clock`);
     }
   }
 }
