@@ -97,7 +97,7 @@ const ALLOWED_UNIT_FIELDS = new Set([
   'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId', 'aegisProtections', 'miracleThreadUsed',
   'resourceMax', 'resource_max', 'advancedResource', 'advanced_resource', 'advancedResourceMax',
   'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name',
-  'frostfireEffectsFieldState'
+  'exploitTrait', 'frostfireEffectsFieldState'
 ]);
 
 function stableValue(value) {
@@ -1191,12 +1191,58 @@ function validateFrostfireSourceFieldState(unit, index) {
   return descriptor.value;
 }
 
+function validateOptionalOwnBooleanField(unit, index, field) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw new TypeError(`combatants[${index}].${field} could not be inspected`);
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(unit);
+    } catch (_prototypeError) {
+      throw new TypeError(`combatants[${index}].${field} prototype could not be inspected`);
+    }
+    const seen = new Set([unit]);
+    let depth = 0;
+    while (prototype !== null) {
+      if (seen.has(prototype) || depth >= 128) {
+        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      }
+      seen.add(prototype);
+      depth += 1;
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_inheritedError) {
+        throw new TypeError(`combatants[${index}].${field} inherited descriptor could not be inspected`);
+      }
+      if (inherited) {
+        throw new TypeError(`combatants[${index}].${field} must not be inherited`);
+      }
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_nextPrototypeError) {
+        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      }
+    }
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || descriptor.enumerable !== true || typeof descriptor.value !== 'boolean') {
+    throw new TypeError(`combatants[${index}].${field} must be an own enumerable boolean data property`);
+  }
+}
+
 function validateCombatant(unit, index) {
   const unknownFields = Object.keys(unit || {}).filter(field => !ALLOWED_UNIT_FIELDS.has(field));
   if (unknownFields.length) {
     throw new TypeError(`combatants[${index}] contains unsupported state fields: ${unknownFields.sort().join(', ')}`);
   }
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError(`combatants[${index}] must be an object`);
+  validateOptionalOwnBooleanField(unit, index, 'exploitTrait');
   const missing = REQUIRED_UNIT_FIELDS.filter(field => !Object.hasOwn(unit, field));
   if (missing.length) throw new TypeError(`combatants[${index}] missing deterministic fields: ${missing.join(', ')}`);
   for (const field of REQUIRED_UNIT_FIELDS) {
