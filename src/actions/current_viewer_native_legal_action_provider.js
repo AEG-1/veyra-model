@@ -27,6 +27,7 @@ const CURRENT_VIEWER_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const CURRENT_VIEWER_STRING_TRIM = String.prototype.trim;
 const CURRENT_VIEWER_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const CURRENT_VIEWER_ARRAY_IS_ARRAY = Array.isArray;
+const CURRENT_VIEWER_ERROR_CONSTRUCTOR = Error;
 
 function currentViewerSetAdd(set, value) {
   CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_ADD, set, [value]);
@@ -64,9 +65,29 @@ const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1
 const CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256 = 'cabb181d70c98c2e27b86e413993cfa324b2aaa2edf5beb53bbfbd34ded9c961';
 
 function fail(code, message, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
+  const error = new CURRENT_VIEWER_ERROR_CONSTRUCTOR(message);
+  CURRENT_VIEWER_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  // Error construction and detail publication happen after caller-owned Proxy
+  // traps. Do not read the mutable global Error or Object.assign at this point.
+  const detailKeys = CURRENT_VIEWER_REFLECT_OWN_KEYS(details);
+  for (let index = 0; index < detailKeys.length; index += 1) {
+    const key = detailKeys[index];
+    const descriptor = CURRENT_VIEWER_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, key);
+    if (!descriptor || descriptor.enumerable !== true || !currentViewerHasOwn(descriptor, 'value')) {
+      continue;
+    }
+    CURRENT_VIEWER_OBJECT_DEFINE_PROPERTY(error, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
   throw error;
 }
 
