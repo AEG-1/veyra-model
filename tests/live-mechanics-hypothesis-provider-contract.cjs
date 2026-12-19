@@ -1702,6 +1702,7 @@ const tauntObservation = {
   logId: 47,
   kind: 'passive',
   effect: 'Taunt',
+  skill: { id: 'taunt', name: 'Taunt', cost: 0 },
   durationFullTurns: null,
   durationFullTurnsSource: {
     status: 'absent', field: null, fieldState: null,
@@ -1717,10 +1718,11 @@ const tauntEvidence = {
 };
 // When the R246 status/passive source row itself names Rampage Howl,
 // preserve that exact skill identity and produce both Engine duration worlds.
-// An arbitrary/absent skill name must retain the ordinary one-action Taunt rule.
+// The R246 contract is nested own-data skill { id, name, cost }, not a
+// synthetic top-level boolean discriminator.
 const rampageHowlStatusObservation = {
   ...tauntObservation,
-  rampageHowl: true,
+  skill: { id: 'rampage_howl', name: 'Rampage Howl', cost: 50 },
   logId: 48
 };
 const rampageHowlStatusEvidence = {
@@ -2158,9 +2160,55 @@ const rampageHowlAttackObservation = {
   temporalScope: 'this_exchange_only',
   actor: { unitKey: 'enemy:1', side: 'enemy' },
   target: { unitKey: 'ally:2', side: 'ally' },
-  skill: { name: 'Rampage Howl' },
+  skill: { id: 'rampage_howl', name: 'Rampage Howl', cost: 50 },
   formulaFieldsPresent: ['target_damage_dealt']
 };
+// The projected skill identity is own-data on both event streams. An
+// accessor-backed nested name must never be invoked or guessed as ordinary
+// Taunt/Rampage Howl evidence.
+{
+  let skillNameGetterCalls = 0;
+  const hostileSkill = {};
+  Object.defineProperty(hostileSkill, 'name', {
+    enumerable: true,
+    get() {
+      skillNameGetterCalls += 1;
+      return 'Rampage Howl';
+    }
+  });
+  const hostileStatus = {
+    ...rampageHowlStatusObservation,
+    skill: hostileSkill
+  };
+  const statusResult = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...rampageHowlStatusEvidence,
+      effectObservations: [hostileStatus]
+    }
+  });
+  assert.equal(statusResult, null,
+    'an accessor-backed R246 status skill name cannot qualify as a typed Taunt event');
+  assert.equal(skillNameGetterCalls, 0,
+    'status classification must inspect the nested skill name descriptor without invoking it');
+
+  const hostileAttack = {
+    ...rampageHowlAttackObservation,
+    skill: hostileSkill
+  };
+  const attackResult = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...rampageHowlEvidence,
+      attackObservations: [hostileAttack]
+    }
+  });
+  assert.equal(attackResult, null,
+    'an accessor-backed R246 attack skill name cannot qualify as Rampage Howl');
+  assert.equal(skillNameGetterCalls, 0,
+    'attack classification must inspect the nested skill name descriptor without invoking it');
+}
+
 const rampageHowlEvidence = {
   ...tauntEvidence,
   cursor: { sinceLogId: 47, lastLogId: 48, status: 'contiguous_response_batch_only' },
