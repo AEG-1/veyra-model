@@ -1501,8 +1501,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       turns,
       valid: true,
       writable: descriptor.writable === true,
+      descriptor: { ...descriptor },
       reason: descriptor.writable === true ? null : 'not_writable'
     };
+  };
+  const sameStunCounterSnapshot = (left, right) => {
+    const a = left?.descriptor;
+    const b = right?.descriptor;
+    return !!a && !!b
+      && ENGINE_OBJECT_IS(a.value, b.value)
+      && a.writable === b.writable
+      && a.enumerable === b.enumerable
+      && a.configurable === b.configurable;
   };
   const defenderStunCounter = inspectStunCounter(defender);
   if (!defenderStunCounter.valid) {
@@ -1603,6 +1613,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     stunProcInputs.set(proc, input);
   }
+
+  // Capture an attacker-recipient Stun destination before any exchange
+  // action can mutate HP, shields, resources or status. Preserve the descriptor
+  // even when invalid; the later trigger/survival gate decides whether this
+  // proc actually requires a writable destination, then carries this snapshot
+  // through addStun's commit.
+  let attackerStunCounter = null;
+  for (const [proc, input] of stunProcInputs) {
+    if (proc.recipient !== 'attacker') continue;
+    if (attackerStunCounter === null) attackerStunCounter = inspectStunCounter(attacker);
+    input.stunCounterSnapshot = attackerStunCounter;
+  }
+
   if (attackerProbe.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
@@ -2892,15 +2915,29 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
     if (!procTargetAlive) continue;
-    const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
-    if (!stunCounter.valid || !stunCounter.writable) {
+    const stunCounter = targetsAttacker ? attackerStunCounter : defenderStunCounter;
+    if (!stunCounter || !stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
       error.field = 'stunTurns';
-      error.reason = stunCounter.reason;
+      error.reason = stunCounter?.reason ?? 'missing_own_data';
       error.unitRole = targetsAttacker ? 'attacker' : 'defender';
       throw error;
     }
+    // Reconfirm that no caller-owned Proxy callback changed the destination
+    // after the early snapshot. Keep the early descriptor as the only commit
+    // baseline; do not silently adopt a later valid value.
+    const currentStunCounter = inspectStunCounter(targetsAttacker ? attacker : defender);
+    if (!currentStunCounter.valid || !currentStunCounter.writable
+        || !sameStunCounterSnapshot(stunCounter, currentStunCounter)) {
+      const error = new TypeError('Stun recipient counter changed after its preflight snapshot');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = currentStunCounter.valid ? 'source_changed_after_preflight' : currentStunCounter.reason;
+      error.unitRole = targetsAttacker ? 'attacker' : 'defender';
+      throw error;
+    }
+    input.stunCounterSnapshot = stunCounter;
     if (input.oathshieldRate == null || input.recipientId == null) continue;
     const recipient = previewById.get(input.recipientId);
     if (recipient && recipient.side === attackerRead.side) {
@@ -3445,6 +3482,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     defender.targetMarks.push({ applierId: attacker.id, multiplier: 1.15, turns: 1, source: 'Condemn' });
   }
 
+  // Track only this Engine transaction's verified Stun commits. Subsequent
+  // Stun procs for the same recipient must compare against our latest exact
+  // write, while any intervening external descriptor change still fails.
+  const committedStunDescriptors = new Map();
   // Only caller-supplied, observed unit-specific proc parameters are sampled.
   // Unregistered effects are not given a default chance.
   const procs = [];
@@ -3527,8 +3568,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
-        addStun(procTarget, stunInput.duration);
-        applied = { status: 'applied', turns: procTarget.stunTurns };
+        const previousCommitDescriptor = committedStunDescriptors.get(procTarget);
+        const preflightDescriptor = stunInput.stunCounterSnapshot?.descriptor ?? null;
+        const commitDescriptor = previousCommitDescriptor ?? preflightDescriptor;
+        const stunTurns = addStun(procTarget, stunInput.duration, commitDescriptor);
+        if (commitDescriptor !== null) {
+          committedStunDescriptors.set(procTarget, {
+            ...commitDescriptor,
+            value: stunTurns
+          });
+        }
+        applied = { status: 'applied', turns: stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {

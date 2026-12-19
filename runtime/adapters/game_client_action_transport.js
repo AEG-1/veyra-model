@@ -3309,21 +3309,37 @@ async function runGameClientEngineTurn({
               'current_viewer_readiness_robust_interpretation_intersection_min_score',
             chosenCandidateAvailability: candidateRow.availability
           };
-        } else if (readinessSelection.status === 'withheld_no_candidate_common_to_all_interpretations'
+        } else if (readinessSelection.status === 'withheld_no_candidate_common_to_all_mechanics_worlds'
+            || readinessSelection.status === 'withheld_no_candidate_common_to_all_interpretations'
             || readinessSelection.status === 'withheld_robust_candidate_tie') {
-          chosen = null;
-          decision = {
-            ...decision,
-            chosenAction: null,
-            chosenScore: null,
-            selectionStatus: 'abstain_unresolved_action_outcomes',
-            selectionBlockers: [{
-              code: 'CURRENT_VIEWER_READINESS_INTERPRETATION_SELECTION_WITHHELD',
-              reasonCode: readinessSelection.status
-            }],
-            chosenDecisionBasis:
-              'current_viewer_readiness_interpretation_intersection_withheld'
-          };
+          // A readiness intersection is an additional robust-selection layer.
+          // It must not erase the existing explicitly qualified conditional
+          // mechanics-world recommendation: those recommendations are valid
+          // only where the Native provider emitted the candidate, with absent
+          // worlds proven to have no alternatives. Preserve that independent
+          // conditional result while retaining this readiness-only withheld
+          // receipt for diagnostics.
+          const preserveConditionalMechanicsRecommendation =
+            readinessSelection.status === 'withheld_no_candidate_common_to_all_mechanics_worlds'
+            && chosen != null
+            && decision?.selectionStatus === 'selected_hypothesis_world_union_candidate'
+            && (decision?.chosenDecisionBasis === 'live_hypothesis_conditional_world_subset_min_score'
+              || decision?.chosenDecisionBasis === 'live_hypothesis_conditional_world_union_min_score');
+          if (!preserveConditionalMechanicsRecommendation) {
+            chosen = null;
+            decision = {
+              ...decision,
+              chosenAction: null,
+              chosenScore: null,
+              selectionStatus: 'abstain_unresolved_action_outcomes',
+              selectionBlockers: [{
+                code: 'CURRENT_VIEWER_READINESS_INTERPRETATION_SELECTION_WITHHELD',
+                reasonCode: readinessSelection.status
+              }],
+              chosenDecisionBasis:
+                'current_viewer_readiness_interpretation_withheld'
+            };
+          }
         }
         decision = {
           ...decision,

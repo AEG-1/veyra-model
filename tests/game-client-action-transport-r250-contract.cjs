@@ -6819,8 +6819,14 @@ async function main() {
         absentWorldsHaveNoAlternatives: true
       });
       assert.equal(conditionalAnalysis.probabilitiesAssigned, false);
+      assert.equal(conditionalResult.decision.liveCurrentViewerReadinessSelection.status,
+        'withheld_no_candidate_common_to_all_mechanics_worlds',
+        'the readiness layer reports that the conditional candidate is not common to every mechanics world');
       assert.equal(conditionalResult.decision.selectionStatus,
-        'selected_hypothesis_world_union_candidate');
+        'selected_hypothesis_world_union_candidate',
+        'a separately qualified conditional mechanics-world recommendation is not erased by the readiness-only intersection');
+      assert.equal(conditionalResult.decision.chosenDecisionBasis,
+        'live_hypothesis_conditional_world_subset_min_score');
       assert.equal(conditionalResult.decision.chosenDecisionBasis,
         'live_hypothesis_conditional_world_subset_min_score');
       assert.equal(conditionalResult.decision.chosenScore, 0.7);
@@ -10756,6 +10762,157 @@ async function main() {
   assert.equal(unknownReadinessDecision.result.submission.status, 'disabled');
   assert.equal(unknownReadinessDecision.result.submission.requestSent, false);
   assert.equal(unknownReadinessDecision.submitCalls, 0);
+
+  // A candidate union is not a legal all-mechanics-world intersection. Keep
+  // both Native candidates in the union, but if each is present in a different
+  // complete mechanics world there is no robust readiness candidate to use.
+  {
+    const splitFixture = currentGetReviveCase({
+      reviveShieldAmount: 0, reviveShieldTurns: 0
+    }, [2, 3]);
+    const baselineActions = splitFixture.legalActions;
+    assert.equal(baselineActions.length, 2,
+      'the baseline Native provider exposes both source-backed Revive targets');
+    const targetIds = baselineActions.map(action => String(action.targetId));
+    assert.notEqual(targetIds[0], targetIds[1]);
+
+    let providerCalls = 0;
+    let submitCalls = 0;
+    function subsetNativeActions(roster, actorId, context) {
+      const allActions = splitFixture.provider(roster, actorId, context);
+      providerCalls += 1;
+      if (providerCalls === 1) return allActions;
+
+      const enemy = roster.find(unit => unit.side === 'enemy');
+      assert.ok(enemy, 'each mechanics-world provider invocation receives the simulated enemy');
+      const selectedTargetId = enemy.poisonTurns === 1 ? targetIds[1] : targetIds[0];
+      const selectedSourceAction = allActions.find(action =>
+        String(action.targetId) === selectedTargetId);
+      assert.ok(selectedSourceAction,
+        'the scenario-specific Native provider retains its declared target candidate');
+
+      const sourceMetadata = allActions._nativeDecisionMetadata;
+      const sourceDisposition = sourceMetadata.skillDispositionReport.find(row =>
+        row.skillName === 'Revive');
+      assert.ok(sourceDisposition && sourceDisposition.targetCoverage,
+        'the target provider supplies the original complete target partition');
+      const sourceCoverage = sourceDisposition.targetCoverage;
+      const eligibleUnitIds = [selectedTargetId];
+      const newlyExcluded = sourceCoverage.eligibleUnitIds
+        .filter(unitId => String(unitId) !== selectedTargetId)
+        .map(unitId => ({
+          unitId: String(unitId),
+          reason: 'not_available_in_this_mechanics_world'
+        }));
+      const targetCoverage = {
+        evaluatedUnitIds: sourceCoverage.evaluatedUnitIds.slice(),
+        eligibleUnitIds,
+        excludedUnits: [
+          ...sourceCoverage.excludedUnits.map(row => ({ ...row })),
+          ...newlyExcluded
+        ]
+      };
+      const selectedAction = {
+        ...selectedSourceAction,
+        legalityEvidence: {
+          ...selectedSourceAction.legalityEvidence,
+          targetCoverage
+        }
+      };
+      const subset = [selectedAction];
+      Object.defineProperty(subset, '_nativeDecisionMetadata', {
+        enumerable: false,
+        configurable: false,
+        writable: false,
+        value: {
+          ...sourceMetadata,
+          skillDispositionReport: sourceMetadata.skillDispositionReport.map(row =>
+            row.skillName === 'Revive' ? {
+              ...row,
+              status: 'legal_candidates',
+              legalActionCount: 1,
+              targetCandidateCount: 1,
+              targetCoverage
+            } : row)
+        }
+      });
+      return subset;
+    }
+
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload: splitFixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: splitFixture.payload.last_log_id,
+      sinceLogId: splitFixture.payload.last_log_id,
+      expectedTurnNo: 4,
+      engineInputProvider: () => splitFixture.bridge,
+      legalActionsProvider: subsetNativeActions,
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0], chosenScore: 0.75 };
+      },
+      hypothesisAnalysisProvider(options) {
+        const enemy = options.currentRoster.find(unit => unit.side === 'enemy');
+        assert.ok(enemy);
+        return LiveHypothesisDecision.buildLiveHypothesisSet({
+          matchId: options.matchId,
+          turnNo: options.turnNo,
+          actorId: options.actorId,
+          baselineState: options.currentRoster,
+          sourceCursor: {
+            sinceLogId: options.sourceCursor.sinceLogId,
+            lastLogId: options.sourceCursor.lastLogId,
+            status: 'contiguous_response_batch_only'
+          },
+          hypothesisGroups: [{
+            id: 'r422-world-specific-native-candidates',
+            rationale: 'Two complete worlds each expose a different source-backed Native Revive candidate.',
+            evidenceRefs: ['synthetic-fixture:r422-world-specific-native-candidates'],
+            options: [{
+              id: 'candidate-recipient-two',
+              assumption: 'Recipient two is the only Native Revive target in this world.',
+              evidenceClass: 'simulator_assumption',
+              patches: [{ unitId: enemy.id, path: ['poisonTurns'], op: 'set', value: 0 }]
+            }, {
+              id: 'candidate-recipient-three',
+              assumption: 'Recipient three is the only Native Revive target in this world.',
+              evidenceClass: 'simulator_assumption',
+              patches: [{ unitId: enemy.id, path: ['poisonTurns'], op: 'set', value: 1 }]
+            }]
+          }]
+        });
+      },
+      hypothesisChooseMove({ legalActions }) {
+        return { rankedActions: legalActions.map(action => ({ action, decisionScore: 1 })) };
+      },
+      hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent the world-split readiness fixture from submitting');
+        }
+      }
+    });
+
+    assert.equal(providerCalls, 3,
+      'the Native provider is invoked once for baseline and once per mechanics world');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.legalActionCount, 2,
+      'the Native union remains intact even though no candidate spans every mechanics world');
+    assert.equal(result.decision.liveCurrentViewerReadinessSelection.status,
+      'withheld_no_candidate_common_to_all_mechanics_worlds');
+    assert.equal(result.decision.chosenAction, null,
+      'the preselected baseline action is cleared when no candidate is common to all mechanics worlds');
+    assert.equal(result.decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(result.decision.selectionBlockers[0].reasonCode,
+      'withheld_no_candidate_common_to_all_mechanics_worlds');
+    assert.equal(result.decision.chosenDecisionBasis,
+      'current_viewer_readiness_interpretation_withheld');
+    assert.equal(result.submission.status, 'disabled');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(submitCalls, 0);
+  }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
