@@ -9,6 +9,11 @@ const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
 const PolicyRuntime = __require("src/strategy/policy_runtime.js");
 const NativeTransition = __require("src/core/native_transition.js");
+// Resolve the maintained defaults once, before a caller-controlled decision
+// callback can poison page-realm intrinsics. Runtime override composition below
+// uses this consumer's captured reflection/freeze operations only.
+const DEFAULT_CAPTURE_BACKED_ACTION_RESOLVERS =
+  SAFE_OBJECT_FREEZE(NativeTransition.createCaptureBackedActionResolvers());
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -29,6 +34,7 @@ const SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptor
 const SAFE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const SAFE_OBJECT_CREATE = Object.create;
 const SAFE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_FREEZE = Object.freeze;
 const SAFE_OBJECT_HAS_OWN = Object.hasOwn;
 const SAFE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const SAFE_OBJECT_KEYS = Object.keys;
@@ -147,11 +153,30 @@ function normalizePolicyOptions(policyOptions) {
   }
 
   // Every mechanics-world decision gets the maintained Native support-action
-  // resolvers by default. Caller entries are explicit overrides, merged through
-  // NativeTransition's own-data composer; missing Heal inputs still fail in the
-  // canonical resolver rather than receiving a neutral multiplier.
-  const actionResolvers = NativeTransition.composeCaptureBackedActionResolvers(callerActionResolvers);
-  NativeTransition.assertCaptureBackedActionResolverTable(actionResolvers);
+  // resolvers by default. Caller entries are explicit overrides. Compose here
+  // with intrinsics captured by this public adapter: the NativeTransition
+  // helper is intended for trusted setup and reads String.prototype.trim at
+  // call time, which is unsafe after a caller-owned Proxy has poisoned it.
+  const actionResolvers = SAFE_OBJECT_CREATE(null);
+  const defaultResolverNames = SAFE_OBJECT_KEYS(DEFAULT_CAPTURE_BACKED_ACTION_RESOLVERS);
+  for (let index = 0; index < defaultResolverNames.length; index += 1) {
+    const name = defaultResolverNames[index];
+    const resolver = DEFAULT_CAPTURE_BACKED_ACTION_RESOLVERS[name];
+    if (typeof resolver !== 'function') {
+      throw new TypeError('maintained capture-backed action resolver must be a function: ' + name);
+    }
+    SAFE_OBJECT_DEFINE_PROPERTY(actionResolvers, name, {
+      value: resolver, enumerable: true, writable: true, configurable: true
+    });
+  }
+  for (let index = 0; index < resolverEntries.length; index += 1) {
+    const name = resolverEntries[index][0];
+    const resolver = resolverEntries[index][1];
+    SAFE_OBJECT_DEFINE_PROPERTY(actionResolvers, name, {
+      value: resolver, enumerable: true, writable: true, configurable: true
+    });
+  }
+  SAFE_OBJECT_FREEZE(actionResolvers);
 
   const weights = { ...StrategicPolicy.DEFAULT_WEIGHTS };
   if (SAFE_OBJECT_HAS_OWN(supplied, 'weights')) {
