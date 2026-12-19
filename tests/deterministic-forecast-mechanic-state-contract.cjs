@@ -262,22 +262,25 @@ function assertMechanicError(fn, field, reason) {
     }
   });
 
+  let previewError = null;
   try {
-    assert.throws(
-      () => preview(attacker, proxy),
-      error => error?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED',
-      'a defender source callback that poisons downstream clone intrinsics must fail closed'
-    );
-    assert.equal(evadeDescriptorTrapCalls, 1,
-      'the exact attack preview must inspect optional evadeChance through the caller Proxy');
-    assert.equal(poisonedArrayMapCalls, 0,
-      'cloneRosterGraph must not call a replacement Array.prototype.map');
-    assert.equal(poisonedMapGetCalls, 0,
-      'cloneRosterGraph must not call a replacement Map.prototype.get');
+    preview(attacker, proxy);
+  } catch (error) {
+    previewError = error;
   } finally {
+    // Restore first: the test assertions themselves must never run while the
+    // page-realm methods under test are deliberately poisoned.
     originalDefineProperty(Array.prototype, 'map', originalArrayMapDescriptor);
     originalDefineProperty(Map.prototype, 'get', originalMapGetDescriptor);
   }
+  assert.equal(previewError?.code, 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED',
+    'a defender source callback that poisons downstream clone intrinsics must fail closed');
+  assert.equal(evadeDescriptorTrapCalls, 1,
+    'the exact attack preview must inspect optional evadeChance through the caller Proxy');
+  assert.equal(poisonedArrayMapCalls, 0,
+    'cloneRosterGraph must not call a replacement Array.prototype.map');
+  assert.equal(poisonedMapGetCalls, 0,
+    'cloneRosterGraph must not call a replacement Map.prototype.get');
 }
 
 {
