@@ -2121,6 +2121,11 @@ async function main() {
       hp: 950, maxHP: 1000, tokens: 40, className: 'Paladin',
       poisonTurns: 0, poisoned: false, miracleThreadHealCut: 0
     });
+    // The observed source root must not already contain Poison fields: the two
+    // world patches below are explicit simulator alternatives, not rewrites of
+    // known source-present state.
+    delete supportEnemy.poisonTurns;
+    delete supportEnemy.poisoned;
     const supportRoster = [supportActor, supportTarget, supportEnemy];
     const supportRosterBefore = structuredClone(supportRoster);
     const healSkill = SkillRules.getSkill('Heal');
