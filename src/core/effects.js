@@ -5447,7 +5447,21 @@ function tickBurnWhenDueWithSnapshot(unit, {
 // tuple; the public helper always inspects the actual target descriptors.
 function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const statusSnapshot = inspectBurnStatus(unit);
-  return tickBurnWhenDueWithSnapshot(unit, { outgoingPenaltyForAction, statusSnapshot });
+  if (!unit.alive || statusSnapshot.turns <= 0) return null;
+
+  // The standalone helper has the same damage-before-final-action-latch order
+  // as the private owner-start path, but it is not called inside that outer
+  // transaction. Retain the HP/shield/layer snapshot locally so a rejected
+  // Burn latch write cannot leave its already-applied tick damage committed.
+  const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
+  try {
+    return tickBurnWhenDueWithSnapshot(unit, {
+      outgoingPenaltyForAction, statusSnapshot
+    });
+  } catch (burnError) {
+    rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);
+    throw burnError;
+  }
 }
 
 function finalWishBurst(target, { evaded = false } = {}) {
