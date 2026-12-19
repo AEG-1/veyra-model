@@ -1205,6 +1205,47 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   }
   if (status.value !== (allNumericKnown ? 'complete' : 'incomplete')
       || completeFlag.value !== allNumericKnown) return null;
+  const maxHpScaleSnapshot = responseBinding.maxHpScaleSnapshot;
+  const scaleSourceField = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'sourceField');
+  const scaleSourcePath = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'sourcePath');
+  const scaleState = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'state');
+  const scaleValue = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'value');
+  const expectedScalePath = 'teams.' + actorSide.value + '.players_by_num.'
+    + position.value + '.hp_max';
+  const capturedScaleState = actorObservationReadOwnDataField(sourceStates, 'hp_max');
+  const unitScaleValue = actorObservationReadOwnDataField(unit, 'maxHP');
+  if (scaleSourceField.status !== 'data' || scaleSourceField.value !== 'hp_max'
+      || scaleSourcePath.status !== 'data' || scaleSourcePath.value !== expectedScalePath
+      || scaleState.status !== 'data' || typeof scaleState.value !== 'string'
+      || capturedScaleState.status !== 'data' || capturedScaleState.value !== scaleState.value) return null;
+  let maxHpScaleProof;
+  if (scaleState.value === 'number_positive') {
+    if (scaleValue.status !== 'data' || typeof scaleValue.value !== 'number'
+        || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0
+        || unitScaleValue.status !== 'data' || unitScaleValue.value !== scaleValue.value) return null;
+    maxHpScaleProof = Object.freeze({
+      sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
+      stateCategory: 'known', provenance: 'r244_same_response_declared', value: scaleValue.value
+    });
+  } else {
+    if (scaleValue.status !== 'missing') return null;
+    if (scaleState.value === 'number_zero') {
+      if (unitScaleValue.status !== 'data' || unitScaleValue.value !== 0) return null;
+      maxHpScaleProof = Object.freeze({
+        sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
+        stateCategory: 'malformed', provenance: 'r244_same_response_declared'
+      });
+    } else {
+      const stateCategory = actorObservationCombatProfileStateCategory(scaleState.value);
+      maxHpScaleProof = Object.freeze({
+        sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
+        stateCategory, provenance: 'r244_same_response_declared'
+      });
+    }
+  }
+  ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, 'maxHpScale', {
+    configurable: false, enumerable: true, writable: false, value: maxHpScaleProof
+  });
   return fieldProofs;
 }
 
@@ -1283,6 +1324,58 @@ function projectActorPrivateCombatProfile(unit) {
         ...(value === undefined ? {} : { value }) })
     });
   }
+  let maxHpScale;
+  if (r244Proofs) {
+    maxHpScale = r244Proofs.maxHpScale;
+  } else {
+    const valueRead = actorObservationReadOwnDataField(unit, 'maxHP');
+    let state;
+    let stateCategory;
+    let value;
+    let provenance;
+    if (invalidCurrentCombatProfile) {
+      state = 'source_profile_uninspectable';
+      stateCategory = 'uninspectable';
+      provenance = 'invalid_r244_profile_uninspectable';
+    } else if (sourceStatesAuthoritative) {
+      const sourceStateRead = actorObservationReadOwnDataField(sourceStates, 'hp_max');
+      state = sourceStateRead.status === 'data' && typeof sourceStateRead.value === 'string'
+        ? sourceStateRead.value
+        : sourceStateRead.status === 'missing' ? 'source_state_missing'
+          : sourceStateRead.status === 'accessor' ? 'source_state_accessor'
+            : 'source_state_reflection_error';
+      stateCategory = actorObservationCombatProfileStateCategory(state);
+      provenance = 'source_field_state_projection';
+      if (state === 'number_positive' && valueRead.status === 'data'
+          && typeof valueRead.value === 'number'
+          && ACTOR_OBSERVATION_NUMBER_IS_FINITE(valueRead.value) && valueRead.value > 0) {
+        value = valueRead.value;
+      } else if (state === 'number_zero') {
+        stateCategory = 'malformed';
+      } else if (stateCategory === 'known') {
+        stateCategory = 'malformed';
+      }
+    } else if (sourceLedgerUninspectable) {
+      state = 'source_ledger_uninspectable';
+      stateCategory = 'uninspectable';
+      provenance = 'source_ledger_uninspectable';
+    } else {
+      state = actorObservationClassifyCombatProfileValue(valueRead);
+      stateCategory = state === 'number_positive' ? 'known'
+        : state === 'number_zero' ? 'malformed'
+          : actorObservationCombatProfileStateCategory(state);
+      provenance = 'engine_state_projection';
+      if (stateCategory === 'known') value = valueRead.value;
+    }
+    maxHpScale = Object.freeze({
+      sourceField: 'hp_max',
+      sourcePath: null,
+      state,
+      stateCategory,
+      provenance,
+      ...(value === undefined ? {} : { value })
+    });
+  }
   return Object.freeze({
     schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
     provenance: r244Proofs ? 'r244_same_response_declared'
@@ -1291,6 +1384,7 @@ function projectActorPrivateCombatProfile(unit) {
           : sourceLedgerUninspectable ? 'source_ledger_uninspectable' : 'engine_state_projection',
     status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
     knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
+    maxHpScale,
     channels: Object.freeze(channels)
   });
 }
