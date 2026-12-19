@@ -384,8 +384,8 @@ const triagePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
     targetType: 'st_low'
   }
 });
-const effectiveHealPolicy = Ensemble.createR390EffectiveHealValuePolicyDescriptor({
-  id: 'r824-opponent-cleric-r390-effective-heal-value',
+const nominalBaseHealPolicy = Ensemble.createR390NominalBaseHealValuePolicyDescriptor({
+  id: 'r824-opponent-cleric-r390-nominal-base-heal-neutral-assumption-value',
   defaultProfile: {
     rotationSlots: ['Heal', 'Power Slash'],
     targetType: 'st_low'
@@ -405,33 +405,78 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 });
 assert.notEqual(healPolicy.configSha256, triagePolicy.configSha256,
   'the R376 first-legal and R380 health-triage policies must have distinct immutable identities');
-assert.notEqual(triagePolicy.configSha256, effectiveHealPolicy.configSha256,
-  'R380 lowest-fraction triage and R390 effective-heal triage must have distinct immutable identities');
-assert.notEqual(effectiveHealPolicy.configSha256, attackPolicy.configSha256,
-  'the R390 effective-heal policy and attack-only control must have distinct immutable identities');
-const effectiveHealDescription = effectiveHealPolicy.createPolicy().describe();
-assert.equal(effectiveHealDescription.policyFamily, 'r390_effective_heal_value');
-assert.equal(effectiveHealDescription.supportTargetRule, 'highest_effective_heal');
-assert.equal(effectiveHealDescription.healRateSource, 'src/core/skill_rules.js canonical Heal entry');
+assert.notEqual(triagePolicy.configSha256, nominalBaseHealPolicy.configSha256,
+  'R380 lowest-fraction triage and R390 nominal-base-heal triage must have distinct immutable identities');
+assert.notEqual(nominalBaseHealPolicy.configSha256, attackPolicy.configSha256,
+  'the R390 nominal-base-heal policy and attack-only control must have distinct immutable identities');
+const nominalBaseHealDescription = nominalBaseHealPolicy.createPolicy().describe();
+assert.equal(nominalBaseHealDescription.policyFamily, 'r390_nominal_base_heal_value');
+assert.equal(nominalBaseHealDescription.supportTargetRule, 'highest_nominal_base_heal');
+assert.equal(nominalBaseHealDescription.healRateSource, 'src/core/skill_rules.js canonical Heal entry');
+assert.equal(nominalBaseHealDescription.healValueInterpretation,
+  'nominal_base_rate_estimate_only_not_engine_applied_heal');
+assert.equal(nominalBaseHealDescription.healValueAssumption,
+  'assumes_pre_poison_heal_multiplier_1_and_neutral_recipient_modifiers_for_synthetic_policy_scoring_only');
+assert.deepEqual(nominalBaseHealDescription.healValueExcludedInputs, [
+  'action.healMultiplier', 'recipient Poison reduction', 'recipient Miracle Thread heal cut'
+]);
+assert.match(nominalBaseHealDescription.healValueUnknowns,
+  /missing.*unknown.*not.*neutral/i);
 
 // Exercise the capped recovery calculation directly: the almost-full small
 // recipient can receive only 1 HP, while the larger recipient can receive 10.
 {
-  const effectiveHealProbe = makeHealTargetSelectionInput();
-  effectiveHealProbe.observation.units[1].public.hp = 99;
-  effectiveHealProbe.observation.units[2].public.hp = 50;
-  effectiveHealProbe.observation.units[2].public.maxHP = 200;
-  effectiveHealProbe.observation.units.push({
+  const nominalBaseHealProbe = makeHealTargetSelectionInput();
+  nominalBaseHealProbe.observation.units[1].public.hp = 99;
+  nominalBaseHealProbe.observation.units[2].public.hp = 50;
+  nominalBaseHealProbe.observation.units[2].public.maxHP = 200;
+  nominalBaseHealProbe.observation.units.push({
     ref: 'self:4',
     side: 'self',
     public: { alive: true, hp: 100, maxHP: 100 }
   });
-  effectiveHealProbe.candidates.push({
+  nominalBaseHealProbe.candidates.push({
     handle: 'candidate:2', skill: 'Heal', kind: 'heal', target: 'self:4'
   });
-  assert.equal(effectiveHealPolicy.createPolicy().selectAction(effectiveHealProbe),
+  assert.equal(nominalBaseHealPolicy.createPolicy().selectAction(nominalBaseHealProbe),
     'candidate:1',
     'R390 must rank by actual capped Heal recovery, not by HP fraction or raw missing HP');
+}
+
+// R390 estimates only a nominal base Heal amount. When the actor-observable
+// recipient snapshot explicitly reports Poison, the policy refuses to rank it
+// as though the Engine-applied heal were known; missing modifier evidence is
+// still unknown, not an observed neutral state.
+{
+  const input = makeHealTargetSelectionInput();
+  input.observation.units[1].public.poisonTurns = 1;
+  input.observation.units[1].public.poisoned = true;
+  const policy = nominalBaseHealPolicy.createPolicy();
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R390_HEAL_MODIFIERS_UNMODELED'
+      && error.targetRef === 'self:2'
+      && error.unmodeledRecipientModifiers.includes('poison_reduction'),
+  'known Poison must trigger a typed fallback instead of an unsupported applied-heal ranking');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'known unmodeled recipient reductions must not advance or mutate R390 policy state');
+}
+
+// A provider may supply a same-response Miracle Thread cut even though the
+// current standard actor projection does not expose it. The base-heal policy
+// must not mistake a known positive cut for neutral recipient state.
+{
+  const input = makeHealTargetSelectionInput();
+  input.observation.units[2].public.miracleThreadHealCut = 25;
+  const policy = nominalBaseHealPolicy.createPolicy();
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R390_HEAL_MODIFIERS_UNMODELED'
+      && error.targetRef === 'self:3'
+      && error.unmodeledRecipientModifiers.includes('miracle_thread_heal_cut'),
+  'known Miracle Thread reduction must trigger a typed fallback');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'known Miracle Thread reduction must not advance or mutate R390 policy state');
 }
 
 assert.notEqual(tokenConservationPolicy.configSha256, triagePolicy.configSha256,
@@ -506,7 +551,7 @@ try {
       evidenceRef: 'fixture://r824-heal-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [healPolicy, triagePolicy, effectiveHealPolicy, tokenConservationPolicy, attackPolicy],
+    opponentPolicies: [healPolicy, triagePolicy, nominalBaseHealPolicy, tokenConservationPolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -579,9 +624,9 @@ for (const cell of evaluation.evaluation.worldCells) {
       && event.actorId === HEALER_ID && event.skill === 'Slash');
 
     const isR380Triage = cell.opponentPolicyIdentity.id === triagePolicy.id;
-    const isR390EffectiveHeal = cell.opponentPolicyIdentity.id === effectiveHealPolicy.id;
+    const isR390NominalBaseHeal = cell.opponentPolicyIdentity.id === nominalBaseHealPolicy.id;
     const isR381Conservation = cell.opponentPolicyIdentity.id === tokenConservationPolicy.id;
-    if (cell.opponentPolicyIdentity.id === healPolicy.id || isR380Triage || isR390EffectiveHeal) {
+    if (cell.opponentPolicyIdentity.id === healPolicy.id || isR380Triage || isR390NominalBaseHeal) {
       assert.ok(healEvent,
         isR380Triage
           ? 'the R380 rotation must select a declared native support candidate'
@@ -601,18 +646,18 @@ for (const cell of evaluation.evaluation.worldCells) {
         || Number(left.position) - Number(right.position)
         || String(left.id).localeCompare(String(right.id));
       const healRate = skillRules.getSkill('Heal').healRate;
-      const effectiveHealAmount = unit => Math.min(
+      const nominalBaseHealAmount = unit => Math.min(
         Number(unit.maxHP) - Number(unit.hp),
         Math.round(Number(unit.maxHP) * healRate)
       );
-      const byEffectiveHeal = (left, right) => effectiveHealAmount(right) - effectiveHealAmount(left)
+      const byNominalBaseHeal = (left, right) => nominalBaseHealAmount(right) - nominalBaseHealAmount(left)
         || byHpFraction(left, right);
       const expectedHealRecipient = healRecipients
-        .slice().sort(isR390EffectiveHeal
-          ? byEffectiveHeal : isR380Triage ? byHpFraction : byAbsoluteHp)[0];
+        .slice().sort(isR390NominalBaseHeal
+          ? byNominalBaseHeal : isR380Triage ? byHpFraction : byAbsoluteHp)[0];
       assert.ok(expectedHealRecipient);
       assert.equal(healEvent.targetId, String(expectedHealRecipient.id),
-        isR390EffectiveHeal
+        isR390NominalBaseHeal
           ? 'R390 must select the current legal Heal candidate with the greatest capped canonical HP restoration'
           : isR380Triage
             ? 'R380 must select the current same-side Heal candidate with the lowest observed HP fraction'
@@ -623,7 +668,7 @@ for (const cell of evaluation.evaluation.worldCells) {
           r380DistinguishedEngineTargets += 1;
         }
       }
-      if (isR390EffectiveHeal) {
+      if (isR390NominalBaseHeal) {
         const lowestFractionRecipient = healRecipients.slice().sort(byHpFraction)[0];
         if (String(expectedHealRecipient.id) !== String(lowestFractionRecipient.id)) {
           r390DistinguishedEngineTargets += 1;
@@ -840,9 +885,9 @@ function makeHealTargetSelectionInput() {
     public: publicState
   };
   const policy = GameAI.createGameAiBehaviorPolicy({
-    id: 'r824-effective-heal-target-nested-accessors',
-    version: 'r390-effective-heal-observation-v1',
-    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+    id: 'r824-nominal-base-heal-target-nested-accessors',
+    version: 'r390-nominal-base-heal-neutral-assumption-observation-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_nominal_base_heal' }
   });
   const stateBefore = policy.snapshotState();
   assert.throws(
@@ -851,7 +896,7 @@ function makeHealTargetSelectionInput() {
     'R390 must reject accessor-backed HP/maxHP rather than allowing a getter to influence recovery ranking'
   );
   assert.equal(nestedGetterCalls, 0,
-    'R390 effective-heal triage must read HP/maxHP only through own data descriptors');
+    'R390 nominal-base-heal triage must read HP/maxHP only through own data descriptors');
   assert.deepEqual(policy.snapshotState(), stateBefore,
     'R390 accessor rejection must not advance or create actor policy state');
 }
@@ -859,7 +904,7 @@ function makeHealTargetSelectionInput() {
 // A later own-descriptor trap must not let a previously captured HP value
 // survive as a mixed HP/maxHP pair. The shared recipient reader is used by
 // both R380 and R390, so exercise both policies without invoking accessors.
-for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']) {
+for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_heal']) {
   const input = makeHealTargetSelectionInput();
   const backing = input.observation.units[1].public;
   const originalHp = Object.getOwnPropertyDescriptor(backing, 'hp');
@@ -881,8 +926,8 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']
   });
   const policy = GameAI.createGameAiBehaviorPolicy({
     id: 'r390-heal-target-cross-field-drift-' + supportTargetRule,
-    version: supportTargetRule === 'highest_effective_heal'
-      ? 'r390-effective-heal-observation-v1' : 'r376-heal-target-observation-v1',
+    version: supportTargetRule === 'highest_nominal_base_heal'
+      ? 'r390-nominal-base-heal-neutral-assumption-observation-v1' : 'r376-heal-target-observation-v1',
     defaultProfile: { rotationSlots: ['Heal'], supportTargetRule }
   });
   const stateBefore = policy.snapshotState();
@@ -923,8 +968,8 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']
   });
   const policy = GameAI.createGameAiBehaviorPolicy({
     id: 'r390-heal-target-cross-recipient-drift',
-    version: 'r390-effective-heal-observation-v1',
-    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+    version: 'r390-nominal-base-heal-neutral-assumption-observation-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_nominal_base_heal' }
   });
   const stateBefore = policy.snapshotState();
   assert.throws(
@@ -973,8 +1018,8 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']
   });
   const policy = GameAI.createGameAiBehaviorPolicy({
     id: 'r390-heal-target-reverse-confirmation-drift',
-    version: 'r390-effective-heal-snapshot-v1',
-    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+    version: 'r390-nominal-base-heal-neutral-assumption-snapshot-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_nominal_base_heal' }
   });
   const stateBefore = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
@@ -997,5 +1042,5 @@ assert.ok(r380DistinguishedEngineTargets > 0,
 assert.ok(r390DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R390 capped effective-HP restoration from R380 lowest-fraction triage');
 console.log(
-  'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal Heal, R380 lowest-fraction triage, R390 effective-heal-value triage, R381 token-conserving and R376 attack-only response policies; canonical costs, Engine target choice, actual Heal transitions and 50 continuation receipts validated; synthetic-only.'
+  'R824 native Heal response integration passed: five verified root candidates across 2 worlds × R376 first-legal Heal, R380 lowest-fraction triage, R390 nominal-base-heal-value triage, R381 token-conserving and R376 attack-only response policies; canonical costs, Engine target choice, actual Heal transitions and 50 continuation receipts validated; synthetic-only.'
 );
