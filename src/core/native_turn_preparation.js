@@ -1079,7 +1079,7 @@ function validateMeteorResolutionInput(actor, roster, ownerStartMeteorQueueSnaps
       snapshot: aliveSnapshot,
       index
     });
-    if (!aliveSnapshot.alive) return;
+    if (!aliveSnapshot.alive) continue;
 
     preflightTargetShieldLedger(
       actor, target, 'Meteor Sigil', String(actor.id), targetId, index);
