@@ -1848,22 +1848,16 @@ try {
       splitPartition: 'model_selection'
     }))
   };
-  const selectionCapabilityRootSource = new Proxy(rootSource, {
-    get(target, property, receiver) {
-      if (property === 'authorizeR557V4ModelSelection') {
-        return () => testSelectionAuthorization;
-      }
-      if (property === 'getModelSelectionSeedInventory') {
-        return (version, authorization) => {
-          assert.equal(version, 'r557.4');
-          assert.strictEqual(authorization, testSelectionAuthorization,
-            'selection inventory projection must receive the issuer result held by the new plan');
-          return testSelectionInventory;
-        };
-      }
-      return Reflect.get(target, property, receiver);
+  const selectionCapabilityRootSource = {
+    ...rootSource,
+    authorizeR557V4ModelSelection: () => testSelectionAuthorization,
+    getModelSelectionSeedInventory(version, authorization) {
+      assert.equal(version, 'r557.4');
+      assert.strictEqual(authorization, testSelectionAuthorization,
+        'selection inventory projection must receive the issuer result held by the new plan');
+      return testSelectionInventory;
     }
-  });
+  };
   const selectionCapabilityRuntime = {
     ...trainingOnlyRuntime,
     RootSource: selectionCapabilityRootSource
