@@ -3811,6 +3811,7 @@ assert.deepEqual(roster[1].effects, [],
   // boundary; the shared decision validator must remain on captured helpers.
   {
     const originalJoin = Object.getOwnPropertyDescriptor(Array.prototype, 'join');
+    const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
     const originalPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
     const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
@@ -3831,6 +3832,7 @@ assert.deepEqual(roster[1].effects, [],
         if (!poisonInstalled) {
           poisonInstalled = true;
           Object.defineProperty(Array.prototype, 'join', { ...originalJoin, value: poison });
+          Object.defineProperty(Array.prototype, 'includes', { ...originalIncludes, value: poison });
           Object.defineProperty(Array.prototype, 'push', { ...originalPush, value: poison });
           Object.defineProperty(Array.prototype, 'some', { ...originalSome, value: poison });
           Object.defineProperty(Array, 'isArray', { ...originalArrayIsArray, value: poison });
@@ -3847,6 +3849,7 @@ assert.deepEqual(roster[1].effects, [],
       failure = error;
     } finally {
       Object.defineProperty(Array.prototype, 'join', originalJoin);
+      Object.defineProperty(Array.prototype, 'includes', originalIncludes);
       Object.defineProperty(Array.prototype, 'push', originalPush);
       Object.defineProperty(Array.prototype, 'some', originalSome);
       Object.defineProperty(Array, 'isArray', originalArrayIsArray);
