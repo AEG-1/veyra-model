@@ -2437,9 +2437,19 @@ function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
       || applied.bonusWhenBuffRemoved !== 0.5
       || applied.evidenceClass !== 'simulator_assumption') return null;
   const executionKey = candidateExecutionIdentity(action);
+  // Execution identity intentionally excludes skill mechanics. Bind the
+  // scenario capability separately to the exact own-data rider contract that
+  // authorized this R445 expansion, so a per-world provider cannot reuse the
+  // outcome for a same-target candidate with a changed kind or rider.
+  const riderContractIdentity = liveEmptyJsonStringify([
+    action.skill.name,
+    action.skill.kind,
+    action.skill.riders.bonusWhenBuffRemoved
+  ]);
   return {
     id: 'r445-spellbreaker-target-' + index,
     executionKey,
+    riderContractIdentity,
     options: [
       {
         id: 'bonus_not_applied',
@@ -2448,7 +2458,7 @@ function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
         evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
         policy: LIVE_PROVIDER_OBJECT_FREEZE({
           actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
-          optionId: 'bonus_not_applied', bonusApplied: false,
+          riderContractIdentity, optionId: 'bonus_not_applied', bonusApplied: false,
           evidence: 'R445 bounded alternative; event-time trigger application is not source-resolved for this decision.'
         })
       },
@@ -2459,7 +2469,7 @@ function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
         evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
         policy: LIVE_PROVIDER_OBJECT_FREEZE({
           actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
-          optionId: 'bonus_applied', bonusApplied: true,
+          riderContractIdentity, optionId: 'bonus_applied', bonusApplied: true,
           evidence: 'R445 bounded alternative; the +50% rider is canonical, but its event-time application remains a simulator assumption.'
         })
       }
@@ -2801,11 +2811,13 @@ function resolveTrustedScenarioActionRiderOutcomes(scenario) {
 
 function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
   const policies = resolveTrustedScenarioActionRiderOutcomes(scenario);
+  const integrityBaseline = captureLiveProviderIntegrityBaseline();
   const byExecutionKey = new LIVE_PROVIDER_MAP();
   for (let index = 0; index < policies.length; index += 1) {
     const policy = policies[index];
     if (!policy || policy.actorId !== actorId || policy.skillName !== 'Spellbreaker Cut'
         || typeof policy.candidateExecutionIdentity !== 'string'
+        || typeof policy.riderContractIdentity !== 'string'
         || typeof policy.bonusApplied !== 'boolean' || typeof policy.evidence !== 'string'
         || !liveProviderStringTrim(policy.evidence)
         || liveProviderMapHas(byExecutionKey, policy.candidateExecutionIdentity)) {
@@ -2829,6 +2841,25 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
       if (validateR445SpellbreakerOutcomeCandidate(action, actorId, index)) {
         uncoveredSpellbreakerCandidateCount += 1;
       }
+      output[index] = action;
+      continue;
+    }
+    // The execution key binds actor/skill/target/mode/variant but deliberately
+    // omits mechanics. Re-read the narrow own-data rider contract before
+    // applying a baseline capability to a per-world candidate. A same-identity
+    // candidate with a changed/missing kind or rider is provider-only for this
+    // outcome and must remain unresolved rather than inherit the baseline.
+    const projectedContract = projectR445SpellbreakerCandidate(
+      action, index, integrityBaseline
+    );
+    const currentRiderContractIdentity = projectedContract
+      ? liveEmptyJsonStringify([
+        projectedContract.skill.name,
+        projectedContract.skill.kind ?? null,
+        projectedContract.skill.riders?.bonusWhenBuffRemoved ?? null
+      ]) : null;
+    if (currentRiderContractIdentity !== policy.riderContractIdentity) {
+      uncoveredSpellbreakerCandidateCount += 1;
       output[index] = action;
       continue;
     }

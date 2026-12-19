@@ -4072,6 +4072,61 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(providerOnlyDecision.probabilitiesAssigned, false);
   assert.equal(providerOnlyDecision.liveSubmissionAuthorized, false);
 
+  // A provider may return the same actor/skill/target/mode/variant with
+  // a modified or missing rider contract. Execution identity alone must not
+  // transfer the baseline outcome policy to that mechanically different row.
+  for (const [label, mutate] of [
+    ['kind', candidate => {
+      candidate.skill = { ...candidate.skill, kind: 'support' };
+    }],
+    ['bonusWhenBuffRemoved', candidate => {
+      candidate.skill = {
+        ...candidate.skill,
+        riders: { ...candidate.skill.riders, bonusWhenBuffRemoved: 0.25 }
+      };
+    }],
+    ['missing rider', candidate => {
+      candidate.skill = {
+        ...candidate.skill,
+        riders: { ...candidate.skill.riders, bonusWhenBuffRemoved: undefined }
+      };
+      delete candidate.skill.riders.bonusWhenBuffRemoved;
+    }]
+  ]) {
+    const changedContract = spellbreakerCandidate(riderTargetA.id, 110);
+    mutate(changedContract);
+    assert.equal(
+      LiveHypothesis.candidateExecutionIdentity(changedContract),
+      LiveHypothesis.candidateExecutionIdentity(spellbreakerActions[0]),
+      label + ' mutation keeps the execution identity constant'
+    );
+    const changedContractDecision = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+      hypothesisSet: riderHypothesisSet,
+      actorId: riderActor.id,
+      legalActions: spellbreakerActions,
+      candidateSetProvider() {
+        return { complete: true, legalActions: [changedContract] };
+      }
+    });
+    assert.equal(changedContractDecision.candidateOutcomeExpansion.status,
+      'provider_produced_spellbreaker_candidate_not_expanded',
+      label + ' mismatch is reported as an unsupported per-world outcome contract');
+    assert.equal(changedContractDecision.candidateOutcomeExpansion.providerUnsupportedCandidateCount, 1);
+    assert.deepEqual(changedContractDecision.candidateOutcomeExpansion.providerAffectedWorldIndexes,
+      [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(changedContractDecision.worldPolicyEvaluations.every(row =>
+      row.status === 'abstained_unresolved_action_outcome'
+        && row.candidateCount === 1 && row.scoreableCandidateCount === 0
+        && row.rankingEligibleCandidateCount === 0),
+    label + ' mismatch stays unresolved and receives no Engine score in every world');
+    assert.equal(changedContractDecision.ranking.recommendation.status,
+      'withheld_provider_produced_spellbreaker_outcome_not_expanded',
+      label + ' mismatch must withhold the recommendation');
+    assert.equal(changedContractDecision.ranking.recommendation.liveSubmissionAuthorized, false);
+    assert.equal(changedContractDecision.probabilitiesAssigned, false);
+    assert.equal(changedContractDecision.liveSubmissionAuthorized, false);
+  }
+
   const overBudgetActions = Array.from({ length: 9 }, (_, index) =>
     spellbreakerCandidate('r267-budget-target-' + index, index));
   const overBudget = LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
