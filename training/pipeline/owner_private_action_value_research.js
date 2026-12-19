@@ -129,10 +129,27 @@ function runOwnerPrivateActionValueResearch(options = {}) {
       && row.policy.version === R455_BASELINE_VERSION
       && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
   );
-  if (!hasCompletePairedR455Baseline(baseline, result.evaluation.oracleRows)) {
-    fail('the frozen public R455 policy did not successfully select from every complete held-out candidate root',
+  const oracleRows = result.evaluation.oracleRows;
+  if (!baseline || !Number.isSafeInteger(oracleRows) || oracleRows < 1
+      || baseline.rootCount !== oracleRows
+      || baseline.selection?.attemptCount !== oracleRows) {
+    fail('the frozen public R455 policy did not produce one baseline disposition for every held-out candidate root',
       'OWNER_PRIVATE_ACTION_BASELINE_EVALUATION_INCOMPLETE');
   }
+  const pairedBaselineComplete = hasCompletePairedR455Baseline(baseline, oracleRows);
+  const baselineDisposition = Object.freeze({
+    status: pairedBaselineComplete ? 'paired_complete' : 'nonpaired_diagnostic',
+    reason: pairedBaselineComplete ? null
+      : baseline.candidateSetCoverage?.incompleteRootCount > 0
+        ? 'incomplete_candidate_set_coverage'
+        : 'baseline_selection_not_complete',
+    expectedRootCount: oracleRows,
+    completeCandidateRootCount: baseline.candidateSetCoverage?.completeRootCount ?? 0,
+    incompleteCandidateRootCount: baseline.candidateSetCoverage?.incompleteRootCount ?? oracleRows,
+    selectedCount: baseline.selection?.selectedCount ?? 0,
+    completeCandidateSetOutcomeCount: baseline.selection?.completeCandidateSetOutcomeCount ?? 0,
+    evidenceScope: 'engine_simulator'
+  });
 
   const modelArtifact = Object.freeze({
     schema: RESEARCH_MODEL_SCHEMA,
@@ -151,7 +168,9 @@ function runOwnerPrivateActionValueResearch(options = {}) {
     providerVersion: PROVIDER_VERSION,
     providerConfigSha256: PROVIDER_CONFIG_SHA256,
     modelArtifact,
-    pairedPublicR455Baseline: baseline,
+    baselineDisposition,
+    pairedPublicR455Baseline: pairedBaselineComplete ? baseline : null,
+    publicR455BaselineDiagnostic: pairedBaselineComplete ? null : baseline,
     result
   });
 }
@@ -178,7 +197,10 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
       && row.policy.version === R455_BASELINE_VERSION
       && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256)
     : null;
-  const baselineIsComplete = hasCompletePairedR455Baseline(pairedBaseline, oracleRows)
+  const baselineIsComplete = researchRun.baselineDisposition?.status === 'paired_complete'
+    && researchRun.baselineDisposition.reason === null
+    && researchRun.publicR455BaselineDiagnostic == null
+    && hasCompletePairedR455Baseline(pairedBaseline, oracleRows)
     && hasCompletePairedR455Baseline(resultBaseline, oracleRows);
   const resultBinding = researchRun.result.providerBindings?.actionFeatures;
   if (!baselineIsComplete
