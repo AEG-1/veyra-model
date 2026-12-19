@@ -975,12 +975,12 @@ function cloneCandidateActionForScoring(action) {
       writable: true
     });
   }
-  const currentViewerDescriptor = snapshotScoringCurrentViewerTokenDescriptor(descriptors);
   const tokenTransition = ownScoringDataField(descriptors, 'tokenTransition', 'candidate action');
   const legalityEvidence = ownScoringDataField(descriptors, 'legalityEvidence', 'candidate action');
+  let currentViewerDescriptor = null;
   let carriesCompleteCurrentViewerTokenBinding = false;
-  if (currentViewerDescriptor !== null && tokenTransition.present
-      && tokenTransition.value && typeof tokenTransition.value === 'object'
+  if (tokenTransition.present && tokenTransition.value
+      && typeof tokenTransition.value === 'object'
       && !LIVE_EMPTY_ARRAY_IS_ARRAY(tokenTransition.value)
       && legalityEvidence.present && legalityEvidence.value
       && typeof legalityEvidence.value === 'object'
@@ -992,12 +992,17 @@ function cloneCandidateActionForScoring(action) {
     const nestedDescriptor = ownScoringDataField(
       evidenceDescriptors, 'currentViewerSkillDescriptor', 'candidate legalityEvidence'
     );
-    carriesCompleteCurrentViewerTokenBinding = decisionBinding.present
-      && decisionBinding.value && typeof decisionBinding.value === 'object'
-      && !LIVE_EMPTY_ARRAY_IS_ARRAY(decisionBinding.value)
-      && nestedDescriptor.present && nestedDescriptor.value
-      && typeof nestedDescriptor.value === 'object'
-      && !LIVE_EMPTY_ARRAY_IS_ARRAY(nestedDescriptor.value);
+    if (decisionBinding.present && decisionBinding.value
+        && typeof decisionBinding.value === 'object'
+        && !LIVE_EMPTY_ARRAY_IS_ARRAY(decisionBinding.value)
+        && nestedDescriptor.present && nestedDescriptor.value
+        && typeof nestedDescriptor.value === 'object'
+        && !LIVE_EMPTY_ARRAY_IS_ARRAY(nestedDescriptor.value)) {
+      // Only complete R244 token-bound candidates need settlement provenance;
+      // ordinary descriptor-only readiness candidates stay mechanics-only.
+      currentViewerDescriptor = snapshotScoringCurrentViewerTokenDescriptor(descriptors);
+      carriesCompleteCurrentViewerTokenBinding = currentViewerDescriptor !== null;
+    }
   }
   const clonedAction = clone(safeAction);
   if (carriesCompleteCurrentViewerTokenBinding) {
