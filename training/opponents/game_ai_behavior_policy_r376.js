@@ -43,6 +43,7 @@ const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1'
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
 const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
+const R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION = 'r394-revive-highest-resource-fraction-v1';
 
 // R391 evaluates caller-supplied selector input before applying its own-data
 // recipient read sets. Capture the intrinsic surface at module initialization
@@ -1463,7 +1464,7 @@ function makeActorProfile(profile = {}) {
   }
   const reviveTargetRule = profile.reviveTargetRule == null
     ? 'first_legal' : String(profile.reviveTargetRule);
-  if (!['first_legal', 'highest_max_hp'].includes(reviveTargetRule)) {
+  if (!['first_legal', 'highest_max_hp', 'highest_resource_fraction'].includes(reviveTargetRule)) {
     const error = new TypeError(`unsupported reviveTargetRule: ${reviveTargetRule}`);
     error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
     throw error;
@@ -1876,175 +1877,221 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
   return candidates.find(candidate => candidate.index === winnerIndex).candidate;
 }
 
+// Heal and Revive target selection share a descriptor-verified read set.
+// All reflection and descriptor comparisons here use module-captured R391
+// intrinsics. A caller-owned Proxy trap must not be able to replace the global
+// reflection functions used by a later capture or confirmation pass.
 function snapshotSupportRecipientPrototypeReadSet(publicSource, fields) {
+  if (!r391InputIntrinsicsIntact()) return null;
   const chain = [];
-  const seen = new Set();
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(publicSource);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(publicSource);
   } catch (_reflectionError) {
     return null;
   }
+  if (!r391InputIntrinsicsIntact()) return null;
   while (prototype !== null) {
-    if (chain.length >= 64 || seen.has(prototype)) return null;
-    seen.add(prototype);
-    const fieldDescriptors = Object.create(null);
-    for (const field of fields) {
+    if (chain.length >= 64) return null;
+    for (let index = 0; index < chain.length; index += 1) {
+      if (chain[index].prototype === prototype) return null;
+    }
+    const fieldDescriptors = R391_INPUT_INTRINSICS.objectCreate(null);
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       try {
-        fieldDescriptors[field] = Object.getOwnPropertyDescriptor(prototype, field) ?? null;
+        fieldDescriptors[field] =
+          R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field) ?? null;
       } catch (_reflectionError) {
         return null;
       }
+      if (!r391InputIntrinsicsIntact()) return null;
     }
-    chain.push({ prototype, fieldDescriptors });
+    chain[chain.length] = { prototype, fieldDescriptors };
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(prototype);
     } catch (_reflectionError) {
       return null;
     }
+    if (!r391InputIntrinsicsIntact()) return null;
   }
   return chain;
 }
 function sameSupportRecipientPrototypeReadSet(publicSource, captured, fields) {
+  if (!r391InputIntrinsicsIntact()) return false;
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(publicSource);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(publicSource);
   } catch (_reflectionError) {
     return false;
   }
+  if (!r391InputIntrinsicsIntact()) return false;
   for (let index = 0; index < captured.length; index += 1) {
     const entry = captured[index];
     if (prototype !== entry.prototype) return false;
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let current;
       try {
-        current = Object.getOwnPropertyDescriptor(prototype, field);
+        current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field);
       } catch (_reflectionError) {
         return false;
       }
-      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
+      if (!r391InputIntrinsicsIntact()
+          || !sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
     }
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(prototype);
     } catch (_reflectionError) {
       return false;
     }
+    if (!r391InputIntrinsicsIntact()) return false;
   }
   return prototype === null;
 }
-function snapshotSupportRecipientPublicState(unit, readSet) {
+function snapshotSupportRecipientPublicState(unit, readSet, extraFields = []) {
+  if (!r391InputIntrinsicsIntact()) return null;
   let wrapperDescriptor;
   try {
-    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    wrapperDescriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(unit, 'public');
   } catch (_reflectionError) {
     return null;
   }
-  if (!wrapperDescriptor
-      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
-    return null;
-  }
+  if (!r391InputIntrinsicsIntact()
+      || !wrapperDescriptor || !r391HasOwn(wrapperDescriptor, 'value')) return null;
 
   const publicSource = wrapperDescriptor.value;
   let isArray;
   try {
-    isArray = Array.isArray(publicSource);
+    isArray = R391_INPUT_INTRINSICS.arrayIsArray(publicSource);
   } catch (_reflectionError) {
     return null;
   }
-  if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
+  if (!r391InputIntrinsicsIntact()
+      || publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
   const fields = [
     'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
   ];
+  if (R391_INPUT_INTRINSICS.arrayIsArray(extraFields)) {
+    for (let index = 0; index < extraFields.length; index += 1) {
+      const field = extraFields[index];
+      if (typeof field !== 'string') continue;
+      let alreadyIncluded = false;
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+        if (fields[fieldIndex] === field) {
+          alreadyIncluded = true;
+          break;
+        }
+      }
+      if (!alreadyIncluded) fields[fields.length] = field;
+    }
+  }
   const prototypeReadSet = snapshotSupportRecipientPrototypeReadSet(publicSource, fields);
-  if (prototypeReadSet === null) return null;
-  const snapshot = Object.create(null);
-  const fieldDescriptors = Object.create(null);
+  if (prototypeReadSet === null || !r391InputIntrinsicsIntact()) return null;
+  const snapshot = R391_INPUT_INTRINSICS.objectCreate(null);
+  const fieldDescriptors = R391_INPUT_INTRINSICS.objectCreate(null);
   const fieldReadFailures = [];
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor = null;
     let readFailed = false;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
+      descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
       readFailed = true;
     }
-    if (readFailed) fieldReadFailures.push(field);
+    if (!r391InputIntrinsicsIntact()) return null;
+    if (readFailed) fieldReadFailures[fieldReadFailures.length] = field;
     fieldDescriptors[field] = descriptor;
-    // An own field shadows its prototypes. When it is absent, however, an
-    // inherited status value is not an absent source observation and must not
-    // silently become R391's documented zero Miracle Thread assumption.
-    if (!descriptor && prototypeReadSet.some(entry => entry.fieldDescriptors[field] !== null)) {
-      fieldReadFailures.push(field);
+    // An own field shadows its prototypes. When absent, an inherited status
+    // value is not an absent source observation.
+    if (!descriptor) {
+      for (let prototypeIndex = 0; prototypeIndex < prototypeReadSet.length; prototypeIndex += 1) {
+        if (prototypeReadSet[prototypeIndex].fieldDescriptors[field] !== null) {
+          fieldReadFailures[fieldReadFailures.length] = field;
+          break;
+        }
+      }
     }
     if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+        || !r391HasOwn(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
   }
-  readSet.push({
+  if (!r391InputIntrinsicsIntact()) return null;
+  readSet[readSet.length] = {
     unit,
     wrapperDescriptor,
     publicSource,
     fieldDescriptors,
     fieldReadFailures,
-    prototypeReadSet
-  });
+    prototypeReadSet,
+    fields
+  };
   return snapshot;
 }
 function sameSupportRecipientOwnDescriptor(current, captured) {
   if (captured === null) return current === undefined;
   if (!current || current.enumerable !== captured.enumerable
       || current.configurable !== captured.configurable) return false;
-  const currentHasValue = Object.prototype.hasOwnProperty.call(current, 'value');
-  const capturedHasValue = Object.prototype.hasOwnProperty.call(captured, 'value');
+  const currentHasValue = r391HasOwn(current, 'value');
+  const capturedHasValue = r391HasOwn(captured, 'value');
   if (currentHasValue !== capturedHasValue) return false;
   if (currentHasValue) {
     return current.writable === captured.writable
-      && Object.is(current.value, captured.value);
+      && R391_INPUT_INTRINSICS.objectIs(current.value, captured.value);
   }
-  return Object.is(current.get, captured.get) && Object.is(current.set, captured.set);
+  return R391_INPUT_INTRINSICS.objectIs(current.get, captured.get)
+    && R391_INPUT_INTRINSICS.objectIs(current.set, captured.set);
 }
 function confirmSupportRecipientPublicStateReadSet(readSet) {
+  if (!r391InputIntrinsicsIntact()) return false;
   const confirmEntry = entry => {
-    const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
-    if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+    let currentWrapper;
+    try {
+      currentWrapper = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(entry.unit, 'public');
+    } catch (_reflectionError) {
       return false;
     }
-    const fields = [
+    if (!r391InputIntrinsicsIntact()
+        || !sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) return false;
+    const fields = entry.fields || [
       'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
     ];
     if (!sameSupportRecipientPrototypeReadSet(
       entry.publicSource, entry.prototypeReadSet, fields
     )) return false;
-    for (const field of fields) {
-      const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
-      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      let current;
+      try {
+        current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(entry.publicSource, field);
+      } catch (_reflectionError) {
         return false;
       }
+      if (!r391InputIntrinsicsIntact()
+          || !sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
     }
     return true;
   };
   try {
-    // First walk in reverse capture order: a later recipient's trap that
-    // mutates an earlier row is observed when that earlier row is confirmed.
+    // Both directions catch cross-recipient mutation while traps run.
     for (let index = readSet.length - 1; index >= 0; index -= 1) {
       if (!confirmEntry(readSet[index])) return false;
     }
-    // Then walk forward: an earlier row's trap during the reverse pass may
-    // mutate a later row that was already checked. The second direction
-    // confirms those later rows after the reverse-pass callbacks have run.
     for (let index = 0; index < readSet.length; index += 1) {
       if (!confirmEntry(readSet[index])) return false;
     }
   } catch (_reflectionError) {
     return false;
   }
-  return true;
+  return r391InputIntrinsicsIntact();
 }
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
       || profile.reviveTargetRule === 'first_legal') return selected;
-  if (profile.reviveTargetRule !== 'highest_max_hp') {
+  const useResourceFraction = profile.reviveTargetRule === 'highest_resource_fraction';
+  if (profile.reviveTargetRule !== 'highest_max_hp' && !useResourceFraction) {
     const error = new TypeError('unsupported revive target rule in normalized actor profile');
     error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
     throw error;
@@ -2067,7 +2114,8 @@ function applyReviveTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet,
+        useResourceFraction ? ['resource', 'resourceMax'] : []));
     }
   }
   if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
@@ -2111,20 +2159,74 @@ function applyReviveTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
+    let resourceFraction = null;
+    if (useResourceFraction) {
+      const targetRead = publicReadSet.find(entry => entry.unit === target);
+      const fields = ['resource', 'resourceMax'];
+      const unreadable = targetRead?.fieldReadFailures?.filter(field => fields.includes(field)) || [];
+      if (!targetRead || unreadable.length > 0) {
+        const error = new TypeError(
+          'R394 Revive triage requires a stable own-data snapshot of public resource/resourceMax'
+        );
+        error.code = 'R394_REVIVE_RESOURCE_OBSERVATION_INVALID';
+        error.candidateHandle = row.handle;
+        error.targetRef = targetRef;
+        error.unreadableFields = unreadable;
+        throw error;
+      }
+      const values = fields.map(field => {
+        const descriptor = targetRead.fieldDescriptors[field];
+        if (!descriptor || descriptor.enumerable !== true
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || typeof descriptor.value !== 'number'
+            || !Number.isFinite(descriptor.value)
+            || descriptor.value < 0) {
+          const error = new TypeError(
+            'R394 Revive triage requires own enumerable finite nonnegative public resource values'
+          );
+          error.code = 'R394_REVIVE_RESOURCE_OBSERVATION_INVALID';
+          error.candidateHandle = row.handle;
+          error.targetRef = targetRef;
+          error.field = field;
+          throw error;
+        }
+        return descriptor.value;
+      });
+      const [resource, resourceMax] = values;
+      if (resourceMax <= 0 || resource > resourceMax) {
+        const error = new TypeError(
+          'R394 Revive triage requires resource within its positive public maximum'
+        );
+        error.code = 'R394_REVIVE_RESOURCE_OBSERVATION_INVALID';
+        error.candidateHandle = row.handle;
+        error.targetRef = targetRef;
+        error.field = resourceMax <= 0 ? 'resourceMax' : 'resource';
+        throw error;
+      }
+      resourceFraction = resource / resourceMax;
+    }
     return {
       candidate: row,
       maxHP,
+      resourceFraction,
       slot: targetSlot,
       index: candidateIndex
     };
   });
-  // The catalogued Revive transition restores fixed fractions of maxHP as
-  // both health and shield. This explicit simulator alternative therefore
-  // maximizes those immediate quantities; it is not a claim about the live
-  // game's or historical timeout AI's actual recipient-selection rule.
-  ranked.sort((left, right) => right.maxHP - left.maxHP
-    || left.slot - right.slot
-    || left.index - right.index);
+  if (useResourceFraction) {
+    // The normalized current resource fraction is a bounded readiness signal.
+    // This does not model class-specific skill availability or predict the
+    // value of a future action after Revive.
+    ranked.sort((left, right) => right.resourceFraction - left.resourceFraction
+      || right.maxHP - left.maxHP
+      || left.slot - right.slot
+      || left.index - right.index);
+  } else {
+    // Revive restores fixed fractions of maxHP as both health and shield.
+    ranked.sort((left, right) => right.maxHP - left.maxHP
+      || left.slot - right.slot
+      || left.index - right.index);
+  }
   return ranked[0].candidate;
 }
 function advanceProfile(profile, selected, slotIndex) {
@@ -2457,6 +2559,7 @@ function createGameAiBehaviorPolicy(options = {}) {
   }
   const appliedHealTargetPreferenceEnabled = configuration.appliedHealTargetPreference === true;
   const isR391AppliedHealValueVersion = version === R391_APPLIED_HEAL_POLICY_VERSION;
+  const isR394ReviveResourceFractionVersion = version === R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION;
   if (appliedHealTargetPreferenceEnabled !== isR391AppliedHealValueVersion) {
     r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
       'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
@@ -2489,6 +2592,17 @@ function createGameAiBehaviorPolicy(options = {}) {
         .some(profile => profile.supportTargetRule !== 'highest_applied_heal')) {
     r391ConfigurationError('R391_POLICY_PROFILE_MISMATCH',
       'R391 profiles must use the version-pinned highest_applied_heal support-target rule');
+  }
+  const reviveProfiles = [normalizedDefault, ...Object.values(normalizedProfiles)];
+  if (!isR394ReviveResourceFractionVersion
+      && reviveProfiles.some(profile => profile.reviveTargetRule === 'highest_resource_fraction')) {
+    r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
+      'highest_resource_fraction requires the exact R394 policy version');
+  }
+  if (isR394ReviveResourceFractionVersion
+      && reviveProfiles.some(profile => profile.reviveTargetRule !== 'highest_resource_fraction')) {
+    r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
+      'R394 profiles must retain the version-pinned highest_resource_fraction Revive rule');
   }
   const normalizedSeed = Number(seed) >>> 0;
   // Policy identity must be derived from the same normalized state the
@@ -2572,6 +2686,16 @@ function createGameAiBehaviorPolicy(options = {}) {
           r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
             'restored highest_applied_heal state requires the exact R391 policy version');
         }
+        if (isR394ReviveResourceFractionVersion
+            && restoredProfile.reviveTargetRule !== 'highest_resource_fraction') {
+          r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
+            'restored R394 actor state must retain the version-pinned resource Revive rule');
+        }
+        if (!isR394ReviveResourceFractionVersion
+            && restoredProfile.reviveTargetRule === 'highest_resource_fraction') {
+          r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
+            'restored highest_resource_fraction state requires the exact R394 policy version');
+        }
         staged.set(actorRef, restoredProfile);
       }
       states.clear();
@@ -2633,7 +2757,9 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
-        policyFamily: configuration.appliedHealTargetPreference === true
+        policyFamily: isR394ReviveResourceFractionVersion
+          ? 'r394_revive_resource_fraction'
+          : configuration.appliedHealTargetPreference === true
           ? 'r391_applied_heal_value'
           : configuration.finalSentencePoisonedLifestealPreference === true
           ? 'r387_final_sentence_poisoned_lifesteal'
@@ -2650,7 +2776,9 @@ function createGameAiBehaviorPolicy(options = {}) {
         defaultReviveTargetRule: normalizedDefault.reviveTargetRule,
         actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
           .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
-        reviveTargetRuleQualification: 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
+        reviveTargetRuleQualification: isR394ReviveResourceFractionVersion
+          ? 'simulator_only_current_resource_fraction; own-data resource/resourceMax in PUBLIC_UNIT_FIELDS; readiness hypothesis only, not class-specific action value, observed opponent behavior, or server target legality'
+          : 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
       };
     }
@@ -2874,6 +3002,58 @@ function createR391AppliedHealValuePolicyDescriptor(options = {}) {
   });
 }
 
+function r394ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+function normalizeR394ReviveResourceProfile(profile, label) {
+  const snapshot = snapshotGameAiActorProfile(profile, label);
+  if (snapshot.reviveTargetRule != null
+      && snapshot.reviveTargetRule !== 'highest_resource_fraction') {
+    r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
+      label + '.reviveTargetRule is fixed by the R394 resource policy');
+  }
+  return Object.freeze({
+    ...snapshot,
+    reviveTargetRule: 'highest_resource_fraction'
+  });
+}
+function createR394ReviveResourceFractionPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION) {
+    r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
+      'R394 Revive resource policy version is pinned and cannot be overridden');
+  }
+  const configuration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  const sourceProfiles = safeOptions.profiles === undefined
+    ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles');
+  const profiles = {};
+  for (const [actorRef, profile] of Object.entries(sourceProfiles)) {
+    profiles[actorRef] = normalizeR394ReviveResourceProfile(profile, 'profiles.' + actorRef);
+  }
+  const sourceDefault = safeOptions.defaultProfile === undefined
+    ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile');
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r394-revive-resource-fraction-policy'
+      : safeOptions.id,
+    version: R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 39401 : safeOptions.seed,
+    profiles: Object.freeze(profiles),
+    defaultProfile: normalizeR394ReviveResourceProfile(sourceDefault, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
@@ -3030,6 +3210,8 @@ module.exports = {
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
   createR391AppliedHealValuePolicyDescriptor,
   R391_APPLIED_HEAL_POLICY_VERSION,
+  createR394ReviveResourceFractionPolicyDescriptor,
+  R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
