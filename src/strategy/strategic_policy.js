@@ -1648,14 +1648,17 @@ const CURRENT_VIEWER_COMBAT_STAT_SOURCE_FIELDS = Object.freeze([
   'defense_core_effective', 'equipment_defense',
   'pet_defense_contribution', 'pet_defense_raw_total'
 ]);
+// The actor's raw pet-defense total is consumed only when that unit is the
+// defender. Requiring it on the acting row blocks a fully determined attack;
+// it remains required in CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS below, so a
+// later counterattack still abstains when that defense input is unknown.
 const CURRENT_VIEWER_ATTACKER_COMBAT_CHANNELS = Object.freeze([
   Object.freeze({ field: 'attackCore', sourceField: 'attack_core_effective' }),
   Object.freeze({ field: 'attackEquipment', sourceField: 'equipment_attack' }),
   Object.freeze({ field: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
   Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
   Object.freeze({ field: 'defenseEquipment', sourceField: 'equipment_defense' }),
-  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
-  Object.freeze({ field: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' })
 ]);
 const CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS = Object.freeze([
   Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
