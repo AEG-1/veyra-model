@@ -1504,4 +1504,74 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
 }
 
 
+
+{
+  const attacker = fighter('aegis-row-intrinsic-poison-attacker', 'ally');
+  const defender = fighter('aegis-row-intrinsic-poison-defender', 'enemy');
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let sourceDescriptorReads = 0;
+  let inheritedSetterCalls = 0;
+  const sourceRow = new Proxy({
+    protectorId: 'aegis-row-intrinsic-poison-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'source') {
+        sourceDescriptorReads += 1;
+        // The canonical ledger validator reads this once; the subsequent
+        // detached attack snapshot reads it again. Poison the inherited
+        // array-index setter during the latter caller-controlled callback.
+        if (sourceDescriptorReads === 2) {
+          testObjectDefineProperty(Array.prototype, '0', {
+            set() { inheritedSetterCalls += 1; },
+            enumerable: false,
+            configurable: true
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  attacker.aegisProtections = [sourceRow];
+  const before = {
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  };
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Slash' },
+      eventKey: 'attack-aegis-row-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55484),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.ok(thrown, 'an Aegis row Proxy that mutates Array.prototype must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.field, 'aegisProtections');
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.equal(sourceDescriptorReads, 2,
+    'the Aegis row mutation must occur during detached own-data row capture');
+  assert.equal(inheritedSetterCalls, 0,
+    'Aegis row snapshot publication must bypass a poisoned inherited array-index setter');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  }, before, 'intrinsic mutation rejection must occur before either combatant mutates');
+  assert.strictEqual(attacker.aegisProtections[0], sourceRow,
+    'the caller-owned Aegis ledger and row must remain installed and unmodified');
+}
+
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');

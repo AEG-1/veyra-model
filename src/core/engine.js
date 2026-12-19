@@ -1187,11 +1187,11 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
-  const rows = [];
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let slot;
     try {
-      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
     } catch (_reflectionError) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
     }
@@ -1238,7 +1238,9 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
       });
     }
-    rows[index] = ENGINE_OBJECT_FREEZE(row);
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+      value: ENGINE_OBJECT_FREEZE(row), enumerable: true, writable: true, configurable: true
+    });
   }
   assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
   return ENGINE_OBJECT_FREEZE(rows);
