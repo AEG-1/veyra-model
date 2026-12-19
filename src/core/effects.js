@@ -25,6 +25,7 @@ const EFFECTS_OBJECT_CREATE = Object.create;
 const EFFECTS_OBJECT_CONSTRUCTOR = Object;
 const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
 const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES = Object.getOwnPropertyNames;
 const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
@@ -7780,6 +7781,25 @@ function assertManaShieldAbsorptionResolvable(unit, state = validateManaShieldLa
   return true;
 }
 
+// A Native Stun skip finalizes its owner turn inside prepareActorTurn().
+// Reuse the same residual-expiry diagnostic before that path commits any
+// owner-start clocks or consumes Stun; advanceOwnerTurn() calls this too.
+function assertManaShieldResidualExpiryResolved(unitId, state, policy = null) {
+  if (state && state.turnsRemaining === 1 && state.remaining > SHIELD_EPSILON
+      && policy === null) {
+    const safeUnitId = unitId == null ? null
+      : (typeof unitId === 'string' || typeof unitId === 'number'
+        || typeof unitId === 'bigint' || typeof unitId === 'boolean')
+        ? EFFECTS_STRING_CONSTRUCTOR(unitId) : null;
+    const error = new Error(`${safeUnitId === null ? 'unit' : safeUnitId} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
+    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED';
+    error.unitId = safeUnitId;
+    error.manaShieldRemaining = state.remaining;
+    throw error;
+  }
+  return true;
+}
+
 function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Divine Barrier layer state requires a combatant');
   if (!effectsHasOwnProperty(unit, 'divineBarrierLayer')) {
@@ -7924,33 +7944,66 @@ function hasInheritedShieldLedgerField(unit, field) {
   return false;
 }
 
-function snapshotShieldLedgerRecord(value, fieldPath) {
+function captureShieldLedgerShape(sourceReadSet, target, fieldPath, prototype, names) {
+  if (!sourceReadSet) return;
+  if (sourceReadSet.length >= 4096) {
+    shieldLedgerInputFailure(null, fieldPath, 'source_read_set_too_large');
+  }
+  const capturedNames = new Array(names.length);
+  for (let index = 0; index < names.length; index += 1) capturedNames[index] = names[index];
+  effectsAppendArrayValue(sourceReadSet, {
+    kind: 'shape',
+    target,
+    fieldPath,
+    prototype,
+    names: capturedNames
+  });
+}
+
+function captureShieldLedgerDescriptor(sourceReadSet, target, field, fieldPath, descriptor) {
+  if (!sourceReadSet) return;
+  if (sourceReadSet.length >= 4096) {
+    shieldLedgerInputFailure(null, fieldPath, 'source_read_set_too_large');
+  }
+  effectsAppendArrayValue(sourceReadSet, {
+    kind: 'descriptor',
+    target,
+    field,
+    fieldPath,
+    descriptor: descriptor || null
+  });
+}
+
+function snapshotShieldLedgerRecord(value, fieldPath, sourceReadSet = null) {
   if (value == null || typeof value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(value)) return value;
   let prototype;
   let names;
   try {
-    prototype = Object.getPrototypeOf(value);
-    names = Object.getOwnPropertyNames(value);
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+    names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(value);
   } catch (_reflectionError) {
     shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
   }
   if (prototype !== Object.prototype && prototype !== null) {
     shieldLedgerInputFailure(null, fieldPath, 'non_plain_record');
   }
+  if (names.length > 128) shieldLedgerInputFailure(null, fieldPath, 'record_too_large');
+  captureShieldLedgerShape(sourceReadSet, value, fieldPath, prototype, names);
   const snapshot = Object.create(null);
   for (const key of names) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, key);
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
     } catch (_reflectionError) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'reflection_failure');
     }
+    captureShieldLedgerDescriptor(sourceReadSet, value, key, fieldPath + '.' + key, descriptor);
     if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'own_accessor');
     }
     let entry = descriptor.value;
     if (key === 'components' && EFFECTS_ARRAY_IS_ARRAY(entry)) {
-      entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components');
+      entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components', sourceReadSet);
     }
     Object.defineProperty(snapshot, key, {
       value: entry, enumerable: true, writable: true, configurable: true
@@ -7959,36 +8012,44 @@ function snapshotShieldLedgerRecord(value, fieldPath) {
   return snapshot;
 }
 
-function snapshotShieldLedgerComponents(value, fieldPath) {
+function snapshotShieldLedgerComponents(value, fieldPath, sourceReadSet = null) {
   let prototype;
+  let names;
   let lengthDescriptor;
   try {
-    prototype = Object.getPrototypeOf(value);
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+    names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(value);
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   } catch (_reflectionError) {
     shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
   }
-  if (prototype !== Array.prototype || !lengthDescriptor
+  if (prototype !== EFFECTS_ARRAY_PROTOTYPE || !lengthDescriptor
       || !effectsHasOwnProperty(lengthDescriptor, 'value')
       || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 16) {
+      || lengthDescriptor.value > 16 || names.length > 18) {
     shieldLedgerInputFailure(null, fieldPath, 'invalid_array');
   }
+  captureShieldLedgerShape(sourceReadSet, value, fieldPath, prototype, names);
+  captureShieldLedgerDescriptor(sourceReadSet, value, 'length', fieldPath + '.length', lengthDescriptor);
   const snapshot = new Array(lengthDescriptor.value);
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, EFFECTS_STRING_CONSTRUCTOR(index));
     } catch (_reflectionError) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'reflection_failure');
     }
+    captureShieldLedgerDescriptor(
+      sourceReadSet, value, EFFECTS_STRING_CONSTRUCTOR(index),
+      fieldPath + '[' + index + ']', descriptor
+    );
     if (!descriptor) continue;
     if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'own_accessor');
     }
     const entry = descriptor.value;
     snapshot[index] = entry && typeof entry === 'object' && !EFFECTS_ARRAY_IS_ARRAY(entry)
-      ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']')
+      ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']', sourceReadSet)
       : entry;
   }
   return snapshot;
@@ -8040,20 +8101,44 @@ function shieldSourceDescriptorMatches(current, expected) {
     && EFFECTS_OBJECT_IS(current.set, expected.set);
 }
 
+function shieldLedgerOwnNamesMatch(current, expected) {
+  if (!current || current.length !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (current[index] !== expected[index]) return false;
+  }
+  return true;
+}
+
 function assertShieldLedgerSourceStable(unit, sourceReadSet, knownUnitId = undefined) {
   for (let pass = 0; pass < 3; pass += 1) {
     const reverse = pass === 1;
     for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
       const index = reverse ? sourceReadSet.length - 1 - offset : offset;
       const entry = sourceReadSet[index];
+      const target = entry.target || unit;
+      const fieldPath = entry.fieldPath || entry.field;
+      if (entry.kind === 'shape') {
+        let prototype;
+        let names;
+        try {
+          prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(target);
+          names = EFFECTS_OBJECT_GET_OWN_PROPERTY_NAMES(target);
+        } catch (_reflectionError) {
+          shieldLedgerInputFailure(unit, fieldPath, 'source_revalidation_failed', knownUnitId);
+        }
+        if (prototype !== entry.prototype || !shieldLedgerOwnNamesMatch(names, entry.names)) {
+          shieldLedgerInputFailure(unit, fieldPath, 'source_changed_during_snapshot', knownUnitId);
+        }
+        continue;
+      }
       let current;
       try {
-        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, entry.field);
       } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed', knownUnitId);
+        shieldLedgerInputFailure(unit, fieldPath, 'source_revalidation_failed', knownUnitId);
       }
       if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot', knownUnitId);
+        shieldLedgerInputFailure(unit, fieldPath, 'source_changed_during_snapshot', knownUnitId);
       }
     }
   }
@@ -8135,7 +8220,7 @@ function validateCompleteShieldLedgerState(unit, {
       shieldLedgerInputFailure(unit, field, 'own_accessor', identityDescriptor.value);
     }
     const value = ledgerFields.includes(field)
-      ? snapshotShieldLedgerRecord(descriptor.value, field)
+      ? snapshotShieldLedgerRecord(descriptor.value, field, sourceReadSet)
       : descriptor.value;
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: true, configurable: true
@@ -11589,7 +11674,8 @@ function ownerTurnShieldDescriptorMatches(actual, expected) {
 function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, reviveShieldState, {
   manaShieldTurnsBefore,
   manaShieldLayerForReceipt,
-  oathShieldLayerForReceipt
+  oathShieldLayerForReceipt,
+  manaShieldResidualExpiryPolicy = null
 } = {}) {
   const references = shieldLedger && shieldLedger.sourceReferences;
   const rootDescriptors = references && references.rootDescriptors;
@@ -11684,6 +11770,10 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   ]);
 
   const writes = [];
+  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
+  let shieldAggregateStaged = false;
+  let manaShieldResidualExpired = 0;
+  let manaShieldResidualRetainedAsGeneric = 0;
   const stage = (entry, value) => {
     if (!entry) ownerTurnShieldStateFailure('destination', 'missing_snapshot');
     const before = entry.beforeDescriptor;
@@ -11724,6 +11814,18 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
     if (manaShieldTurnsAfter === 0) {
       stage(root.manaShieldLayer, null);
       manaShieldLayerAfter = null;
+      if (mana.remaining > 0) {
+        if (manaShieldResidualExpiryPolicy === 'discard_residual') {
+          manaShieldResidualExpired = mana.remaining;
+          shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+            0, shieldRemainingAfterOwnerTurn - manaShieldResidualExpired
+          );
+          stage(root.shield, shieldRemainingAfterOwnerTurn);
+          shieldAggregateStaged = true;
+        } else if (manaShieldResidualExpiryPolicy === 'retain_as_generic_shield') {
+          manaShieldResidualRetainedAsGeneric = mana.remaining;
+        }
+      }
     } else {
       manaShieldLayerAfter = { ...manaShieldLayerForReceipt, turnsRemaining: manaShieldTurnsAfter };
     }
@@ -11732,8 +11834,6 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   const oathTurnsAfter = oath ? oath.turnsRemaining - 1 : null;
   let oathShieldExpired = 0;
   let oathShieldLayerAfter = oathShieldLayerForReceipt;
-  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
-  let shieldAggregateStaged = false;
   if (oath) {
     stage(nested.oathShieldLayer.turnsRemaining, oathTurnsAfter);
     if (oathTurnsAfter === 0) {
@@ -11781,6 +11881,9 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   return {
     unit, readSet, writes,
     manaShieldTurnsAfter, manaShieldLayerAfter,
+    manaShieldResidualExpiryPolicy,
+    manaShieldResidualExpired,
+    manaShieldResidualRetainedAsGeneric,
     oathShieldLayerAfter, oathShieldExpired, reviveShieldExpired,
     shieldRemainingAfterOwnerTurn
   };
@@ -11913,7 +12016,14 @@ function commitOwnerTurnShieldTransition(plan) {
   };
 }
 
-function advanceOwnerTurn(unit) {
+function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
+  if (manaShieldResidualExpiryPolicy !== null
+      && manaShieldResidualExpiryPolicy !== 'discard_residual'
+      && manaShieldResidualExpiryPolicy !== 'retain_as_generic_shield') {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Mana Shield residual-expiry policy must be discard_residual, retain_as_generic_shield, or null'
+    );
+  }
   const canTrackOwnerTurnAdvance = unit !== null
     && (typeof unit === 'object' || typeof unit === 'function');
   if (canTrackOwnerTurnAdvance) {
@@ -12016,15 +12126,12 @@ function advanceOwnerTurn(unit) {
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
-  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON) {
-    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
-    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
-    error.manaShieldRemaining = mana.remaining; throw error;
-  }
+  assertManaShieldResidualExpiryResolved(shieldLedger.unitId, mana, manaShieldResidualExpiryPolicy);
 
   const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
     unit, shieldLedger, oath, mana, reviveShieldState, {
-      manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt
+      manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt,
+      manaShieldResidualExpiryPolicy
     }
   );
   let ownerTurnShieldExpectedPhase = 'before';
@@ -12359,11 +12466,16 @@ function advanceOwnerTurn(unit) {
   };
   const manaShieldTurnsAfter = ownerTurnShieldPlan.manaShieldTurnsAfter;
   const manaShieldLayerAfter = ownerTurnShieldPlan.manaShieldLayerAfter;
+  const manaShieldResidualExpired = ownerTurnShieldPlan.manaShieldResidualExpired;
+  const manaShieldResidualRetainedAsGeneric = ownerTurnShieldPlan.manaShieldResidualRetainedAsGeneric;
   const oathShieldExpired = ownerTurnShieldPlan.oathShieldExpired;
   const oathShieldLayerAfter = ownerTurnShieldPlan.oathShieldLayerAfter;
   const reviveShieldExpired = ownerTurnShieldPlan.reviveShieldExpired;
   return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
     manaShieldLayer: manaShieldLayerAfter,
+    manaShieldResidualExpiryPolicy,
+    manaShieldResidualExpired,
+    manaShieldResidualRetainedAsGeneric,
     oathShieldExpired, reviveShieldExpired,
     oathShieldLayer: oathShieldLayerAfter,
     // Use the Burn tuple's committed snapshot; its dedicated regression and
@@ -14603,9 +14715,11 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
-  validateManaShieldLayerState, assertManaShieldAbsorptionResolvable, assertShieldDamageResolvable, inspectShieldLedger,
+  validateManaShieldLayerState, assertManaShieldAbsorptionResolvable, assertManaShieldResidualExpiryResolved,
+  assertShieldDamageResolvable, inspectShieldLedger,
   validateRunicMomentumLayerState, assertNoActiveRunicMomentumShieldLayer, runicMomentumShieldAmount, applyRunicMomentumShield,
   validateCompleteShieldLedgerState,
+  assertShieldLedgerSourceSnapshotStable: assertShieldLedgerSourceStable,
   validateRuneboundSlashLayerState, assertNoActiveRuneboundSlashShieldLayer, runeboundSlashShieldAmount,
   assertRuneboundSlashGrantReady, applyRuneboundSlashShield,
   runicSkillCoGrantSpec, applyRunicSkillShieldCoGrantBundle, validateRunicSkillCoGrantBundleState,
