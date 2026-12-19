@@ -471,6 +471,42 @@ async function main() {
   h.controller.stop();
 }
 
+// A timeout callback that was already queued before Stop may still run
+// after Start creates a new generation. It must not clear the newer timer slot;
+// otherwise the second Stop cannot cancel that active scheduler handle.
+{
+  const calls = [];
+  const h = harness({
+    async readStatus() {
+      calls.push('readStatus');
+      return { status: 'in_match' };
+    },
+    async joinQueue() { calls.push('joinQueue'); return { status: 'queued' }; },
+    async startMatch() { calls.push('startMatch'); return { status: 'started' }; },
+    async reconcile() { calls.push('reconcile'); return { status: 'in_match' }; }
+  });
+  assert.equal(h.controller.start(), true);
+  const staleTimer = h.timers[0];
+  assert.ok(staleTimer, 'the first generation owns an immediate scheduler handle');
+
+  assert.equal(h.controller.stop(), true);
+  assert.equal(staleTimer.cancelled, true,
+    'Stop cancels the first generation timer');
+  assert.equal(h.controller.start(), true);
+  const restartedTimer = h.timers.find(row => row !== staleTimer && !row.cancelled);
+  assert.ok(restartedTimer, 'restart owns a distinct live scheduler handle');
+
+  // Simulate a browser task that was queued before clearTimeout() completed.
+  staleTimer.callback();
+  assert.equal(h.controller.getStatus().enabled, true,
+    'the stale callback cannot stop the restarted generation');
+  assert.equal(h.controller.stop(), true);
+  assert.equal(restartedTimer.cancelled, true,
+    'the stale callback cannot detach the restarted handle from Stop');
+  assert.deepEqual(calls, [],
+    'the cancelled generation callback cannot initiate an adapter operation');
+}
+
 // Stop during a potentially-sent queue request retains its identity. A
 // late "queued" response from the stopped generation is ignored; the next
 // enable reconciles the original operation before any new state-changing call.
