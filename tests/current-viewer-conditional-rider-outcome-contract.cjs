@@ -11,6 +11,7 @@ const AvailabilityR385 = require('../src/actions/native_availability_evidence_ad
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const ActionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 const TargetProviderR423 = require('../src/actions/current_viewer_target_provider.js');
 
 // Public current-viewer composition must own both event-outcome evidence
@@ -408,6 +409,222 @@ async function main() {
     assert.equal(transportResult.chosenAction, null);
     assert.equal(transportResult.submission.requestSent, false);
     assert.equal(submitCalls, 0);
+  }
+
+  // The live transport must expand the Native-issued R445 Spellbreaker
+  // outcome hypotheses before scoring its per-world candidates. Without this
+  // bridge the lower-level scorer sees five unresolved actions in every world
+  // and withholds the recommendation even though the maintained consumer
+  // already knows how to materialize both unweighted outcomes.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Spellbreaker Cut',
+      className: 'Magic Knight',
+      role: 'Mage',
+      resourceName: 'Runic Energy',
+      resource: 0,
+      skillCost: 8,
+      mutatePayload(payload) {
+        payload.last_log_id = 13;
+        payload.new_logs = [{
+          id: 13,
+          details: { kind: 'future_event' },
+          content: 'An unclassified event supplies the bounded baseline evidence.'
+        }];
+      }
+    });
+    const legalActions = fixture.legalProvider(
+      fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
+    );
+    assert.equal(legalActions.length, 5);
+    assert.ok(legalActions.every(action => action.outcomeStatus === 'unresolved'));
+    const preferredExecutionKey =
+      LiveHypothesisDecision.candidateExecutionIdentity(legalActions[0]);
+    const observedBonusStates = new Set();
+    let scoredWorldCount = 0;
+    let submitCalls = 0;
+    const result = await ActionTransport.runGameClientEngineTurn({
+      payload: fixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
+      legalActionsProvider: (roster, actorId, context) =>
+        fixture.legalProvider(roster, actorId, context),
+      chooseMove: input => PolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
+      hypothesisChooseMove({ legalActions: worldActions }) {
+        scoredWorldCount += 1;
+        assert.equal(worldActions.length, 5);
+        const rankedActions = worldActions.map(action => {
+          const outcome = action.riderOutcomes?.spellbreakerCut;
+          assert.ok(outcome,
+            'each per-world Spellbreaker candidate must receive its own trusted R445 outcome');
+          assert.equal(action.outcomeStatus, undefined,
+            'the scenario-specific outcome must be resolved before the world scorer receives the candidate');
+          assert.equal(typeof outcome.bonusApplied, 'boolean');
+          assert.equal(action.hypothesisOutcome?.evidenceClass, 'simulator_assumption',
+            'the scenario-derived rider outcome must retain its inferred evidence class');
+          assert.equal(Object.hasOwn(action.hypothesisOutcome || {}, 'probability'), false,
+            'enumerated outcome alternatives are not probabilities');
+          observedBonusStates.add(outcome.bonusApplied);
+          const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(action);
+          return {
+            action,
+            rankingEligible: true,
+            decisionScore: (executionKey === preferredExecutionKey ? 100 : 90)
+              + (outcome.bonusApplied ? 0.25 : 0)
+          };
+        });
+        return { rankedActions };
+      },
+      hypothesisScoreBasis: 'test_r445_spellbreaker_world_outcome_projection',
+      hypothesisAnalysisProvider: ({
+        matchId, turnNo, actorId, currentRoster, sourceCursor, eventEvidence
+      }) => {
+        assert.deepEqual(eventEvidence.logRows.map(row => ({
+          logId: row.logId, kind: row.kind, hasDetails: row.hasDetails
+        })), [{ logId: 13, kind: 'future_event', hasDetails: true }],
+        'the same-response R246 projection must retain the unrecognized details.kind as unknown context');
+        return LiveHypothesisDecision.buildLiveHypothesisSet({
+          matchId,
+          turnNo,
+          actorId,
+          baselineState: currentRoster,
+          sourceCursor,
+          hypothesisGroups: [],
+          unmodeledMechanics: [{
+            mechanic: 'unrecognized_response_event',
+            targetScope: 'global',
+            recipientId: null,
+            disposition: 'unrecognized_event_kind',
+            rationale: 'The event is retained as unknown context and does not establish any mechanic.',
+            eventLogIds: [13],
+            evidenceRefs: ['live-response:7001:log:13']
+          }]
+        });
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production-submission lock must prevent this synthetic transport');
+        }
+      }
+    });
+
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.decision.selectionStatus, 'selected_hypothesis_world_union_candidate');
+    assert.ok(result.decision.chosenAction);
+    assert.equal(result.decision.chosenAction.skill.name, 'Spellbreaker Cut');
+    assert.equal(result.decision.chosenAction.outcomeStatus, 'unresolved',
+      'selection preserves the source candidate unknownness; it is not relabelled as corroborated');
+    const ranking = result.decision.liveHypothesisAnalysis;
+    assert.equal(ranking.worldCount, 32,
+      'five independently expanded target outcomes produce the complete 2^5 scenario set');
+    assert.equal(ranking.hypothesisSet.probabilitiesAssigned, false);
+    assert.ok(ranking.hypothesisSet.evidenceRefs.includes('live-response:7001:log:13'),
+      'the unrecognized response event stays bound to the exact hypothesis set');
+    assert.equal(ranking.providerOutcomeExpansion.status, 'no_unexpanded_provider_spellbreaker_candidates');
+    assert.equal(ranking.providerOutcomeExpansion.unsupportedCandidateCount, 0);
+    assert.equal(ranking.candidateSetCoverage.complete, true);
+    assert.equal(ranking.rankedCandidates.length, 5);
+    assert.ok(ranking.rankedCandidates.every(row => row.status === 'ranked'
+      && row.availability.presentWorldCount === 32),
+    'all five exact Native candidates must remain scoreable across every outcome world');
+    assert.equal(scoredWorldCount, 32);
+    assert.deepEqual([...observedBonusStates].sort(), [false, true],
+      'the live scorer must see both unweighted outcome alternatives');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(submitCalls, 0);
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.status, 'expanded');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.addedGroupCount, 5);
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.candidateCount, 5);
+  }
+
+  // The builder-issued set above is the positive control: its private
+  // capability reaches R445 expansion and the bounded 32-world scorer. A
+  // provider-forged Proxy must be rejected by the same issuer check before
+  // even reading its scenarios accessor or dispatching a Proxy [[Get]] trap.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Spellbreaker Cut',
+      className: 'Magic Knight',
+      role: 'Mage',
+      resourceName: 'Runic Energy',
+      resource: 0,
+      skillCost: 8,
+      mutatePayload(payload) {
+        payload.last_log_id = 13;
+        payload.new_logs = [{
+          id: 13,
+          details: { kind: 'future_event' },
+          content: 'An unclassified event supplies the bounded baseline evidence.'
+        }];
+      }
+    });
+    let scenarioGetterCalls = 0;
+    let scenarioProxyGetCalls = 0;
+    let worldScoreCalls = 0;
+    let submitCalls = 0;
+    const untrustedTarget = {};
+    Object.defineProperty(untrustedTarget, 'scenarios', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        scenarioGetterCalls += 1;
+        return [];
+      }
+    });
+    const untrustedHypothesisSet = new Proxy(untrustedTarget, {
+      get(target, key, receiver) {
+        if (key === 'scenarios') scenarioProxyGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const result = await ActionTransport.runGameClientEngineTurn({
+      payload: fixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
+      legalActionsProvider: (roster, actorId, context) =>
+        fixture.legalProvider(roster, actorId, context),
+      chooseMove: input => PolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
+      hypothesisChooseMove({ legalActions: worldActions }) {
+        worldScoreCalls += 1;
+        return { rankedActions: worldActions.map(action => ({
+          action, rankingEligible: true, decisionScore: 1
+        })) };
+      },
+      hypothesisAnalysisProvider: () => untrustedHypothesisSet,
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('an untrusted hypothesis set must never reach submit()');
+        }
+      }
+    });
+
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.status, 'unavailable');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.code, 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+      'the builder-issued capability check rejects a provider-forged set');
+    assert.equal(scenarioGetterCalls, 0,
+      'the transport must not invoke an accessor on an untrusted hypothesis set');
+    assert.equal(scenarioProxyGetCalls, 0,
+      'the transport must not read scenarios through the Proxy before issuer validation');
+    assert.equal(worldScoreCalls, 0,
+      'no world scorer runs after the private capability rejects the provider result');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(submitCalls, 0,
+      'the untrusted provider result never reaches the transport');
   }
 
   // Positive-shaped event payloads must still satisfy the exact Engine
