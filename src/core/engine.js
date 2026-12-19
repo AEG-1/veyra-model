@@ -1159,7 +1159,8 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
   const lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   if (!lengthDescriptor
       || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
-      || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || !ENGINE_NUMBER_IS_FINITE(lengthDescriptor.value)
+      || lengthDescriptor.value % 1 !== 0
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
