@@ -217,27 +217,43 @@ for (const [label, malformed] of [
   ['NaN count', { hp: 10000, debuffCount: Number.NaN }],
   ['infinite count', { hp: 10000, debuffCount: Number.POSITIVE_INFINITY }],
   ['string count', { hp: 10000, debuffCount: '3' }],
-  ['null count', { hp: 10000, debuffCount: null }],
+  ['null count', { hp: 10000, debuffCount: null }]
+]) {
+  const input = makeSelectorInput({
+    targetRows: [{ hp: 50, debuffCount: 1 }, malformed]
+  });
+  const baseline = makeR376Control().selectAction(input);
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline,
+    label + ' own-data value must preserve the upstream choice');
+}
+
+for (const [label, malformed] of [
   ['inherited count', { hp: 10000, inheritedDebuffCount: true, inheritedValue: 3 }],
   ['accessor count', { hp: 10000, debuffCountAccessor: true, accessorValue: 3 }],
   ['non-enumerable count', { hp: 10000, debuffCountNonEnumerable: true, nonEnumerableValue: 3 }]
 ]) {
-  const rows = [{ hp: 50, debuffCount: 1 }, malformed];
-  const input = makeSelectorInput({ targetRows: rows });
-  const baseline = makeR376Control().selectAction(input);
-  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline,
-    label + ' must preserve the upstream choice');
+  const input = makeSelectorInput({
+    targetRows: [{ hp: 50, debuffCount: 1 }, malformed]
+  });
+  const policy = makeR392Policy().createPolicy();
+  const before = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R392_SELECTOR_INPUT_INVALID',
+    label + ' must fail at the selector own-data ingress boundary'
+  );
+  assert.deepEqual(policy.snapshotState(), before,
+    label + ' must not advance the R376 selector state');
   if (malformed.getterCalls !== undefined) {
     assert.equal(malformed.getterCalls, 0,
       'an accessor-backed debuff count must not be read');
   }
 }
 
-// A caller-owned target Proxy must not be able to mutate the backing count
-// and poison the global descriptor reader used by post-snapshot verification.
-// R392 uses module-captured intrinsics, detects the descriptor change, and
-// preserves the already-computed upstream R376 choice without replaying against
-// the original candidate/observation objects.
+// A caller-owned target Proxy must be rejected before the base R376 selector
+// receives selector input. The Proxy trap may mutate its backing count and poison
+// the global descriptor reader, but R392 uses its captured ingress intrinsics and
+// never falls back to the raw caller-owned graph.
 {
   const input = makeSelectorInput({
     targetRows: [
@@ -245,7 +261,6 @@ for (const [label, malformed] of [
       { hp: 10000, debuffCount: 3 }
     ]
   });
-  const baseline = makeR376Control().selectAction(input);
   const targetPublic = {
     alive: true,
     hp: 10000,
@@ -287,23 +302,95 @@ for (const [label, malformed] of [
   });
   input.observation.units[2].public = proxyPublic;
 
-  let selected;
+  const policy = makeR392Policy().createPolicy();
+  const before = policy.snapshotState();
+  let thrown = null;
   try {
-    selected = makeR392Policy().createPolicy().selectAction(input);
+    policy.selectAction(input);
+  } catch (error) {
+    thrown = error;
   } finally {
     originalDefineProperty(Object, 'getOwnPropertyDescriptor', originalReaderDescriptor);
   }
   assert.equal(backingCountMutated, true,
-    'the target Proxy must mutate its backing count during R392 snapshotting');
+    'the target Proxy descriptor trap must execute during descriptor-only ingress');
   assert.equal(descriptorReaderPoisoned, true,
-    'the target Proxy must poison the global descriptor reader during R392 snapshotting');
-  assert.equal(selected, baseline,
-    'a changed target read set must preserve the upstream R376 choice');
+    'the target Proxy must poison the global descriptor reader during ingress');
+  assert.equal(thrown?.code, 'R392_SELECTOR_INPUT_INVALID',
+    'a Proxy-backed selector graph must be rejected before R376 selection');
+  assert.deepEqual(policy.snapshotState(), before,
+    'rejecting a Proxy selector graph must not advance the R376 policy state');
   assert.equal(poisonedReaderCalls, 0,
-    'R392 read and revalidation must never dispatch through the poisoned global descriptor reader');
+    'R392 ingress must never dispatch through the poisoned global descriptor reader');
   assert.equal(targetPublic.debuffCount, 0);
   assert.equal(Object.getOwnPropertyDescriptor, originalReaderDescriptor.value,
     'the test must restore the exact original descriptor reader function');
+}
+
+// A Proxy nested late in candidates can mutate a recipient whose descriptor has
+// already been snapshotted. The captured structuredClone probe rejects the whole
+// graph rather than trusting the earlier read-set order.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const recipientPublic = input.observation.units[2].public;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let lateMutation = false;
+  const candidate = input.candidates[1];
+  input.candidates[1] = new Proxy(candidate, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(target, key);
+      if (key === 'handle' && !lateMutation) {
+        lateMutation = true;
+        target.debuffCount = 0;
+        recipientPublic.debuffCount = 0;
+      }
+      return descriptor;
+    }
+  });
+  const policy = makeR392Policy().createPolicy();
+  const before = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(input),
+    error => error?.code === 'R392_SELECTOR_INPUT_INVALID',
+    'a late nested candidate Proxy must fail closed instead of validating an earlier recipient snapshot'
+  );
+  assert.equal(lateMutation, true,
+    'the late candidate descriptor trap must execute after recipient descriptors were visited');
+  assert.equal(recipientPublic.debuffCount, 0);
+  assert.deepEqual(policy.snapshotState(), before,
+    'a late Proxy callback must not advance R376 policy state');
+}
+
+// R392 also rejects root Proxy get traps without ever dispatching through [[Get]].
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  let getCalls = 0;
+  const proxyInput = new Proxy(input, {
+    get(_target, _key) {
+      getCalls += 1;
+      throw new Error('raw R392 selector [[Get]] must not run');
+    }
+  });
+  const policy = makeR392Policy().createPolicy();
+  const before = policy.snapshotState();
+  assert.throws(
+    () => policy.selectAction(proxyInput),
+    error => error?.code === 'R392_SELECTOR_INPUT_INVALID'
+  );
+  assert.equal(getCalls, 0,
+    'R392 must reject the root Proxy without invoking its [[Get]] trap');
+  assert.deepEqual(policy.snapshotState(), before,
+    'root Proxy rejection must leave R376 policy state unchanged');
 }
 
 // Present zero remains a known count, but unknown Condemn still has to be
