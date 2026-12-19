@@ -1515,42 +1515,57 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
-  const actorTokens = beforeActor.tokens;
-  const actorTokensMax = beforeActor.tokensMax;
-  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(actorTokens)
-      || !MATERIAL_STATE_INTRINSICS.isSafeInteger(actorTokensMax)
-      || actorTokens < 0 || actorTokensMax <= 0 || actorTokens > actorTokensMax) {
+  const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
+  const missing = materialArrayFilter(required,
+    key => !MATERIAL_STATE_INTRINSICS.objectHasOwn(transition, key));
+  if (missing.length) {
+    let missingFields = '';
+    for (let index = 0; index < missing.length; index += 1) {
+      missingFields += (index === 0 ? '' : ', ') + missing[index];
+    }
+    throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missingFields}`);
+  }
+  for (const key of ['cost', 'gain', 'max']) {
+    if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(transition[key]) || transition[key] < 0) {
+      throw new TypeError(`action ${action.skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
+    }
+  }
+  if (transition.max <= 0
+      || (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action')
+      || transition.gainPhase !== 'after_action' || typeof transition.gainOnlyIfActorAlive !== 'boolean') {
+    throw new TypeError(`action ${action.skill.name} tokenTransition phases, cap or survival policy are invalid`);
+  }
+  if (transition.cost !== canonicalCost) {
+    const error = new TypeError(
+      `action ${action.skill.name} tokenTransition cost conflicts with the canonical skill book`);
+    error.code = 'STRATEGY_SKILL_COST_MISMATCH';
+    error.expectedCost = canonicalCost;
+    error.actualCost = transition.cost;
+    throw error;
+  }
+  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokens) || !MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokensMax)
+      || beforeActor.tokensMax !== transition.max || beforeActor.tokens < transition.cost
+      || beforeActor.tokens > transition.max) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
   }
-
-  // The shared contract detaches all six source fields from own descriptors.
-  // Readiness validates that snapshot against the exact current-viewer action;
-  // every later settlement read uses the detached frozen record rather than
-  // touching the caller-owned transition a second time.
-  const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
-    transition,
-    skillName: action.skill.name,
-    canonicalCost,
-    suppliedSkillCost: action.skill.cost,
-    suppliedSkillCostDeclared: true,
-    actorId: action.actorId,
-    actorTokens,
-    actorTokensMaxPresent: true,
-    actorTokensMaxValue: actorTokensMax
-  });
-  if (!preparedTransition.affordable) {
-    throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
-  }
-  const detachedTransition = preparedTransition.tokenTransition;
+  // The current-viewer readiness receipt is always validated against the
+  // canonical observed ledger above. A trusted hypothesis may alter only the
+  // detached simulator transition that follows; it never rewrites the source
+  // action, affordability proof, actor input or live Native request.
+  const observedAfterCost = beforeActor.tokens - transition.cost;
   NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
     action,
-    transition: preparedTransition
+    transition: {
+      before: beforeActor.tokens,
+      cost: transition.cost,
+      afterCost: observedAfterCost
+    }
   });
 
-  let effectiveCost = detachedTransition.cost;
-  let effectiveCostPhase = detachedTransition.costPhase;
-  let effectiveGain = detachedTransition.gain;
-  let effectiveGainOnlyIfActorAlive = detachedTransition.gainOnlyIfActorAlive;
+  let effectiveCost = transition.cost;
+  let effectiveCostPhase = transition.costPhase;
+  let effectiveGain = transition.gain;
+  let effectiveGainOnlyIfActorAlive = transition.gainOnlyIfActorAlive;
   if (tokenTransitionPolicy != null
       && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
         || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
@@ -1577,11 +1592,11 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || typeof tokenTransitionPolicy.gainOnlyIfActorAlive !== 'boolean') {
       throw new TypeError('trusted token transition hypothesis policy is malformed');
     }
-    effectiveCost = tokenTransitionPolicy.costMode === 'free_proc' ? 0 : detachedTransition.cost;
+    effectiveCost = tokenTransitionPolicy.costMode === 'free_proc' ? 0 : transition.cost;
     effectiveCostPhase = tokenTransitionPolicy.costPhase;
     effectiveGain = tokenTransitionPolicy.gainMode === 'refund_cost'
       ? canonicalCost
-      : tokenTransitionPolicy.gainMode === 'declared_gain' ? detachedTransition.gain : 0;
+      : tokenTransitionPolicy.gainMode === 'declared_gain' ? transition.gain : 0;
     effectiveGainOnlyIfActorAlive = tokenTransitionPolicy.gainOnlyIfActorAlive;
   }
   const effectiveAfterCost = beforeActor.tokens - effectiveCost;
@@ -1590,7 +1605,6 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   if (effectiveCostPhase === 'before_action') executionActor.tokens = effectiveAfterCost;
   return {
     executionRoster,
-    detachedTransition,
     ledger: {
       actorId: String(action.actorId),
       skillName: action.skill.name,
@@ -1598,7 +1612,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       afterCost: effectiveAfterCost,
       cost: effectiveCost,
       gain: effectiveGain,
-      max: detachedTransition.max,
+      max: transition.max,
       costPhase: effectiveCostPhase,
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: effectiveGainOnlyIfActorAlive,
@@ -1760,7 +1774,7 @@ function requireCurrentViewerCombatStatChannels(attacker, defender) {
 }
 
 function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null, tokenTransitionPolicy = null) {
-  let action = normalizeAction(actionInput);
+  const action = normalizeAction(actionInput);
   if (action.outcomeStatus === 'unresolved') {
     const error = new Error(`cannot simulate ${action.skill.name}: its action legality is known but its outcome mechanics are unresolved`);
     error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
@@ -1794,13 +1808,6 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
   }
 
   const tokenContext = prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy);
-  if (tokenContext) {
-    // The source ledger has now been descriptor-snapshotted, checked against
-    // the decision receipt and frozen. Replace the caller-owned transition in
-    // the resolver action before structuredClone; never clone a Proxy or reread
-    // its fields after readiness has passed.
-    action = { ...action, tokenTransition: tokenContext.detachedTransition };
-  }
   const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
   const attacker = findUnit(executionRoster, action.actorId, 'actor');
   if (!attacker.alive || attacker.hp <= 0) throw new RangeError(`actor ${action.actorId} is not alive`);

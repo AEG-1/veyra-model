@@ -2634,7 +2634,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // Snapshot enumerable action fields through own descriptors. Object spread
     // would invoke page/caller getters (including top-level tokenTransition)
     // before the bridge has established the token ledger contract.
-    const actionSnapshot = snapshotNativeActionValue(snapshotNativeActionData(action), 'action');
+    // snapshotNativeActionData already detaches every consumed action field.
+    // It deliberately leaves tokenTransition attached until the shared token
+    // contract can validate the original bounded own-descriptor read set; do
+    // not recursively snapshot that one deferred field a second time here.
+    const actionSnapshot = snapshotNativeActionData(action);
     NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(actionSnapshot, 'riderOutcomes', {
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });

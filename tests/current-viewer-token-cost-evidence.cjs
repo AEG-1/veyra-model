@@ -2184,16 +2184,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       const cost = alteredCandidate.tokenTransition.cost;
       assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
         action: alteredCandidate,
-        transition: {
-          before,
-          cost,
-          afterCost: before - cost,
-          gain: alteredCandidate.tokenTransition.gain,
-          max: alteredCandidate.tokenTransition.max,
-          costPhase: alteredCandidate.tokenTransition.costPhase,
-          gainPhase: alteredCandidate.tokenTransition.gainPhase,
-          gainOnlyIfActorAlive: alteredCandidate.tokenTransition.gainOnlyIfActorAlive
-        }
+        transition: { before, cost, afterCost: before - cost }
       }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
         && error.field === testCase.field
         && error.reason === testCase.expectedReason,
