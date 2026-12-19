@@ -5228,9 +5228,8 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
       && cause?.reason === 'read_set_changed_after_preflight'
       && cause?.hasObservedDescriptor === true
       && typeof cause.field === 'string') {
-    const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
-    for (let setIndex = 0; setIndex < entrySets.length && !preservedReadSetEntry; setIndex += 1) {
-      const entries = entrySets[setIndex];
+    for (let setIndex = 0; setIndex < 2 && !preservedReadSetEntry; setIndex += 1) {
+      const entries = setIndex === 0 ? snapshot.rootEntries : snapshot.layerEntries;
       for (let index = 0; index < entries.length; index += 1) {
         const entry = entries[index];
         if (entry.field === cause.field) {
@@ -13042,9 +13041,8 @@ function assertBlackSkyRainTargetStateReadSet(plan, excludedTargetPlanIndex = -1
       if (targetPlanIndex === excludedTargetPlanIndex) continue;
       const targetPlan = plan.targetPlans[targetPlanIndex];
       const snapshot = targetPlan.expectedTargetStateSnapshot || targetPlan.targetStateSnapshot;
-      const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
-      for (let setIndex = 0; setIndex < entrySets.length; setIndex += 1) {
-        const entries = entrySets[setIndex];
+      for (let setIndex = 0; setIndex < 2; setIndex += 1) {
+        const entries = setIndex === 0 ? snapshot.rootEntries : snapshot.layerEntries;
         for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
           const entry = entries[entryIndex];
           let actual;
@@ -13192,7 +13190,6 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
     for (let index = 0; index < plan.remainingQueue.length; index += 1) {
       effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, plan.remainingQueue[index]);
     }
-    assertBlackSkyRainTargetStateReadSet(plan);
   } catch (error) {
     rollbackBlackSkyRainTickTargets(plan, error);
     throw error;
