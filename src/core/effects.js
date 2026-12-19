@@ -3822,13 +3822,18 @@ function writeStunTurns(target, beforeDescriptor, nextTurns) {
   const expectedDescriptor = { ...beforeDescriptor, value: nextTurns };
   const readCurrentDescriptor = () => {
     try {
-      return EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'stunTurns') || null;
+      return {
+        available: true,
+        descriptor: EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'stunTurns') || null
+      };
     } catch (_reflectionError) {
-      stunStatusFailure('reflection_failure');
+      return { available: false, descriptor: null };
     }
   };
   const restoreIfOwned = () => {
-    let actual = readCurrentDescriptor();
+    const observed = readCurrentDescriptor();
+    if (!observed.available) stunStatusFailure('rollback_failure');
+    const actual = observed.descriptor;
     if (sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor)) return;
     // Restore only the exact value this transition attempted. A different
     // value is a caller-published update and must remain visible on rejection.
@@ -3843,8 +3848,9 @@ function writeStunTurns(target, beforeDescriptor, nextTurns) {
     }
     if (!restored) stunStatusFailure('rollback_failure');
     for (let pass = 0; pass < 2; pass += 1) {
-      actual = readCurrentDescriptor();
-      if (!sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor)) {
+      const verified = readCurrentDescriptor();
+      if (!verified.available
+          || !sameOwnerTurnOwnDataDescriptor(verified.descriptor, beforeDescriptor)) {
         stunStatusFailure('rollback_failure');
       }
     }
@@ -3853,7 +3859,9 @@ function writeStunTurns(target, beforeDescriptor, nextTurns) {
   // Recheck after the snapshot and immediately before the write. A Proxy
   // descriptor callback may have changed the counter during preflight.
   for (let pass = 0; pass < 2; pass += 1) {
-    if (!sameOwnerTurnOwnDataDescriptor(readCurrentDescriptor(), beforeDescriptor)) {
+    const observed = readCurrentDescriptor();
+    if (!observed.available) stunStatusFailure('reflection_failure');
+    if (!sameOwnerTurnOwnDataDescriptor(observed.descriptor, beforeDescriptor)) {
       stunStatusFailure('source_changed_after_preflight');
     }
   }
@@ -3874,7 +3882,12 @@ function writeStunTurns(target, beforeDescriptor, nextTurns) {
   // Verify the exact own-data descriptor twice, and undo only this transition's
   // attempted value if a callback rejects or corrupts its postcondition.
   for (let pass = 0; pass < 2; pass += 1) {
-    if (!sameOwnerTurnOwnDataDescriptor(readCurrentDescriptor(), expectedDescriptor)) {
+    const observed = readCurrentDescriptor();
+    if (!observed.available) {
+      restoreIfOwned();
+      stunStatusFailure('reflection_failure');
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(observed.descriptor, expectedDescriptor)) {
       restoreIfOwned();
       stunStatusFailure('write_failure');
     }
