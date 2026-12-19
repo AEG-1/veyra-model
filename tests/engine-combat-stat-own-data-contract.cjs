@@ -266,8 +266,8 @@ expectInheritedStatRejected(true);
 {
   const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
   assert.equal(originalPrototypeDescriptor, undefined);
-  const attacker = fighter('combat-stat-mutated-inherited-attacker', 'ally');
-  const defender = fighter('combat-stat-mutated-inherited-defender', 'enemy');
+  const attacker = plainNoAegisFighter('combat-stat-mutated-inherited-attacker', 'ally');
+  const defender = plainNoAegisFighter('combat-stat-mutated-inherited-defender', 'enemy');
   delete attacker.attackCore;
   const before = unchangedState(attacker, defender);
   let descriptorCallbacks = 0;
