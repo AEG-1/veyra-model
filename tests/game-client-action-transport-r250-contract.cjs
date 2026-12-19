@@ -5734,22 +5734,10 @@ async function main() {
     });
     assert.equal(legalActions.length, 1,
       'descriptive page mode hints must not remove the independently legal Heal candidate');
-    const observation = StrategicObservation.projectVeyraDecisionObservation({
-      roster: bridge.roster,
-      actorId: bridge.actorId,
-      legalActions
-    });
-    const candidate = observation.legalActions[0];
-    const allowedModes = StrategicObservation.readCurrentViewerSkillAllowedModes(
-      candidate, observation
-    );
-    // The direct projection preserves the exact descriptor sidecar, but the
-    // complete feature builder consumes the R266 selector contract so unit
-    // sides are structural self/opponent values and all required public actor
-    // feature fields are present.
-    // The normal selector clones both the owner actor row and the candidate.
-    // The private descriptor observation must survive those clones without
-    // becoming an enumerable candidate field.
+    // The normal selector snapshots own actor fields, converts team labels
+    // to structural self/opponent sides, and clones both the actor row and
+    // candidate. The page-mode sidecar must survive those clones and remain
+    // bound to the exact source response.
     const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
       roster: bridge.roster,
       actorId: bridge.actorId,
@@ -5765,9 +5753,17 @@ async function main() {
       selectorInput.observation, selectorCandidate
     );
     return {
-      payload, bridge, legalActions, observation, candidate, allowedModes,
-      features: selectorFeatures, selectorInput, selectorCandidate,
-      selectorAllowedModes, selectorFeatures
+      payload,
+      bridge,
+      legalActions,
+      observation: selectorInput.observation,
+      candidate: selectorCandidate,
+      allowedModes: selectorAllowedModes,
+      features: selectorFeatures,
+      selectorInput,
+      selectorCandidate,
+      selectorAllowedModes,
+      selectorFeatures
     };
   }
 
