@@ -212,6 +212,76 @@ for (const [label, malformed] of [
   }
 }
 
+// A caller-owned target Proxy must not be able to mutate the backing count
+// and poison the global descriptor reader used by post-snapshot verification.
+// R392 uses module-captured intrinsics, detects the descriptor change, and
+// preserves the already-computed upstream R376 choice without replaying against
+// the original candidate/observation objects.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const baseline = makeR376Control().selectAction(input);
+  const targetPublic = {
+    alive: true,
+    hp: 10000,
+    maxHP: 10000,
+    debuffCount: 3
+  };
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDefineProperty = Object.defineProperty;
+  const originalReaderDescriptor = originalGetOwnPropertyDescriptor(
+    Object, 'getOwnPropertyDescriptor'
+  );
+  let backingCountMutated = false;
+  let descriptorReaderPoisoned = false;
+  let poisonedReaderCalls = 0;
+
+  input.observation.units[2].public = new Proxy(targetPublic, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(target, key);
+      if (key === 'debuffCount' && !backingCountMutated) {
+        backingCountMutated = true;
+        target.debuffCount = 0;
+        originalDefineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalReaderDescriptor,
+          value(current, propertyKey) {
+            poisonedReaderCalls += 1;
+            if (current === target && propertyKey === 'debuffCount') return descriptor;
+            return originalGetOwnPropertyDescriptor(current, propertyKey);
+          }
+        });
+        descriptorReaderPoisoned = true;
+      }
+      if (key === 'debuffCount' && backingCountMutated) {
+        return originalGetOwnPropertyDescriptor(target, key);
+      }
+      return descriptor;
+    }
+  });
+
+  let selected;
+  try {
+    selected = makeR392Policy().createPolicy().selectAction(input);
+  } finally {
+    originalDefineProperty(Object, 'getOwnPropertyDescriptor', originalReaderDescriptor);
+  }
+  assert.equal(backingCountMutated, true,
+    'the target Proxy must mutate its backing count during R392 snapshotting');
+  assert.equal(descriptorReaderPoisoned, true,
+    'the target Proxy must poison the global descriptor reader during R392 snapshotting');
+  assert.equal(selected, baseline,
+    'a changed target read set must preserve the upstream R376 choice');
+  assert.equal(poisonedReaderCalls, 0,
+    'R392 read and revalidation must never dispatch through the poisoned global descriptor reader');
+  assert.equal(targetPublic.debuffCount, 0);
+  assert.equal(Object.getOwnPropertyDescriptor, originalReaderDescriptor.value,
+    'the test must restore the exact original descriptor reader function');
+}
+
 // Present zero remains a known count, but unknown Condemn still has to be
 // considered. The 2-debuff recipient remains uniquely best against zero.
 {
