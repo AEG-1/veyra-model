@@ -497,7 +497,10 @@ assert.equal(hostileErrorGetterCalls, 0,
   const poisonTargets = [
     { target: Array.prototype, key: 'some' },
     { target: Array.prototype, key: Symbol.iterator },
-    { target: Function.prototype, key: 'call' }
+    { target: Array.prototype, key: 'constructor' },
+    { target: Array, key: Symbol.species },
+    { target: Function.prototype, key: 'call' },
+    { target: RegExp.prototype, key: 'exec' }
   ];
   for (let index = 0; index < poisonTargets.length; index += 1) {
     poisonTargets[index].original = Object.getOwnPropertyDescriptor(
@@ -517,7 +520,8 @@ assert.equal(hostileErrorGetterCalls, 0,
           },
           enumerable: entry.original.enumerable,
           configurable: entry.original.configurable,
-          writable: entry.original.writable
+          writable: Object.prototype.hasOwnProperty.call(entry.original, 'writable')
+            ? entry.original.writable : true
         });
       }
       return Reflect.ownKeys(target);
