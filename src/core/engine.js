@@ -832,7 +832,8 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
 
 const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
-  'defenseCore', 'defenseEquipment', 'petDefenseContribution'
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution',
+  'armorPenBuff', 'backStabPenetration'
 ]);
 const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
@@ -1219,15 +1220,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     defender, 'defender', DEFENDER_DAMAGE_STAT_FIELDS
   );
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
-  const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
-  if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
-    attackCombatantSnapshotFailure('armorPenBuff', 'invalid_value', attackerProbe.id);
-  }
-  const attackerBackStabPenetration = attackerProbe.backStabPenetration ?? 0;
-  if (typeof attackerBackStabPenetration !== 'number'
-      || !Number.isFinite(attackerBackStabPenetration)) {
-    attackCombatantSnapshotFailure('backStabPenetration', 'invalid_value', attackerProbe.id);
-  }
+  const attackerArmorPenBuff = combatDamageStatValue(attackerDamageStatInputs, 'armorPenBuff');
+  const attackerBackStabPenetration = combatDamageStatValue(
+    attackerDamageStatInputs, 'backStabPenetration'
+  );
   procConfig = snapshotStatusProcConfig(procConfig);
   const inspectStunCounter = unit => {
     let descriptor;
