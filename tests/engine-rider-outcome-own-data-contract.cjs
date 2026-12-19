@@ -1631,5 +1631,73 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
 assertAegisRowSnapshotIntrinsicMutation('attacker');
 assertAegisRowSnapshotIntrinsicMutation('defender');
 
+// Caller-owned Aegis combatants must be fully detached from own-data
+// descriptors before the generic clone. A sibling getter can otherwise run
+// after the focused Aegis preflight and mutate the ledger the preview consumes.
+{
+  const attacker = { ...fighter('aegis-sibling-accessor-attacker', 'ally') };
+  const defender = fighter('aegis-sibling-accessor-defender', 'enemy');
+  delete attacker.aegisProtections;
+  attacker.aegisProtections = [{
+    protectorId: 'aegis-sibling-accessor-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }];
+  const originalLedger = structuredClone(attacker.aegisProtections);
+  let getterCalls = 0;
+  // Rebuild the property after the accessor so structuredClone on the old
+  // implementation would reach the getter before serializing the ledger.
+  const ledger = attacker.aegisProtections;
+  delete attacker.aegisProtections;
+  Object.defineProperty(attacker, 'snapshotMutation', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      ledger[0].actionsRemaining = 0;
+      return true;
+    }
+  });
+  Object.defineProperty(attacker, 'aegisProtections', {
+    value: ledger, enumerable: true, writable: true, configurable: true
+  });
+
+  const beforeParticipants = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'aegis-sibling-accessor-mutation',
+      rng: new api.triggers.RandomStream(55485),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'caller-owned accessor fields must reject before generic cloning');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(getterCalls, 0,
+    'a sibling getter must not run after the Aegis ledger has been snapshotted');
+  assert.deepEqual(attacker.aegisProtections, originalLedger,
+    'the caller-owned Aegis ledger must remain unchanged by preview construction');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, beforeParticipants, 'rejected snapshot construction must precede combatant mutation');
+}
 
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
