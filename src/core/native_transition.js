@@ -29,6 +29,7 @@ const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("
 // insertion and cleanup.
 const NATIVE_SNAPSHOT_WEAKSET = WeakSet;
 const NATIVE_SNAPSHOT_TYPE_ERROR = TypeError;
+const NATIVE_SNAPSHOT_ERROR_CONSTRUCTOR = Error;
 const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
 const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
 const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
@@ -169,18 +170,18 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   }
   if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) throw new TypeError(`${label} must be a combatant object`);
   if (typeof unit.class !== 'string' || !unit.class.trim()) {
-    const error = new Error(`${label} requires an explicit class for class-specific attack and bar rules`);
-    error.code = 'STRATEGY_COMBAT_CLASS_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_COMBAT_CLASS_MISSING',
+      `${label} requires an explicit class for class-specific attack and bar rules`);
   }
   if (role !== 'defender' && (!nativeSnapshotHasOwn(unit, 'chaosMarks')
       || typeof unit.chaosMarks !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(unit.chaosMarks)
       || unit.chaosMarks < 0)) {
-    const error = new TypeError(`${label}.chaosMarks must be an explicit nonnegative safe integer`);
-    error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
-    error.unitId = unit.id == null ? null : String(unit.id);
-    error.value = unit.chaosMarks;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_CHAOS_MARK_STATE_INVALID',
+      `${label}.chaosMarks must be an explicit nonnegative safe integer`,
+      { unitId: unit.id == null ? null : String(unit.id), value: unit.chaosMarks },
+      NATIVE_SNAPSHOT_TYPE_ERROR
+    );
   }
   const requiredStatFields = role === 'defender'
     ? REQUIRED_NATIVE_DEFENDER_STAT_FIELDS
@@ -196,30 +197,38 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     }
   }
   if (missing.length) {
-    const error = new Error(`${label} missing explicit nonnegative combat stat channels: ${missing.join(', ')}`);
-    error.code = 'STRATEGY_COMBAT_INPUT_MISSING';
-    error.missingFields = missing;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_INPUT_MISSING',
+      `${label} missing explicit nonnegative combat stat channels: ${missing.join(', ')}`,
+      { missingFields: missing }
+    );
   }
   if (typeof unit.maxHP !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.maxHP) || unit.maxHP <= 0
       || typeof unit.hp !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
-    const error = new Error(`${label} requires explicit valid hp/maxHP state`);
-    error.code = 'STRATEGY_COMBAT_HP_INPUT_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_HP_INPUT_INVALID',
+      `${label} requires explicit valid hp/maxHP state`
+    );
   }
   const shieldFields = ['shield', 'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'];
   for (let shieldIndex = 0; shieldIndex < shieldFields.length; shieldIndex += 1) {
     const field = shieldFields[shieldIndex];
     if (!nativeSnapshotHasOwn(unit, field)) {
-      const error = new Error(`${label} requires explicit ${field} shield state`);
-      error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_MISSING'; error.unitId = unit.id; error.field = field; throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_COMBAT_SHIELD_INPUT_MISSING',
+        `${label} requires explicit ${field} shield state`,
+        { unitId: unit.id, field }
+      );
     }
   }
   if (typeof unit.shield !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || typeof unit.reviveShieldAmount !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0
       || !NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0) {
-    const error = new Error(`${label} requires valid aggregate and Revive shield values`);
-    error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID'; error.unitId = unit.id; throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_SHIELD_INPUT_INVALID',
+      `${label} requires valid aggregate and Revive shield values`,
+      { unitId: unit.id }
+    );
   }
   validateAegisProtectionState(unit);
   validateOathShieldLayerState(unit, { allowAbsent: false });
@@ -234,24 +243,26 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   try {
     inspectShieldLedger(unit);
   } catch (error) {
-    const invalid = new Error(`${label} has invalid canonical shield ledger state: ${error.message}`);
-    invalid.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID';
-    invalid.unitId = unit.id;
-    invalid.field = error.field || 'shieldLedger';
-    invalid.causeCode = error.code || null;
-    throw invalid;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_SHIELD_INPUT_INVALID',
+      `${label} has invalid canonical shield ledger state: ${error.message}`,
+      { unitId: unit.id, field: error.field || 'shieldLedger', causeCode: error.code || null }
+    );
   }
   if (role !== 'defender' && unit.critChance != null && Number(unit.critChance) > 0
       && (typeof unit.critMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.critMultiplier))) {
-    const error = new Error(`${label} has a positive crit chance but no explicit critMultiplier`);
-    error.code = 'STRATEGY_CRIT_MULTIPLIER_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_CRIT_MULTIPLIER_MISSING',
+      `${label} has a positive crit chance but no explicit critMultiplier`,
+      { unitId: unit.id }
+    );
   }
   if (role !== 'attacker' && unit.retaliationCritChance != null && Number(unit.retaliationCritChance) > 0
       && (typeof unit.retaliationCritMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.retaliationCritMultiplier))) {
-    const error = new Error(`${label} has a positive retaliation crit chance but no explicit retaliationCritMultiplier`);
-    error.code = 'STRATEGY_RETALIATION_CRIT_MULTIPLIER_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RETALIATION_CRIT_MULTIPLIER_MISSING',
+      `${label} has a positive retaliation crit chance but no explicit retaliationCritMultiplier`
+    );
   }
   return unit;
 }
@@ -290,49 +301,55 @@ function capturedHealResolver({ state, action, actor, target }) {
   const skill = getSkill('Heal');
   if (action.skill?.name !== 'Heal' || action.skill?.kind !== skill.kind
       || action.skill?.cost !== skill.cost || action.skill?.ultimate !== skill.ultimate) {
-    const error = new Error('Native Heal resolver requires canonical Heal name, kind, numeric cost and explicit ultimate flag');
-    error.code = 'STRATEGY_HEAL_SKILL_DEFINITION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_SKILL_DEFINITION_MISMATCH',
+      'Native Heal resolver requires canonical Heal name, kind, numeric cost and explicit ultimate flag'
+    );
   }
   const allowedClasses = nativeSnapshotClassesForSkill('Heal');
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Heal is not in the canonical ${actor.class} class kit`);
-    error.code = 'STRATEGY_HEAL_CLASS_NOT_VALIDATED';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_CLASS_NOT_VALIDATED',
+      `Heal is not in the canonical ${actor.class} class kit`,
+      { allowedClasses }
+    );
   }
   if (String(target.side) !== String(actor.side)) throw new TypeError('Heal target must be an ally');
   if (action.targetIds != null && (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.targetIds) || action.targetIds.length > 0)) {
-    const error = new Error('Heal requires exactly one targetId and an empty targetIds list');
-    error.code = 'STRATEGY_HEAL_TARGET_SPEC_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_TARGET_SPEC_INVALID',
+      'Heal requires exactly one targetId and an empty targetIds list'
+    );
   }
   const canonicalCost = skillBook().skills?.Heal?.cost;
   if (canonicalCost !== 5 || skill.cost !== canonicalCost) {
-    const error = new Error('Heal fixed five-token cost is missing or inconsistent in data/skill_book.json');
-    error.code = 'STRATEGY_HEAL_COST_RULE_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_COST_RULE_INVALID',
+      'Heal fixed five-token cost is missing or inconsistent in data/skill_book.json'
+    );
   }
   if (action.tokenTransition?.cost !== canonicalCost) {
-    const error = new Error(`Heal requires canonical skill-book token cost ${canonicalCost}`);
-    error.code = 'STRATEGY_HEAL_TOKEN_COST_MISMATCH';
-    error.expectedCost = canonicalCost;
-    error.actualCost = action.tokenTransition?.cost ?? null;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_TOKEN_COST_MISMATCH',
+      `Heal requires canonical skill-book token cost ${canonicalCost}`,
+      { expectedCost: canonicalCost, actualCost: action.tokenTransition?.cost ?? null }
+    );
   }
   if (action.resourceTransition !== null) {
-    const error = new Error('Heal has no captured advanced-resource transition; resourceTransition must be explicitly null');
-    error.code = 'STRATEGY_HEAL_RESOURCE_TRANSITION_UNSUPPORTED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_RESOURCE_TRANSITION_UNSUPPORTED',
+      'Heal has no captured advanced-resource transition; resourceTransition must be explicitly null'
+    );
   }
   const canonicalRate = skill.healRate;
   if (!(canonicalRate > 0) || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(canonicalRate)) {
     throw new Error('captured Heal rate is unavailable in the V4 skill rules');
   }
   if (action.skill.healRate != null && Number(action.skill.healRate) !== canonicalRate) {
-    const error = new Error(`Heal rate ${action.skill.healRate} does not match captured V4 rate ${canonicalRate}`);
-    error.code = 'STRATEGY_HEAL_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_RATE_MISMATCH',
+      `Heal rate ${action.skill.healRate} does not match captured V4 rate ${canonicalRate}`
+    );
   }
   // The capture-backed 5% base is not the whole formula. Actual/raw ratios
   // vary by combatant and state, so require the caller's complete modifier
@@ -340,9 +357,10 @@ function capturedHealResolver({ state, action, actor, target }) {
   if (typeof action.healMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(action.healMultiplier)
       || action.healMultiplier <= 0 || action.healMultiplierComplete !== true
       || action.healMultiplierStage !== 'pre_poison') {
-    const error = new Error('Heal action requires a complete state-derived pre_poison healMultiplier; refusing to assume 1.0');
-    error.code = 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE',
+      'Heal action requires a complete state-derived pre_poison healMultiplier; refusing to assume 1.0'
+    );
   }
   const heal = applySkillHeal(target, {
     rate: canonicalRate,
@@ -358,65 +376,52 @@ function capturedHealResolver({ state, action, actor, target }) {
 function capturedReviveResolver({ state, action, actor, target }) {
   if (!target) throw new TypeError('Revive requires one targetId');
   if (String(target.id) === String(actor.id)) {
-    const error = new Error('Revive cannot target its living caster');
-    error.code = 'STRATEGY_REVIVE_SELF_TARGET_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SELF_TARGET_INVALID',
+      'Revive cannot target its living caster');
   }
   if (String(target.side) !== String(actor.side)) {
-    const error = new Error('Revive target must be on the actor\'s side');
-    error.code = 'STRATEGY_REVIVE_TARGET_NOT_ALLY';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TARGET_NOT_ALLY',
+      'Revive target must be on the actor\'s side');
   }
   if (target.alive === true || Number(target.hp) > 0) {
-    const error = new Error('Revive target must be defeated');
-    error.code = 'STRATEGY_REVIVE_TARGET_NOT_DEAD';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TARGET_NOT_DEAD',
+      'Revive target must be defeated');
   }
   const allowedClasses = nativeSnapshotClassesForSkill('Revive');
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Revive is not in the canonical ${actor.class} class kit`);
-    error.code = 'STRATEGY_REVIVE_CLASS_NOT_VALIDATED';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_CLASS_NOT_VALIDATED',
+      `Revive is not in the canonical ${actor.class} class kit`, { allowedClasses });
   }
   if (action.resourceTransition !== null) {
-    const error = new Error('Revive has no captured advanced-resource transition; resourceTransition must be explicitly null');
-    error.code = 'STRATEGY_REVIVE_RESOURCE_TRANSITION_UNSUPPORTED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_RESOURCE_TRANSITION_UNSUPPORTED',
+      'Revive has no captured advanced-resource transition; resourceTransition must be explicitly null');
   }
   if (action.expiryClock !== 'recipient_owner_turn') {
-    const error = new Error('Revive requires an explicit recipient_owner_turn shield-expiry contract');
-    error.code = 'STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED',
+      'Revive requires an explicit recipient_owner_turn shield-expiry contract');
   }
   if (action.hpRate != null && Number(action.hpRate) !== 0.10) {
-    const error = new Error(`Revive HP rate ${action.hpRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_REVIVE_HP_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_HP_RATE_MISMATCH',
+      `Revive HP rate ${action.hpRate} does not match captured 0.10`);
   }
   if (action.shieldRate != null && Number(action.shieldRate) !== 0.10) {
-    const error = new Error(`Revive shield rate ${action.shieldRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_REVIVE_SHIELD_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SHIELD_RATE_MISMATCH',
+      `Revive shield rate ${action.shieldRate} does not match captured 0.10`);
   }
   if (action.durationFullTurns != null && Number(action.durationFullTurns) !== 1) {
-    const error = new Error(`Revive shield duration ${action.durationFullTurns} does not match captured one full turn`);
-    error.code = 'STRATEGY_REVIVE_SHIELD_DURATION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_SHIELD_DURATION_MISMATCH',
+      `Revive shield duration ${action.durationFullTurns} does not match captured one full turn`);
   }
   const cost = getSkill('Revive').cost;
   if (cost !== 10 || action.tokenTransition?.cost !== cost) {
-    const error = new Error(`Revive requires captured effective token cost ${cost}`);
-    error.code = 'STRATEGY_REVIVE_TOKEN_COST_MISMATCH';
-    error.expectedCost = cost;
-    error.actualCost = action.tokenTransition?.cost;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_TOKEN_COST_MISMATCH',
+      `Revive requires captured effective token cost ${cost}`,
+      { expectedCost: cost, actualCost: action.tokenTransition?.cost });
   }
   const revived = reviveUnit(target, { hpRate: 0.10, shieldRate: 0.10, source: 'Revive' });
   if (!revived.revived) {
-    const error = new Error(`Revive did not restore target ${target.id}: ${revived.reason || 'unknown reason'}`);
-    error.code = 'STRATEGY_REVIVE_FAILED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_REVIVE_FAILED',
+      `Revive did not restore target ${target.id}: ${revived.reason || 'unknown reason'}`);
   }
   return {
     afterState: state,
@@ -431,9 +436,8 @@ function capturedReviveResolver({ state, action, actor, target }) {
 function capturedSanctifiedBreachResolver({ state, action, actor }) {
   const skill = getSkill('Sanctified Breach');
   if (action.skill?.kind !== 'support') {
-    const error = new Error('Sanctified Breach must be declared as a support action');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_KIND_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_KIND_MISMATCH',
+      'Sanctified Breach must be declared as a support action');
   }
   const kits = skillBook().kits || {};
   const kitNames = NATIVE_SNAPSHOT_OBJECT_KEYS(kits);
@@ -446,33 +450,27 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     }
   }
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Sanctified Breach is not in the ${actor.class} class kit`);
-    error.code = 'STRATEGY_SKILL_NOT_IN_CLASS_KIT';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SKILL_NOT_IN_CLASS_KIT',
+      `Sanctified Breach is not in the ${actor.class} class kit`, { allowedClasses });
   }
   if (action.expiryClock !== 'recipient_owner_turn') {
-    const error = new Error('Sanctified Breach requires an explicit recipient_owner_turn expiryClock');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED',
+      'Sanctified Breach requires an explicit recipient_owner_turn expiryClock');
   }
   if (action.buffRate != null && Number(action.buffRate) !== 0.10) {
-    const error = new Error(`Sanctified Breach buffRate ${action.buffRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_RATE_MISMATCH',
+      `Sanctified Breach buffRate ${action.buffRate} does not match captured 0.10`);
   }
   if (action.durationFullTurns != null && Number(action.durationFullTurns) !== 1) {
-    const error = new Error(`Sanctified Breach duration ${action.durationFullTurns} does not match captured one full turn`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_DURATION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_DURATION_MISMATCH',
+      `Sanctified Breach duration ${action.durationFullTurns} does not match captured one full turn`);
   }
   if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(skill.cost)) || Number(skill.cost) !== 3) {
     throw new Error('Sanctified Breach canonical token cost is unavailable or changed');
   }
   if (typeof action.tokenTransition?.cost !== 'number' || action.tokenTransition.cost !== skill.cost) {
-    const error = new Error(`Sanctified Breach requires the captured effective token cost ${skill.cost}`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH',
+      `Sanctified Breach requires the captured effective token cost ${skill.cost}`);
   }
   const recipients = [];
   let casterIsLivingRecipient = false;
@@ -484,21 +482,17 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     }
   }
   if (!casterIsLivingRecipient) {
-    const error = new Error('Sanctified Breach caster must be among the living party recipients');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING',
+      'Sanctified Breach caster must be among the living party recipients');
   }
   if (recipients.length < 1 || recipients.length > 5) {
-    const error = new Error(`Sanctified Breach found ${recipients.length} living same-side recipients; expected 1–5`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_PARTY_SIZE_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_PARTY_SIZE_INVALID',
+      `Sanctified Breach found ${recipients.length} living same-side recipients; expected 1–5`);
   }
   if (!NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(action.targetCount) || action.targetCount !== recipients.length) {
-    const error = new Error(`Sanctified Breach targetCount must equal the ${recipients.length} living same-side recipients`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH';
-    error.expected = recipients.length;
-    error.actual = action.targetCount;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH',
+      `Sanctified Breach targetCount must equal the ${recipients.length} living same-side recipients`,
+      { expected: recipients.length, actual: action.targetCount });
   }
   const applied = partyArmorPenetration(recipients, 0.10, 1, { appliedById: actor.id });
   return {
@@ -541,6 +535,35 @@ const IMMUTABLE_RESOLVER_FIELD_VALUES = [
 ];
 for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fieldIndex += 1) {
   nativeSnapshotSetAdd(IMMUTABLE_RESOLVER_FIELDS, IMMUTABLE_RESOLVER_FIELD_VALUES[fieldIndex]);
+}
+
+const NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS = [
+  'unitId', 'value', 'missingFields', 'field', 'reason', 'expected', 'actual',
+  'expectedCost', 'actualCost', 'allowedClasses', 'causeCode', 'cause'
+];
+
+function nativeErrorWithOwnData(code, message, details = null,
+  ErrorConstructor = NATIVE_SNAPSHOT_ERROR_CONSTRUCTOR) {
+  const error = new ErrorConstructor(message);
+  // Caller-owned action/resolver Proxy callbacks may install setters on
+  // Error.prototype before a later token failure is constructed. Publish the
+  // typed code and diagnostic fields as own data so reporting the rejection
+  // cannot dispatch into caller-controlled inherited setters.
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, writable: true, enumerable: true, configurable: true
+  });
+  if (details && typeof details === 'object') {
+    for (let index = 0; index < NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS.length; index += 1) {
+      const field = NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS[index];
+      const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, field);
+      if (!descriptor || !nativeSnapshotHasOwn(descriptor, 'value')
+          || descriptor.enumerable !== true) continue;
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, field, {
+        value: descriptor.value, writable: true, enumerable: true, configurable: true
+      });
+    }
+  }
+  return error;
 }
 
 function tokenLedgerError(code, field, reason, cause = null) {
@@ -646,14 +669,16 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     throw new TypeError(`resolver for ${action.skill.name} must return an afterState roster array`);
   }
   if (afterRoster.length !== beforeRoster.length) {
-    const error = new Error(`resolver for ${action.skill.name} changed roster size from ${beforeRoster.length} to ${afterRoster.length}`);
-    error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED',
+      `resolver for ${action.skill.name} changed roster size from ${beforeRoster.length} to ${afterRoster.length}`
+    );
   }
   if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.mutations)) {
-    const error = new Error(`resolver for ${action.skill.name} must return an explicit mutations manifest`);
-    error.code = 'STRATEGY_RESOLVER_MUTATION_MANIFEST_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_MUTATION_MANIFEST_MISSING',
+      `resolver for ${action.skill.name} must return an explicit mutations manifest`
+    );
   }
 
   const beforeById = new NATIVE_SNAPSHOT_MAP();
@@ -679,9 +704,10 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     if (!nativeSnapshotMapHas(afterById, beforeIds[index])) identityMismatch = true;
   }
   if (identityMismatch) {
-    const error = new Error(`resolver for ${action.skill.name} changed the roster identity set`);
-    error.code = 'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_ROSTER_IDENTITY_CHANGED',
+      `resolver for ${action.skill.name} changed the roster identity set`
+    );
   }
 
   const allowed = new NATIVE_SNAPSHOT_MAP();
@@ -698,11 +724,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       const field = row.fields[fieldIndex];
       if (typeof field !== 'string' || !field.trim()) throw new TypeError(`resolver mutation for ${id} contains an invalid field`);
       if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
-        const error = new Error(`resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`);
-        error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION',
+          `resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`,
+          { unitId: id, field }
+        );
       }
       if (nativeSnapshotSetHas(fields, field)) throw new TypeError(`resolver mutation repeats ${id}.${field}`);
       nativeSnapshotSetAdd(fields, field);
@@ -719,11 +745,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     for (let immutableIndex = 0; immutableIndex < immutableFields.length; immutableIndex += 1) {
       const field = immutableFields[immutableIndex];
       if (!isDeepStrictEqual(before[field], after[field])) {
-        const error = new Error(`resolver for ${action.skill.name} changed immutable ${field} on ${id}`);
-        error.code = 'STRATEGY_RESOLVER_IDENTITY_FIELD_CHANGED';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_IDENTITY_FIELD_CHANGED',
+          `resolver for ${action.skill.name} changed immutable ${field} on ${id}`,
+          { unitId: id, field }
+        );
       }
     }
     let afterAlive;
@@ -745,16 +771,18 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
         || afterAlive !== (after.hp > 0)) {
-      const error = new Error(`resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_HP_STATE_INVALID';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_HP_STATE_INVALID',
+        `resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`,
+        { unitId: id }
+      );
     }
     if (after.shield != null && (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.shield) || after.shield < 0)) {
-      const error = new Error(`resolver for ${action.skill.name} returned invalid shield for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_SHIELD_STATE_INVALID';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_SHIELD_STATE_INVALID',
+        `resolver for ${action.skill.name} returned invalid shield for ${id}`,
+        { unitId: id }
+      );
     }
     // Token fields cross a later bridge-managed settlement boundary. Inspect
     // own descriptors instead of reading caller-controlled accessors: a resolver
@@ -776,29 +804,32 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax);
     if (tokenDescriptorChanged || tokenMaxDescriptorChanged) {
       const field = tokenDescriptorChanged ? 'tokens' : 'tokensMax';
-      const error = tokenLedgerError(
-        'STRATEGY_RESOLVER_TOKEN_MUTATION', field, 'descriptor_changed'
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION',
+        `Native token ledger ${field} failed its descriptor_changed contract`,
+        { unitId: id, field, reason: 'descriptor_changed' },
+        NATIVE_SNAPSHOT_TYPE_ERROR
       );
-      error.unitId = id;
-      throw error;
     }
     if (afterTokens.writable !== true) {
       readTokenLedgerDescriptor(after, 'tokens', { writable: true });
     }
     if (typeof afterTokens.value !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(afterTokens.value)
         || afterTokens.value < 0 || !NATIVE_SNAPSHOT_OBJECT_IS(afterTokens.value, beforeTokens.value)) {
-      const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_TOKEN_MUTATION';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION',
+        `resolver for ${action.skill.name} changed or invalidated token balance for ${id}`,
+        { unitId: id }
+      );
     }
     const beforeResource = resourceSignature(before, `pre-resolver ${id}`);
     const afterResource = resourceSignature(after, `post-resolver ${id}`);
     if (beforeResource.value !== afterResource.value || beforeResource.max !== afterResource.max) {
-      const error = new Error(`resolver for ${action.skill.name} changed advanced resource outside the native resource ledger for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_RESOURCE_MUTATION';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_RESOURCE_MUTATION',
+        `resolver for ${action.skill.name} changed advanced resource outside the native resource ledger for ${id}`,
+        { unitId: id }
+      );
     }
 
     const beforeKeys = NATIVE_SNAPSHOT_OBJECT_KEYS(before);
@@ -835,18 +866,18 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       const changed = beforeHas !== afterHas || !isDeepStrictEqual(beforeValue, afterValue);
       if (!changed) continue;
       if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
-        const error = new Error(`resolver for ${action.skill.name} changed protected field ${id}.${field}`);
-        error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION',
+          `resolver for ${action.skill.name} changed protected field ${id}.${field}`,
+          { unitId: id, field }
+        );
       }
       if (!nativeSnapshotSetHas(declared, field)) {
-        const error = new Error(`resolver for ${action.skill.name} changed undeclared field ${id}.${field}`);
-        error.code = 'STRATEGY_RESOLVER_UNDECLARED_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
+          `resolver for ${action.skill.name} changed undeclared field ${id}.${field}`,
+          { unitId: id, field }
+        );
       }
     }
   }
@@ -856,11 +887,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
   const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
   if (!actorTokenSnapshot || !NATIVE_SNAPSHOT_OBJECT_IS(actualActorTokens, expectedTokens)) {
-    const error = new Error(`resolver for ${action.skill.name} changed actor token ledger before settlement`);
-    error.code = 'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT';
-    error.expected = expectedTokens;
-    error.actual = actualActorTokens;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT',
+      `resolver for ${action.skill.name} changed actor token ledger before settlement`,
+      { expected: expectedTokens, actual: actualActorTokens }
+    );
   }
   return afterRoster;
 }
@@ -986,9 +1017,10 @@ function validateTokenTransition(
     tokenTransitionInputErrorCode: 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
   });
   if (!prepared.affordable) {
-    const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
-    error.code = 'STRATEGY_TOKEN_COST_UNAFFORDABLE';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+      `action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`
+    );
   }
   return Object.freeze({
     before: prepared.before,
@@ -1008,19 +1040,19 @@ function applyTokenGain(actor, token) {
   const expectedBeforeSettlement = token.costPhase === 'before_action'
     ? token.afterCost : token.before;
   if (!NATIVE_SNAPSHOT_OBJECT_IS(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
-    const error = new Error(`actor ${actor.id} token value changed outside the declared action ledger`);
-    error.code = 'STRATEGY_TOKEN_LEDGER_CONFLICT';
-    error.expected = expectedBeforeSettlement;
-    error.actual = tokensBeforeDescriptor.value;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_LEDGER_CONFLICT',
+      `actor ${actor.id} token value changed outside the declared action ledger`,
+      { expected: expectedBeforeSettlement, actual: tokensBeforeDescriptor.value }
+    );
   }
   if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
       && tokensMaxBeforeDescriptor.value !== token.max) {
-    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-    error.expected = token.max;
-    error.actual = tokensMaxBeforeDescriptor.value;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_MAX_MISMATCH',
+      `actor ${actor.id} token maximum conflicts with the action ledger`,
+      { expected: token.max, actual: tokensMaxBeforeDescriptor.value }
+    );
   }
   const aliveDescriptor = token.gainOnlyIfActorAlive
     ? readTokenLedgerDescriptor(actor, 'alive') : null;
@@ -1314,11 +1346,11 @@ function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
       || runtimeBinding.providerId !== 'veyra-r244-current-viewer-me-skills-v1'
       || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
       || !currentViewerIdentity || typeof currentViewerIdentity !== 'object') {
-    const error = new Error('current-viewer token settlement requires paired decision binding and descriptor identity');
-    error.code = 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH';
-    error.field = 'decisionSourceBinding';
-    error.reason = 'partial_current_viewer_binding';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'current-viewer token settlement requires paired decision binding and descriptor identity',
+      { field: 'decisionSourceBinding', reason: 'partial_current_viewer_binding' }
+    );
   }
   const readiness = evidence.tokenCost?.readiness;
   return {
@@ -1485,12 +1517,12 @@ const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
 ]);
 
 function nativeMechanicStateFailure(field, reason, cause = null) {
-  const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
-  error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_MECHANIC_STATE_INVALID',
+    'Native combatants require coherent own-data Stun/Burn mechanic state',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 const NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS = Object.freeze([
@@ -1500,12 +1532,12 @@ const NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS = Object.freeze([
 ]);
 
 function nativeLedgerStateFailure(field, reason, cause = null) {
-  const error = new TypeError('Native token/resource ledger fields must be own data properties');
-  error.code = 'STRATEGY_NATIVE_LEDGER_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_LEDGER_STATE_INVALID',
+    'Native token/resource ledger fields must be own data properties',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 // Validate the detached row values consumed by token and Advanced Resource readers.
@@ -1832,12 +1864,12 @@ function validateNativeMechanicState(roster) {
 
 function readNativeActionRiderOutcomes(action) {
   const fail = reason => {
-    const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
-      'native action riderOutcomes must be an own data property when present'
+    throw nativeErrorWithOwnData(
+      'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID',
+      'native action riderOutcomes must be an own data property when present',
+      { reason },
+      NATIVE_SNAPSHOT_TYPE_ERROR
     );
-    error.code = 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID';
-    error.reason = reason;
-    throw error;
   };
   if (!action || typeof action !== 'object') fail('action_not_record');
   let isArray;
@@ -1890,12 +1922,12 @@ function readNativeActionRiderOutcomes(action) {
 }
 
 function nativeActionInputFailure(field, reason, cause = null) {
-  const error = new NATIVE_SNAPSHOT_TYPE_ERROR('Native action input must be an own data property');
-  error.code = 'STRATEGY_NATIVE_ACTION_INPUT_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_ACTION_INPUT_INVALID',
+    'Native action input must be an own data property',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;
@@ -2733,17 +2765,19 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       ? nativeSnapshotHasOwn(action, 'turnBonus')
       : action.turnBonusDeclared === true;
     if (!turnBonusDeclared) {
-      const error = new Error(`action ${action.skill.name} must explicitly declare turnBonus`);
-      error.code = 'STRATEGY_TURN_BONUS_UNDECLARED';
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_TURN_BONUS_UNDECLARED',
+        `action ${action.skill.name} must explicitly declare turnBonus`
+      );
     }
     const resourceTransitionDeclared = action.resourceTransitionDeclared == null
       ? nativeSnapshotHasOwn(action, 'resourceTransition')
       : action.resourceTransitionDeclared === true;
     if (!resourceTransitionDeclared) {
-      const error = new Error(`action ${action.skill.name} must explicitly declare resourceTransition (object or null)`);
-      error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOURCE_TRANSITION_UNDECLARED',
+        `action ${action.skill.name} must explicitly declare resourceTransition (object or null)`
+      );
     }
     const token = validateTokenTransition(
       actor,
@@ -2826,9 +2860,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // formula when they possess additional state inputs.
       const resolver = resolverTable[action.skill.name] || resolverTable[action.skill.kind];
       if (typeof resolver !== 'function') {
-        const error = new TypeError(`no native V4 resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
-        error.code = 'STRATEGY_UNSUPPORTED_NATIVE_ACTION';
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_UNSUPPORTED_NATIVE_ACTION',
+          `no native V4 resolver supplied for ${action.skill.kind} skill ${action.skill.name}`,
+          null,
+          NATIVE_SNAPSHOT_TYPE_ERROR
+        );
       }
       // Keep a deep immutable baseline. The resolver intentionally receives
       // the mutable working roster, so passing `roster` itself as the baseline
@@ -2955,12 +2992,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             }
           }
           if (matches.length !== 0 && matches.length !== group.count) {
-            const error = new Error(
-              'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row'
+            throw nativeErrorWithOwnData(
+              'STRATEGY_NATIVE_TIMED_EFFECT_IDENTITY_UNRESOLVED',
+              'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row',
+              { unitId }
             );
-            error.code = 'STRATEGY_NATIVE_TIMED_EFFECT_IDENTITY_UNRESOLVED';
-            error.unitId = unitId;
-            throw error;
           }
           for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
             nativeSnapshotWeakSetAdd(eligibleEffectRows, matches[matchIndex]);
