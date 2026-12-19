@@ -154,6 +154,43 @@ assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
   assert.equal(Object.isFrozen(guardedResult.rates), true);
 }
 
+// Historical-rate materialization must not use [[Set]] for numeric slots.
+// A page-installed no-store setter would otherwise swallow rates[0], leave the
+// result length at zero and cause every one of the 361 profiles to retry it.
+{
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalDefineProperty = Object.defineProperty;
+  let setterCalls = 0;
+  let result;
+  let failure = null;
+  try {
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      set() { setterCalls += 1; }
+    });
+    try {
+      result = historicalFrostfireRateCandidates();
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(setterCalls, 0,
+    'historical Frostfire candidate materialization must not dispatch inherited numeric setters');
+  assert.equal(failure, null);
+  assert.deepEqual(result.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+  assert.equal(result.resolvedUnitCount, 361);
+  for (let index = 0; index < result.rates.length; index += 1) {
+    assert.equal(Object.hasOwn(result.rates, index), true,
+      'each historical rate must remain an own array element');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalIndexZero,
+    'the exact inherited index-zero descriptor is restored');
+}
+
 // Unknown identities remain unobserved rather than inheriting another unit's rate.
 assert.equal(runtimeFrostfireRate('not-in-pinned-profile').status, 'not_observed');
 
