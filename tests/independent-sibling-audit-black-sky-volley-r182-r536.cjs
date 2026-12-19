@@ -913,6 +913,59 @@ assertBlackSkyTargetShieldAccessor({nested:true});
  assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2]);
 }
 
+// A slot can be removed without changing the array length. The read-set
+// therefore validates every own slot descriptor, not only the roster length
+// and the identities of objects that were originally found there.
+{
+ const owner=fighter({id:'black-sky-roster-hole-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-hole-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-hole-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const originalLength=Object.getOwnPropertyDescriptor(combatants,'length');
+ const secondSlot=Object.getOwnPropertyDescriptor(combatants,'2');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let removed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!removed){
+    removed=true;
+    Reflect.deleteProperty(combatants,'2');
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants[2]');
+ assert.equal(removed,true,'slot removal must occur from the first target shield commit callback');
+ assert.equal(combatants.length,originalLength.value,
+  'the adversarial mutation deliberately preserves the array length');
+ assert.equal(Object.getOwnPropertyDescriptor(combatants,'2'),undefined,
+  'the sparse slot remains caller-published after the failed transaction');
+ assert.strictEqual(secondSlot.value,second);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'the detached participant is not damaged after its roster slot is removed');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'queue clocks do not advance after slot removal');
+}
+
 // Participant IDs are part of the roster read-set independently of slot
 // identity. A same-object ID rewrite from the shield callback must reject
 // before HP or the Rain queue can commit.
