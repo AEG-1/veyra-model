@@ -1510,6 +1510,15 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
   const attacker = fighter('aegis-row-intrinsic-poison-attacker-' + ledgerOwner, 'ally');
   const defender = fighter('aegis-row-intrinsic-poison-defender-' + ledgerOwner, 'enemy');
   const ownerUnit = ledgerOwner === 'attacker' ? attacker : defender;
+  // Exercise the full attacker formula snapshot on both variants. An ordinary
+  // Warrior Slash does not include aegisProtections in ATTACKER_PROBE_FIELDS
+  // and would never reach the intended attacker/defender ledger boundary.
+  Object.assign(attacker, {
+    class: 'Magic Knight',
+    advancedResourceName: 'Runic Energy',
+    resource: 100,
+    resourceMax: 100
+  });
   const originalIndexZero =
     testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
   let sourceDescriptorReads = 0;
@@ -1542,6 +1551,8 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
     }
   });
   ownerUnit.aegisProtections = [sourceRow];
+  assert.equal(sourceDescriptorReads, 0,
+    ledgerOwner + ': fixture setup must not invoke the caller-owned Aegis row descriptor trap');
   const before = {
     hp: attacker.hp, shield: attacker.shield,
     resource: attacker.resource, tokens: attacker.tokens,
@@ -1551,7 +1562,7 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
   let indexZeroDescriptorAtFailure = null;
   try {
     api.engine.resolveAttack({
-      attacker, defender, skill: { name: 'Slash' },
+      attacker, defender, skill: { name: 'Runebound Slash' },
       eventKey: 'attack-aegis-row-intrinsic-poison-' + ledgerOwner,
       rng: new api.triggers.RandomStream(55484),
       procConfig: [], combatants: [attacker, defender],
