@@ -543,8 +543,10 @@ function expectCapturedFreezeAfterDescriptor(label, buildResult) {
     testObjectDefineProperty(Object, 'freeze', originalFreezeDescriptor);
   }
   assert.ok(result.error, label + ': intrinsic drift must reject the attack');
-  assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
-    label + ': the shared Engine intrinsic guard must report its typed rejection');
+  assert.equal(result.error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    label + ': the shared Engine intrinsic guard must report its typed snapshot rejection');
+  assert.equal(result.error.reason, 'intrinsic_mutation',
+    label + ': the reason must identify the caller-triggered intrinsic replacement');
   assert.equal(poisonInstalled, true,
     label + ': the caller descriptor callback must poison Object.freeze');
   assert.equal(descriptorTrapCalls > 0, true,
