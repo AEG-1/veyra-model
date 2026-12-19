@@ -2134,6 +2134,35 @@ async function main() {
       combatants: [attacker, defender]
     });
   }
+
+  // Exercise the same deterministic arithmetic guard through the maintained
+  // Engine consumer. A malformed actor damage channel must be rejected before
+  // either combatant is changed, not merely when the helper is called directly.
+  {
+    const attacker = makeEngineAttackCombatant(
+      'engine-non-finite-damage-attacker', 'ally'
+    );
+    const defender = makeEngineAttackCombatant(
+      'engine-non-finite-damage-defender', 'enemy'
+    );
+    // Both source channels are finite, but clash/exchange addition overflows
+    // before deterministicDamage receives targetBase.
+    attacker.attackCore = Number.MAX_VALUE;
+    attacker.attackEquipment = Number.MAX_VALUE;
+    const before = structuredClone([attacker, defender]);
+    assert.throws(
+      () => resolveEngineShieldAccessorProbe(attacker, defender),
+      error => error instanceof TypeError
+        && error.message === 'targetBase must be a finite number',
+      'resolveAttack must reject finite raw stats whose derived damage base overflows before participant mutation'
+    );
+    assert.deepEqual(
+      [attacker, defender],
+      before,
+      'the Engine arithmetic rejection must precede every participant mutation'
+    );
+  }
+
   for (const scenario of [
     {
       field: 'shield',

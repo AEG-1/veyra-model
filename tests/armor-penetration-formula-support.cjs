@@ -8,7 +8,10 @@ const { extractLiveCombatStatObservationsResearch246 } =
 const {
   effectivePenetration,
   armorChannels,
-  deterministicDamage
+  deterministicDamage,
+  makeUnitProfile,
+  resolveCrit,
+  assertFiniteTree
 } = require('../src/core/combat_math.js');
 
 const HISTORICAL_ARMOR_FIELDS = [
@@ -151,5 +154,191 @@ const cappedPenetration = deterministicDamage({
 });
 assert.equal(cappedPenetration.retaliation.damageBeforeShield, 2,
   'retaliation penetration is capped at 95%');
+
+// The final arithmetic boundary must not coerce page/simulator strings or
+// allow a malformed source modifier to leak NaN/Infinity into an Engine result.
+for (const [field, value] of [
+  ['targetBase', NaN],
+  ['retalBase', Infinity],
+  ['skillMultiplier', '1'],
+  ['skillExtraDamage', null],
+  ['barMultiplier', NaN],
+  ['outgoingMultiplier', '1'],
+  ['powerSlashMultiplier', Infinity],
+  ['turnBonusMultiplier', NaN],
+  ['globalDamageMultiplier', '0.5'],
+  ['combatOutgoingMultiplier', NaN],
+  ['outgoingSkillMultiplier', '1'],
+  ['actorExchangeMultiplier', Infinity],
+  ['targetExchangeMultiplier', NaN],
+  ['targetTakenMultiplier', '1'],
+  ['postGlobalTargetMultiplier', Infinity],
+  ['targetGuardMultiplier', NaN],
+  ['retaliationTokenMultiplier', '1'],
+  ['attackerTakenMultiplier', Infinity],
+  ['retaliationPostGlobalMultiplier', NaN],
+  ['armorPenetration', '0.2'],
+  ['targetShield', Infinity],
+  ['attackerShield', NaN]
+]) {
+  assert.throws(
+    () => deterministicDamage({ targetBase: 100, [field]: value }),
+    error => error instanceof TypeError && error.message.includes(field),
+    field + ' must be rejected before arithmetic'
+  );
+}
+for (const [field, value] of [
+  ['targetShieldPierce', 'false'],
+  ['attackerShieldPierce', 0]
+]) {
+  assert.throws(
+    () => deterministicDamage({ targetBase: 100, [field]: value }),
+    error => error instanceof TypeError
+      && error.message.includes('targetShieldPierce and attackerShieldPierce must be booleans'),
+    field + ' must reject non-boolean values independently'
+  );
+}
+assert.throws(
+  () => deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE }),
+  error => error instanceof TypeError
+    && error.message === 'damage.stages.afterSkill must be a finite number',
+  'finite inputs that overflow an intermediate stage must be rejected'
+);
+assert.throws(() => resolveCrit(10, 'false', 2), /triggered must be a boolean/);
+assert.throws(
+  () => resolveCrit(Number.MAX_VALUE, true, Number.MAX_VALUE),
+  /critical damage result must be finite/
+);
+
+// The live-page realm can replace Object.entries. Damage validation must not
+// become an empty pass for invalid input or overflowed intermediate stages.
+function captureFailureWithPoisonedObjectEntries(operation) {
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  let failure = null;
+  try {
+    Object.defineProperty(Object, 'entries', {
+      ...originalEntries,
+      value: () => []
+    });
+    try {
+      operation();
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Object, 'entries', originalEntries);
+  }
+  return failure;
+}
+function captureFiniteTreeFailureWithPoisonedObjectEntries(input) {
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  let failure = null;
+  try {
+    Object.defineProperty(Object, 'entries', {
+      ...originalEntries,
+      value: () => []
+    });
+    try {
+      assertFiniteTree(input);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Object, 'entries', originalEntries);
+  }
+  return failure;
+}
+const poisonedInputFailure = captureFailureWithPoisonedObjectEntries(() =>
+  deterministicDamage({ targetBase: Infinity })
+);
+assert.ok(poisonedInputFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass scalar input validation');
+assert.match(poisonedInputFailure.message, /targetBase must be a finite number/);
+const poisonedOverflowFailure = captureFailureWithPoisonedObjectEntries(() =>
+  deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE })
+);
+assert.ok(poisonedOverflowFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
+assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
+const poisonedObjectEntriesTreeFailure = captureFiniteTreeFailureWithPoisonedObjectEntries({
+  target: { stages: { afterSkill: Infinity } }
+});
+assert.ok(poisonedObjectEntriesTreeFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass recursive finite-tree validation');
+assert.equal(poisonedObjectEntriesTreeFailure.message,
+  'Non-finite value at root.target.stages.afterSkill',
+  'finite-tree diagnostics must preserve the nested failing path');
+
+// Finite-returning replacements of Math intrinsics can silently alter combat
+// scores without producing NaN/Infinity. The deterministic helper and critical
+// rounding must keep their captured arithmetic behavior after same-realm poison.
+const arithmeticPoisonInput = {
+  targetBase: 100,
+  retalBase: 40,
+  armorPenetration: 0.2,
+  targetShield: 10,
+  attackerShield: 5,
+  globalDamageMultiplier: 1,
+  turnBonusMultiplier: 1
+};
+const unpoisonedDamage = deterministicDamage(arithmeticPoisonInput);
+assert.equal(unpoisonedDamage.target.dealt, 90);
+assert.equal(unpoisonedDamage.retaliation.dealt, 27);
+const originalMathDescriptors = Object.fromEntries(
+  ['min', 'max', 'floor'].map(name => [name, Object.getOwnPropertyDescriptor(Math, name)])
+);
+const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+let poisonedDamage;
+let poisonedArmor;
+let poisonedCrit;
+let poisonedProfileFailure = null;
+try {
+  for (const name of ['min', 'max', 'floor']) {
+    Object.defineProperty(Math, name, {
+      ...originalMathDescriptors[name],
+      value: () => 0
+    });
+  }
+  Object.defineProperty(Number, 'isFinite', {
+    ...originalFiniteDescriptor,
+    value: () => true
+  });
+  poisonedDamage = deterministicDamage(arithmeticPoisonInput);
+  poisonedArmor = armorChannels({ core: 100, equipment: 20, pet: 10 }, 0.2);
+  poisonedCrit = resolveCrit(10, true, 1.5);
+  try {
+    makeUnitProfile({ attackCore: Infinity });
+  } catch (error) {
+    poisonedProfileFailure = error;
+  }
+} finally {
+  for (const name of ['min', 'max', 'floor']) {
+    Object.defineProperty(Math, name, originalMathDescriptors[name]);
+  }
+  Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
+}
+assert.deepEqual(poisonedDamage, unpoisonedDamage,
+  'page-replaced Math min/max/floor must not alter deterministic damage');
+assert.deepEqual(poisonedArmor, {
+  raw: { core: 100, equipment: 20, pet: 10 },
+  used: { core: 80, equipment: 16, pet: 8 },
+  ignored: { core: 20, equipment: 4, pet: 2 }
+}, 'page-replaced Math min/max must not alter armor-channel calculations');
+assert.equal(poisonedCrit, 15,
+  'page-replaced Math.floor must not alter critical rounding');
+assert.ok(poisonedProfileFailure instanceof TypeError,
+  'page-replaced Number.isFinite must not allow an infinite unit-profile stat');
+assert.equal(poisonedProfileFailure.message,
+  'Invalid non-negative unit stat: attackCore',
+  'unit profile validation must use the captured finite predicate');
+let poisonedFiniteTreeFailure = null;
+try {
+  assertFiniteTree({ stages: { damage: Infinity } });
+} catch (error) {
+  poisonedFiniteTreeFailure = error;
+}
+assert.ok(poisonedFiniteTreeFailure instanceof TypeError,
+  'generic finite-tree validation must also use the captured finite predicate');
+assert.equal(poisonedFiniteTreeFailure.message, 'Non-finite value at root.stages.damage');
 
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
