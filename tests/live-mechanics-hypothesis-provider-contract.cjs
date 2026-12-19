@@ -3686,6 +3686,52 @@ assert.deepEqual(roster[1].effects, [],
   assert.deepEqual(elementalDominionRoster.find(unit => unit.id === 'rogue-1').effects, [],
     'materialized sensitivity alternatives must not mutate the source current roster');
 
+  // A known active Burn penalty is an independent outgoing-status
+  // competitor. Elemental Dominion does not multiply it: its stronger 0.85
+  // lane wins while the paired source-bound vulnerability remains active.
+  const elementalDominionBurnRoster = structuredClone(elementalDominionRoster);
+  const elementalDominionBurnRecipient = elementalDominionBurnRoster.find(unit => unit.id === 'rogue-1');
+  elementalDominionBurnRecipient.burnTurns = 3;
+  elementalDominionBurnRecipient.burnDamagePenaltyActive = true;
+  elementalDominionBurnRecipient.burnActionPending = false;
+  elementalDominionBurnRecipient.sourceFieldStates = {
+    ...(elementalDominionBurnRecipient.sourceFieldStates || {}),
+    burnTurns: 'number_positive',
+    burnDamagePenaltyActive: 'boolean_true',
+    burnActionPending: 'boolean_false'
+  };
+  const elementalDominionBurnSensitivity = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: elementalDominionBurnRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(elementalDominionBurnSensitivity.coverage.hypothesisGroupCount, 1,
+    'a source-known active Burn tuple composes with the unresolved Elemental Dominion pair');
+  assert.equal(elementalDominionBurnSensitivity.coverage.generatedScenarioCount, 2);
+  const elementalDominionBurnBaseline = structuredClone(elementalDominionBurnSensitivity.scenarios[0].initialState);
+  const elementalDominionBurnPaired = structuredClone(elementalDominionBurnSensitivity.scenarios[1].initialState);
+  const burnBaselineTarget = elementalDominionBurnBaseline.find(unit => unit.id === 'rogue-1');
+  const burnPairedTarget = elementalDominionBurnPaired.find(unit => unit.id === 'rogue-1');
+  assert.equal(effects.activeOutgoingDamageModifier(burnBaselineTarget), 0.9,
+    'the inactive Elemental Dominion world retains the active Burn 0.90 outgoing lane');
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.85,
+    'the paired Elemental Dominion 0.85 lane takes precedence over Burn rather than multiplying to 0.765');
+  assert.equal(effects.activeModifierFrom(burnPairedTarget, 'source_damage_taken', 'paladin-1'), 1.20,
+    'the paired source-bound vulnerability remains independent of the outgoing-status competition');
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionBurnPaired, 'paladin-1'), []);
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.85);
+  effects.advanceApplierAction(elementalDominionBurnPaired, 'paladin-1');
+  assert.deepEqual(burnPairedTarget.effects, []);
+  assert.deepEqual([
+    burnPairedTarget.burnTurns,
+    burnPairedTarget.burnDamagePenaltyActive,
+    burnPairedTarget.burnActionPending
+  ], [3, true, false],
+  'Elemental Dominion applier-action expiry must not consume or clear Burn owner-turn state');
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.9,
+    'after the pair expires the independent Burn outgoing penalty remains active');
+
   const sourcePresentRoster = structuredClone(elementalDominionRoster);
   const sourcePresentRecipient = sourcePresentRoster.find(unit => unit.id === 'rogue-1');
   sourcePresentRecipient.effectsFieldPresent = true;
