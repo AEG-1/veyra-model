@@ -884,9 +884,9 @@ function noMutationResolver({ state }) {
       action: crossFieldAction,
       transition: prepared
     }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === 'action.tokenTransition.cost'
-      && error.reason === 'source_changed_during_snapshot',
-    'a gain descriptor callback cannot rewrite the already-read cost during readiness');
+      && error.field === 'tokenTransition.cost'
+      && error.reason === 'prepared_transition_mismatch',
+    'the source/prepared transition binding rejects cost drift before read-set confirmation');
     assert.equal(gainDescriptorReads >= 2, true,
       'the cross-field Proxy mutation must happen during the readiness snapshot');
 
@@ -920,9 +920,9 @@ function noMutationResolver({ state }) {
         rng: new RandomStream(732),
         eventKey: 'native-token-cross-field-readiness-drift'
       }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-        && error.field === 'action.tokenTransition.cost'
-        && error.reason === 'source_changed_during_snapshot',
-      'Native must reject a source cost changed by a later descriptor during readiness');
+        && error.field === 'tokenTransition.cost'
+        && error.reason === 'prepared_transition_mismatch',
+      'Native must reject a source/prepared cost mismatch before resolver execution');
       assert.equal(nativeGainReads >= 2, true,
         'Native must reach the cross-field mutation on the readiness read set');
       assert.equal(nativeResolverCalls, 0,
