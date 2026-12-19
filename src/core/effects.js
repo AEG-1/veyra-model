@@ -2736,6 +2736,66 @@ function applyAegisProtection(recipient, protector, options = {}) {
   };
 }
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
+function inspectEngineOwnedEmptyAegisNoopParticipant(participant) {
+  // Only the exact Engine-branded identity can be considered. A Proxy wrapper,
+  // replacement array, inherited field, or accessor remains on the ordinary
+  // strict Aegis participant/ledger path.
+  if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)) return false;
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant);
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (prototype !== EFFECTS_OBJECT_PROTOTYPE && prototype !== null) return false;
+
+  const readOwnData = key => {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+    } catch (_reflectionError) {
+      return null;
+    }
+    return descriptor && effectsHasOwnProperty(descriptor, 'value') ? descriptor : null;
+  };
+  const id = readOwnData('id');
+  const side = readOwnData('side');
+  const hp = readOwnData('hp');
+  const alive = readOwnData('alive');
+  const vacant = readOwnData('slotVacant');
+  const ledgerDescriptor = readOwnData('aegisProtections');
+  if (!id || !side || !hp || !alive || !ledgerDescriptor
+      || (vacant && (!effectsHasOwnProperty(vacant, 'value') || vacant.value === true))
+      || (typeof id.value !== 'string'
+        && !(typeof id.value === 'number' && EFFECTS_NUMBER_IS_FINITE(id.value)))
+      || (typeof side.value !== 'string'
+        && !(typeof side.value === 'number' && EFFECTS_NUMBER_IS_FINITE(side.value)))
+      || typeof hp.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(hp.value) || hp.value < 0
+      || typeof alive.value !== 'boolean') return false;
+
+  const ledger = ledgerDescriptor.value;
+  if (!EFFECTS_ARRAY_IS_ARRAY(ledger)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger)) return false;
+  let lengthDescriptor;
+  let keys;
+  try {
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, 'length');
+    keys = EFFECTS_REFLECT_OWN_KEYS(ledger);
+  } catch (_reflectionError) {
+    return false;
+  }
+  // Engine-created ledgers are frozen and privately branded. Requiring the
+  // exact empty-array descriptor surface prevents an altered/replaced value
+  // from being treated as a safe no-op.
+  return !!lengthDescriptor && effectsHasOwnProperty(lengthDescriptor, 'value')
+    && lengthDescriptor.value === 0
+    && lengthDescriptor.writable === false
+    && lengthDescriptor.enumerable === false
+    && lengthDescriptor.configurable === false
+    && keys.length === 1 && keys[0] === 'length';
+}
+
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
@@ -2759,8 +2819,14 @@ function advanceAegisProtectionAction(units, protectorId) {
   // arbitrary code from descriptor traps during a multi-recipient preflight.
   // The no-Aegis detached-preview path is handled by advanceApplierAction()
   // without invoking this function.
+  const emptyNoopParticipants = [];
   for (let index = 0; index < unitList.length; index += 1) {
-    assertEngineOwnedAegisParticipant(unitList[index], 'Aegis expiry participant ' + index);
+    const participant = unitList[index];
+    if (inspectEngineOwnedEmptyAegisNoopParticipant(participant)) {
+      effectsAppendArrayValue(emptyNoopParticipants, participant);
+      continue;
+    }
+    assertEngineOwnedAegisParticipant(participant, 'Aegis expiry participant ' + index);
   }
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
@@ -2768,6 +2834,21 @@ function advanceAegisProtectionAction(units, protectorId) {
   for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
     const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
+    let isEmptyNoopParticipant = false;
+    for (let emptyIndex = 0; emptyIndex < emptyNoopParticipants.length; emptyIndex += 1) {
+      if (emptyNoopParticipants[emptyIndex] === recipient) {
+        isEmptyNoopParticipant = true;
+        break;
+      }
+    }
+    if (isEmptyNoopParticipant) {
+      if (!inspectEngineOwnedEmptyAegisNoopParticipant(recipient)) {
+        const error = new TypeError('Engine-owned empty Aegis ledger changed during expiry preflight');
+        error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+        throw error;
+      }
+      continue;
+    }
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
     // but untrusted nested Proxy is rejected before its array traps can run.
@@ -13340,53 +13421,20 @@ function advanceApplierAction(units, applierId, {
   // no-op write or mutate a sibling after that sibling's local check.
   commitTimedModifierPlans(plans);
 
-  // Only the Aegis-aware preview graph is privately branded. Ordinary
-  // detached previews with no Engine-owned Aegis participants keep the
-  // legacy no-Aegis path without having to masquerade as trusted participants.
-  // Once any branded participant is present, advanceAegisProtectionAction()
-  // requires the complete roster to be branded before touching a ledger.
+  // Keep the established owner-action Aegis lifecycle invocation. The
+  // transaction itself recognizes only privately branded empty ledgers as
+  // no-op participants; all nonempty/untrusted ledgers retain full validation.
   const aegisOwnedParticipants = [];
   if (advanceAegis) {
     for (let index = 0; index < unitList.length; index += 1) {
       const unit = unitList[index];
-      if (!unit || typeof unit !== 'object'
-          || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) continue;
-
-      // Aegis expiry is a no-op for an exact Engine-owned empty ledger. Do
-      // not route an unrelated participant through the active-link validator:
-      // that validator intentionally requires the complete maxHP/HP tuple
-      // because it may commit recipient state. Descriptor/accessor/malformed
-      // or unowned ledgers are not treated as empty and still fail closed.
-      let ledgerDescriptor;
-      try {
-        ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
-      } catch (_reflectionError) {
+      if (unit && typeof unit === 'object'
+          && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
         effectsAppendArrayValue(aegisOwnedParticipants, unit);
-        continue;
       }
-      if (ledgerDescriptor && effectsHasOwnProperty(ledgerDescriptor, 'value')) {
-        const ledger = ledgerDescriptor.value;
-        if (ledger == null) continue;
-        if (EFFECTS_ARRAY_IS_ARRAY(ledger)
-            && effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger)) {
-          let lengthDescriptor;
-          try {
-            lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, 'length');
-          } catch (_reflectionError) {
-            effectsAppendArrayValue(aegisOwnedParticipants, unit);
-            continue;
-          }
-          if (lengthDescriptor && effectsHasOwnProperty(lengthDescriptor, 'value')
-              && lengthDescriptor.value === 0) continue;
-        }
-      }
-      effectsAppendArrayValue(aegisOwnedParticipants, unit);
     }
   }
   if (aegisOwnedParticipants.length) {
-    // Only Engine-owned participants with a non-empty Aegis ledger reach the
-    // transactional expiry path. Empty Engine-owned ledgers remain a no-op;
-    // unrelated non-Aegis teammates/enemies never need the Aegis capability.
     const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
     for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
       const link = aegisExpired[aegisIndex];
