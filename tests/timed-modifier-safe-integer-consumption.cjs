@@ -1363,4 +1363,76 @@ for (const kind of ['mana', 'oath']) {
   }, 'the final owner-state guard reports rather than overwrites the callback-published Poison descriptor');
 }
 
+// The Party AP cross-status validator is itself callback-capable. When it
+// observes Poison after Party AP turns were decremented, its Proxy descriptor
+// trap must not be able to republish the already-checked Party AP counter and
+// let owner-end return success. Run that callback before the complete Party AP
+// read-set sweep so the republished counter is detected inside the transaction.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-party-ap-cross-status-callback', 'ally', [row]);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'party-ap-cross-status-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const beforeFields = [
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'bleedStacks', 'bleedTurns', 'dotOwnerStartTicksApplied',
+    'miracleThreadHealCut', 'oathShieldCooldown', 'partyArmorPenTurns',
+    'partyArmorPenBuff', 'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd',
+    'armorPenBuff'
+  ];
+  const before = Object.fromEntries(beforeFields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+  let partyApWriteStarted = false;
+  let republished = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) {
+        partyApWriteStarted = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (partyApWriteStarted && key === 'poisonTurns' && !republished) {
+        republished = true;
+        const descriptor = Reflect.getOwnPropertyDescriptor(inner, 'partyArmorPenTurns');
+        Reflect.defineProperty(inner, 'partyArmorPenTurns', {
+          ...descriptor, value: 9
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.field === 'partyArmorPenTurns');
+  assert.equal(republished, true,
+    'the Poison descriptor callback must run after the Party AP counter write');
+  assert.strictEqual(target.effects, originalEffects,
+    'callback-published Party AP drift cannot let recipient timer expiry commit');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer,
+    'the recipient-owned timer is rolled back when Party AP verification detects drift');
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'failed cross-status validation restores the original owner-turn descriptor ' + field);
+  }
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
