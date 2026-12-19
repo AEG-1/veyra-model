@@ -3620,7 +3620,7 @@ try {
   assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 0);
   assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceNativeInteraction, 2);
 
-  const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } });
+  const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } }, { omitProfile: true });
   const r244ChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     r244ChangedObservation, r244AttackCandidate
   );
