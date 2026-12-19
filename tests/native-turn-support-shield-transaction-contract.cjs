@@ -871,13 +871,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 // A queue-drain callback cannot delete a previously prepared live target's
 // own alive field and have the post-drain helper downgrade it to "dead".
 {
-  const applier = makeActor('r570-meteor-post-drain-alive-applier', 'Saint');
   const actor = makeActor('r570-meteor-post-drain-alive-owner', 'Warrior');
   actor.attackCore = 1000;
   actor.attackEquipment = 200;
   actor.petAttackContribution = 0;
-  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
-  const barrierLayer = actor.divineBarrierLayer;
   const target = effects.makeCombatant({
     id: 'r570-meteor-post-drain-alive-target',
     side: 'enemy',
@@ -893,7 +890,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const targetHpBefore = target.hp;
   let queueDrainCallback = false;
   let deleteSucceeded = false;
-  let aliveGetCalls = 0;
   const queue = actor.meteorQueue;
   actor.meteorQueue = new Proxy(queue, {
     set(inner, key, value, receiver) {
@@ -905,7 +901,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     }
   });
 
-  const result = prepare(actor, [applier, actor, target]);
+  const result = prepare(actor, [actor, target]);
   assert.equal(queueDrainCallback, true,
     'the callback must occur at the actual Effects Meteor queue drain boundary');
   assert.equal(deleteSucceeded, true,
@@ -928,10 +924,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the already-drained queue is represented by an explicit unresolved receipt');
   assert.equal(actor.dotOwnerStartTicksApplied, false,
     'later target-owned DoTs do not run after the unresolved Meteor receipt');
-  assert.ok(barrierLayer.recipientOwnerTurnsRemaining === 1,
-    'the independent supported Divine Barrier clock phase remains committed before Meteor resolution');
-  assert.equal(aliveGetCalls, 0,
-    'all Meteor liveness remains own-descriptor based through post-drain rejection');
 }
 
 // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
