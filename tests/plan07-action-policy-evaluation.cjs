@@ -3561,6 +3561,11 @@ try {
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    const nativeProfileCapability = GameClientState.readNativeR244CurrentViewerProfileBinding(
+      engineActor, engineActor.currentCombatProfile
+    );
+    assert.ok(nativeProfileCapability && nativeProfileCapability.sourceResponseIdentity,
+      'the Native adapter must mint an opaque same-response profile capability before observation projection');
     assert.equal(engineActor.shield, 0,
       'same-response Native profile fixture retains the explicit aggregate shield input');
     const sourceBoundActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
@@ -3582,6 +3587,8 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
+    assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
+      'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
     // Retain the original current-response skill row for R420 test binding;
     // readiness is not fabricated from the candidate or from another actor.
     R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
