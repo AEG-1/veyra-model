@@ -591,7 +591,14 @@ const rankedRecipientOne = {
   targetId: 'recipient'
 };
 const rankedRecipientTwo = {
-  ...availableDescriptor,
+  ...descriptorAction({
+    cooldownRemaining: 2,
+    cooldownSourceState: 'number_positive',
+    chargesRemaining: 2,
+    chargesSourceState: 'number_positive',
+    available: true,
+    availableSourceState: 'boolean_true'
+  }),
   actionId: 'readiness-heal-recipient-two',
   targetId: 'recipient-2'
 };
@@ -638,37 +645,12 @@ for (let index = 1; index < ignoredRanking.candidateRankings.length; index += 1)
 }
 const positiveCooldownRanking = rankingResult.readinessRankings.find(row =>
   row.id === 'positive_cooldown_blocks');
-assert.equal(positiveCooldownRanking.candidateCount, 2);
-assert.equal(positiveCooldownRanking.candidateRankings.length, 2);
-assert.deepEqual(positiveCooldownRanking.candidateRankings.map(row => row.rank), [1, 1]);
-assert.deepEqual(positiveCooldownRanking.blockedCandidateHandles, [],
-  'the tie fixture contains only fully observed ready candidates');
-
-// A separate ranking run verifies that an observed positive cooldown removes
-// only that candidate while retaining the fully observed alternative.
-const blockedRankingReadyAction = {
-  ...availableDescriptor,
-  actionId: 'readiness-heal-ready-recipient',
-  targetId: 'recipient'
-};
-const blockedRankingResult = Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings({
-  hypothesisSet,
-  actorId: 'actor',
-  legalActions: [positiveCooldown, blockedRankingReadyAction],
-  candidateSetProvider: () => ({
-    legalActions: [positiveCooldown, blockedRankingReadyAction],
-    complete: true
-  }),
-  policyOptions
-});
-const blockedCooldownRanking = blockedRankingResult.readinessRankings.find(row =>
-  row.id === 'positive_cooldown_blocks');
-assert.equal(blockedCooldownRanking.candidateCount, 1);
-assert.equal(blockedCooldownRanking.candidateRankings.length, 1);
-assert.equal(blockedCooldownRanking.candidateRankings[0].rank, 1);
-assert.equal(blockedCooldownRanking.blockedCandidateHandles.length, 1);
-assert.equal(blockedCooldownRanking.candidateRankings.some(row =>
-  blockedCooldownRanking.blockedCandidateHandles.includes(row.candidateHandle)), false,
-  'explicitly blocked candidates cannot reappear in the ranked projection');
+assert.equal(positiveCooldownRanking.candidateCount, 1);
+assert.equal(positiveCooldownRanking.candidateRankings.length, 1);
+assert.equal(positiveCooldownRanking.candidateRankings[0].rank, 1);
+assert.equal(positiveCooldownRanking.blockedCandidateHandles.length, 1);
+assert.equal(positiveCooldownRanking.candidateRankings.some(row =>
+  positiveCooldownRanking.blockedCandidateHandles.includes(row.candidateHandle)), false,
+  'an explicit positive cooldown blocks only the second tied candidate in its named interpretation');
 
 console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
