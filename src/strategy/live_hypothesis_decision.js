@@ -2374,6 +2374,309 @@ function buildLiveHypothesisSet({
   return freezeHypothesisGraph(hypothesisSet);
 }
 
+
+const R445_SPELLBREAKER_HYPOTHESIS_SCHEMA = 'veyra.r445.conditional_attack_outcome_hypotheses.v1';
+const R445_SPELLBREAKER_HYPOTHESIS_ID = 'spellbreaker_cut_buff_removal';
+const R445_SPELLBREAKER_HYPOTHESIS_REASON = 'spellbreaker_cut_outcome_unresolved';
+const LIVE_ACTION_RIDER_HYPOTHESIS_SCHEMA = 'veyra.live_action_rider_outcome_hypothesis.v1';
+const R445_SPELLBREAKER_UNRESOLVED_INPUT = 'eventTimeSpellbreakerCutBonusAppliedOutcome';
+const R445_SPELLBREAKER_EVIDENCE_REFS = LIVE_PROVIDER_OBJECT_FREEZE([
+  'src/actions/current_viewer_action_envelope_provider.js#SpellbreakerCut',
+  'data/skill_riders.json#Spellbreaker%20Cut'
+]);
+
+function liveHypothesisExactOwnDataKeys(value, expectedKeys) {
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return false;
+  const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  if (keys.length !== expectedKeys.length) return false;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = descriptors[key];
+    if (typeof key !== 'string' || !liveProviderArrayIncludes(expectedKeys, key)
+        || !descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) return false;
+  }
+  return true;
+}
+
+function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
+  if (!action || action.actorId !== actorId || action.outcomeStatus !== 'unresolved'
+      || action.outcomeReasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
+      || action.outcomeUnresolvedInputs.length !== 1
+      || action.outcomeUnresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+      || typeof action.outcomeEvidence !== 'string' || !liveProviderStringTrim(action.outcomeEvidence)
+      || action.skill?.name !== 'Spellbreaker Cut' || action.skill.kind !== 'atk'
+      || action.skill.riders?.bonusWhenBuffRemoved !== 0.5
+      || typeof action.targetId !== 'string' || !liveProviderStringTrim(action.targetId)
+      || action.riderOutcomes != null || action.hypothesisOutcome != null) return null;
+  const outcome = action.legalityEvidence?.outcome;
+  const hypotheses = outcome?.hypotheses;
+  if (!outcome || outcome.status !== 'unresolved'
+      || outcome.reasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+      || !liveHypothesisExactOwnDataKeys(hypotheses,
+        ['schema', 'hypothesisId', 'status', 'probabilitiesAssigned', 'options', 'unresolvedInputs'])
+      || hypotheses.schema !== R445_SPELLBREAKER_HYPOTHESIS_SCHEMA
+      || hypotheses.hypothesisId !== R445_SPELLBREAKER_HYPOTHESIS_ID
+      || hypotheses.status !== 'bounded_symbolic_not_scored'
+      || hypotheses.probabilitiesAssigned !== false
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(hypotheses.unresolvedInputs)
+      || hypotheses.unresolvedInputs.length !== 1
+      || hypotheses.unresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(hypotheses.options)
+      || hypotheses.options.length !== 2) return null;
+  const notApplied = hypotheses.options[0];
+  const applied = hypotheses.options[1];
+  if (!liveHypothesisExactOwnDataKeys(notApplied, ['id', 'bonusApplied', 'evidenceClass'])
+      || notApplied.id !== 'bonus_not_applied' || notApplied.bonusApplied !== false
+      || notApplied.evidenceClass !== 'simulator_assumption'
+      || !liveHypothesisExactOwnDataKeys(applied,
+        ['id', 'bonusApplied', 'bonusWhenBuffRemoved', 'evidenceClass'])
+      || applied.id !== 'bonus_applied' || applied.bonusApplied !== true
+      || applied.bonusWhenBuffRemoved !== 0.5
+      || applied.evidenceClass !== 'simulator_assumption') return null;
+  const executionKey = candidateExecutionIdentity(action);
+  return {
+    id: 'r445-spellbreaker-target-' + index,
+    executionKey,
+    options: [
+      {
+        id: 'bonus_not_applied',
+        assumption: 'Simulator alternative: Spellbreaker Cut does not receive its conditional buff-removal bonus for this target.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
+        policy: LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
+          optionId: 'bonus_not_applied', bonusApplied: false,
+          evidence: 'R445 bounded alternative; event-time trigger application is not source-resolved for this decision.'
+        })
+      },
+      {
+        id: 'bonus_applied',
+        assumption: 'Simulator alternative: Spellbreaker Cut removes a supported buff and receives the canonical +50% rider for this target.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
+        policy: LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
+          optionId: 'bonus_applied', bonusApplied: true,
+          evidence: 'R445 bounded alternative; the +50% rider is canonical, but its event-time application remains a simulator assumption.'
+        })
+      }
+    ]
+  };
+}
+
+/** Expand only R445's finite Spellbreaker outcome, independently per target. */
+function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, legalActions, actorId) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
+    const error = new LIVE_PROVIDER_TYPE_ERROR('conditional outcome expansion requires a trusted hypothesis set');
+    error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
+    throw error;
+  }
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(legalActions) || typeof actorId !== 'string'
+      || !liveProviderStringTrim(actorId)) throw new LIVE_PROVIDER_TYPE_ERROR(
+    'conditional outcome expansion requires current-viewer candidate actions and actor identity');
+  const baseScenarios = hypothesisSet.scenarios;
+  const baseCoverage = hypothesisSet.coverage;
+  if (!baseScenarios.length || baseCoverage?.truncated !== false
+      || baseCoverage.generatedScenarioCount !== baseScenarios.length
+      || baseCoverage.theoreticalScenarioCount !== baseScenarios.length) {
+    fail('LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+      'conditional outcome expansion requires complete existing scenario coverage');
+  }
+  for (let index = 0; index < baseScenarios.length; index += 1) {
+    const scenario = baseScenarios[index];
+    if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioActionRiderOutcomes, scenario)) {
+      fail('LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED',
+        'conditional outcome expansion requires builder-issued scenario capabilities');
+    }
+  }
+
+  const groups = [];
+  const seen = new LIVE_PROVIDER_SET();
+  const prior = liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, baseScenarios[0]);
+  for (let index = 0; index < legalActions.length; index += 1) {
+    const action = legalActions[index];
+    if (action?.skill?.name !== 'Spellbreaker Cut') continue;
+    if (action.actorId !== actorId) fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
+      'Spellbreaker Cut hypotheses must remain bound to the current actor');
+    const executionKey = candidateExecutionIdentity(action);
+    let alreadyExpanded = false;
+    for (let priorIndex = 0; priorIndex < prior.length; priorIndex += 1) {
+      if (prior[priorIndex].candidateExecutionIdentity === executionKey) alreadyExpanded = true;
+    }
+    if (alreadyExpanded) continue;
+    const group = validateR445SpellbreakerOutcomeCandidate(action, actorId, index);
+    if (!group) continue;
+    if (liveProviderSetHas(seen, executionKey)) fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
+      'Spellbreaker outcome groups require unique execution identities');
+    liveProviderSetAdd(seen, executionKey);
+    groups[groups.length] = group;
+  }
+  if (!groups.length) return {
+    hypothesisSet, status: 'no_supported_candidates', addedGroupCount: 0,
+    candidateCount: 0, baseScenarioCount: baseScenarios.length,
+    generatedScenarioCount: baseScenarios.length, probabilitiesAssigned: false
+  };
+
+  let factor = 1;
+  for (let index = 0; index < groups.length; index += 1) {
+    factor *= groups[index].options.length;
+    if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(factor) || factor > 256
+        || baseScenarios.length * factor > 256) return {
+      hypothesisSet, status: 'scenario_budget_exceeded',
+      addedGroupCount: groups.length, candidateCount: groups.length,
+      baseScenarioCount: baseScenarios.length, generatedScenarioCount: baseScenarios.length,
+      maximumScenarioCount: 256, probabilitiesAssigned: false
+    };
+  }
+
+  const scenarios = [];
+  const selected = [];
+  function emit(baseScenario) {
+    const trace = liveProviderArraySlice(baseScenario.hypothesisTrace || [], 0);
+    const policies = liveProviderArraySlice(
+      liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, baseScenario), 0);
+    let suffix = '';
+    for (let index = 0; index < selected.length; index += 1) {
+      const selectedOption = selected[index];
+      liveProviderArrayPush(trace, {
+        groupId: selectedOption.group.id,
+        optionId: selectedOption.option.id,
+        assumption: selectedOption.option.assumption,
+        evidenceClass: selectedOption.option.evidenceClass,
+        evidenceRefs: liveProviderArraySlice(selectedOption.option.evidenceRefs, 0)
+      });
+      liveProviderArrayPush(policies, selectedOption.option.policy);
+      suffix += (suffix ? '+' : '') + selectedOption.group.id + '=' + selectedOption.option.id;
+    }
+    const scenario = {
+      ...baseScenario,
+      scenarioId: LIVE_EMPTY_STRING(baseScenario.scenarioId) + '|r445:' + suffix,
+      hypothesisTrace: trace
+    };
+    liveProviderWeakMapSet(trustedBuiltScenarioAegisOverkillPolicy, scenario,
+      liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, baseScenario));
+    liveProviderWeakMapSet(trustedBuiltScenarioTokenTransitionPolicy, scenario,
+      liveProviderWeakMapGet(trustedBuiltScenarioTokenTransitionPolicy, baseScenario));
+    liveProviderWeakMapSet(trustedBuiltScenarioActionRiderOutcomes, scenario,
+      LIVE_PROVIDER_OBJECT_FREEZE(policies));
+    liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
+  }
+  function visit(baseScenario, groupIndex) {
+    if (groupIndex === groups.length) return emit(baseScenario);
+    const group = groups[groupIndex];
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      liveProviderArrayPush(selected, { group, option: group.options[optionIndex] });
+      visit(baseScenario, groupIndex + 1);
+      selected.length -= 1;
+    }
+  }
+  for (let index = 0; index < baseScenarios.length; index += 1) visit(baseScenarios[index], 0);
+
+  const optionCoverageByGroup = { ...(baseCoverage.optionCoverageByGroup || {}) };
+  for (let index = 0; index < groups.length; index += 1) {
+    optionCoverageByGroup[groups[index].id] = ['bonus_not_applied', 'bonus_applied'];
+  }
+  const evidenceRefs = liveProviderArraySlice(hypothesisSet.hiddenStateSet.evidenceRefs || [], 0);
+  for (let index = 0; index < R445_SPELLBREAKER_EVIDENCE_REFS.length; index += 1) {
+    const ref = R445_SPELLBREAKER_EVIDENCE_REFS[index];
+    if (!liveProviderArrayIncludes(evidenceRefs, ref)) liveProviderArrayPush(evidenceRefs, ref);
+  }
+  liveProviderArraySort(evidenceRefs, (left, right) => left.localeCompare(right));
+  const expanded = {
+    ...hypothesisSet,
+    hypothesisSetId: LIVE_EMPTY_STRING(hypothesisSet.hypothesisSetId) + ':r445-spellbreaker:' + groups.length,
+    hiddenStateSet: { ...hypothesisSet.hiddenStateSet, evidenceRefs, probabilitiesAssigned: false },
+    coverage: {
+      ...baseCoverage,
+      hypothesisGroupCount: baseCoverage.hypothesisGroupCount + groups.length,
+      generatedScenarioCount: scenarios.length,
+      theoreticalScenarioCount: scenarios.length,
+      truncated: false,
+      optionCoverageByGroup,
+      optionCoverageComplete: baseCoverage.optionCoverageComplete !== false
+    },
+    scenarios
+  };
+  trustedHypothesisSets.add(expanded);
+  const frozen = freezeHypothesisGraph(expanded);
+  return {
+    hypothesisSet: frozen, status: 'expanded',
+    addedGroupCount: groups.length, candidateCount: groups.length,
+    baseScenarioCount: baseScenarios.length, generatedScenarioCount: scenarios.length,
+    maximumScenarioCount: 256, probabilitiesAssigned: false
+  };
+}
+
+function resolveTrustedScenarioActionRiderOutcomes(scenario) {
+  if (scenario == null) return LIVE_PROVIDER_OBJECT_FREEZE([]);
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !liveProviderWeakMapHas(trustedScenarioActionRiderOutcomes, scenario)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'action rider outcomes require an exact scenario issued by the maintained scorer');
+  }
+  return liveProviderWeakMapGet(trustedScenarioActionRiderOutcomes, scenario);
+}
+
+function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
+  const policies = resolveTrustedScenarioActionRiderOutcomes(scenario);
+  if (!policies.length) return actions;
+  const byExecutionKey = new LIVE_PROVIDER_MAP();
+  for (let index = 0; index < policies.length; index += 1) {
+    const policy = policies[index];
+    if (!policy || policy.actorId !== actorId || policy.skillName !== 'Spellbreaker Cut'
+        || typeof policy.candidateExecutionIdentity !== 'string'
+        || typeof policy.bonusApplied !== 'boolean' || typeof policy.evidence !== 'string'
+        || !liveProviderStringTrim(policy.evidence)
+        || liveProviderMapHas(byExecutionKey, policy.candidateExecutionIdentity)) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_POLICY_INVALID',
+        'scenario-bound Spellbreaker outcome policy is malformed or duplicated');
+    }
+    liveProviderMapSet(byExecutionKey, policy.candidateExecutionIdentity, policy);
+  }
+  const output = new LIVE_PROVIDER_ARRAY(actions.length);
+  for (let index = 0; index < actions.length; index += 1) {
+    const action = actions[index];
+    const policy = liveProviderMapGet(byExecutionKey, candidateExecutionIdentity(action));
+    if (!policy) {
+      output[index] = action;
+      continue;
+    }
+    if (action.actorId !== actorId || action.skill?.name !== 'Spellbreaker Cut'
+        || action.outcomeStatus !== 'unresolved'
+        || action.outcomeReasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
+        || action.outcomeUnresolvedInputs.length !== 1
+        || action.outcomeUnresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+        || action.riderOutcomes != null) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_SOURCE_CONFLICT',
+        'per-world Spellbreaker candidate conflicts with its source-unresolved outcome contract');
+    }
+    const resolved = cloneCandidateActionForScoring(action);
+    delete resolved.outcomeStatus;
+    delete resolved.outcomeReasonCode;
+    delete resolved.outcomeUnresolvedInputs;
+    delete resolved.outcomeEvidence;
+    resolved.riderOutcomes = { spellbreakerCut: {
+      bonusApplied: policy.bonusApplied, evidence: policy.evidence
+    } };
+    resolved.hypothesisOutcome = {
+      schema: LIVE_ACTION_RIDER_HYPOTHESIS_SCHEMA,
+      outcomeKey: 'spellbreakerCut',
+      optionId: policy.optionId,
+      evidenceClass: 'simulator_assumption'
+    };
+    liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, resolved);
+    output[index] = resolved;
+  }
+  return output;
+}
+
 function candidateContractIdentity(action) {
   record(action, 'candidate action');
   // Decision keys, callback echoes and source receipts are invocation-bound
