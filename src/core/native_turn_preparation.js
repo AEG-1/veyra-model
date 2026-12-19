@@ -1888,26 +1888,15 @@ function createNativeTurnLifecycle({
         { actorId: String(actorId) });
     }
     if (!actor.alive) return { skip: true, afterState: roster, events: [], skipReason: 'actor_not_alive' };
-    let blackSkyRainQueueSnapshot;
-    try {
-      blackSkyRainQueueSnapshot = effects.inspectBlackSkyRainQueue(actor);
-    } catch (error) {
-      const field = error && error.field || 'blackSkyRainQueue';
-      const code = /\.damage$|\.poisonedMultiplier$/.test(field)
-        ? 'NATIVE_TURN_BLACK_SKY_INPUT_INVALID' : 'NATIVE_TURN_STATUS_STATE_INVALID';
-      fail(code, actor.id + '.blackSkyRainQueue failed its own-data snapshot', {
-        actorId: String(actor.id), field,
-        causeCode: error && error.code || null, reason: error && error.reason || null
-      });
-    }
-    const blackSkyRainQueueRows = blackSkyRainQueueSnapshot
-      ? blackSkyRainQueueSnapshot.rows : [];
+    // Do not inspect an unrelated optional queue before the existing
+    // owner-start residual preflights. Some valid non-Rain projections are
+    // caller Proxies whose descriptor trap intentionally rejects unrelated
+    // fields; they must retain the established shield/Stun error precedence.
+    // A present Rain queue is still inspected strictly below, before any
+    // owner-start mutation or candidate target planning.
+    let blackSkyRainQueueSnapshot = null;
+    let blackSkyRainQueueRows = [];
     let hasBlackSkyRainAtStart = false;
-    for (let index = 0; index < blackSkyRainQueueRows.length; index += 1) {
-      if (blackSkyRainQueueRows[index].values.turnsRemaining > 0) {
-        hasBlackSkyRainAtStart = true;
-      }
-    }
     // A positive Stun clock is consumed only after owner-start DoTs. Prove its
     // destination is writable now, before those effects can mutate HP/counters.
     if (stunTurnsBefore > 0 && !actorState.stunTurnsWritable) {
@@ -2038,6 +2027,43 @@ function createNativeTurnLifecycle({
         'Runic/skill co-grant shield residual reached the recipient owner-turn start; component allocation and expiry remain unresolved', {
           actorId: String(actor.id), remaining: runicSkillBundleAtStart.remaining,
           kind: runicSkillBundleAtStart.kind, expiryClock: runicSkillBundleAtStart.expiryClock
+        });
+    }
+
+    // Black Sky queue inspection follows the unrelated shield residual
+    // preflights above, preserving their established precedence, but still
+    // precedes every owner-start ledger validation, target plan and write.
+    // Existing queues retain the strict own-data/Engine-ownership boundary.
+    try {
+      blackSkyRainQueueSnapshot = effects.inspectBlackSkyRainQueue(actor);
+    } catch (error) {
+      const field = error && error.field || 'blackSkyRainQueue';
+      const code = /\\.damage$|\\.poisonedMultiplier$/.test(field)
+        ? 'NATIVE_TURN_BLACK_SKY_INPUT_INVALID' : 'NATIVE_TURN_STATUS_STATE_INVALID';
+      fail(code, actor.id + '.blackSkyRainQueue failed its own-data snapshot', {
+        actorId: String(actor.id), field,
+        causeCode: error && error.code || null, reason: error && error.reason || null
+      });
+    }
+    blackSkyRainQueueRows = blackSkyRainQueueSnapshot
+      ? blackSkyRainQueueSnapshot.rows : [];
+    for (let index = 0; index < blackSkyRainQueueRows.length; index += 1) {
+      if (blackSkyRainQueueRows[index].values.turnsRemaining > 0) {
+        hasBlackSkyRainAtStart = true;
+      }
+    }
+    if (hasBlackSkyRainAtStart && supportBundleAtStart && supportBundleAtStart.remaining > 0) {
+      fail('NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED',
+        'Radiant Guard/Sacred Oath composite expiry cannot overlap an active Black Sky rain owner-start phase', {
+          actorId: String(actor.id), remaining: supportBundleAtStart.remaining,
+          pendingPhases: ['black_sky_rain']
+        });
+    }
+    if (blackSkyRainQueueRows.length > 0 && sacredOathAtStart && sacredOathAtStart.remaining > 0) {
+      fail('NATIVE_TURN_SACRED_OATH_EXPIRY_PHASE_UNRESOLVED',
+        'Sacred Oath expiry cannot overlap a queued Black Sky rain owner-start phase', {
+          actorId: String(actor.id), remaining: sacredOathAtStart.remaining,
+          pendingOwnerStartPhases: ['black_sky_rain']
         });
     }
 
