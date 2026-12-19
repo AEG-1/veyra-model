@@ -1953,7 +1953,7 @@ async function main() {
         ]
       },
       {
-        candidateHandle:null,
+        candidateHandle:'candidate:5',
         scoreRange:{min:-0.5,max:0.1},
         rankRange:{best:1,worst:2}
       },
