@@ -1073,9 +1073,21 @@ for (const [field, value] of [
     side: 'enemy',
     className: 'Warrior'
   });
-  const revokedLedger = Proxy.revocable([], {});
+  let revokedDuringValidation = false;
+  const revokedLedger = Proxy.revocable([], {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key === 'length' && !revokedDuringValidation) {
+        // The canonical validator has already confirmed Array.isArray(proxy).
+        // Revoke while it reads the empty ledger length so the later detached
+        // snapshot exercises its own Array.isArray reflection guard.
+        revokedDuringValidation = true;
+        revokedLedger.revoke();
+      }
+      return value;
+    }
+  });
   attacker.aegisProtections = revokedLedger.proxy;
-  revokedLedger.revoke();
   const actorHp = attacker.hp;
   const actorResource = attacker.resource;
   const defenderHp = defender.hp;
@@ -1097,6 +1109,8 @@ for (const [field, value] of [
   assert.equal(attacker.hp, actorHp);
   assert.equal(attacker.resource, actorResource);
   assert.equal(defender.hp, defenderHp);
+  assert.equal(revokedDuringValidation, true,
+    'the canonical validator must reach the length read before the array becomes revoked');
   assert.equal(attacker.aegisProtections, revokedLedger.proxy,
     'the rejected source ledger remains installed and unchanged');
 }
