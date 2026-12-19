@@ -488,7 +488,7 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
   const fields = [
     'chaosMarks', 'stunTurns', 'burnTurns',
     'burnDamagePenaltyActive', 'burnActionPending',
-    'advanced_resource', 'advanced_resource_max',
+    'advanced_resource', 'advanced_resource_max', 'hp_max',
     'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
     'defense_core_effective', 'equipment_defense',
     'pet_defense_contribution', 'pet_defense_raw_total'

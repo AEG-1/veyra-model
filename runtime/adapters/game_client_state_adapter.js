@@ -80,10 +80,13 @@ const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS = new WeakMap();
+const R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES = new WeakMap();
 const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
+// Exact response/actor capability attached only to the Native row minted from its normalized current-viewer response.
+const R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS = new WeakMap();
 
 function freezeNormalizedSnapshot(value) {
   if (Array.isArray(value)) {
@@ -166,6 +169,14 @@ function readNormalizedR244CurrentViewerBinding(normalizedState) {
   return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
 }
 
+function readNativeR244CurrentViewerProfileBinding(unit, profile) {
+  if (unit === null || typeof unit !== 'object'
+      || profile === null || typeof profile !== 'object') return null;
+  const binding = R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.get(unit);
+  if (!binding || binding.profile !== profile || !binding.sourceResponseIdentity) return null;
+  return binding;
+}
+
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
   const snapshots = unit && typeof unit === 'object'
     ? R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(unit) : null;
@@ -175,6 +186,18 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
       'same-response Native status field is missing its normalizer-owned snapshot', {
         field, valueType: 'uninspectable'
+      });
+  }
+  return snapshot;
+}
+
+function readNormalizedR244MaxHpScaleSnapshot(unit) {
+  const snapshot = unit && typeof unit === 'object'
+    ? R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS.get(unit) : null;
+  if (!snapshot) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PROFILE_SCALE_SNAPSHOT_MISSING',
+      'same-response Native maxHP scale is missing its normalizer-owned snapshot', {
+        field: 'hp_max', valueType: 'uninspectable'
       });
   }
   return snapshot;
@@ -1131,6 +1154,21 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
       clientStateObjectFromEntries(NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
         spec.sourceField, Object.freeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
       ]))));
+    const hpMaxRawValue = reads.hp_max.present ? reads.hp_max.value : undefined;
+    const hpMaxSourceState = sourceFieldStates.hp_max;
+    const hpMaxScaleSnapshot = {
+      sourceField: 'hp_max',
+      sourcePath: rowPath + '.hp_max',
+      state: hpMaxSourceState
+    };
+    if (typeof hpMaxRawValue === 'number' && Number.isFinite(hpMaxRawValue)
+        && hpMaxRawValue >= 0
+        && (hpMaxSourceState === 'number_zero' || hpMaxSourceState === 'number_positive')) {
+      hpMaxScaleSnapshot.value = hpMaxRawValue;
+    }
+    R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS.set(
+      normalizedUnit, Object.freeze(hpMaxScaleSnapshot)
+    );
     units.push(normalizedUnit);
   }
   return units;
@@ -1862,6 +1900,22 @@ function buildGameClientNativeEngineInput({
       pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
     });
   }
+  const currentViewerBinding = normalizedViewerBinding
+    || readNormalizedR244CurrentViewerBinding(normalized);
+  const sourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  const nativeProfileResponseBindingReady = Boolean(
+    sourceResponseIdentity
+      && currentViewerBinding
+      && currentViewerBinding.currentViewerTurnVerified === true
+      && currentViewerBinding.matchId === normalized.match.matchId
+      && currentViewerBinding.turnNo === normalized.match.turnNo
+      && currentViewerBinding.lastLogId === normalized.stream.lastLogId
+      && currentViewerBinding.unitKey === normalized.turn.key
+      && currentViewerBinding.side === normalized.turn.side
+      && typeof currentViewerBinding.actorId === 'string'
+      && currentViewerBinding.actorId.length > 0
+  );
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
       'native Engine roster bridge requires the same-response living current viewer actor');
@@ -2081,6 +2135,7 @@ function buildGameClientNativeEngineInput({
         });
       }
       if (isCurrentViewerActor) {
+        const maxHpScaleSnapshot = readNormalizedR244MaxHpScaleSnapshot(unit);
         nativeUnit.currentCombatProfile = {
           schema: 'veyra.current_viewer_combat_profile.r244.v1',
           source: 'pvp_battle_state.php',
@@ -2095,6 +2150,46 @@ function buildGameClientNativeEngineInput({
           combatStatChannelsComplete: combatProfileComplete,
           fields: combatProfileFieldEvidence
         };
+        const profileChannelSnapshots = [];
+        for (let profileIndex = 0; profileIndex < applicableCombatProfileFields.length; profileIndex += 1) {
+          const { spec, snapshot } = applicableCombatProfileFields[profileIndex];
+          const channel = {
+            engineField: spec.nativeField,
+            sourceField: spec.sourceField,
+            state: snapshot.state
+          };
+          // number_zero/number_positive are emitted only by the R244 strict
+          // finite-number classifier. Pin these primitive values to the
+          // response token; malformed object/function values remain knownness.
+          if ((snapshot.state === 'number_zero' || snapshot.state === 'number_positive')
+              && snapshot.hasOwnDataValue === true
+              && typeof snapshot.value === 'number' && snapshot.value >= 0) {
+            channel.value = snapshot.value;
+          }
+          profileChannelSnapshots[profileChannelSnapshots.length] = Object.freeze(channel);
+        }
+        Object.freeze(profileChannelSnapshots);
+        if (nativeProfileResponseBindingReady
+            && currentViewerBinding.unitKey === battleKey
+            && currentViewerBinding.side === side
+            && currentViewerBinding.actorId === nativeId
+            && currentViewerBinding.matchId === nativeUnit.currentCombatProfile.matchId
+            && currentViewerBinding.turnNo === nativeUnit.currentCombatProfile.turnNo
+            && currentViewerBinding.lastLogId === nativeUnit.currentCombatProfile.lastLogId) {
+          R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(nativeUnit, Object.freeze({
+            sourceResponseIdentity,
+            profile: nativeUnit.currentCombatProfile,
+            profileChannelSnapshots,
+            maxHpScaleSnapshot,
+            actorId: nativeId,
+            actorUnitKey: battleKey,
+            actorSide: side,
+            position: numericSlot,
+            matchId: normalized.match.matchId,
+            turnNo: normalized.match.turnNo,
+            lastLogId: normalized.stream.lastLogId
+          }));
+        }
       }
 
       // Match R245's established page-class comparison exactly. Do not use
@@ -2159,6 +2254,7 @@ module.exports = {
   readNormalizedR244SkillInventoryObservation,
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
+  readNativeR244CurrentViewerProfileBinding,
   readNormalizedR244CombatProfileFieldSnapshot,
   freezeNormalizedR244State
 };
