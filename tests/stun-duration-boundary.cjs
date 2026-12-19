@@ -249,6 +249,79 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
+// A triggered Stun proc may explicitly target the attacker. Its destination
+// counter is validated against the live recipient before the Engine begins
+// the exchange commit; invalid input must not leave HP, shields, resources or
+// any other combatant field partially updated.
+for (const invalidKind of ['missing', 'accessor', 'unsafe', 'non_writable']) {
+  const eventKey = 'stun-attacker-recipient-preflight-' + invalidKind;
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  let getterCalls = 0;
+  if (invalidKind === 'missing') {
+    delete attacker.stunTurns;
+  } else if (invalidKind === 'accessor') {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 0;
+      }
+    });
+  } else if (invalidKind === 'unsafe') {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: 2 ** 54
+    });
+  } else {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      writable: false,
+      value: 0
+    });
+  }
+  const attackerBefore = Object.getOwnPropertyDescriptors(attacker);
+  const defenderBefore = Object.getOwnPropertyDescriptors(defender);
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey,
+    rng: new api.triggers.RandomStream(55004),
+    procConfig: [{
+      name: 'stun-attacker-recipient-preflight',
+      chance: 1,
+      effect: 'stun',
+      recipient: 'attacker',
+      duration: 2
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns'
+      && error.unitRole === 'attacker'
+      && error.reason === ({
+        missing: 'missing_own_data',
+        accessor: 'accessor',
+        unsafe: 'invalid_value',
+        non_writable: 'not_writable'
+      })[invalidKind],
+  'a triggered attacker-recipient Stun proc must reject invalid attacker clocks during preflight');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(attacker), attackerBefore,
+    'attacker-recipient Stun preflight must leave the attacker entirely unchanged');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(defender), defenderBefore,
+    'attacker-recipient Stun preflight must leave the defender entirely unchanged');
+  assert.equal(getterCalls, 0,
+    'attacker-recipient Stun preflight must inspect the counter descriptor without invoking its getter');
+}
+
+
 // The direct application receipt returns the exact Stun clock committed by
 // its descriptor transaction. The Engine proc consumer uses this return value
 // instead of reopening the caller-owned target after commit.
