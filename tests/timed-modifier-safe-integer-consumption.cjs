@@ -1274,9 +1274,11 @@ for (const kind of ['mana', 'oath']) {
   const originalManaTurns = Object.getOwnPropertyDescriptor(target, 'manaShieldTurns');
   const originalLayerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
   const proxyTarget = new Proxy(target, {
-    set(inner, key, value, receiver) {
-      if (key === 'partyArmorPenTurns') return false;
-      return Reflect.set(inner, key, value, receiver);
+    defineProperty(inner, key, descriptor) {
+      // Party AP commits use the descriptor destination path, not [[Set]].
+      // Reject its planned decrement so the test enters the outer rollback.
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) return false;
+      return Reflect.defineProperty(inner, key, descriptor);
     }
   });
 
