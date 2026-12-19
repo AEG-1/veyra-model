@@ -76,7 +76,8 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   max: Math.max,
   min: Math.min,
   round: Math.round,
-  stringTrim: String.prototype.trim
+  stringTrim: String.prototype.trim,
+  objectFreeze: Object.freeze
 });
 
 function materialStringTrim(value) {
@@ -1520,7 +1521,7 @@ function readDeterministicTokenLedgerDescriptor(unit, field, { required = false 
     error.reason = 'accessor';
     throw error;
   }
-  return Object.freeze({
+  return MATERIAL_STATE_INTRINSICS.objectFreeze({
     value: descriptor.value,
     writable: descriptor.writable === true,
     enumerable: descriptor.enumerable === true,
