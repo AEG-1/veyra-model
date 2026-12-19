@@ -213,4 +213,71 @@ function assertMeteorTargetShieldAccessor({ nested }) {
 assertMeteorTargetShieldAccessor({nested:false});
 assertMeteorTargetShieldAccessor({nested:true});
 
+
+/*
+ * Delayed Meteor target liveness is part of a preflighted queue transaction.
+ * A Proxy [[Get]] cannot hide a descriptor-confirmed live target, and unsafe
+ * accessor/reflection cases fail before queue consumption or target damage.
+ */
+{
+ const queued=cast({seed:53528,resource:0});
+ const originalHp=queued.target.hp;
+ let aliveGetCalls=0;
+ const proxy=new Proxy(queued.target,{
+  get(target,key,receiver){
+   if(key==='alive'){aliveGetCalls+=1;return false;}
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[proxy]);
+ assert.equal(events.length,1,'a Proxy get trap cannot suppress a live delayed Meteor target');
+ assert.equal(events[0].source,'Meteor Sigil');
+ assert.equal(events[0].tag,'delayed_explosion');
+ assert.ok(queued.target.hp<originalHp);
+ assert.equal(aliveGetCalls,0,'Meteor resolution must never read alive through Proxy [[Get]]');
+ assert.equal(queued.owner.meteorQueue.length,0);
+}
+
+{
+ const queued=cast({seed:53529,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ let getterCalls=0;
+ Object.defineProperty(queued.target,'alive',{
+  configurable:true,enumerable:true,
+  get(){getterCalls+=1;return true;}
+ });
+ assert.throws(()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]),error=>
+  error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+   && error.field==='alive' && error.reason==='accessor');
+ assert.equal(getterCalls,0,'Meteor resolution must not invoke an own alive accessor');
+ assert.equal(queued.target.hp,originalHp);
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'invalid liveness must fail before any queued Meteor is consumed');
+}
+
+{
+ const queued=cast({seed:53530,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ let aliveGetCalls=0;
+ const proxy=new Proxy(queued.target,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive')throw new Error('Meteor alive descriptor unavailable');
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  },
+  get(target,key,receiver){
+   if(key==='alive'){aliveGetCalls+=1;return false;}
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ assert.throws(()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[proxy]),error=>
+  error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+   && error.field==='alive' && error.reason==='reflection_failure');
+ assert.equal(aliveGetCalls,0);
+ assert.equal(queued.target.hp,originalHp);
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'descriptor reflection failure must preserve the full pending queue');
+}
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
