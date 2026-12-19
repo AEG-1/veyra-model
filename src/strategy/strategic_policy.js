@@ -10,6 +10,7 @@ const { resolveDeterministicAttackPreview } = __require("src/strategy/determinis
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
+const NativeActionCatalog = __require("src/actions/native_action_catalog.js");
 const {
   readAdvancedResource,
   applyResourceTransition,
@@ -1527,6 +1528,20 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   // Readiness validates that snapshot against the exact current-viewer action;
   // every later settlement read uses the detached frozen record rather than
   // touching the caller-owned transition a second time.
+  if (tokenTransitionPolicy != null
+      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
+        || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
+        || typeof tokenTransitionPolicy.actorId !== 'string'
+        || !materialStringTrim(tokenTransitionPolicy.actorId)
+        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
+        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
+        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
+        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
+        || tokenTransitionPolicy.canonicalCost < 0
+        || (tokenTransitionPolicy.hypothesisOnlyCandidate !== undefined
+          && tokenTransitionPolicy.hypothesisOnlyCandidate !== true))) {
+    throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
+  }
   const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
     transition,
     skillName: action.skill.name,
@@ -1538,31 +1553,12 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     actorTokensMaxPresent: true,
     actorTokensMaxValue: actorTokensMax
   });
-  if (!preparedTransition.affordable) {
-    throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
-  }
   const detachedTransition = preparedTransition.tokenTransition;
-  NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
-    action,
-    transition: preparedTransition
-  });
 
   let effectiveCost = detachedTransition.cost;
   let effectiveCostPhase = detachedTransition.costPhase;
   let effectiveGain = detachedTransition.gain;
   let effectiveGainOnlyIfActorAlive = detachedTransition.gainOnlyIfActorAlive;
-  if (tokenTransitionPolicy != null
-      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
-        || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
-        || typeof tokenTransitionPolicy.actorId !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.actorId)
-        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
-        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
-        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
-        || tokenTransitionPolicy.canonicalCost < 0)) {
-    throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
-  }
   // A scenario's token alternative is limited to one exact current Native
   // candidate. Multi-ply continuation actions—including other token-bearing
   // skills used by the same actor—retain the canonical Native settlement.
@@ -1570,6 +1566,49 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     && action.actorId === tokenTransitionPolicy.actorId
     && canonicalCost === tokenTransitionPolicy.canonicalCost
     && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity;
+  const hypothesisOnlyFreeProc = tokenPolicyMatchesCandidate
+    && tokenTransitionPolicy.hypothesisOnlyCandidate === true
+    && tokenTransitionPolicy.costMode === 'free_proc'
+    && tokenTransitionPolicy.costPhase === 'before_action'
+    && tokenTransitionPolicy.gainMode === 'none'
+    && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+    && actorTokens < canonicalCost;
+  if (!preparedTransition.affordable && !hypothesisOnlyFreeProc) {
+    throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
+  }
+  if (hypothesisOnlyFreeProc) {
+    const legalityEvidence = inspectMaterialOwnField(action, 'legalityEvidence');
+    const tokenCostEvidence = legalityEvidence.state === 'value'
+      ? inspectMaterialOwnField(legalityEvidence.value, 'tokenCost') : { state: 'missing' };
+    const readiness = tokenCostEvidence.state === 'value'
+      ? inspectMaterialOwnField(tokenCostEvidence.value, 'readiness') : { state: 'missing' };
+    const status = readiness.state === 'value'
+      ? inspectMaterialOwnField(readiness.value, 'status') : { state: 'missing' };
+    const currentTokens = readiness.state === 'value'
+      ? inspectMaterialOwnField(readiness.value, 'currentTokens') : { state: 'missing' };
+    const requiredTokens = readiness.state === 'value'
+      ? inspectMaterialOwnField(readiness.value, 'requiredTokens') : { state: 'missing' };
+    const remainingAfterCost = readiness.state === 'value'
+      ? inspectMaterialOwnField(readiness.value, 'remainingAfterCost') : { state: 'missing' };
+    if (status.state !== 'value' || status.value !== 'blocked'
+        || currentTokens.state !== 'value' || currentTokens.value !== actorTokens
+        || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost
+        || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
+      throw new TypeError('hypothesis-only free-proc candidate must retain exact Native blocked-readiness evidence');
+    }
+    if (!NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+      action, action.actorId, actorTokens, actorTokensMax, canonicalCost)) {
+      // Scored candidate clones lose object identity by design. The exact
+      // source-issued candidate is instead bound by the private scenario
+      // capability and matching execution identity; this branch intentionally
+      // does not attempt to brand the clone.
+    }
+  } else {
+    NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action,
+      transition: preparedTransition
+    });
+  }
   if (tokenPolicyMatchesCandidate) {
     if (!['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
         || !['before_action', 'after_action'].includes(tokenTransitionPolicy.costPhase)
