@@ -159,14 +159,19 @@ async function runGroup(groupName, options = {}) {
 }
 
 async function main(argv = process.argv.slice(2)) {
-  if (argv.length > 1) {
-    process.stderr.write('Usage: node scripts/run-test-groups.js [all|fast|group-name]\n');
+  const flags = argv.filter(arg => arg.startsWith('--'));
+  const positional = argv.filter(arg => !arg.startsWith('--'));
+  if (positional.length > 1 || flags.some(flag => flag !== '--fast')) {
+    process.stderr.write('Usage: node scripts/run-test-groups.js [all|fast|group-name] [--fast]\n');
     return 2;
   }
 
-  const selection = argv[0] || 'all';
-  const fast = selection === 'fast';
-  const groups = selection === 'all' || fast
+  const selection = positional[0] || 'all';
+  // `fast` (all groups) and `<group> --fast` both defer the explicitly
+  // inventoried heavy simulator fixtures. Those run in the separate
+  // simulator-fixtures workflow, on main, nightly and on demand.
+  const fast = selection === 'fast' || flags.includes('--fast');
+  const groups = selection === 'all' || selection === 'fast'
     ? TEST_GROUP_ORDER
     : TEST_GROUPS[selection] ? [selection] : null;
   if (!groups) {
@@ -182,7 +187,7 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   process.stdout.write(fast
-    ? `\nPASS draft fast smoke subset (${groups.length} groups; ${PARALLEL_TESTS.length} heavy fixtures deferred; NOT full validation)\n`
+    ? `\nPASS fast smoke subset (${groups.length} group${groups.length === 1 ? '' : 's'}; ${PARALLEL_TESTS.length} heavy fixtures deferred to the simulator-fixtures workflow; NOT the full heavy tier)\n`
     : `\nPASS test contract (${groups.length} groups)\n`);
   return 0;
 }
