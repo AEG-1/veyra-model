@@ -1856,6 +1856,8 @@ assert.equal(privateProjectedTauntResult.coverage.hypothesisGroupCount, 0,
   'an unallowlisted private skill string cannot create Taunt lifecycle alternatives');
 assert.ok(privateProjectedTauntResult.coverage.unmodeledMechanics.some(row =>
   row.disposition === 'taunt_skill_identity_unestablished'));
+assert.equal(JSON.stringify(privateProjectedTauntResult).includes('PRIVATE_TAUNT_SKILL'), false,
+  'a well-formed unallowlisted skill identity is not retained in policy diagnostics or scenarios');
 
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
