@@ -2811,7 +2811,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(readiness.requiredTokens, 6);
   assert.equal(readiness.remainingAfterCost, 34);
   assert.equal(event.tokenSettlement.provenance.decisionSourceBinding.currentViewerDecisionIdentity.matchId,
-    7002, 'settlement provenance must remain bound to the same match response');
+    '7002', 'settlement provenance must remain bound to the same match response');
   const costObservation = event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations.fields
     .find(field => field.field === 'cost');
   assert.equal(costObservation.sourcePresent, true);
