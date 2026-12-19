@@ -508,6 +508,58 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
+// A callback from an earlier staged write must not mutate a later
+// staged source and have that mutation silently overwritten by the next
+// write. Verify the complete mixed before/after read-set between writes.
+{
+  const target = makeTarget('owner-turn-cooldown-write-mutates-miracle-thread', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    miracleThreadHealCut: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-staged-write-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownWriteCallback = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'oathShieldCooldown' && !cooldownWriteCallback) {
+        cooldownWriteCallback = true;
+        const miracleDescriptor = Object.getOwnPropertyDescriptor(inner, 'miracleThreadHealCut');
+        Object.defineProperty(inner, 'miracleThreadHealCut', {
+          ...miracleDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownWriteCallback, true,
+    'the first staged cooldown write must exercise the later-field callback');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the cooldown transaction must roll back after mutating a later staged field');
+  assert.equal(target.miracleThreadHealCut, 1,
+    'the callback-mutated Miracle Thread counter must be restored, not overwritten');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'Party AP must not commit after an earlier staged write mutates a later source');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-staged-write-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison clock must roll back with the staged-field transaction');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
