@@ -85,7 +85,7 @@ const trainingStart = engineWorkflow.indexOf('  modular_source_training_evaluati
 const trainingEnd = engineWorkflow.indexOf('  modular-source-validation:', trainingStart);
 assert.ok(trainingStart >= 0 && trainingEnd > trainingStart);
 const trainingJob = engineWorkflow.slice(trainingStart, trainingEnd);
-assert.ok(trainingJob.includes('npm run test:training-evaluation'));
+assert.ok(trainingJob.includes('node scripts/run-test-groups.js training-evaluation --fast'));
 assert.ok(trainingJob.includes('uses: actions/download-artifact@v4'),
   'training evaluation must consume the exact generated source/build artifact');
 assert.ok(trainingJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'));
