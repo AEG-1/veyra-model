@@ -1261,6 +1261,8 @@ function projectActorPrivateCombatProfile(unit) {
     } else {
       state = actorObservationClassifyCombatProfileValue(valueRead);
     }
+    const proof = r244Proofs && actorObservationHasOwn(r244Proofs, spec.engineField)
+      ? r244Proofs[spec.engineField] : null;
     let value;
     if (state === 'number_zero' || state === 'number_positive') {
       const validNumericValue = valueRead.status === 'data' && typeof valueRead.value === 'number'
@@ -1270,8 +1272,6 @@ function projectActorPrivateCombatProfile(unit) {
       if (!validNumericValue) state = 'source_value_mismatch';
       else { value = valueRead.value; knownCount += 1; }
     }
-    const proof = r244Proofs && actorObservationHasOwn(r244Proofs, spec.engineField)
-      ? r244Proofs[spec.engineField] : null;
     const provenance = proof ? 'r244_same_response_declared'
       : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
         : sourceStatesAuthoritative ? 'source_field_state_projection'
