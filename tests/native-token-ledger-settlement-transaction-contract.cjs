@@ -1809,6 +1809,35 @@ function noMutationResolver({ state }) {
     assert.equal(result.roster[0].tokensMax, undefined);
   }
 
+
+  {
+    const candidate = action();
+    candidate.skill = skillRules.getSkill('Heal');
+    candidate.tokenTransition.cost = healCost;
+    const suppliedRoster = makeRoster();
+    let maximumGetterCalls = 0;
+    Object.defineProperty(suppliedRoster[0], 'tokensMax', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        maximumGetterCalls += 1;
+        return 40;
+      }
+    });
+    let resolverCalls = 0;
+    const result = chooseHeal(candidate, ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), events: [], uncertainty: [] };
+    }, suppliedRoster);
+    assert.equal(result.failure?.code, 'STRATEGY_TOKEN_LEDGER_STATE_INVALID');
+    assert.equal(result.failure?.field, 'tokensMax');
+    assert.equal(result.failure?.reason, 'accessor');
+    assert.equal(maximumGetterCalls, 0,
+      'policy token maximum preflight must reject an accessor without invoking it');
+    assert.equal(resolverCalls, 0,
+      'an accessor-backed token maximum must reject before action resolver dispatch');
+  }
+
   // The deterministic consumer uses the same shared settlement projection as
   // NativeTransition for both debit phases and the post-action life gate.
   for (const costPhase of ['before_action', 'after_action']) {
