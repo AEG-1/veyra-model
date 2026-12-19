@@ -4356,9 +4356,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   const nativeDefineProperty = Object.defineProperty;
   const originalHasOwn = Object.getOwnPropertyDescriptor(Object, 'hasOwn');
   const originalFreeze = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  const originalHasOwnProperty = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
   let poisonTriggered = false;
   let poisonedHasOwnCalls = 0;
   let poisonedFreezeCalls = 0;
+  let poisonedHasOwnPropertyCalls = 0;
   let selector = null;
   let info = null;
   const options = new Proxy({}, {
@@ -4379,16 +4381,24 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
             throw new Error('ambient Object.freeze must not control post-Proxy policy metadata');
           }
         });
+        nativeDefineProperty(Object.prototype, 'hasOwnProperty', {
+          ...originalHasOwnProperty,
+          value() {
+            poisonedHasOwnPropertyCalls += 1;
+            throw new Error('ambient hasOwnProperty must not control decision-kernel option setup');
+          }
+        });
       }
       return Reflect.ownKeys(target);
     }
   });
   try {
-    selector = PolicyRuntime.withPolicySelector(options);
+    selector = DecisionKernel.withLiveHypothesisProvider(options);
     info = PolicyRuntime.getCompactPolicyInfo();
   } finally {
     nativeDefineProperty(Object, 'hasOwn', originalHasOwn);
     nativeDefineProperty(Object, 'freeze', originalFreeze);
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', originalHasOwnProperty);
   }
   assert.equal(poisonTriggered, true,
     'the options ownKeys callback must poison the page Object intrinsics');
@@ -4396,8 +4406,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'selector option checks must use the captured Object.hasOwn');
   assert.equal(poisonedFreezeCalls, 0,
     'compact policy info must use the captured Object.freeze');
+  assert.equal(poisonedHasOwnPropertyCalls, 0,
+    'the public decision-kernel wrapper must use a captured own-property check');
   assert.equal(typeof selector.chooseMove, 'function');
   assert.equal(typeof selector.hypothesisChooseMove, 'function');
+  assert.equal(typeof selector.hypothesisAnalysisProvider, 'function');
   assert.ok(info.featureCount > 0);
   assert.equal(Object.isFrozen(info), true,
     'compact policy metadata remains frozen after the hostile callback');
