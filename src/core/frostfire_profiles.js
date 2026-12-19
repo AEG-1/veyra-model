@@ -12,6 +12,14 @@ const FROSTFIRE_PROFILES = __require("data/unit_frostfire_profiles.json");
 const FROSTFIRE_OBJECT_KEYS = Object.keys;
 const FROSTFIRE_NUMBER_IS_FINITE = Number.isFinite;
 const FROSTFIRE_OBJECT_FREEZE = Object.freeze;
+const FROSTFIRE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
+function frostfireArrayWrite(array, index, value) {
+  FROSTFIRE_OBJECT_DEFINE_PROPERTY(array, index, {
+    value, enumerable: true, writable: true, configurable: true
+  });
+  return value;
+}
 
 function observedFrostfireRate(unitId) {
   const profile = FROSTFIRE_PROFILES.units[String(unitId)] || null;
@@ -70,7 +78,7 @@ function historicalFrostfireRateCandidates() {
     for (let rateIndex = 0; rateIndex < rates.length; rateIndex += 1) {
       if (rates[rateIndex] === profile.rate) { seen = true; break; }
     }
-    if (!seen) rates[rates.length] = profile.rate;
+    if (!seen) frostfireArrayWrite(rates, rates.length, profile.rate);
   }
   // Keep the result order deterministic without dispatching through a
   // page-replaced Array.prototype.sort after source callbacks have run.
@@ -78,10 +86,10 @@ function historicalFrostfireRateCandidates() {
     const value = rates[index];
     let insertion = index;
     while (insertion > 0 && rates[insertion - 1] > value) {
-      rates[insertion] = rates[insertion - 1];
+      frostfireArrayWrite(rates, insertion, rates[insertion - 1]);
       insertion -= 1;
     }
-    rates[insertion] = value;
+    frostfireArrayWrite(rates, insertion, value);
   }
   return FROSTFIRE_OBJECT_FREEZE({
     schema: 'veyra.frostfire.historical_rate_candidates.v1',

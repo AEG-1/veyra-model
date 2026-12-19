@@ -59,6 +59,8 @@ const TOKEN_BOUNDARY_WEAK_SET_ADD = WeakSet.prototype.add;
 const TOKEN_BOUNDARY_WEAK_SET_HAS = WeakSet.prototype.has;
 const TOKEN_BOUNDARY_WEAK_SET_DELETE = WeakSet.prototype.delete;
 const TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR();
+const TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR();
+const TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES = TOKEN_BOUNDARY_OBJECT_FREEZE([]);
 
 function tokenBoundaryWeakMapGet(map, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_MAP_GET, map, [key]);
@@ -113,7 +115,20 @@ function tokenBoundaryArraySplice(array, start) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SPLICE, array, [start]);
 }
 function tokenBoundaryArrayPush(array, value) {
-  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_PUSH, array, [value]);
+  // Array.prototype.push uses [[Set]] for its indexed write, so capturing the
+  // method does not prevent a page-installed Array.prototype[n] setter from
+  // swallowing a newly published row. Define the next own slot directly with
+  // the captured Object.defineProperty intrinsic instead. Passing the numeric
+  // index lets the intrinsic perform property-key conversion without consulting
+  // a replaceable page-realm String binding.
+  const index = array.length;
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(array, index, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  return array.length;
 }
 
 function tokenBoundaryJsonStringify(value) {
@@ -224,7 +239,7 @@ function tokenBoundaryUniqueArray(values) {
   for (let index = 0; index < values.length; index += 1) {
     if (tokenBoundarySetHas(seen, values[index])) continue;
     tokenBoundarySetAdd(seen, values[index]);
-    unique[unique.length] = values[index];
+    tokenBoundaryArrayPush(unique, values[index]);
   }
   return unique;
 }
@@ -235,8 +250,8 @@ function tokenBoundaryHasOwn(target, key) {
 
 function tokenBoundaryArraySlice(values, start, end) {
   const args = [];
-  if (arguments.length > 1) args[0] = start;
-  if (arguments.length > 2) args[1] = end;
+  if (arguments.length > 1) tokenBoundaryArrayPush(args, start);
+  if (arguments.length > 2) tokenBoundaryArrayPush(args, end);
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SLICE, values, args);
 }
 
@@ -2156,7 +2171,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       const pairKey = TOKEN_BOUNDARY_STRING(targetId) + '\u0000' + TOKEN_BOUNDARY_STRING(recipientKey);
       if (!tokenBoundarySetHas(expectedPairs, pairKey)) {
         tokenBoundarySetAdd(expectedPairs, pairKey);
-        expectedPairsList[expectedPairsList.length] = pairKey;
+        tokenBoundaryArrayPush(expectedPairsList, pairKey);
         }
       }
     }
@@ -2291,7 +2306,7 @@ function validateResourceTransition(transition, skillName) {
   }
 }
 
-function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
+function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allowUnaffordable = false) {
   if (!envelope || typeof envelope !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
   }
@@ -2391,7 +2406,9 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     throw error;
   }
   ledger = prepared.tokenTransition;
-  if (!prepared.affordable) return { affordable: false, tokenTransition: ledger };
+  if (!prepared.affordable && !allowUnaffordable) {
+    return { affordable: false, tokenTransition: ledger };
+  }
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'
@@ -2505,7 +2522,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       }
     }
   }
-  return { affordable: true, tokenTransition: ledger };
+  return { affordable: prepared.affordable, tokenTransition: ledger };
 }
 
 
@@ -3200,7 +3217,8 @@ function createNativeLegalActionProvider({
   runtimeSkillInventoryProviderId = null,
   runtimeSkillInventoryProviderConfigHash = null,
   requireDecisionBindingEcho = false,
-  unresolvedAvailabilityPolicy = 'exclude_skill'
+  unresolvedAvailabilityPolicy = 'exclude_skill',
+  collectHypothesisOnlyTokenCandidates = false
 } = {}) {
   if (typeof availabilityProvider !== 'function') throw new TypeError('availabilityProvider is required and must return explicit evidence-bearing assessments for all seven eligibility gates');
   if (typeof actionEnvelopeProvider !== 'function') throw new TypeError('actionEnvelopeProvider is required');
@@ -3220,6 +3238,9 @@ function createNativeLegalActionProvider({
   if (!TOKEN_BOUNDARY_NUMBER_IS_INTEGER(maxActions) || maxActions < 1 || maxActions > 10000) throw new RangeError('maxActions must be in [1,10000]');
   if (typeof requireRuntimeSkillInventory !== 'boolean') throw new TypeError('requireRuntimeSkillInventory must be boolean');
   if (typeof requireDecisionBindingEcho !== 'boolean') throw new TypeError('requireDecisionBindingEcho must be boolean');
+  if (typeof collectHypothesisOnlyTokenCandidates !== 'boolean') {
+    throw new TypeError('collectHypothesisOnlyTokenCandidates must be boolean');
+  }
   if (!tokenBoundaryArrayIncludes(['error', 'exclude_skill'], unresolvedAvailabilityPolicy)) {
     throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
   }
@@ -3347,6 +3368,7 @@ function createNativeLegalActionProvider({
       decisionContext, actorId, runtimeInventory.skillNames
     );
     const legal = [];
+    const hypothesisOnlyTokenCandidates = [];
     const skillNames = runtimeInventory.candidateSkillNames || runtimeInventory.skillNames;
     // Preserve why every class-kit skill entered or did not enter the native
     // legal set. The paired counterfactual adapter consumes this report; it
@@ -3408,7 +3430,7 @@ function createNativeLegalActionProvider({
             availability: null, target: null, actionEnvelopes: []
           } } : {})
         });
-        continue;
+        if (!collectHypothesisOnlyTokenCandidates) continue;
       }
 
       const currentViewerSkillDescriptor = currentViewerSkillDescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding(
@@ -3439,23 +3461,43 @@ function createNativeLegalActionProvider({
       );
       if (availability.status === 'unknown') {
         const unresolvedGates = tokenBoundaryArraySlice(availability.unresolvedGates);
-        tokenBoundaryMapSet(skillDispositionByName, skillName, {
-          skillName, kind: skill.kind, status: 'unresolved',
-          reasonCode: 'unknown_availability_gate',
-          reason: `one or more eligibility gates for ${skillName} cannot be established from this decision state`,
-          unresolvedGates,
-          evidence: {
-            availabilityEvidence: availability.evidence,
-            gates: tokenBoundaryClone(availability.gates),
-            unresolvedGateDetails: tokenBoundaryArrayMap(unresolvedGates, gateName => ({
-              gateName, reason: availability.gates[gateName].reason, evidence: availability.gates[gateName].evidence
-            })),
-            policy: 'exclude_this_skill_keep_other_independently_validated_actions'
-          },
-          ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-            availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
-          } } : {})
-        });
+        const availabilityDiagnosticEvidence = {
+          availabilityEvidence: availability.evidence,
+          gates: tokenBoundaryClone(availability.gates),
+          unresolvedGateDetails: tokenBoundaryArrayMap(unresolvedGates, gateName => ({
+            gateName, reason: availability.gates[gateName].reason, evidence: availability.gates[gateName].evidence
+          })),
+          policy: 'exclude_this_skill_keep_other_independently_validated_actions'
+        };
+        if (tokenReadiness.status === 'blocked') {
+          // Keep the established primary disposition for a canonical token
+          // affordability failure. The opt-in conditional path may inspect
+          // other gates, but an unresolved non-token gate must not rewrite the
+          // original Native token-readiness diagnosis.
+          const tokenBlockedDisposition = tokenBoundaryMapGet(skillDispositionByName, skillName);
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
+            ...tokenBlockedDisposition,
+            unresolvedGates,
+            evidence: {
+              ...tokenBlockedDisposition.evidence,
+              availability: availabilityDiagnosticEvidence
+            },
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            } } : {})
+          });
+        } else {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'unknown_availability_gate',
+            reason: `one or more eligibility gates for ${skillName} cannot be established from this decision state`,
+            unresolvedGates,
+            evidence: availabilityDiagnosticEvidence,
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            } } : {})
+          });
+        }
         continue;
       }
       if (availability.status === 'unavailable') {
@@ -3889,6 +3931,7 @@ function createNativeLegalActionProvider({
       }
       const targetSignatures = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
       const actionStartIndex = legal.length;
+      const hypothesisOnlyTokenStartIndex = hypothesisOnlyTokenCandidates.length;
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
       let unresolvedActionEnvelope = false;
@@ -3957,7 +4000,8 @@ function createNativeLegalActionProvider({
           unresolvedActionEnvelope = true;
           break;
         }
-        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster);
+        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster,
+          collectHypothesisOnlyTokenCandidates && tokenReadiness.status === 'blocked');
         const tokenTransition = envelopeCheck.tokenTransition;
         if (skillName === 'Aegis Intervention') {
           const specRecipients = tokenBoundaryArraySort(tokenBoundaryArrayMap(spec.targetMetadata?.aegisRecipientIds || [], value => TOKEN_BOUNDARY_STRING(value)));
@@ -3971,7 +4015,7 @@ function createNativeLegalActionProvider({
               });
           }
         }
-        if (!envelopeCheck.affordable) {
+        if (!envelopeCheck.affordable && !collectHypothesisOnlyTokenCandidates) {
           tokenBoundaryArrayPush(envelopeRejections, {
             targetId: spec.targetId == null ? null : TOKEN_BOUNDARY_STRING(spec.targetId),
             targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
@@ -3983,6 +4027,10 @@ function createNativeLegalActionProvider({
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
           });
           continue;
+        }
+        if (envelopeCheck.affordable !== (tokenReadiness.status === 'satisfied')) {
+          fail('STRATEGY_TOKEN_HYPOTHESIS_CANDIDATE_AFFORDABILITY_MISMATCH',
+            `${skillName} token readiness changed between Native preflight and its validated action envelope`);
         }
 
         const envelopeEvidenceSnapshot = snapshotActionEnvelopeEvidence(envelope);
@@ -4176,8 +4224,14 @@ function createNativeLegalActionProvider({
             } : {})
           }
         };
-        if (legal.length >= maxActions) fail('STRATEGY_LEGAL_ACTION_LIMIT', `legal action count exceeds configured limit ${maxActions}`);
-        tokenBoundaryArrayPush(legal, action);
+        if (legal.length + hypothesisOnlyTokenCandidates.length >= maxActions) {
+          fail('STRATEGY_LEGAL_ACTION_LIMIT', `native candidate count exceeds configured limit ${maxActions}`);
+        }
+        if (tokenReadiness.status === 'blocked') {
+          tokenBoundaryArrayPush(hypothesisOnlyTokenCandidates, action);
+        } else {
+          tokenBoundaryArrayPush(legal, action);
+        }
       }
       if (unresolvedActionEnvelope) {
         // A previously emitted Heal candidate may have had a complete envelope,
@@ -4185,6 +4239,7 @@ function createNativeLegalActionProvider({
         // eligible recipient has a complete multiplier. Remove only this skill's
         // candidates; all other independently validated actions remain intact.
         legal.length = actionStartIndex;
+        hypothesisOnlyTokenCandidates.length = hypothesisOnlyTokenStartIndex;
         const unresolvedInputs = tokenBoundaryArraySort(tokenBoundaryUniqueArray(
           tokenBoundaryArrayFlatMap(tokenBoundaryArrayFilter(envelopeRejections,
             row => tokenBoundaryArrayIncludes(['heal_multiplier_incomplete', 'action_envelope_input_unknown'], row.reasonCode)),
@@ -4215,19 +4270,46 @@ function createNativeLegalActionProvider({
         continue;
       }
       const generatedCount = legal.length - actionStartIndex;
+      const hypothesisOnlyGeneratedCount = hypothesisOnlyTokenCandidates.length - hypothesisOnlyTokenStartIndex;
       const unresolvedHealOutcome = healOutcomeState?.status === 'unresolved' ? healOutcomeState : null;
       const unresolvedConditionalOutcome = conditionalOutcomeState?.status === 'unresolved' ? conditionalOutcomeState : null;
-      if (unresolvedHealOutcome && generatedCount !== validatedSpecs.length) {
+      // Simulator-only token-blocked proposals are independently validated
+      // candidates too, but deliberately live outside the ordinary legal array.
+      // Count both destinations for the exhaustive target-set invariant.
+      const retainedCandidateCount = generatedCount + hypothesisOnlyGeneratedCount;
+      if (unresolvedHealOutcome && retainedCandidateCount !== validatedSpecs.length) {
         fail('STRATEGY_HEAL_OUTCOME_CANDIDATE_SET_PARTIAL',
           'an outcome-unresolved Heal action set must retain every independently validated eligible target');
       }
-      if (unresolvedConditionalOutcome && generatedCount !== validatedSpecs.length) {
+      if (unresolvedConditionalOutcome && retainedCandidateCount !== validatedSpecs.length) {
         fail('STRATEGY_ACTION_OUTCOME_CANDIDATE_SET_PARTIAL',
           'an outcome-unresolved action set must retain every independently validated eligible target');
       }
       const unresolvedOutcome = unresolvedConditionalOutcome || unresolvedHealOutcome;
       const outcomeUnresolved = unresolvedOutcome !== null;
-      const disposition = {
+      const disposition = tokenReadiness.status === 'blocked' ? {
+        skillName, kind: skill.kind,
+        status: 'excluded',
+        reasonCode: 'token_affordability_blocked',
+        reason: `actor has ${tokenReadiness.currentTokens} tokens; ${skillName} requires ${tokenReadiness.requiredTokens}`,
+        legalActionCount: 0,
+        hypothesisOnlyTokenCandidateCount: hypothesisOnlyGeneratedCount,
+        targetCandidateCount: validatedSpecs.length,
+        targetSetEvidence: targetSet.evidence,
+        targetCoverage: tokenBoundaryClone(targetCoverage),
+        ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+        envelopeRejections,
+        evidence: {
+          tokenReadiness: tokenBoundaryClone(tokenReadiness),
+          candidatePool: 'Native-issued-simulator-only; never part of the ordinary legal-action set',
+          nonTokenGates: 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+        },
+        ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+          availability: tokenBoundaryClone(availabilityCallbackBinding),
+          target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
+          actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
+        } } : {})
+      } : {
         skillName, kind: skill.kind,
         status: outcomeUnresolved && generatedCount === validatedSpecs.length ? 'legal_candidates_outcome_unresolved'
           : generatedCount === 0 ? 'excluded'
@@ -4278,11 +4360,24 @@ function createNativeLegalActionProvider({
     for (let actionIndex = 0; actionIndex < legal.length; actionIndex += 1) {
       tokenBoundaryDeepFreeze(legal[actionIndex]);
     }
+    for (let actionIndex = 0; actionIndex < hypothesisOnlyTokenCandidates.length; actionIndex += 1) {
+      const candidate = hypothesisOnlyTokenCandidates[actionIndex];
+      tokenBoundaryDeepFreeze(candidate);
+      tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES, candidate,
+        TOKEN_BOUNDARY_OBJECT_FREEZE({
+          actorId: TOKEN_BOUNDARY_STRING(actorId),
+          actorTokens: actor.tokens,
+          actorTokensMax: actor.tokensMax,
+          canonicalCost: candidate.skill.cost,
+          decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null
+        }));
+    }
     const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
       actorId: TOKEN_BOUNDARY_STRING(actorId),
       decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
       decisionBinding: decisionBinding ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionBinding)) : null,
       providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
+      hypothesisOnlyTokenCandidates: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(hypothesisOnlyTokenCandidates)),
       runtimeInventory: TOKEN_BOUNDARY_OBJECT_FREEZE({
         skillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(runtimeInventory.skillNames)),
         candidateSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(runtimeInventory.candidateSkillNames || runtimeInventory.skillNames)),
@@ -4521,6 +4616,24 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
         || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action)
         || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(action)) return false;
   }
+  const hypothesisCandidates = issuerRecord.metadata.hypothesisOnlyTokenCandidates;
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypothesisCandidates)
+      || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(hypothesisCandidates)) return false;
+  if (hypothesisCandidates.length > 0
+      && (typeof issuerRecord.metadata.decisionKey !== 'string'
+        || !tokenBoundaryStringTrim(issuerRecord.metadata.decisionKey))) return false;
+  for (let index = 0; index < hypothesisCandidates.length; index += 1) {
+    const candidate = hypothesisCandidates[index];
+    const binding = candidate && typeof candidate === 'object'
+      ? tokenBoundaryWeakMapGet(TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES, candidate) : null;
+    if (!candidate || typeof candidate !== 'object'
+        || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(candidate)
+        || !binding
+        || binding.actorId !== issuerRecord.metadata.actorId
+        || binding.decisionKey !== issuerRecord.metadata.decisionKey
+        || binding.canonicalCost !== candidate.skill?.cost
+        || binding.actorTokens !== candidate.legalityEvidence?.tokenCost?.readiness?.currentTokens) return false;
+  }
   let descriptor;
   try {
     descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
@@ -4533,9 +4646,53 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
     && descriptor.value === issuerRecord.metadata);
 }
 
+function getNativeDecisionMetadataForIssuedActionSet(actions) {
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)) return null;
+  let descriptor;
+  try {
+    descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!descriptor || descriptor.enumerable !== false
+      || !tokenBoundaryHasOwn(descriptor, 'value')
+      || !verifyNativeDecisionMetadataForIssuedActionSet(actions, descriptor.value)) {
+    return null;
+  }
+  return descriptor.value;
+}
+
+function getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(actions) {
+  const metadata = getNativeDecisionMetadataForIssuedActionSet(actions);
+  return metadata ? metadata.hypothesisOnlyTokenCandidates
+    : TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES;
+}
+
+function getNativeHypothesisOnlyTokenCandidateBinding(action) {
+  return action && typeof action === 'object'
+    ? tokenBoundaryWeakMapGet(TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES, action) || null
+    : null;
+}
+
+function isNativeHypothesisOnlyTokenCandidate(
+  action, actorId, actorTokens, actorTokensMax, canonicalCost, decisionKey
+) {
+  const binding = getNativeHypothesisOnlyTokenCandidateBinding(action);
+  if (!binding) return false;
+  return (actorId === undefined || binding.actorId === actorId)
+    && (actorTokens === undefined || binding.actorTokens === actorTokens)
+    && (actorTokensMax === undefined || binding.actorTokensMax === actorTokensMax)
+    && (canonicalCost === undefined || binding.canonicalCost === canonicalCost)
+    && (decisionKey === undefined || binding.decisionKey === decisionKey);
+}
+
 module.exports = {
   createNativeLegalActionProvider,
   verifyNativeDecisionMetadataForIssuedActionSet,
+  getNativeDecisionMetadataForIssuedActionSet,
+  getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet,
+  getNativeHypothesisOnlyTokenCandidateBinding,
+  isNativeHypothesisOnlyTokenCandidate,
   createNativeCatalogStochasticSearchRuntime,
   // Export the pure schema validator so its support-target multiset contract
   // can be regression-tested independently of currently catalogued skills.

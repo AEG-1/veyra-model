@@ -4,6 +4,10 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const currentViewerProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const LiveMechanics = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicHypothesisPolicyConsumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 
 function assertOwnedConfigurationFailure(options, field) {
   assert.throws(
@@ -280,6 +284,352 @@ const CurrentViewerSkillDescriptorMetadata =
   assert.equal(actions[0].tokenTransition.cost, 5);
   assert.equal(actions[0].resourceTransition, null,
     'R189 explicitly defines Heal with no Advanced Resource transition');
+
+  // An unaffordable Heal must remain absent from the legal array while the
+  // Native catalog retains a separate, issuer-branded proposal after rerunning
+  // availability, target coverage and the complete action-envelope contract.
+  const blockedPayload = structuredClone(payload);
+  blockedPayload.teams.ally.players_by_num['1'].tokens = 4;
+  const blockedNormalized = gameClientState.normalizeGameClientBattleState(blockedPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const blockedBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: blockedPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const blockedSourceSkill = blockedPayload.me.skills[0];
+  const blockedDescriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: blockedNormalized.match.matchId,
+    lastLogId: blockedNormalized.stream.lastLogId,
+    turnNo: blockedNormalized.match.turnNo,
+    actorBattleKey: blockedNormalized.turn.key,
+    viewerUserId: blockedNormalized.me.userId,
+    viewerSide: blockedNormalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: blockedNormalized.decision.pageUserIdType,
+    skills: [{
+      id: blockedSourceSkill.id,
+      name: blockedSourceSkill.name,
+      targetType: blockedSourceSkill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(blockedSourceSkill, 0)
+    }]
+  });
+  const blockedContext = {
+    ...blockedBridge.context,
+    rootConstruction: {
+      matchId: blockedNormalized.match.matchId,
+      lastLogId: blockedNormalized.stream.lastLogId,
+      turnNo: blockedNormalized.match.turnNo,
+      actorBattleKey: blockedNormalized.turn.key,
+      viewerUserId: blockedNormalized.me.userId,
+      viewerSide: blockedNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: blockedDescriptorBinding,
+    gameClientState: blockedPayload,
+    gameClientNormalizedState: blockedNormalized,
+    gameClientNativeIdToBattleKey: blockedBridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: blockedBridge.actorBattleKey,
+    gameClientActorId: blockedBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const blockedProvider = currentViewerProvider.createCurrentViewerNativeLegalActionProvider();
+  const blockedActions = blockedProvider(blockedBridge.roster, blockedBridge.actorId, blockedContext);
+  const conditionalCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(blockedActions);
+  assert.equal(blockedActions.length, 0,
+    'a token-blocked action must never enter the ordinary Native legal-action array');
+  assert.equal(conditionalCandidates.length, 1,
+    'a token-blocked but otherwise validated candidate is retained in the private hypothesis-only pool');
+  assert.equal(conditionalCandidates[0].skill.name, 'Heal');
+  assert.equal(conditionalCandidates[0].tokenTransition.cost, 5);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.status, 'blocked');
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.currentTokens, 4);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.requiredTokens, 5);
+  assert.equal(conditionalCandidates[0].legalityEvidence.tokenCost.readiness.remainingAfterCost, null);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    conditionalCandidates[0], blockedBridge.actorId, 4, 40, 5), true,
+  'the sidecar candidate carries a private Native issuer binding to actor, balance, cap and cost');
+  const conditionalTokenBinding =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(conditionalCandidates[0]);
+  assert.equal(Object.isFrozen(conditionalTokenBinding), true,
+    'the decision-local balance/cap issuer snapshot is immutable');
+  assert.equal(conditionalTokenBinding.actorTokens, 4);
+  assert.equal(conditionalTokenBinding.actorTokensMax, 40);
+  assert.equal(conditionalTokenBinding.canonicalCost, 5);
+  const blockedDecisionMetadata =
+    NativeActionCatalog.getNativeDecisionMetadataForIssuedActionSet(blockedActions);
+  assert.equal(typeof blockedDecisionMetadata.decisionKey, 'string');
+  assert.ok(blockedDecisionMetadata.decisionKey.length > 0);
+  assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    blockedActions, blockedActions._nativeDecisionMetadata), true,
+  'the ordinary empty set retains its verified Native disposition and private candidate pool');
+
+  const tokenHypotheses = LiveMechanics.buildLiveMechanicsHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: blockedBridge.actorId,
+    currentRoster: blockedBridge.roster,
+    currentLegalActions: blockedActions,
+    nativeIdToBattleKey: blockedBridge.nativeIdToBattleKey,
+    eventEvidence: {
+      matchId: '7001',
+      turnNo: 4,
+      cursor: {
+        sinceLogId: 12,
+        lastLogId: 12,
+        status: 'contiguous_response_batch_only'
+      },
+      logRows: [],
+      attackObservations: [],
+      supportObservations: [],
+      effectObservations: []
+    },
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.ok(tokenHypotheses,
+    'an issuer-bound blocked candidate creates a bounded mechanics hypothesis set');
+  const conditionalProviderCalls = [];
+  const conditionalConsumerResult =
+    StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+      hypothesisSet: tokenHypotheses,
+      actorId: blockedBridge.actorId,
+      legalActions: blockedActions,
+      candidateSetProvider({
+        scenario,
+        baselineLegalActions,
+        hypothesisOnlyTokenCandidates: worldConditionalCandidates,
+        tokenTransitionPolicy
+      }) {
+        conditionalProviderCalls.push({
+          policy: tokenTransitionPolicy,
+          candidateCount: worldConditionalCandidates.length
+        });
+        if (tokenTransitionPolicy?.hypothesisOnlyCandidate === true) {
+          assert.equal(worldConditionalCandidates.length, 1,
+            'the consumer exposes only the exact candidate bound to this free-proc world');
+          return { legalActions: worldConditionalCandidates, complete: true };
+        }
+        return {
+          legalActions: baselineLegalActions,
+          complete: true,
+          metadata: blockedActions._nativeDecisionMetadata
+        };
+      },
+      policyOptions: {
+        actionResolvers: {
+          Heal({ state, action }) {
+            const afterState = structuredClone(state);
+            const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+            assert.ok(target, 'the conditional Heal resolves against a target in this mechanics world');
+            target.hp = Math.min(Number(target.maxHP ?? target.hp_max ?? 100),
+              Number(target.hp ?? 0) + 5);
+            target.alive = target.hp > 0;
+            return { afterState, events: [], uncertainty: [] };
+          }
+        }
+      }
+    });
+  assert.equal(conditionalProviderCalls.length, tokenHypotheses.scenarios.length);
+  const conditionalPolicyRows = conditionalProviderCalls
+    .filter(row => row.policy && row.policy.hypothesisOnlyCandidate === true);
+  assert.equal(conditionalPolicyRows.length, 1,
+    'only the exact scorer-issued free-proc world receives the conditional-admission capability');
+  assert.equal(conditionalPolicyRows[0].policy.candidateExecutionIdentity,
+    LiveHypothesisDecision.candidateExecutionIdentity(conditionalCandidates[0]));
+  assert.equal(conditionalPolicyRows[0].policy.costMode, 'free_proc');
+  assert.equal(conditionalPolicyRows[0].policy.gainMode, 'none');
+  assert.equal(conditionalPolicyRows[0].policy.nativeDecisionKey, blockedDecisionMetadata.decisionKey);
+  assert.equal(conditionalPolicyRows[0].candidateCount, 1);
+  const cloneSubstitutionCalls = [];
+  for (const includeOriginal of [false, true]) {
+    let providerCallCount = 0;
+    assert.throws(() =>
+      StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+        hypothesisSet: tokenHypotheses,
+        actorId: blockedBridge.actorId,
+        legalActions: blockedActions,
+        candidateSetProvider({
+          baselineLegalActions,
+          hypothesisOnlyTokenCandidates: issuedCandidates,
+          tokenTransitionPolicy
+        }) {
+          if (tokenTransitionPolicy?.hypothesisOnlyCandidate !== true) {
+            return { legalActions: baselineLegalActions, complete: true };
+          }
+          providerCallCount += 1;
+          const replacement = structuredClone(issuedCandidates[0]);
+          // Preserve actor/skill/target execution identity and the Native
+          // decision key while changing an own-data transition field. A clone
+          // must not inherit the private WeakMap issuer's free-proc exception.
+          replacement.tokenTransition.cost = 0;
+          cloneSubstitutionCalls.push({ includeOriginal, policy: tokenTransitionPolicy });
+          return {
+            legalActions: includeOriginal ? [issuedCandidates[0], replacement] : [replacement],
+            complete: true
+          };
+        },
+        policyOptions: {
+          actionResolvers: {
+            Heal({ state, action }) {
+              const afterState = structuredClone(state);
+              const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+              assert.ok(target);
+              target.hp = Math.min(Number(target.maxHP ?? target.hp_max ?? 100),
+                Number(target.hp ?? 0) + 5);
+              target.alive = target.hp > 0;
+              return { afterState, events: [], uncertainty: [] };
+            }
+          }
+        }
+      }),
+      error => error?.code === 'STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'a caller provider cannot substitute a clone for a Native-issued conditional candidate'
+    );
+    assert.equal(providerCallCount, 1,
+      'the cloned candidate is rejected immediately after the per-world provider returns');
+  }
+  assert.equal(cloneSubstitutionCalls.length, 2);
+
+  assert.ok(conditionalConsumerResult.worldPolicyEvaluations.some(row => row.candidateCount === 1),
+    'the conditional candidate reaches the per-world policy evaluation after complete Native validation');
+  assert.equal(conditionalConsumerResult.probabilitiesAssigned, false);
+  assert.equal(conditionalConsumerResult.liveSubmissionAuthorized, false);
+
+  // A new response cursor issues a different Native decision while preserving
+  // the same transport-facing Heal identity. An old hypothesis set must not
+  // borrow the new decision's sidecar candidate.
+  const alternatePayload = structuredClone(blockedPayload);
+  alternatePayload.last_log_id = 13;
+  const alternateNormalized = gameClientState.normalizeGameClientBattleState(alternatePayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const alternateBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: alternatePayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const alternateSourceSkill = alternatePayload.me.skills[0];
+  const alternateDescriptorBinding =
+    CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      matchId: alternateNormalized.match.matchId,
+      lastLogId: alternateNormalized.stream.lastLogId,
+      turnNo: alternateNormalized.match.turnNo,
+      actorBattleKey: alternateNormalized.turn.key,
+      viewerUserId: alternateNormalized.me.userId,
+      viewerSide: alternateNormalized.turn.side,
+      pageUserId: 'u-1',
+      pageUserIdType: alternateNormalized.decision.pageUserIdType,
+      skills: [{
+        id: alternateSourceSkill.id,
+        name: alternateSourceSkill.name,
+        targetType: alternateSourceSkill.target,
+        tokenCost: null,
+        resourceCost: null,
+        requiresFullResource: false,
+        descriptorMetadata:
+          CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(alternateSourceSkill, 0)
+      }]
+    });
+  const alternateContext = {
+    ...alternateBridge.context,
+    rootConstruction: {
+      matchId: alternateNormalized.match.matchId,
+      lastLogId: alternateNormalized.stream.lastLogId,
+      turnNo: alternateNormalized.match.turnNo,
+      actorBattleKey: alternateNormalized.turn.key,
+      viewerUserId: alternateNormalized.me.userId,
+      viewerSide: alternateNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: alternateDescriptorBinding,
+    gameClientState: alternatePayload,
+    gameClientNormalizedState: alternateNormalized,
+    gameClientNativeIdToBattleKey: alternateBridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: alternateBridge.actorBattleKey,
+    gameClientActorId: alternateBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const alternateActions = blockedProvider(
+    alternateBridge.roster, alternateBridge.actorId, alternateContext
+  );
+  const alternateCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(alternateActions);
+  const alternateMetadata =
+    NativeActionCatalog.getNativeDecisionMetadataForIssuedActionSet(alternateActions);
+  assert.equal(alternateCandidates.length, 1);
+  assert.equal(LiveHypothesisDecision.candidateExecutionIdentity(alternateCandidates[0]),
+    LiveHypothesisDecision.candidateExecutionIdentity(conditionalCandidates[0]),
+  'the second decision deliberately preserves the same actor/skill/target/cost execution identity');
+  assert.notEqual(alternateMetadata.decisionKey, blockedDecisionMetadata.decisionKey,
+    'a new response cursor produces a distinct Native decision key');
+  let crossDecisionProviderCalls = 0;
+  assert.throws(() => StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: tokenHypotheses,
+    actorId: alternateBridge.actorId,
+    legalActions: alternateActions,
+    candidateSetProvider() {
+      crossDecisionProviderCalls += 1;
+      return { legalActions: alternateCandidates, complete: true };
+    },
+    policyOptions: {
+      actionResolvers: {
+        Heal({ state, action }) {
+          const afterState = structuredClone(state);
+          const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+          assert.ok(target);
+          target.hp = Math.min(100, Number(target.hp || 0) + 5);
+          target.alive = target.hp > 0;
+          return { afterState, events: [], uncertainty: [] };
+        }
+      }
+    }
+  }), error => error?.code === 'STRATEGIC_HYPOTHESIS_NATIVE_DECISION_MISMATCH',
+  'an earlier hypothesis decision cannot be scored against a later Native decision');
+  assert.equal(crossDecisionProviderCalls, 0,
+    'the cross-decision mismatch is rejected before caller candidate-provider code runs');
+
+  assert.throws(() => LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: blockedBridge.actorId,
+    baselineState: blockedBridge.roster,
+    sourceCursor: {
+      sinceLogId: 12,
+      lastLogId: 12,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'forged-native-token-free-proc',
+      rationale: 'A marker alone must not authorize a conditional Native candidate.',
+      evidenceRefs: ['fixture://forged-token-candidate'],
+      options: [{
+        id: 'forged-free-proc',
+        assumption: 'This unissued candidate is not a valid simulator proposal.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://forged-token-candidate'],
+        patches: [],
+        engineAssumptions: {
+          tokenTransitionPolicy: structuredClone(conditionalPolicyRows[0].policy)
+        }
+      }, {
+        id: 'ordinary-baseline-world',
+        assumption: 'The ordinary legal-action world requires no conditional admission.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://forged-token-candidate'],
+        patches: []
+      }]
+    }]
+  }), /exact Native-issued affordability-blocked candidate/,
+  'a caller cannot forge conditional candidate admission without the original Native issuer capability');
 }
 
 console.log('PASS current-viewer provider composition boundary');
