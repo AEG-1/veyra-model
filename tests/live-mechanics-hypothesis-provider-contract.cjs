@@ -10252,6 +10252,52 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share'));
   assert.equal(directWorlds.length, 10);
   assert.equal(subtractWorlds.length, 10);
+  assert.ok(directWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === null),
+  'each direct-recipient world retains its unmatched rate derivation in the immutable scenario trace');
+  assert.ok(subtractWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'matched_historical_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === 138),
+  'each subtractive world retains the matched Aegis rate count in the immutable scenario trace');
+
+  const rateEvidenceActions = [
+    { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
+    { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, kind: 'atk', targetId: 'paladin-1' }
+  ];
+  const rateEvidenceRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: result,
+    actorId: 'paladin-1',
+    legalActions: rateEvidenceActions,
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.6 : 0.4
+      })) };
+    }
+  });
+  assert.equal(rateEvidenceRanking.worldCount, 21);
+  const rateEvidenceCandidate = rateEvidenceRanking.rankedCandidates[0];
+  assert.equal(rateEvidenceCandidate.availabilityByWorld.length, 21);
+  for (const world of rateEvidenceCandidate.availabilityByWorld) {
+    const traceEvidence = world.hypothesisTrace[0].rateEvidence;
+    const dispositionEvidence = world.candidateDisposition.hypothesisAssumptions[0].rateEvidence;
+    assert.deepEqual(dispositionEvidence, traceEvidence,
+      'candidate disposition must retain the same denominator-specific evidence as its source world');
+    if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local')) {
+      assert.equal(dispositionEvidence.disposition, 'borrowed_unmatched_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, null);
+    } else if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share')) {
+      assert.equal(dispositionEvidence.disposition, 'matched_historical_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, 138);
+    }
+  }
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'borrowed_unmatched_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === null));
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'matched_historical_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === 138));
+
   assert.ok(group.options
     .filter(option => option.id.includes('aegis-target-damage-recipient-local'))
     .every(option => option.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
