@@ -1569,32 +1569,38 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     }
 
     function inspectLiveSourceUnit(unit) {
-      if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return null;
-      const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
-      const id = descriptors.id;
-      const side = descriptors.side;
-      const alive = descriptors.alive;
-      const hp = descriptors.hp;
-      const states = descriptors.sourceFieldStates;
-      if (!hasOwnValue(id) || !id.enumerable
-          || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
-          || !hasOwnValue(side) || !side.enumerable
-          || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
-          || !hasOwnValue(alive) || !alive.enumerable || alive.value !== true
-          || !hasOwnValue(hp) || !hp.enumerable
-          || typeof hp.value !== 'number' || hp.value !== hp.value
-          || hp.value === Infinity || hp.value === -Infinity || hp.value <= 0
-          || !hasOwnValue(states) || !states.enumerable
-          || !states.value || typeof states.value !== 'object'
-          || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
-      const statesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(states.value);
-      if (statesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && statesPrototype !== null) return null;
-      const stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
-      const aliveState = stateDescriptors.alive;
-      const hpState = stateDescriptors.hp;
-      if (!hasOwnValue(aliveState) || !aliveState.enumerable || aliveState.value !== 'boolean_true'
-          || !hasOwnValue(hpState) || !hpState.enumerable || hpState.value !== 'number_positive') return null;
-      return { id: id.value, side: side.value };
+      try {
+        if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return null;
+        const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
+        const id = descriptors.id;
+        const side = descriptors.side;
+        const alive = descriptors.alive;
+        const hp = descriptors.hp;
+        const states = descriptors.sourceFieldStates;
+        if (!hasOwnValue(id) || !id.enumerable
+            || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
+            || !hasOwnValue(side) || !side.enumerable
+            || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
+            || !hasOwnValue(alive) || !alive.enumerable || alive.value !== true
+            || !hasOwnValue(hp) || !hp.enumerable
+            || typeof hp.value !== 'number' || hp.value !== hp.value
+            || hp.value === Infinity || hp.value === -Infinity || hp.value <= 0
+            || !hasOwnValue(states) || !states.enumerable
+            || !states.value || typeof states.value !== 'object'
+            || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
+        const statesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(states.value);
+        if (statesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && statesPrototype !== null) return null;
+        const stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
+        const aliveState = stateDescriptors.alive;
+        const hpState = stateDescriptors.hp;
+        if (!hasOwnValue(aliveState) || !aliveState.enumerable || aliveState.value !== 'boolean_true'
+            || !hasOwnValue(hpState) || !hpState.enumerable || hpState.value !== 'number_positive') return null;
+        return { id: id.value, side: side.value };
+      } catch (_reflectionError) {
+        // Proxy descriptor/prototype traps are untrusted source evidence. An
+        // unreadable participant is not a living source-bound identity.
+        return null;
+      }
     }
 
     let applier = null;
