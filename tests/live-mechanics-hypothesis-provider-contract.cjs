@@ -2655,21 +2655,24 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       skip: projected.tauntSkipNextOwnerEnd,
       source: projected.tauntSource
     });
-    effects.advanceOwnerTurn(caster);
-    const afterFirstOwnerEndTurns = projected.tauntTurnsRemaining > 0
-      ? projected.tauntTurnsRemaining - (projected.tauntSkipNextOwnerEnd ? 0 : 1) : 0;
-    assert.deepEqual(effects.validateTauntState(caster), {
-      turns: afterFirstOwnerEndTurns,
-      skip: false,
-      source: afterFirstOwnerEndTurns > 0 ? projected.tauntSource : null
-    }, 'the first owner-end consumes a fresh latch without decrementing the duration');
-    if (afterFirstOwnerEndTurns > 0) {
+    let expectedTurns = projected.tauntTurnsRemaining;
+    let expectedSkip = projected.tauntSkipNextOwnerEnd;
+    let expectedSource = projected.tauntSource;
+    for (let ownerEndIndex = 0; ownerEndIndex < 3; ownerEndIndex += 1) {
+      expectedTurns = expectedTurns > 0
+        ? expectedTurns - (expectedSkip ? 0 : 1) : 0;
+      expectedSkip = false;
+      if (expectedTurns === 0) expectedSource = null;
       effects.advanceOwnerTurn(caster);
       assert.deepEqual(effects.validateTauntState(caster), {
-        turns: afterFirstOwnerEndTurns - 1,
-        skip: false,
-        source: afterFirstOwnerEndTurns > 1 ? projected.tauntSource : null
-      }, 'subsequent owner-ends decrement the remaining duration');
+        turns: expectedTurns,
+        skip: expectedSkip,
+        source: expectedSource
+      }, ownerEndIndex === 0
+        ? 'the first owner-end consumes a fresh latch without decrementing'
+        : ownerEndIndex === 1
+          ? 'the next owner-end decrements the remaining duration'
+          : 'expiry clears the caster-owned source and leaves a zero, unlatched tuple');
     }
   }
 }
