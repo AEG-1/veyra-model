@@ -62,6 +62,26 @@ const capabilityGuardSource = calibrationRunnerSource.slice(
 assert.ok(capabilityGuardSource.includes(
   "verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack)"
 ), 'an issued plan must reproduce its canonical digest whenever its private capability is consumed');
+
+{
+  const planCore = {
+    schema: Runner.PLAN_SCHEMA,
+    nested: { calibrationSeedIds: ['calibration-a', 'calibration-b'], cells: [{ policies: ['policy-a'] }] }
+  };
+  const issuedPlanShape = Object.freeze({
+    ...planCore,
+    planSha256: Stack.Learning.digest(planCore)
+  });
+  assert.equal(Runner.verifyCalibrationPlanIntegrity(issuedPlanShape, Stack), true,
+    'the issued-plan integrity validator admits an unchanged nested plan');
+  issuedPlanShape.nested.cells[0].policies[0] = 'mutated-policy';
+  assert.throws(
+    () => Runner.verifyCalibrationPlanIntegrity(issuedPlanShape, Stack),
+    error => error.code === 'R495_V4_ARTIFACT_DIGEST_MISMATCH',
+    'mutating a nested plan value after shallow freeze invalidates the issued plan digest'
+  );
+}
+
 assert.match(calibrationRunnerSource,
   /requireCalibrationPlanCapability\(\s*frozenPlan,\s*'calibration execution',\s*Stack\s*\)/,
   'root execution must revalidate the exact issued plan before reading calibration seed inventory');
