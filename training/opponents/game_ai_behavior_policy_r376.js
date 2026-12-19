@@ -1067,7 +1067,7 @@ function makeActorProfile(profile = {}) {
   const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
-  if (!['first_legal', 'lowest_hp_fraction'].includes(supportTargetRule)) {
+  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal'].includes(supportTargetRule)) {
     const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
@@ -1150,8 +1150,17 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
 function applySupportTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'heal'
       || profile.supportTargetRule === 'first_legal') return selected;
-  if (profile.supportTargetRule !== 'lowest_hp_fraction') {
+  if (!['lowest_hp_fraction', 'highest_nominal_base_heal'].includes(profile.supportTargetRule)) {
     const error = new TypeError('unsupported support target rule in normalized actor profile');
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+
+  const useHighestNominalBaseHeal = profile.supportTargetRule === 'highest_nominal_base_heal';
+  const healRate = getSkill(selected.skill)?.healRate;
+  if (useHighestNominalBaseHeal
+      && (typeof healRate !== 'number' || !Number.isFinite(healRate) || healRate <= 0)) {
+    const error = new TypeError('nominal base-heal triage requires a positive canonical Heal rate');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
   }
@@ -1164,6 +1173,7 @@ function applySupportTargetPreference(profile, input, selected) {
   }
   const byRef = new Map();
   const publicByRef = new Map();
+  const publicReadSet = [];
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('support triage requires unique structural observation references');
@@ -1172,8 +1182,16 @@ function applySupportTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
     }
+  }
+  // A later recipient descriptor trap can mutate an earlier recipient after
+  // its row was captured. Reconfirm the complete roster read set before any
+  // health value is used for candidate ranking.
+  if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
+    const error = new TypeError('Heal recipient public state changed during roster snapshot');
+    error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+    throw error;
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
@@ -1210,22 +1228,54 @@ function applySupportTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
+    if (useHighestNominalBaseHeal) {
+      const unmodeledRecipientModifiers = [];
+      if ((typeof health.poisonTurns === 'number' && Number.isSafeInteger(health.poisonTurns)
+          && health.poisonTurns > 0) || health.poisoned === true) {
+        unmodeledRecipientModifiers.push('poison_reduction');
+      }
+      if (typeof health.miracleThreadHealCut === 'number'
+          && Number.isSafeInteger(health.miracleThreadHealCut)
+          && health.miracleThreadHealCut > 0) {
+        unmodeledRecipientModifiers.push('miracle_thread_heal_cut');
+      }
+      if (unmodeledRecipientModifiers.length > 0) {
+        const error = new TypeError(
+          'R390 nominal base-heal ranking cannot estimate Engine-applied healing for a recipient with known unmodeled reductions'
+        );
+        error.code = 'R390_HEAL_MODIFIERS_UNMODELED';
+        error.targetRef = targetRef;
+        error.unmodeledRecipientModifiers = unmodeledRecipientModifiers;
+        throw error;
+      }
+    }
+    const nominalBaseHealAmount = useHighestNominalBaseHeal
+      ? Math.min(maxHP - hp, Math.round(maxHP * healRate))
+      : null;
     return {
       candidate: row,
       healthFraction: hp / maxHP,
+      nominalBaseHealAmount,
       slot: targetSlot,
       index: candidateIndex
     };
   });
-  ranked.sort((left, right) => left.healthFraction - right.healthFraction
-    || left.slot - right.slot
-    || left.index - right.index);
+  if (useHighestNominalBaseHeal) {
+    ranked.sort((left, right) => right.nominalBaseHealAmount - left.nominalBaseHealAmount
+      || left.healthFraction - right.healthFraction
+      || left.slot - right.slot
+      || left.index - right.index);
+  } else {
+    ranked.sort((left, right) => left.healthFraction - right.healthFraction
+      || left.slot - right.slot
+      || left.index - right.index);
+  }
   return ranked[0].candidate;
 }
 // Native support targeting consumes allied public state. Detach the exact
 // scalar fields through own data descriptors so accessors, inherited values
 // and throwing proxies cannot execute caller code or masquerade as known HP.
-function snapshotSupportRecipientPublicState(unit) {
+function snapshotSupportRecipientPublicState(unit, readSet) {
   let wrapperDescriptor;
   try {
     wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
@@ -1247,18 +1297,76 @@ function snapshotSupportRecipientPublicState(unit) {
   if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
   const snapshot = Object.create(null);
-  for (const field of ['alive', 'hp', 'maxHP']) {
-    let descriptor;
+  const fieldDescriptors = Object.create(null);
+  for (const field of [
+    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+  ]) {
+    let descriptor = null;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(publicSource, field);
+      descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
-      continue;
+      // Preserve absence as unknown. The candidate validation below will
+      // reject a missing value; the read-set confirmation also rejects any
+      // descriptor that appears after this capture.
     }
+    fieldDescriptors[field] = descriptor;
     if (!descriptor || descriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
   }
+  readSet.push({
+    unit,
+    wrapperDescriptor,
+    publicSource,
+    fieldDescriptors
+  });
   return snapshot;
+}
+function sameSupportRecipientOwnDescriptor(current, captured) {
+  if (captured === null) return current === undefined;
+  if (!current || current.enumerable !== captured.enumerable
+      || current.configurable !== captured.configurable) return false;
+  const currentHasValue = Object.prototype.hasOwnProperty.call(current, 'value');
+  const capturedHasValue = Object.prototype.hasOwnProperty.call(captured, 'value');
+  if (currentHasValue !== capturedHasValue) return false;
+  if (currentHasValue) {
+    return current.writable === captured.writable
+      && Object.is(current.value, captured.value);
+  }
+  return Object.is(current.get, captured.get) && Object.is(current.set, captured.set);
+}
+function confirmSupportRecipientPublicStateReadSet(readSet) {
+  const confirmEntry = entry => {
+    const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
+    if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+      return false;
+    }
+    for (const field of [
+      'maxHP', 'hp', 'alive', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+    ]) {
+      const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
+      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
+        return false;
+      }
+    }
+    return true;
+  };
+  try {
+    // First walk in reverse capture order: a later recipient's trap that
+    // mutates an earlier row is observed when that earlier row is confirmed.
+    for (let index = readSet.length - 1; index >= 0; index -= 1) {
+      if (!confirmEntry(readSet[index])) return false;
+    }
+    // Then walk forward: an earlier row's trap during the reverse pass may
+    // mutate a later row that was already checked. The second direction
+    // confirms those later rows after the reverse-pass callbacks have run.
+    for (let index = 0; index < readSet.length; index += 1) {
+      if (!confirmEntry(readSet[index])) return false;
+    }
+  } catch (_reflectionError) {
+    return false;
+  }
+  return true;
 }
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
@@ -1277,6 +1385,7 @@ function applyReviveTargetPreference(profile, input, selected) {
   }
   const byRef = new Map();
   const publicByRef = new Map();
+  const publicReadSet = [];
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('Revive triage requires unique structural observation references');
@@ -1285,8 +1394,13 @@ function applyReviveTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
     }
+  }
+  if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
+    const error = new TypeError('Revive recipient public state changed during roster snapshot');
+    error.code = 'R376_REVIVE_TARGET_OBSERVATION_INVALID';
+    throw error;
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill

@@ -970,6 +970,8 @@ function createR376OpponentPolicyDescriptor(options = {}) {
 
 const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1';
 const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
+const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v2';
+const R390_NOMINAL_BASE_HEAL_TARGET_RULE = 'highest_nominal_base_heal';
 
 function normalizeR380SupportProfile(profile, label) {
   const normalized = snapshotR376ActorProfile(profile, label);
@@ -1022,7 +1024,6 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
           // this descriptor adds the immutable policy identity only.
           return base.selectAction(input);
         } catch (error) {
-          // Preserve actor rotation and target history on any rejected decision.
           base.restoreState(beforeSelection);
           throw error;
         }
@@ -1036,6 +1037,85 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
         targetInformation: 'same_side_actor_observable_hp_and_max_hp',
         tieBreak: 'lowest_structural_slot_then_candidate_index',
         qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
+function normalizeR390NominalBaseHealProfile(profile, label) {
+  const normalized = snapshotR376ActorProfile(profile, label);
+  if (normalized.supportTargetRule != null
+      && normalized.supportTargetRule !== R390_NOMINAL_BASE_HEAL_TARGET_RULE) {
+    const error = new TypeError(label + '.supportTargetRule is fixed by the R390 nominal base-heal policy');
+    error.code = 'R390_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+  // The version and support rule are both part of the underlying R376 config digest.
+  normalized.supportTargetRule = R390_NOMINAL_BASE_HEAL_TARGET_RULE;
+  return normalized;
+}
+
+function createR390NominalBaseHealValuePolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'profiles', 'defaultProfile', 'configuration', 'seed']), 'R390');
+  const id = requiredText(supplied.id, 'R390 descriptor id');
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {};
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R390 profiles, defaultProfile and configuration must be objects');
+  }
+  const normalizedProfiles = {};
+  for (const [actorRef, profile] of Object.entries(profiles)) {
+    normalizedProfiles[actorRef] = normalizeR390NominalBaseHealProfile(
+      profile, 'profiles.' + actorRef);
+  }
+  const frozenOptions = {
+    id,
+    version: R390_NOMINAL_BASE_HEAL_POLICY_VERSION,
+    seed: supplied.seed ?? 39001,
+    profiles: normalizedProfiles,
+    defaultProfile: normalizeR390NominalBaseHealProfile(defaultProfile, 'defaultProfile'),
+    configuration
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        const beforeSelection = base.snapshotState();
+        try {
+          return base.selectAction(input);
+        } catch (error) {
+          base.restoreState(beforeSelection);
+          throw error;
+        }
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r390_nominal_base_heal_value',
+        supportTargetRule: R390_NOMINAL_BASE_HEAL_TARGET_RULE,
+        targetInformation: 'same_side_actor_observable_hp_and_max_hp_only',
+        healValue: 'min(max_hp_minus_hp, round(max_hp_times_canonical_heal_rate))',
+        healRateSource: 'src/core/skill_rules.js canonical Heal entry',
+        healValueInterpretation: 'nominal_base_rate_estimate_only_not_engine_applied_heal',
+        healValueAssumption: 'assumes_pre_poison_heal_multiplier_1_and_neutral_recipient_modifiers_for_synthetic_policy_scoring_only',
+        healValueExcludedInputs: ['action.healMultiplier', 'recipient Poison reduction', 'recipient Miracle Thread heal cut'],
+        healValueUnknowns: 'excluded inputs may be missing or unavailable; missing or unavailable inputs are unknown, not evidence of neutral state',
+        tieBreak: 'highest_nominal_base_hp_restoration_estimate_then_lowest_hp_fraction_then_structural_slot_then_candidate_index',
+        qualification: 'explicit_simulator_assumption_not_observed_behavior_or_native_applied_heal_prediction'
       })
     });
   };
@@ -4079,6 +4159,7 @@ module.exports = Object.freeze({
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   createR380SupportTriagePolicyDescriptor,
+  createR390NominalBaseHealValuePolicyDescriptor,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
