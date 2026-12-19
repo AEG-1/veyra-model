@@ -63,6 +63,27 @@ const selectionCapabilitySource = selectionRunnerSource.slice(
 assert.ok(selectionCapabilitySource.includes(
   'runtime.Learning.digest(core) !== requireSha(plan.planSha256, \'planSha256\')'
 ), 'nested plan data must reproduce the canonical digest before its capability can disclose the selection inventory');
+
+{
+  const planCore = {
+    schema: selectionRunner.PLAN_SCHEMA,
+    modelSelectionSeeds: [{ seedId: 'selection-a', seed: 11 }],
+    cells: [{ policies: ['candidate-a'] }]
+  };
+  const issuedPlanShape = Object.freeze({
+    ...planCore,
+    planSha256: runtime.Learning.digest(planCore)
+  });
+  assert.equal(selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime), true,
+    'the issued-plan integrity validator admits an unchanged nested plan');
+  issuedPlanShape.cells[0].policies[0] = 'mutated-candidate';
+  assert.throws(
+    () => selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime),
+    error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+    'mutating a nested plan value after shallow freeze invalidates the issued selection plan'
+  );
+}
+
 assert.ok(selectionRunnerSource.includes(
   'getR557V4SelectionTrainingAuthorization(plan, runtime)'
 ), 'reservation helpers must consume the source capability through the digest-validating authorization boundary');
