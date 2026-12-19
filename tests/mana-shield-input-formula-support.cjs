@@ -807,6 +807,85 @@ function freshManaResidualExpiryOwner(id) {
     'nested Mana source drift must reject before Poison, Stun or owner-start state mutates');
 }
 
+
+ // A later root descriptor callback must not invalidate a nested Mana row
+ // that was already snapshotted. The root's divineBarrierLayer descriptor is
+ // observed after manaShieldLayer; that callback arms a nested Proxy which
+ // reports a different remaining value during source-read-set confirmation.
+ {
+   const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-cross-target-drift');
+   const actorId = actor.id;
+   api.effects.addPoison(actor, 1);
+   actor.stunTurns = 1;
+   const before = structuredClone(actor);
+   const originalLayerDescriptor = Object.getOwnPropertyDescriptor(actor, 'manaShieldLayer');
+   let laterRootCallbackCount = 0;
+   let nestedDriftArmed = false;
+   let nestedRemainingRechecks = 0;
+   let getterCalls = 0;
+   const driftingLayer = new Proxy(originalLayerDescriptor.value, {
+     get(target, key, receiver) {
+       if (key === 'remaining' || key === 'grantedTotal' || key === 'turnsRemaining') {
+         getterCalls += 1;
+         throw new Error('nested Mana fields must stay descriptor-only');
+       }
+       return Reflect.get(target, key, receiver);
+     },
+     getOwnPropertyDescriptor(target, key) {
+       const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+       if (key === 'remaining' && descriptor
+           && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+           && nestedDriftArmed) {
+         nestedRemainingRechecks += 1;
+         return { ...descriptor, value: descriptor.value + 1 };
+       }
+       return descriptor;
+     }
+   });
+   Object.defineProperty(actor, 'manaShieldLayer', {
+     ...originalLayerDescriptor, value: driftingLayer
+   });
+   const hostileActor = new Proxy(actor, {
+     get(target, key, receiver) {
+       if (key === 'id' || key === 'shield'
+           || key === 'manaShieldLayer' || key === 'manaShieldTurns') {
+         getterCalls += 1;
+         throw new Error('root shield fields must stay descriptor-only');
+       }
+       return Reflect.get(target, key, receiver);
+     },
+     getOwnPropertyDescriptor(target, key) {
+       if (key === 'divineBarrierLayer') {
+         laterRootCallbackCount += 1;
+         // This callback runs after the Mana row has been copied, but before
+         // validateCompleteShieldLedgerState begins its final read-set passes.
+         nestedDriftArmed = true;
+       }
+       return Reflect.getOwnPropertyDescriptor(target, key);
+     }
+   });
+   let failure = null;
+   try {
+     createNativeTurnLifecycle().prepareActorTurn([hostileActor], actorId);
+   } catch (error) {
+     failure = error;
+   } finally {
+     Object.defineProperty(actor, 'manaShieldLayer', originalLayerDescriptor);
+   }
+   assert.ok(laterRootCallbackCount >= 1,
+     'the later root descriptor callback must run after the Mana row snapshot');
+   assert.ok(nestedRemainingRechecks >= 1,
+     'nested Mana source descriptors must be rechecked after later root callbacks');
+   assert.equal(getterCalls, 0,
+     'cross-field descriptor drift must not fall back to root or nested getters');
+   assert.ok(failure && failure.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+       && failure.field === 'manaShieldLayer.remaining'
+       && failure.reason === 'source_changed_during_snapshot',
+     'a later root callback that changes an earlier nested row must fail with a typed source-snapshot error');
+   assert.deepEqual(actor, before,
+     'cross-field source drift must reject before Poison, Stun or owner-start state mutates');
+ }
+
 // The Native Stun-skip path finalizes the owner turn inside prepareActorTurn.
 // Exercise discard semantics there, not only through the ordinary public
 // finalizeActorTurn() callback.
