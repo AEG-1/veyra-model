@@ -4037,6 +4037,65 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   }
 }
 
+// Hypothesis materialization must publish every detached roster/scenario slot
+// as an own data property. A page-installed numeric setter must not swallow the
+// first row while source-field sidecars are being sanitized or worlds emitted.
+{
+  const setterBaseline = structuredClone(baselineState);
+  setterBaseline[0].sourceFieldStates = {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  };
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalDefineProperty = Object.defineProperty;
+  let inheritedIndexSetterCalls = 0;
+  let generated = null;
+  let failure = null;
+
+  try {
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      set() { inheritedIndexSetterCalls += 1; }
+    });
+    try {
+      generated = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: setterBaseline,
+        sourceCursor,
+        hypothesisGroups: groups
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+
+  assert.equal(inheritedIndexSetterCalls, 0,
+    'hypothesis snapshotting and materialization must not dispatch inherited numeric setters');
+  assert.equal(failure, null,
+    'the first detached roster row must survive a no-store inherited index setter');
+  assert.equal(generated.coverage.generatedScenarioCount, 3);
+  assert.equal(generated.scenarios.length, 3);
+  assert.equal(Object.hasOwn(generated.scenarios, 0), true,
+    'the first emitted world must be an own scenario array element');
+  assert.equal(Object.hasOwn(generated.scenarios[0].initialState, 0), true,
+    'the first row of the first world roster must be an own array element');
+  assert.equal(generated.scenarios.every(scenario =>
+    scenario.initialState.length === setterBaseline.length
+      && scenario.initialState[0].id === 'actor'), true,
+  'all three worlds must retain the exact actor-first roster identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalIndexZero,
+    'the inherited index-zero descriptor is restored exactly');
+}
+
 verifyStochasticUnresolvedOutcomeBoundary().then(() => {
   console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
 }).catch(error => {
