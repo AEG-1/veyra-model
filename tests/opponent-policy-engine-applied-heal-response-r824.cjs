@@ -423,7 +423,7 @@ for (const scenario of [
   const fixture = makeFixture();
   const policy = descriptor.createPolicy();
   const before = policy.snapshotState();
-  const targetInput = fixture.input;
+  const targetInput = structuredClone(fixture.input);
   const candidate = targetInput.candidates[0];
   const originalHandle = candidate.handle;
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
@@ -450,6 +450,8 @@ for (const scenario of [
   } catch (error) {
     failure = error;
   }
+  assert.equal(candidatesDescriptorReads, 2,
+    'the root candidates descriptor must be re-read after nested candidate descriptors');
   assert.equal(descendantMutatedAfterRead, true,
     'the root Proxy must mutate a nested candidate after its read-set check');
   assert.equal(candidate.handle, 'candidate:forged-after-child-check');
