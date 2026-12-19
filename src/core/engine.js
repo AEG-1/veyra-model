@@ -2153,8 +2153,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let runicResourceName = null;
   let runicIdentityUnknown = false;
   const attackerClass = resolveCombatClass(attackerProbe);
-  if (attackerProbeResourceIdentityUnstable
-      && (resourceTransition != null || riders.focusScaling === true)) {
+  if (attackerProbeResourceIdentityUnstable && riders.focusScaling === true) {
+    // Focus-scaled actions require one atomic name+meter tuple. The probe's
+    // top-level read-set drift proves that tuple was not observed atomically;
+    // retain the resource reader's established typed unknown-state contract.
+    const error = new ENGINE_TYPE_ERROR(
+      'Combatant Advanced Resource identity changed during the Focus action snapshot'
+    );
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'RESOURCE_STATE_UNKNOWN', writable: true, enumerable: true, configurable: true
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unknownFields', {
+      value: ['advancedResourceName'], writable: true, enumerable: true, configurable: true
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unknownResourceFields', {
+      value: [], writable: true, enumerable: true, configurable: true
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unknownResourceMaxFields', {
+      value: [], writable: true, enumerable: true, configurable: true
+    });
+    throw error;
+  }
+  if (attackerProbeResourceIdentityUnstable && resourceTransition != null) {
     throw attackerProbeResourceIdentityFailure;
   }
   if (attackerProbeResourceIdentityUnstable) {
