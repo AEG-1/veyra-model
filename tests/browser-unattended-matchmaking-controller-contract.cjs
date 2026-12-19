@@ -136,7 +136,7 @@ async function main() {
       calls.push({ method: 'reconcile', operation, requestId, matchId: matchId || null });
       return operation === 'join'
         ? { status: 'queued' }
-        : { status: 'in_match' };
+        : { status: 'in_match', matchId };
     }
   };
   const h = harness(adapter);
@@ -294,6 +294,74 @@ async function main() {
     ['start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile',
       'start-before-reconcile', 'start-before-reconcile'],
     'all reconciliation polls refer to the original ambiguous start request');
+  h.controller.stop();
+}
+
+// An `in_match` state must be tied to the exact match from a pending start.
+// A global or different-match observation cannot acknowledge the original
+// state-changing request; retain its request identity until it is reconciled.
+{
+  const calls = [];
+  let reconcileCount = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push({ method: 'readStatus' });
+      return { status: 'matched', matchId: 'match-bound' };
+    },
+    async joinQueue() { throw new Error('not expected'); },
+    async startMatch({ requestId, matchId }) {
+      calls.push({ method: 'startMatch', requestId, matchId });
+      return { status: 'ambiguous' };
+    },
+    async reconcile({ operation, requestId, matchId }) {
+      calls.push({ method: 'reconcile', operation, requestId, matchId });
+      reconcileCount += 1;
+      if (reconcileCount === 1) return { status: 'in_match' };
+      if (reconcileCount === 2) return { status: 'in_match', matchId: 'match-other' };
+      if (reconcileCount === 3) return { status: 'started' };
+      if (reconcileCount === 4) return { status: 'started', matchId: 'match-other' };
+      return { status: 'started', matchId: 'match-bound' };
+    }
+  };
+  const h = harness(adapter, ['start-bound-request']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISSING',
+    'a global in-match flag does not identify the match started by this request');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISMATCH',
+    'an unrelated active match cannot resolve the pending start');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISSING',
+    'a generic started acknowledgement without match identity cannot resolve a pending start');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISMATCH',
+    'a started acknowledgement for a different match cannot resolve a pending start');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'in_match');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(h.controller.getStatus().requestOutcome, 'reconciled');
+  assert.deepEqual(calls.filter(row => row.method === 'startMatch').map(row => row.matchId),
+    ['match-bound'], 'the start remains bound to its original match throughout reconciliation');
+  assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.matchId),
+    ['match-bound', 'match-bound', 'match-bound', 'match-bound', 'match-bound'],
+    'every reconciliation query retains the original match identity');
   h.controller.stop();
 }
 
@@ -910,10 +978,10 @@ async function main() {
           // and cancel the active timeout registry without losing its ID.
           return new NativePromise(() => {});
         },
-        reconcile() {
+        reconcile({ matchId }) {
           adapterCallOrder[adapterCallOrder.length] = 'reconcile';
           reconcileCalls += 1;
-          return { status: 'in_match' };
+          return { status: 'in_match', matchId };
         }
       };
       const adapter = new Proxy(adapterTarget, {
