@@ -4273,6 +4273,20 @@ try {
     error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
     'the runtime loader independently verifies the exact baseline embedded in the R369 result'
   );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      result: {
+        ...syntheticResearchResult,
+        evaluation: {
+          ...syntheticResearchResult.evaluation,
+          decisionBaselines: [pairedR455Summary, pairedR455Summary]
+        }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'duplicate pinned R455 baseline receipts make the paired runtime ambiguous and are rejected'
+  );
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
     'the opt-in research runtime cannot replace the frozen public R455 model');
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
