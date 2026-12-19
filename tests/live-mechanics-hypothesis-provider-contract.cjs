@@ -3806,6 +3806,37 @@ assert.deepEqual(roster[1].effects, [],
   assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
     /exact atomic 0\.85\/1\.20 two-applier-action pair/,
     'both riders must share one applier-owned action clock');
+  // Caller-owned effect rows may be Proxies too. A failing prototype or
+  // descriptor trap must become a bounded validation failure rather than
+  // escaping the decision consumer as a raw caller exception.
+  for (const [label, traps] of [
+    ['prototype', {
+      getPrototypeOf() {
+        throw new Error('caller row prototype trap must not escape pair validation');
+      }
+    }],
+    ['descriptors', {
+      getOwnPropertyDescriptor() {
+        throw new Error('caller row descriptor trap must not escape pair validation');
+      }
+    }]
+  ]) {
+    const hostileGroup = structuredClone(elementalDominionDecisionGroup);
+    const rowTarget = {
+      key: 'outgoing_damage',
+      multiplier: 0.85,
+      turns: 2,
+      source: 'Elemental Dominion',
+      applierId: 'paladin-1'
+    };
+    hostileGroup.options[1].patches[0].value[0] = new Proxy(rowTarget, traps);
+    assert.throws(
+      () => buildElementalDominionDecision(hostileGroup),
+      /Elemental Dominion effect rows must be safely readable own-data records/,
+      'a throwing row ' + label + ' trap must fail closed before immutable publication'
+    );
+  }
+
   // The effects-array descriptor callback runs before its dense-key checks.
   // Poison includes there, then poison the remaining Array operations from a
   // nested row descriptor callback before source identity projection begins.
