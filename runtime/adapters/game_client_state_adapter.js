@@ -1298,14 +1298,21 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // Resolve only the exact row named by this candidate own turn. A row's
   // explicit owner ID is an additional consistency check, not a fallback
   // identity source; absent/null/undefined remain unavailable.
-  const currentTurnUnit = isViewerTurnIdentity
-    ? (myBattleSide === 'ally' ? ally : enemy).find(unit => unit.key === turnKey) || null
-    : null;
-  if (isViewerTurnIdentity && !currentTurnUnit) {
+  const currentTurnUnitRows = isViewerTurnIdentity
+    ? (myBattleSide === 'ally' ? ally : enemy).filter(unit => unit.key === turnKey)
+    : [];
+  if (isViewerTurnIdentity && currentTurnUnitRows.length === 0) {
     fail('GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER', 'turn.key must identify a unit in the viewer side players_by_num roster', {
       turnKey, myBattleSide
     });
   }
+  if (isViewerTurnIdentity && currentTurnUnitRows.length !== 1) {
+    fail('GAME_CLIENT_TURN_KEY_AMBIGUOUS_IN_TEAM_ROSTER',
+      'turn.key must resolve to exactly one viewer-side roster row before actor binding', {
+        turnKey, myBattleSide, matchingRows: currentTurnUnitRows.length
+      });
+  }
+  const currentTurnUnit = currentTurnUnitRows[0] || null;
   const currentTurnRowIdentity = currentTurnUnit
     ? R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES.get(currentTurnUnit) || null : null;
   const currentTurnRowUserIdKnown = currentTurnRowIdentity !== null
