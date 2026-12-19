@@ -394,6 +394,94 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   );
 }
 
+
+ // Exercise the real Native owner-start transaction for every supported
+ // recipient-owned support-shield expiry. Direct helper tests alone do not
+ // prove that prepareActorTurn stages the aggregate and source-ledger writes,
+ // emits the canonical phase event, and clears the source layer together.
+ {
+   const cases = [
+     {
+       label: 'Radiant Guard',
+       layerField: 'radiantGuardShieldLayer',
+       phase: 'radiant_guard_shield_owner_turn_start_expiry',
+       grant(actor) {
+         return effects.applyRadiantGuardShield(actor, {
+           applierId: actor.id, connectedHit: true
+         });
+       }
+     },
+     {
+       label: 'Sacred Oath',
+       layerField: 'sacredOathShieldLayer',
+       phase: 'sacred_oath_recipient_owner_turn_start_expiry',
+       grant(actor) {
+         return effects.applySacredOathShield(actor, {
+           applierId: actor.id, connectedHit: true
+         });
+       }
+     },
+     {
+       label: 'Radiant Guard/Sacred Oath bundle',
+       layerField: 'radiantGuardSacredOathBundle',
+       phase: 'radiant_guard_sacred_oath_bundle_owner_turn_start_expiry',
+       grant(actor) {
+         return effects.applyRadiantGuardSacredOathBundle(actor, {
+           applierId: actor.id, connectedHit: true
+         });
+       }
+     },
+     {
+       label: 'Divine Barrier',
+       className: 'Saint',
+       layerField: 'divineBarrierLayer',
+       phase: 'divine_barrier_owner_turn_start_expiry',
+       grant(actor) {
+         return effects.applyDivineBarrierShieldToRecipients([actor], 100, {
+           applier: actor, minimumOne: true, zeroDamageBlocked: false
+         });
+       }
+     }
+   ];
+   for (let index = 0; index < cases.length; index += 1) {
+     const row = cases[index];
+     const actor = makeActor(
+       'r566-native-owner-start-success-' + index,
+       row.className || 'Paladin'
+     );
+     const grant = row.grant(actor);
+     const shieldBefore = actor.shield;
+     assert.ok(shieldBefore > 0,
+       row.label + ': fixture must begin with a positive source-owned shield');
+     assert.ok(actor[row.layerField],
+       row.label + ': grant must publish its source-owned layer');
+
+     const result = prepare(actor);
+     assert.equal(result.skip, false,
+       row.label + ': clean recipient owner-start must preserve the upcoming action');
+     assert.equal(result.ownerTurnFinalized, false);
+     assert.equal(actor.shield, 0,
+       row.label + ': Native owner-start must remove the isolated aggregate shield');
+     assert.equal(actor[row.layerField], null,
+       row.label + ': Native owner-start must clear the source layer in the same transaction');
+     assert.equal(actor.dotOwnerStartTicksApplied, true,
+       row.label + ': support-shield expiry must commit before the target-owned DOT phase marker');
+
+     const expiry = result.events.find(event => event.phase === row.phase);
+     assert.ok(expiry,
+       row.label + ': Native turn preparation must emit its canonical owner-start expiry event');
+     assert.equal(expiry.type, 'shield_expiry');
+     assert.equal(expiry.actorId, actor.id);
+     assert.equal(expiry.applierId, actor.id);
+     assert.equal(expiry.shieldRemoved, shieldBefore);
+     assert.equal(expiry.shieldAfter, 0);
+     assert.equal(expiry.expiryClock, 'recipient_owner_turn_start');
+     assert.ok(result.statusPhaseOrder.indexOf(row.phase)
+       < result.statusPhaseOrder.indexOf('target_owned_dots'),
+     row.label + ': source shield expiry must precede target-owned DOT processing');
+   }
+ }
+
 {
   const actor = makeActor('r526-rg-readonly-layer');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
