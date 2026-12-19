@@ -46,7 +46,7 @@ function fail(code, message) {
   throw error;
 }
 
-function appendHandles(set, values, field) {
+function appendHandles(set, values, field, knownHandles) {
   if (!SAFE_ARRAY_IS_ARRAY(values)) {
     fail('R422_READINESS_RANKING_COVERAGE_INVALID',
       'readiness profile ' + field + ' must be an array');
@@ -56,6 +56,10 @@ function appendHandles(set, values, field) {
     if (!nonemptyString(handle)) {
       fail('R422_READINESS_RANKING_COVERAGE_INVALID',
         'readiness profile ' + field + ' contains an invalid candidate handle');
+    }
+    if (!setHas(knownHandles, handle) || setHas(set, handle)) {
+      fail('R422_READINESS_RANKING_COVERAGE_INVALID',
+        'readiness profile ' + field + ' must contain unique handles from the exact baseline candidate set');
     }
     setAdd(set, handle);
   }
@@ -142,9 +146,9 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
     }
 
     const excluded = new SAFE_SET();
-    appendHandles(excluded, profile.blockedCandidateHandles, 'blockedCandidateHandles');
-    appendHandles(excluded, profile.unknownCandidateHandles, 'unknownCandidateHandles');
-    appendHandles(excluded, profile.unscoredCandidateHandles, 'unscoredCandidateHandles');
+    appendHandles(excluded, profile.blockedCandidateHandles, 'blockedCandidateHandles', seenCandidateHandles);
+    appendHandles(excluded, profile.unknownCandidateHandles, 'unknownCandidateHandles', seenCandidateHandles);
+    appendHandles(excluded, profile.unscoredCandidateHandles, 'unscoredCandidateHandles', seenCandidateHandles);
 
     const eligibleRows = [];
     for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
