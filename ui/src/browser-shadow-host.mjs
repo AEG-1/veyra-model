@@ -1588,7 +1588,7 @@ export function createVeyraBrowserShadowHost({
         const profile = ownDataValue(rawProfiles, HOST_STRING(profileIndex));
         const id = ownDataValue(profile, 'id');
         if (typeof id !== 'string' || !HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileIds, [id])
-            || HOST_OBJECT_HAS_OWN(seenProfiles, id)) continue;
+            || HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, seenProfiles, [id])) continue;
         HOST_OBJECT_DEFINE_PROPERTY(seenProfiles, id, {
           value: true, enumerable: true, configurable: false, writable: false
         });
@@ -1614,7 +1614,7 @@ export function createVeyraBrowserShadowHost({
         }
         readinessRankings.push(HOST_OBJECT_FREEZE({
           id,
-          status: HOST_ARRAY_INCLUDES(profileStatuses, status) ? status : 'not_observed',
+          status: HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileStatuses, [status]) ? status : 'not_observed',
           candidateCount: boundedDiagnosticInteger(
             ownDataValue(profile, 'candidateCount'), 0, 1000000),
           rankedCandidateCount: rankingCount,
