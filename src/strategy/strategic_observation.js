@@ -10,6 +10,7 @@ const CurrentViewerSkillDescriptorMetadataR422 = __require(
 );
 
 const ACTOR_OBSERVATION_OBJECT = Object;
+const ACTOR_OBSERVATION_OBJECT_FREEZE = ACTOR_OBSERVATION_OBJECT.freeze;
 const ACTOR_OBSERVATION_REFLECT = Reflect;
 const ACTOR_OBSERVATION_ARRAY = Array;
 const ACTOR_OBSERVATION_NUMBER = Number;
@@ -32,6 +33,11 @@ const ACTOR_OBSERVATION_OBJECT_ENTRIES = ACTOR_OBSERVATION_OBJECT.entries;
 const ACTOR_OBSERVATION_OBJECT_HAS_OWN_PROPERTY = ACTOR_OBSERVATION_OBJECT_PROTOTYPE.hasOwnProperty;
 const ACTOR_OBSERVATION_REFLECT_OWN_KEYS = ACTOR_OBSERVATION_REFLECT.ownKeys;
 const ACTOR_OBSERVATION_REFLECT_APPLY = ACTOR_OBSERVATION_REFLECT.apply;
+function actorObservationFreeze(value) {
+  return ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_OBJECT_FREEZE, ACTOR_OBSERVATION_OBJECT, [value]
+  );
+}
 const ACTOR_OBSERVATION_ARRAY_IS_ARRAY = ACTOR_OBSERVATION_ARRAY.isArray;
 const ACTOR_OBSERVATION_NUMBER_IS_FINITE = ACTOR_OBSERVATION_NUMBER.isFinite;
 const ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER = ACTOR_OBSERVATION_NUMBER.isSafeInteger;
@@ -73,7 +79,7 @@ function actorObservationOwnDataValue(record, field) {
   }
 }
 
-const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES = Object.freeze([
+const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES = actorObservationFreeze([
   'missing',
   'explicit_null',
   'own_data_valid',
@@ -363,7 +369,7 @@ function appendActorObservationArrayValue(array, value) {
 // Keep own-but-unreadable resource aliases as explicit undefined values in the
 // public projection. The shared reducer treats them as unknown, preventing a
 // readable canonical alias from masking an accessor-backed alternate alias.
-const ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES = Object.freeze([
+const ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES = actorObservationFreeze([
   'resource', 'advancedResource', 'advanced_resource',
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
   'advancedResourceName', 'advanced_resource_name'
@@ -371,7 +377,7 @@ const ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES = Object.freeze([
 const ADVANCED_RESOURCE_OBSERVATION_FIELDS =
   actorObservationSetFromArray(ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES);
 
-const PUBLIC_UNIT_FIELDS = Object.freeze([
+const PUBLIC_UNIT_FIELDS = actorObservationFreeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
   'tokens', 'tokensMax', 'resource', 'advancedResource', 'advanced_resource',
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
@@ -381,7 +387,7 @@ const PUBLIC_UNIT_FIELDS = Object.freeze([
   'debuffCount', 'effects', 'frostfireEffects'
 ]);
 
-const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
+const ACTOR_PRIVATE_STAT_FIELDS = actorObservationFreeze([
   'attackCore', 'attackEquipment', 'petAttackContribution', 'petAttackRaw',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
   'critChance', 'critMultiplier', 'retaliationCritChance',
@@ -391,47 +397,47 @@ const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
 
 // Runtime aggregate effects are actor-private decision inputs, but they are
 // not static opponent-profile dimensions for the R368 hidden-build audit.
-const ACTOR_PRIVATE_RUNTIME_FIELDS = Object.freeze([
+const ACTOR_PRIVATE_RUNTIME_FIELDS = actorObservationFreeze([
   'armorPenBuff'
 ]);
 
 const R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA =
   'veyra.actor_private_combat_profile_observation.r244.v1';
-const R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS = Object.freeze([
-  Object.freeze({ engineField: 'attackCore', sourceField: 'attack_core_effective' }),
-  Object.freeze({ engineField: 'attackEquipment', sourceField: 'equipment_attack' }),
-  Object.freeze({ engineField: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
-  Object.freeze({ engineField: 'defenseCore', sourceField: 'defense_core_effective' }),
-  Object.freeze({ engineField: 'defenseEquipment', sourceField: 'equipment_defense' }),
-  Object.freeze({ engineField: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
-  Object.freeze({ engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+const R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS = actorObservationFreeze([
+  actorObservationFreeze({ engineField: 'attackCore', sourceField: 'attack_core_effective' }),
+  actorObservationFreeze({ engineField: 'attackEquipment', sourceField: 'equipment_attack' }),
+  actorObservationFreeze({ engineField: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
+  actorObservationFreeze({ engineField: 'defenseCore', sourceField: 'defense_core_effective' }),
+  actorObservationFreeze({ engineField: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  actorObservationFreeze({ engineField: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  actorObservationFreeze({ engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
 ]);
 
 const R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA =
   'veyra.owner_private_effect_state_observation.r244.v1';
-const R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS = Object.freeze([
-  Object.freeze({ engineField: 'poisonTurns', sourceField: 'poisonTurns', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'poisoned', sourceField: 'poisoned', valueKind: 'boolean' }),
-  Object.freeze({ engineField: 'bleedStacks', sourceField: 'bleedStacks', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'bleedTurns', sourceField: 'bleedTurns', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'reviveShieldAmount', sourceField: 'reviveShieldAmount', valueKind: 'nonnegative_number' }),
-  Object.freeze({ engineField: 'reviveShieldTurns', sourceField: 'reviveShieldTurns', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'chaosMarks', sourceField: 'chaosMarks', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'stunTurns', sourceField: 'stunTurns', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'burnTurns', sourceField: 'burnTurns', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'burnDamagePenaltyActive', sourceField: 'burnDamagePenaltyActive', valueKind: 'boolean' }),
-  Object.freeze({ engineField: 'burnActionPending', sourceField: 'burnActionPending', valueKind: 'boolean' }),
-  Object.freeze({ engineField: 'tauntTurnsRemaining', sourceField: 'tauntTurnsRemaining', valueKind: 'nonnegative_integer' }),
-  Object.freeze({ engineField: 'tauntSkipNextOwnerEnd', sourceField: 'tauntSkipNextOwnerEnd', valueKind: 'boolean' }),
-  Object.freeze({
+const R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS = actorObservationFreeze([
+  actorObservationFreeze({ engineField: 'poisonTurns', sourceField: 'poisonTurns', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'poisoned', sourceField: 'poisoned', valueKind: 'boolean' }),
+  actorObservationFreeze({ engineField: 'bleedStacks', sourceField: 'bleedStacks', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'bleedTurns', sourceField: 'bleedTurns', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'reviveShieldAmount', sourceField: 'reviveShieldAmount', valueKind: 'nonnegative_number' }),
+  actorObservationFreeze({ engineField: 'reviveShieldTurns', sourceField: 'reviveShieldTurns', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'chaosMarks', sourceField: 'chaosMarks', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'stunTurns', sourceField: 'stunTurns', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'burnTurns', sourceField: 'burnTurns', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'burnDamagePenaltyActive', sourceField: 'burnDamagePenaltyActive', valueKind: 'boolean' }),
+  actorObservationFreeze({ engineField: 'burnActionPending', sourceField: 'burnActionPending', valueKind: 'boolean' }),
+  actorObservationFreeze({ engineField: 'tauntTurnsRemaining', sourceField: 'tauntTurnsRemaining', valueKind: 'nonnegative_integer' }),
+  actorObservationFreeze({ engineField: 'tauntSkipNextOwnerEnd', sourceField: 'tauntSkipNextOwnerEnd', valueKind: 'boolean' }),
+  actorObservationFreeze({
     engineField: 'tauntSource',
     sourceField: 'tauntSource',
     valueKind: 'taunt_source',
-    allowedValues: Object.freeze(['Taunt', 'Rampage Howl', 'Observed'])
+    allowedValues: actorObservationFreeze(['Taunt', 'Rampage Howl', 'Observed'])
   })
 ]);
 
-const PUBLIC_EVENT_FIELDS = Object.freeze([
+const PUBLIC_EVENT_FIELDS = actorObservationFreeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
   'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
@@ -500,7 +506,7 @@ function safeScalar(value) {
   return undefined;
 }
 
-const ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES = Object.freeze({
+const ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES = actorObservationFreeze({
   poisonTurns: 'nonnegative_safe_integer',
   poisoned: 'boolean',
   bleedStacks: 'nonnegative_safe_integer',
@@ -516,7 +522,7 @@ const ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES = Object.freeze({
   tauntSkipNextOwnerEnd: 'boolean',
   tauntSource: 'nullable_taunt_source'
 });
-const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = Object.freeze({
+const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = actorObservationFreeze({
   Taunt: true,
   'Rampage Howl': true,
   Observed: true
@@ -1067,11 +1073,11 @@ function projectEffects(effects) {
 // field was not projected by the accepted R244 adapter. In that case the
 // runtime's initialized zero must not be promoted into a known actor feature.
 // Simulator-owned worlds omit this ledger and retain their fully modeled value.
-const PARTY_ARMOR_PEN_SOURCE_MARKERS = Object.freeze({
-  partyArmorPenTurns: Object.freeze(['number_zero', 'number_positive']),
-  partyArmorPenBuff: Object.freeze(['number_zero', 'number_positive']),
-  partyArmorPenApplierId: Object.freeze(['null', 'nonempty_string']),
-  partyArmorPenSkipNextOwnerEnd: Object.freeze(['boolean_false', 'boolean_true'])
+const PARTY_ARMOR_PEN_SOURCE_MARKERS = actorObservationFreeze({
+  partyArmorPenTurns: actorObservationFreeze(['number_zero', 'number_positive']),
+  partyArmorPenBuff: actorObservationFreeze(['number_zero', 'number_positive']),
+  partyArmorPenApplierId: actorObservationFreeze(['null', 'nonempty_string']),
+  partyArmorPenSkipNextOwnerEnd: actorObservationFreeze(['boolean_false', 'boolean_true'])
 });
 
 function hasCompletePartyArmorPenSourceState(unit) {
@@ -1281,7 +1287,7 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
     }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
-      value: Object.freeze({
+      value: actorObservationFreeze({
         sourcePath: sourcePath.value, state: state.value,
         ...(boundValue.status === 'data' ? { value: boundValue.value } : {})
       })
@@ -1311,19 +1317,19 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
     // deliberately independent from the Native/Engine row's public maxHP.
     if (scaleValue.status !== 'data' || typeof scaleValue.value !== 'number'
         || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0) return reject('maxhp_scale_value');
-    maxHpScaleProof = Object.freeze({
+    maxHpScaleProof = actorObservationFreeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'known', provenance: 'r244_same_response_declared', value: scaleValue.value
     });
   } else if (scaleState.value === 'number_zero') {
     if (scaleValue.status !== 'data' || scaleValue.value !== 0) return reject('maxhp_scale_zero');
-    maxHpScaleProof = Object.freeze({
+    maxHpScaleProof = actorObservationFreeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'malformed', provenance: 'r244_same_response_declared'
     });
   } else {
     if (scaleValue.status !== 'missing') return reject('maxhp_scale_unknown_value');
-    maxHpScaleProof = Object.freeze({
+    maxHpScaleProof = actorObservationFreeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: actorObservationCombatProfileStateCategory(scaleState.value),
       provenance: 'r244_same_response_declared'
@@ -1405,7 +1411,7 @@ function projectActorPrivateCombatProfile(unit) {
           : sourceLedgerUninspectable ? 'source_ledger_uninspectable' : 'engine_state_projection';
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(channels, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
-      value: Object.freeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
+      value: actorObservationFreeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
         state, stateCategory: actorObservationCombatProfileStateCategory(state), provenance,
         ...(value === undefined ? {} : { value }) })
     });
@@ -1453,7 +1459,7 @@ function projectActorPrivateCombatProfile(unit) {
       provenance = 'engine_state_projection';
       if (stateCategory === 'known') value = valueRead.value;
     }
-    maxHpScale = Object.freeze({
+    maxHpScale = actorObservationFreeze({
       sourceField: 'hp_max',
       sourcePath: null,
       state,
@@ -1462,7 +1468,7 @@ function projectActorPrivateCombatProfile(unit) {
       ...(value === undefined ? {} : { value })
     });
   }
-  return Object.freeze({
+  return actorObservationFreeze({
     schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
     provenance: r244Proofs ? 'r244_same_response_declared'
       : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
@@ -1471,7 +1477,7 @@ function projectActorPrivateCombatProfile(unit) {
     status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
     knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
     maxHpScale,
-    channels: Object.freeze(channels)
+    channels: actorObservationFreeze(channels)
   });
 }
 
@@ -1606,7 +1612,7 @@ function getActorObservableR244ProfileBindingTransferDiagnostics(observation) {
   const trace = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE, [actorRow]
   );
-  return trace ? Object.freeze({
+  return trace ? actorObservationFreeze({
     adapterCapabilityPresent: trace.adapterCapabilityPresent === true,
     safeUnitCapabilityPresent: trace.safeUnitCapabilityPresent === true,
     selectorActorIdentityMatches: trace.selectorActorIdentityMatches === true,
@@ -1689,13 +1695,13 @@ function readCurrentViewerPrivateEffectState(observation) {
       const spec = R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS[index];
       ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fields, spec.engineField, {
         configurable: false, enumerable: true, writable: false,
-        value: Object.freeze({ category: 'uninspectable', value: 0 })
+        value: actorObservationFreeze({ category: 'uninspectable', value: 0 })
       });
     }
-    return Object.freeze({
+    return actorObservationFreeze({
       schema: R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA,
       bindingStatus,
-      fields: Object.freeze(fields)
+      fields: actorObservationFreeze(fields)
     });
   };
   if (!binding) return unavailable('unavailable');
@@ -1800,13 +1806,13 @@ function readCurrentViewerPrivateEffectState(observation) {
     }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(projectedFields, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
-      value: Object.freeze({ category, value })
+      value: actorObservationFreeze({ category, value })
     });
   }
-  return Object.freeze({
+  return actorObservationFreeze({
     schema: R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA,
     bindingStatus: 'bound',
-    fields: Object.freeze(projectedFields)
+    fields: actorObservationFreeze(projectedFields)
   });
 }
 
@@ -1815,7 +1821,7 @@ function getActorObservableR244ProfileBinding(observation) {
   if (!binding) return null;
   // Keep the opaque SourceResponseIdentity token inside this module's
   // WeakMap boundary. Diagnostics expose only non-identifying watermarks.
-  return Object.freeze({
+  return actorObservationFreeze({
     source: 'r244_same_response_current_viewer_actor_profile',
     matchId: binding.matchId,
     turnNo: binding.turnNo,
@@ -2001,7 +2007,7 @@ function projectLegalActions(
       );
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION,
-        [projected, Object.freeze({
+        [projected, actorObservationFreeze({
           sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
           readiness
         })]
@@ -2012,7 +2018,7 @@ function projectLegalActions(
         );
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION,
-        [projected, Object.freeze({
+        [projected, actorObservationFreeze({
           sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
           tokenDescriptorObservations
         })]
@@ -2023,7 +2029,7 @@ function projectLegalActions(
         );
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION,
-        [projected, Object.freeze({
+        [projected, actorObservationFreeze({
           sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
           allowedModesObservation
         })]
@@ -2034,7 +2040,7 @@ function projectLegalActions(
         );
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION,
-        [projected, Object.freeze({
+        [projected, actorObservationFreeze({
           sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
           resourceDescriptorObservations
         })]
@@ -2281,7 +2287,7 @@ function readCurrentViewerSkillResourceDescriptorObservations(action, observatio
 
 function deepFreezeSelectorInput(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
+    actorObservationFreeze(value);
     for (const child of Object.values(value)) deepFreezeSelectorInput(child);
   }
   return value;
