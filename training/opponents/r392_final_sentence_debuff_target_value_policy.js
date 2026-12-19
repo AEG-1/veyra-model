@@ -685,7 +685,7 @@ function createR392FinalSentenceDebuffTargetValuePolicyDescriptor(options = {}) 
       actorClass: R392_ACTOR_CLASS,
       perDebuffMultiplier: rider.perDebuffMultiplier,
       maxDebuffStacks: rider.maxDebuffStacks,
-      condemnKnownness: 'one_unweighted_unknown_bit_per_structural_recipient',
+      condemnKnownness: 'no_mark_or_one_unweighted_unknown_mark_among_structural_recipients',
       targetKnownness: 'enumerable_own_data_debuffCount_required_for_every_current_legal_target'
     })
   });
