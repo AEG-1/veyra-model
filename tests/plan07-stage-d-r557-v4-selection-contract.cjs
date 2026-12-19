@@ -20,6 +20,36 @@ assert.ok(readinessStepIndex >= 0 && reservationStepIndex > readinessStepIndex,
 assert.ok(readinessWorkflowSource.includes('r557-v4-training-artifact-readiness.cjs'),
   'the selection workflow must execute the tested readiness resolver');
 
+const selectionRunnerSource = fs.readFileSync(
+  path.join(ROOT, 'scripts', 'run_stage_d_model_selection.js'), 'utf8');
+const reserveCliStart = selectionRunnerSource.indexOf('function reserveAndWriteMarker(args)');
+const reserveCliEnd = selectionRunnerSource.indexOf('function reserveAndExecute(args)', reserveCliStart);
+assert.ok(reserveCliStart >= 0 && reserveCliEnd > reserveCliStart,
+  'the exported reservation helper must remain behind the maintained CLI boundary');
+const reserveCliSource = selectionRunnerSource.slice(reserveCliStart, reserveCliEnd);
+assert.ok(reserveCliSource.includes(
+  'const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);'
+), 'the CLI must retain the private capability issued while rebuilding the persisted frozen plan');
+assert.ok(reserveCliSource.includes(
+  'reserveSelectionAttempt(frozenPlan, args.attemptMarker, runtime)'
+), 'attempt reservation must receive the exact rebuilt source-authorized plan object');
+
+const executeCliStart = reserveCliEnd;
+const executeCliEnd = selectionRunnerSource.indexOf('function parseArgs(argv)', executeCliStart);
+assert.ok(executeCliEnd > executeCliStart,
+  'the selection execute CLI boundary must remain available for contract inspection');
+const executeCliSource = selectionRunnerSource.slice(executeCliStart, executeCliEnd);
+assert.ok(executeCliSource.includes(
+  'const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);'
+), 'the execute CLI must retain the private capability issued while rebuilding the persisted frozen plan');
+assert.ok(executeCliSource.includes(
+  'validateAttemptMarker(marker, frozenPlan, runtime)'
+), 'marker validation must receive the exact rebuilt source-authorized plan object');
+assert.ok(executeCliSource.includes(
+  'executeSelection(training, lock, frozenPlan, marker, args.output, api, runtime, args.training)'
+), 'selection execution must receive that same validated plan instance');
+
+
 {
   const sha = 'a'.repeat(40);
   const latestRun = {
