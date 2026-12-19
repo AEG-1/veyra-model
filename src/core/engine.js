@@ -55,9 +55,11 @@ function engineSetFromArray(values) {
 // transaction. Capture-backed Aegis cases split this burst independently of
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
-function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverkillPolicy = null } = {}) {
+function finalWishBurstWithAegis(target, protector, {
+  evaded = false, aegisOverkillPolicy = null, maxHPValue
+} = {}) {
   if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
-    return finalWishBurst(target, { evaded });
+    return finalWishBurst(target, { evaded, maxHPValue });
   }
   // A protector defeated by the primary exchange is dormant for subsequent
   // interception; preserve Final Wish's normal recipient-only behavior.
@@ -65,7 +67,8 @@ function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverk
     return { ...finalWishBurst(target, { evaded }),
       aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
   }
-  const incomingDamage = Number(target.maxHP) * 0.02;
+  const resolvedMaxHP = maxHPValue === undefined ? target.maxHP : maxHPValue;
+  const incomingDamage = Number(resolvedMaxHP) * 0.02;
   if (!Number.isFinite(incomingDamage) || incomingDamage < 0
       || !Number.isFinite(Number(target.hp)) || !Number.isFinite(Number(protector.hp))
       || target.hp < 0 || protector.hp < 0) {
@@ -2369,6 +2372,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
+  // Final Wish consumes the recipient's maxHP after the primary hit. Bind
+  // that value before preview/commit so neither phase reopens a caller getter
+  // or observes a different value after the live HP write.
+  let finalWishMaxHPValue;
+  if (riders.postHit === 'final_wish_burst' && !evaded) {
+    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
+    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
+    if (typeof finalWishMaxHPValue !== 'number'
+        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
+      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+    }
+  }
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
@@ -2869,9 +2884,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (riders.postHit === 'final_wish_burst') {
     if (incomingAegis && previewProtector) {
-      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded, aegisOverkillPolicy });
+      finalWishBurstWithAegis(previewDefender, previewProtector, {
+        evaded, aegisOverkillPolicy, maxHPValue: finalWishMaxHPValue
+      });
     } else {
-      finalWishBurst(previewDefender, { evaded });
+      finalWishBurst(previewDefender, { evaded, maxHPValue: finalWishMaxHPValue });
     }
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate
@@ -3317,8 +3334,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Deterministic post-hit skill effects. Each uses its own named ledger entry.
   if (riders.postHit === 'final_wish_burst') {
     riderEvents.push(incomingAegis
-      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded, aegisOverkillPolicy })
-      : finalWishBurst(defender, { evaded }));
+      ? finalWishBurstWithAegis(defender, incomingAegis.protector, {
+        evaded, aegisOverkillPolicy, maxHPValue: finalWishMaxHPValue
+      })
+      : finalWishBurst(defender, { evaded, maxHPValue: finalWishMaxHPValue }));
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate && !evaded && targetEvent.dealt > 0 && attacker.alive) {
     const shieldRate = riders.shieldRate + (riders.fullBarShieldBonus && fullResource ? riders.fullBarShieldBonus : 0);
