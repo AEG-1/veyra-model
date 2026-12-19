@@ -759,7 +759,7 @@ assert.equal(positiveCooldownSelection.liveSubmissionAuthorized, false);
       availableSourceState: 'boolean_false'
     }),
     actionId: 'readiness-blocked-across-profiles',
-    targetId: 'recipient-blocked'
+    targetId: 'recipient'
   };
   const blockedAnalysis = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
     hypothesisSet: tieHypothesisSet,
