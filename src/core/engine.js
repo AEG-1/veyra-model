@@ -816,6 +816,13 @@ function snapshotAttackModifiers(modifiers) {
     if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
       rejectAttackModifier(field);
     }
+    // armorPenBuff is added to the attacker penetration scalar before the
+    // deterministicDamage boundary. Validate it here rather than allowing a
+    // numeric string to be coerced by JavaScript's  operator.
+    if (field === 'armorPenBuff' && value !== null && value !== undefined
+        && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
+      rejectAttackModifier(field);
+    }
     snapshot[field] = value;
   }
   return Object.freeze(snapshot);
@@ -833,9 +840,6 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
 const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution'
-]);
-const ATTACKER_PENETRATION_STAT_FIELDS = Object.freeze([
-  'armorPenBuff', 'backStabPenetration'
 ]);
 const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
@@ -1225,17 +1229,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // preserves their shield-ledger typed error contract. The separate numeric
   // snapshot owns only raw attack/defense/pet channels before formula math.
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
-  // Preserve the established shield-ledger input error contract for the
-  // penetration fields owned by ATTACKER_PROBE_FIELDS, while still requiring
-  // finite primitive numbers before they enter the penetration formula.
-  for (let index = 0; index < ATTACKER_PENETRATION_STAT_FIELDS.length; index += 1) {
-    const field = ATTACKER_PENETRATION_STAT_FIELDS[index];
-    const value = attackerProbe[field];
-    if (value !== null && value !== undefined
-        && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
-      attackCombatantSnapshotFailure(field, 'invalid_value', attackerProbe.id);
-    }
-  }
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
