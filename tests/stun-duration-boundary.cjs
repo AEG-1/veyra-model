@@ -838,10 +838,23 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
     frostfireEffects: Object.getOwnPropertyDescriptor(actor, 'frostfireEffects'),
     phase: Object.getOwnPropertyDescriptor(actor, 'dotOwnerStartTicksApplied')
   };
-  assert.throws(() => effects.tickStartOfOwnerTurn(actor), error =>
+  let duplicateStatusDescriptorReads = 0;
+  const duplicateCall = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns' || key === 'burnTurns'
+          || key === 'bleedStacks' || key === 'bleedTurns'
+          || key === 'frostfireEffects') {
+        duplicateStatusDescriptorReads += 1;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => effects.tickStartOfOwnerTurn(duplicateCall), error =>
     error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
       && error.field === 'dotOwnerStartTicksApplied'
       && error.reason === 'already_applied');
+  assert.equal(duplicateStatusDescriptorReads, 0,
+    'duplicate entry rejects from the phase marker before reading status descriptors');
   assert.deepEqual({
     hp: Object.getOwnPropertyDescriptor(actor, 'hp'),
     poisonTurns: Object.getOwnPropertyDescriptor(actor, 'poisonTurns'),
