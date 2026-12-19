@@ -5228,16 +5228,20 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
       && cause?.reason === 'read_set_changed_after_preflight'
       && cause?.hasObservedDescriptor === true
       && typeof cause.field === 'string') {
-    for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
-      const entry = snapshot.rootEntries[index];
-      if (entry.field === cause.field) {
-        preservedReadSetEntry = {
-          owner: entry.owner,
-          key: entry.key,
-          field: entry.field,
-          descriptor: cause.observedDescriptor
-        };
-        break;
+    const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
+    for (let setIndex = 0; setIndex < entrySets.length && !preservedReadSetEntry; setIndex += 1) {
+      const entries = entrySets[setIndex];
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index];
+        if (entry.field === cause.field) {
+          preservedReadSetEntry = {
+            owner: entry.owner,
+            key: entry.key,
+            field: entry.field,
+            descriptor: cause.observedDescriptor
+          };
+          break;
+        }
       }
     }
   }
@@ -5247,6 +5251,9 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
   // Restore nested layer balances before restoring their parent references.
   for (let index = snapshot.layerEntries.length - 1; index >= 0; index -= 1) {
     const entry = snapshot.layerEntries[index];
+    if (preservedReadSetEntry
+        && entry.owner === preservedReadSetEntry.owner
+        && entry.key === preservedReadSetEntry.key) continue;
     if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
       rollbackFailureField = entry.field;
     }
@@ -12985,8 +12992,11 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
     }
     assertBlackSkyRainPoisonReadSet(target, poisonReadSet);
     const targetPlan = {
+      planIndex: targetPlans.length,
       target, targetId, targetIdDescriptor: targetRow.idDescriptor,
-      remainingTurns, input, targetStateSnapshot, poisonReadSet
+      remainingTurns, input, targetStateSnapshot,
+      expectedTargetStateSnapshot: targetStateSnapshot,
+      poisonReadSet
     };
     effectsAppendArrayValue(targetPlans, targetPlan);
     effectsAppendArrayValue(outcomes, { targetPlan, targetId, remainingTurns, input });
@@ -13010,11 +13020,69 @@ function preflightBlackSkyRainTick(owner, combatants, queueSnapshot = undefined)
   return token;
 }
 
+function attachBlackSkyRainTargetPlanIndex(error, targetPlanIndex) {
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'blackSkyRainTargetPlanIndex', {
+    value: targetPlanIndex,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
+  throw error;
+}
+
+// Every target is part of one owner-start transaction. Before a target begins
+// damage it is compared with its preflight/committed snapshot; during another
+// target's callback-capable Shield writes, all siblings are compared with their
+// own current expected snapshot. A drift receipt is scoped to the affected
+// target so rollback can preserve only the caller-published descriptor there
+// while undoing this tick's earlier damage on the other targets.
+function assertBlackSkyRainTargetStateReadSet(plan, excludedTargetPlanIndex = -1) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let targetPlanIndex = 0; targetPlanIndex < plan.targetPlans.length; targetPlanIndex += 1) {
+      if (targetPlanIndex === excludedTargetPlanIndex) continue;
+      const targetPlan = plan.targetPlans[targetPlanIndex];
+      const snapshot = targetPlan.expectedTargetStateSnapshot || targetPlan.targetStateSnapshot;
+      const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
+      for (let setIndex = 0; setIndex < entrySets.length; setIndex += 1) {
+        const entries = entrySets[setIndex];
+        for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+          const entry = entries[entryIndex];
+          let actual;
+          try {
+            actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null;
+          } catch (_reflectionError) {
+            dotOwnerStartStateFailure(entry.field, 'reflection_failure');
+          }
+          if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+            try {
+              dotOwnerStartStateFailure(
+                entry.field,
+                'read_set_changed_after_preflight',
+                'Black Sky rain sibling target changed during the owner-start tick: ' + entry.field,
+                actual
+              );
+            } catch (error) {
+              attachBlackSkyRainTargetPlanIndex(error, targetPlanIndex);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function rollbackBlackSkyRainTickTargets(plan, cause) {
   let rollbackFailure = null;
+  const scopedTargetPlanIndex = cause
+    && cause.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+    && cause.reason === 'read_set_changed_after_preflight'
+    && Number.isSafeInteger(cause.blackSkyRainTargetPlanIndex)
+      ? cause.blackSkyRainTargetPlanIndex : -1;
   for (let index = plan.targetPlans.length - 1; index >= 0; index -= 1) {
     try {
-      rollbackDotOwnerStartTransaction(plan.targetPlans[index].targetStateSnapshot, cause);
+      const rollbackCause = scopedTargetPlanIndex >= 0 && scopedTargetPlanIndex !== index
+        ? null : cause;
+      rollbackDotOwnerStartTransaction(plan.targetPlans[index].targetStateSnapshot, rollbackCause);
     } catch (error) {
       if (rollbackFailure === null) rollbackFailure = error;
     }
@@ -13050,10 +13118,6 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
   assertBlackSkyRainTickIdentityReadSet(plan);
   for (let index = 0; index < plan.targetPlans.length; index += 1) {
     const targetPlan = plan.targetPlans[index];
-    if (!dotOwnerStartSnapshotMatches(targetPlan.targetStateSnapshot)) {
-      blackSkyRainQueueFailure('target_source_changed',
-        'Black Sky rain target changed after Native owner-start preflight', 'target');
-    }
     assertBlackSkyRainPoisonReadSet(targetPlan.target, targetPlan.poisonReadSet);
     const actualId = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetPlan.target, 'id');
     if (!sameOwnerTurnOwnDataDescriptor(actualId, targetPlan.targetIdDescriptor)) {
@@ -13061,6 +13125,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
         'Black Sky rain target identity changed after Native owner-start preflight', 'id');
     }
   }
+  assertBlackSkyRainTargetStateReadSet(plan);
   const events = [];
   try {
     for (let index = 0; index < plan.outcomes.length; index += 1) {
@@ -13079,6 +13144,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
       const targetPlan = outcome.targetPlan;
       assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
       assertBlackSkyRainTickIdentityReadSet(plan);
+      assertBlackSkyRainTargetStateReadSet(plan);
       const result = applyDamageInternal(targetPlan.target, targetPlan.input, {
         source: 'Black Sky Volley', tag: 'rain_tick'
       }, () => {
@@ -13090,7 +13156,13 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
           blackSkyRainQueueFailure('target_identity_changed',
             'Black Sky rain target identity changed before damage commit', 'id');
         }
+        assertBlackSkyRainTargetStateReadSet(plan, targetPlan.planIndex);
       });
+      // Advance only this target's expected state after its damage and shield
+      // writes have committed. Subsequent sibling callbacks must preserve that
+      // committed projection until the complete queue transaction publishes.
+      targetPlan.expectedTargetStateSnapshot = captureDotOwnerStartTransaction(targetPlan.target);
+      assertBlackSkyRainTargetStateReadSet(plan, targetPlan.planIndex);
       effectsAppendArrayValue(events, {
         ...result,
         actorId: plan.ownerIdDescriptor.value,
@@ -13101,6 +13173,9 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
 
     assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
     assertBlackSkyRainTickIdentityReadSet(plan);
+    // No target callback may silently rewrite an earlier committed result or
+    // a later target's pending state before the caster queue advances.
+    assertBlackSkyRainTargetStateReadSet(plan);
     const nextDescriptor = {
       ...plan.queueSnapshot.ownerDescriptor,
       value: plan.remainingQueue
@@ -13117,6 +13192,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
     for (let index = 0; index < plan.remainingQueue.length; index += 1) {
       effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, plan.remainingQueue[index]);
     }
+    assertBlackSkyRainTargetStateReadSet(plan);
   } catch (error) {
     rollbackBlackSkyRainTickTargets(plan, error);
     throw error;
