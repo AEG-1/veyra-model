@@ -10719,12 +10719,6 @@ function advanceOwnerTurn(unit) {
     assertOwnerTurnStatusDescriptorEntries(
       unit, ownerTurnStatusAfterDescriptors, { allowPendingPartyApFields: true }
     );
-  const validateOwnerTurnStatusAfterPartyAp = () => {
-    if (!ownerTurnStatusAfterPartyApDescriptors) {
-      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_party_ap_snapshot');
-    }
-    assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterPartyApDescriptors);
-  };
   const validateOwnerTurnShieldAndStatusBefore = () => {
     validateOwnerTurnShieldBefore();
     validateOwnerTurnStatusBefore();
@@ -10817,10 +10811,12 @@ function advanceOwnerTurn(unit) {
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
     partyArmorPenTurnCommitted = true;
-    // The Party AP transaction's own mixed read set validated its two
-    // additional counters during partial writes. Now require their final
-    // committed descriptors together with the rest of the owner state.
-    validateOwnerTurnShieldAndStatusAfterPartyAp();
+    // preparePartyArmorPenOwnerTurnPlan.commit() already performs its complete
+    // transaction-set postcondition sweeps and invokes the shield/status
+    // validator after each callback-capable write. Do not issue another
+    // descriptor read after it returns: that would run outside the Party AP
+    // rollback boundary and could mutate the committed ledger after its own
+    // final verification.
   } catch (ownerTurnCommitError) {
     let statusRollbackError = null;
     try {
