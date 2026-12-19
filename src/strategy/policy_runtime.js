@@ -697,7 +697,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         channelProvenanceClass = provenanceClass(proposedProvenance);
         const proposedCategory = categoryField.status === 'data' ? categoryField.value : null;
         if (proposedProvenance !== profileProvenance
-            || !runtimeArrayIncludes(['known', 'source_field_state', 'engine_state', 'invalid',
+            || !runtimeArrayIncludes(['r244', 'source_field_state', 'engine_state', 'invalid',
               'uninspectable', 'missing'], channelProvenanceClass)
             || !runtimeArrayIncludes(allowedCategories, proposedCategory)) {
           category = 'uninspectable';
