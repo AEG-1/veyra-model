@@ -116,7 +116,9 @@ function freezeNormalizedSnapshot(value, preserveTokenDescriptorSourceStates = f
         descriptorMetadata.copyCurrentViewerTokenDescriptorSourceStates(value, snapshot);
       const copiedAllowedModesState =
         descriptorMetadata.copyCurrentViewerAllowedModesSourceState(value, snapshot);
-      if (!copiedTokenStates || !copiedAllowedModesState) {
+      const copiedResourceDescriptorStates =
+        descriptorMetadata.copyCurrentViewerResourceDescriptorSourceStates(value, snapshot);
+      if (!copiedTokenStates || !copiedAllowedModesState || !copiedResourceDescriptorStates) {
         fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
           'the normalized current-viewer skill descriptor source-state sidecars could not be preserved');
       }
