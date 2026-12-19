@@ -3725,6 +3725,15 @@ try {
     const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244AttackCandidate
     );
+    assert.throws(
+      () => PolicyRuntime.buildActionValueFeatures(observation, r244AttackCandidate),
+      error => error && error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE',
+      label + ': the public R455 feature API remains strict'
+    );
+    assert.equal(scaleFeatures.actorHpFraction, 0,
+      label + ': v2 base HP fraction is an explicit zero placeholder');
+    assert.equal(scaleFeatures.actorShieldFraction, 0,
+      label + ': v2 base shield fraction is an explicit zero placeholder');
     assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleKnown, 0, label + ': maxHP scale is not known');
     assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleMissing
       + scaleFeatures.actorPrivateR244_maxHpScaleNull
