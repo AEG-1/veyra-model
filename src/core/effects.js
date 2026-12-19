@@ -10128,6 +10128,21 @@ function advanceOwnerTurn(unit) {
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
   } catch (ownerTurnCommitError) {
+    let statusRollbackError = null;
+    try {
+      restoreOwnerTurnStatusDescriptors(
+        unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
+        dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
+        ownerTurnCommitError
+      );
+    } catch (rollbackError) {
+      statusRollbackError = rollbackError;
+    }
+
+    // Restore timed effects last: the owner-status rollback above can itself
+    // invoke caller Proxy callbacks. The timer transaction's final precondition
+    // sweep must run after those callbacks so it never overwrites a competing
+    // effects parent or row published during status restoration.
     let timedEffectRollbackError = null;
     if (recipientTimedEffectCommit) {
       try {
@@ -10136,13 +10151,7 @@ function advanceOwnerTurn(unit) {
         timedEffectRollbackError = rollbackError;
       }
     }
-    try {
-      restoreOwnerTurnStatusDescriptors(
-        unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-        dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
-        timedEffectRollbackError || ownerTurnCommitError
-      );
-    } catch (statusRollbackError) {
+    if (statusRollbackError) {
       if (timedEffectRollbackError) statusRollbackError.cause = timedEffectRollbackError;
       throw statusRollbackError;
     }
