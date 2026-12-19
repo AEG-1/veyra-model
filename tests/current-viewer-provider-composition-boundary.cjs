@@ -262,8 +262,11 @@ assert.equal(
 
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const CurrentViewerSkillDescriptorMetadata =
   require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
 
 // The viewer-level me.tokens value is a client button precheck, not the
 // Native per-unit token ledger. A disabled optimistic button must not suppress
@@ -289,7 +292,10 @@ const CurrentViewerSkillDescriptorMetadata =
         target: 'ally_alive',
         cost: 5,
         resource_cost: 0,
-        requires_full_resource: 0
+        requires_full_resource: 0,
+        cooldown_remaining: 3,
+        charges_remaining: 2,
+        available: false
       }]
     },
     viewer: {
@@ -337,6 +343,15 @@ const CurrentViewerSkillDescriptorMetadata =
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
+  // Reproduce the transport's trusted pre-callback boundary exactly. The
+  // production Native provider can issue R420 readiness only from this frozen,
+  // source-response-registered normalized state.
+  gameClientState.freezeNormalizedR244State(normalized);
+  assert.equal(
+    SourceResponseIdentity.registerPreCallbackNormalizedR244State(normalized, payload),
+    true,
+    'the production provider fixture registers the exact response snapshot before Native callbacks'
+  );
   const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Heal');
   assert.ok(uiCandidate, 'the UI affordance remains visible for the current skill');
   assert.equal(uiCandidate.clientButtonEnabledAfterTargetSelection, false,
@@ -345,6 +360,7 @@ const CurrentViewerSkillDescriptorMetadata =
 
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload,
+    normalizedState: normalized,
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -406,6 +422,36 @@ const CurrentViewerSkillDescriptorMetadata =
   assert.equal(actions[0].tokenTransition.cost, 5);
   assert.equal(actions[0].resourceTransition, null,
     'R189 explicitly defines Heal with no Advanced Resource transition');
+
+  // Exercise the actual Native catalog capability transfer, not a test-side
+  // call to copyCurrentViewerSkillReadinessCapability. The model-visible
+  // candidate is structural only; raw descriptor and legality evidence stay
+  // outside its enumerable graph while the feature provider receives the
+  // source-bound values through StrategicObservation's private WeakMap.
+  const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+    roster: bridge.roster,
+    actorId: bridge.actorId,
+    legalActions: actions,
+    perspectiveSide: 'ally',
+    ply: 1
+  });
+  assert.equal(selectorInput.candidates.length, 1);
+  const projectedHeal = selectorInput.candidates[0];
+  assert.equal(Object.prototype.hasOwnProperty.call(projectedHeal, 'currentViewerSkillDescriptor'), false,
+    'Native readiness descriptor is not exposed on the actor-observable candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(projectedHeal, 'legalityEvidence'), false,
+    'Native legality evidence is not exposed on the actor-observable candidate');
+  const readinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    selectorInput.observation, projectedHeal
+  );
+  assert.equal(readinessFeatures.actorPrivateR420_readinessBindingBound, 1,
+    'the production Native provider must transfer the exact R244/R420 capability into the model feature path');
+  assert.equal(readinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(readinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
+  assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingValue, 2);
+  assert.equal(readinessFeatures.actorPrivateR420_availableFalse, 1,
+    'available:false remains descriptive and does not remove the Native-legal Heal candidate');
 
   // An unaffordable Heal must remain absent from the legal array while the
   // Native catalog retains a separate, issuer-branded proposal after rerunning
