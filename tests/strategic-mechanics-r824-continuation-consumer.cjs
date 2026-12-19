@@ -1390,6 +1390,9 @@ function createLowTargetOpponentSelector() {
   return selector;
 }
 
+// Retain the paired source scenarios for the following independent config-hash test.
+let manaResidualPairedScenariosForConfigTest = null;
+
 // Paired counterfactual output must attribute a scenario's lifecycle
 // hypothesis without requiring the original input list. Both alternatives
 // execute on otherwise identical synthetic worlds with a positive, final-turn
@@ -1435,6 +1438,7 @@ function createLowTargetOpponentSelector() {
     weights: {}
   });
 
+  manaResidualPairedScenariosForConfigTest = pairedScenarios;
   const expectedPolicyByScenario = new Map(pairedScenarios.map(scenario => [
     scenario.scenarioId, scenario.manaShieldResidualExpiryPolicy
   ]));
@@ -1491,7 +1495,7 @@ function createLowTargetOpponentSelector() {
 // initial state and seed under the alternate assumption must not collide with
 // a prior baseline/search cache or receipt namespace.
 {
-  const discardScenario = structuredClone(pairedScenarios[0]);
+  const discardScenario = structuredClone(manaResidualPairedScenariosForConfigTest[0]);
   const retainScenario = structuredClone(discardScenario);
   retainScenario.manaShieldResidualExpiryPolicy = 'retain_as_generic_shield';
   assert.equal(discardScenario.scenarioId, retainScenario.scenarioId);
