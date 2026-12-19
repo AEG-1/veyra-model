@@ -641,6 +641,9 @@ assert.ok(oneClassBootstrap.validReplicates >= 64);
 assert.equal(oneClassBootstrap.intervals.prevalence.lower, 1);
 assert.equal(oneClassBootstrap.intervals.brierBaseline.lower, 0);
 assert.equal(oneClassBootstrap.intervals.brierSkillScore, null);
+assert.deepEqual(oneClassBootstrap.intervals.logLossBaseline, {
+  lower: 0, upper: 0, validReplicates: oneClassBootstrap.requestedReplicates
+}, 'one-class resamples retain their zero-valued constant-prevalence log-loss reference interval');
 assert.equal(oneClassBootstrap.intervals.logLossSkillScore, null);
 
 assert.throws(() => Runner.parseArgs([]), error => error.code === 'R495_V4_ARGUMENT_INVALID');

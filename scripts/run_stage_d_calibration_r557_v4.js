@@ -1069,8 +1069,14 @@ function summarizeBinaryPredictionRows(rows) {
   const positives=rows.reduce((sum,row)=>sum+row.y,0),negatives=count-positives,prevalence=positives/count;
   const brier=rows.reduce((sum,row)=>sum+(row.y-row.p)**2,0)/count;
   const logLoss=rows.reduce((sum,row)=>{const p=Math.max(1e-15,Math.min(1-1e-15,row.p));return sum-(row.y*Math.log(p)+(1-row.y)*Math.log(1-p));},0)/count;
-  const brierBaseline=prevalence*(1-prevalence),logLossBaseline=prevalence>0&&prevalence<1
-    ?-(prevalence*Math.log(prevalence)+(1-prevalence)*Math.log(1-prevalence)):null;
+  const brierBaseline=prevalence*(1-prevalence);
+  // Binary entropy is defined at the boundaries by continuity: a constant
+  // prevalence forecast of 0 or 1 has exactly zero log loss on a one-class
+  // resample. The corresponding skill score remains undefined because its
+  // reference denominator is zero.
+  const negativePrevalenceLog=prevalence===0?0:prevalence*Math.log(prevalence);
+  const negativeComplementLog=prevalence===1?0:(1-prevalence)*Math.log(1-prevalence);
+  const logLossBaseline=-(negativePrevalenceLog+negativeComplementLog);
   const fixed=Array.from({length:10},(_,bin)=>({bin,lower:bin/10,upper:(bin+1)/10,count:0,sum:0,pos:0}));
   for(const row of rows){const bin=Math.min(9,Math.floor(row.p*10));fixed[bin].count++;fixed[bin].sum+=row.p;fixed[bin].pos+=row.y;}
   let ece=0;const reliabilityBins=fixed.map(bin=>{if(!bin.count)return {bin:bin.bin,lower:bin.lower,upper:bin.upper,count:0,meanProbability:null,observedRate:null};
