@@ -451,7 +451,7 @@ assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),
 
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
-  'Turn-cycle observations (R439; log segments only): 1 owner-turn segments; 1 actions; 1 timeout markers; 0 explicit skips.',
+  'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips.',
   'Observed turn classifications: 1 timeout-associated AI action.',
   'History coverage: the observed batch begins at log zero; complete match history is not certified.',
   'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
@@ -1155,6 +1155,9 @@ assert.deepEqual(renderedTurnCycleError.turnCycleObservationError,{
   phase:'r439_turn_cycle',
   requestSent:false
 },'the panel projects only the fixed phase/status error contract');
+assert.match(decisionPreviewText.textContent,
+  /Latest turn-cycle batch was rejected during turn-cycle classification; no gameplay request was sent\. The last accepted aggregate remains visible\./,
+  'the preview distinguishes a rejected incremental batch from the retained accepted aggregate');
 const renderedText = JSON.stringify(renderedStatus);
 for (const privateValue of ['PRIVATE_ACCOUNT_DETAIL','private-match-id','private-actor-id']) {
   assert.equal(renderedText.includes(privateValue),false,
