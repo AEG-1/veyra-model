@@ -1252,6 +1252,10 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   defaultProfile: { rotationSlots: [responseSkill], targetType: 'st_high' }
 });
 
+// The paired runner's low-level opponentPolicy seam accepts a selector
+// function, while the R824 consumer uses the richer R376 policy descriptor.
+const firstLegalOpponentAction = actions => actions[0];
+
 // Paired counterfactual output must attribute a scenario's lifecycle
 // hypothesis without requiring the original input list. Both alternatives
 // execute on otherwise identical synthetic worlds with a positive, final-turn
@@ -1284,7 +1288,7 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   const paired = Runner.runPairedCounterfactualSimulations({
     scenarios: pairedScenarios,
     legalActionsProvider: standardProvider,
-    opponentPolicy: lowTargetPolicy,
+    opponentPolicy: firstLegalOpponentAction,
     opponentPolicyId: lowTargetPolicy.id,
     opponentPolicyVersion: lowTargetPolicy.version,
     opponentPolicyConfigHash: DIGEST('f'),
@@ -1363,7 +1367,7 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   const runWithPolicy = scenario => Runner.runPairedCounterfactualSimulations({
     scenarios: [scenario],
     legalActionsProvider: standardProvider,
-    opponentPolicy: lowTargetPolicy,
+    opponentPolicy: firstLegalOpponentAction,
     opponentPolicyId: lowTargetPolicy.id,
     opponentPolicyVersion: lowTargetPolicy.version,
     opponentPolicyConfigHash: DIGEST('f'),
