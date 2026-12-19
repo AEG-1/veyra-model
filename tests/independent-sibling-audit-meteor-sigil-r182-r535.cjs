@@ -282,6 +282,90 @@ assertMeteorTargetShieldAccessor({nested:true});
 
 
 /*
+ * A later target's own-descriptor callback must not invalidate an earlier
+ * target after the first preflight read. Queue two independent targets so the
+ * second target changes the first target before the second-pass confirmation.
+ */
+{
+ const owner=fighter({id:'meteor-two-target-owner',side:'ally',resource:100});
+ const first=fighter({id:'meteor-two-target-first',side:'enemy'});
+ const second=fighter({id:'meteor-two-target-second',side:'enemy'});
+ api.effects.meteorCast(owner,first,false);
+ api.effects.meteorCast(owner,second,false);
+ const queueBefore=structuredClone(owner.meteorQueue);
+ const firstHp=first.hp;
+ const secondHp=second.hp;
+ const firstAlive=Object.getOwnPropertyDescriptor(first,'alive');
+ let secondAliveCallback=false;
+ const secondProxy=new Proxy(second,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive'&&!secondAliveCallback){
+    secondAliveCallback=true;
+    Object.defineProperty(first,'alive',{...firstAlive,value:false});
+   }
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  }
+ });
+ let failure=null;
+ try{
+  api.effects.resolveMeteorAtTurnStart(owner,[first,secondProxy]);
+ }catch(error){
+  failure=error;
+ }
+ assert.equal(secondAliveCallback,true,
+  'the second target callback must run after the first target liveness was captured');
+ assert.ok(failure,'the second-pass confirmation must reject the earlier target drift');
+ assert.equal(failure.code,'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(failure.field,'alive');
+ assert.equal(failure.reason,'read_set_changed');
+ assert.equal(failure.targetId,first.id);
+ assert.equal(first.alive,false,'the caller-published liveness mutation is preserved');
+ assert.equal(first.hp,firstHp,'the earlier target receives no delayed damage');
+ assert.equal(second.hp,secondHp,'the later target receives no delayed damage');
+ assert.deepEqual(owner.meteorQueue,queueBefore,
+  'the complete multi-target queue remains available for retry after preflight rejection');
+}
+
+/*
+ * Typed Meteor failures can occur after caller-owned descriptor callbacks.
+ * An inherited TypeError setter must not intercept error metadata publication.
+ */
+{
+ const queued=cast({seed:53532,resource:0});
+ let setterCalls=0;
+ let failure=null;
+ const previous=Object.getOwnPropertyDescriptor(TypeError.prototype,'code');
+ Object.defineProperty(TypeError.prototype,'code',{
+  configurable:true,
+  set(){setterCalls+=1;}
+ });
+ try{
+  Object.defineProperty(queued.target,'alive',{
+   configurable:true,enumerable:true,
+   get(){throw new Error('Meteor must not invoke an alive getter');}
+  });
+  try{
+   api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]);
+  }catch(error){
+   failure=error;
+  }
+ }finally{
+  if(previous) Object.defineProperty(TypeError.prototype,'code',previous);
+  else delete TypeError.prototype.code;
+ }
+ assert.ok(failure,'an accessor-backed liveness value must fail with a typed error');
+ assert.equal(setterCalls,0,
+  'Meteor error construction must bypass inherited Error/TypeError setters');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'code').value,
+  'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'field').value,'alive');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'reason').value,'accessor');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'targetId').value,queued.target.id);
+ assert.equal(queued.owner.meteorQueue.length,1,
+  'typed error publication does not consume the pending Meteor queue');
+}
+
+/*
  * The queue drain itself is a Proxy callback boundary. A queue set/delete trap
  * that marks the selected target dead must be observed before the delayed hit
  * is applied; the pre-drain liveness snapshot cannot authorize stale damage.
