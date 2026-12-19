@@ -810,6 +810,129 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
 }
 
 
+// Re-entry from a Proxy callback is rejected before the nested call can
+// inspect status descriptors. The in-progress identity guard must also be
+// released when an earlier observable read throws.
+{
+  const actor = effects.makeCombatant({
+    id: 'direct-dot-owner-start-reentrant',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1
+  });
+  let throwFirstAliveRead = true;
+  let attemptedNestedCall = false;
+  let nestedError = null;
+  let statusDescriptorReads = 0;
+  let nestedDescriptorReads = null;
+  let proxy;
+  proxy = new Proxy(actor, {
+    get(target, key, receiver) {
+      if (key === 'alive' && throwFirstAliveRead) {
+        throwFirstAliveRead = false;
+        throw new Error('first alive read failed');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns') {
+        statusDescriptorReads += 1;
+        if (!attemptedNestedCall) {
+          attemptedNestedCall = true;
+          const beforeNested = statusDescriptorReads;
+          try {
+            effects.tickStartOfOwnerTurn(proxy);
+          } catch (error) {
+            nestedError = error;
+          }
+          nestedDescriptorReads = statusDescriptorReads - beforeNested;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), /first alive read failed/);
+  const events = effects.tickStartOfOwnerTurn(proxy);
+  assert.equal(events.length, 1,
+    'the failed first invocation must release the guard so the next invocation can tick');
+  assert.equal(events[0].tag, 'poison_tick');
+  assert.equal(actor.hp, 990, 'only the outer invocation may commit one Poison tick');
+  assert.equal(nestedError?.code, 'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+  assert.equal(nestedError?.field, 'dotOwnerStartTicksApplied');
+  assert.equal(nestedError?.reason, 'in_progress');
+  assert.equal(nestedDescriptorReads, 0,
+    'the nested call must reject before its first status descriptor read');
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
+// The public Effects entrypoint enforces the same one-owner-start-per-turn
+// phase boundary as Native preparation. Repeated direct calls must not replay
+// Poison/Frostfire/Burn/Bleed damage before owner-turn finalization resets it.
+{
+  const actor = effects.makeCombatant({
+    id: 'direct-dot-owner-start-one-shot',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1
+  });
+  const firstEvents = effects.tickStartOfOwnerTurn(actor);
+  assert.equal(firstEvents.length, 1);
+  assert.equal(firstEvents[0].tag, 'poison_tick');
+  assert.equal(actor.hp, 990);
+  assert.equal(actor.poisonTurns, 1,
+    'owner-start applies damage while the owner-turn duration remains until owner-end');
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+
+  const beforeDuplicate = {
+    hp: Object.getOwnPropertyDescriptor(actor, 'hp'),
+    poisonTurns: Object.getOwnPropertyDescriptor(actor, 'poisonTurns'),
+    burnTurns: Object.getOwnPropertyDescriptor(actor, 'burnTurns'),
+    bleedStacks: Object.getOwnPropertyDescriptor(actor, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(actor, 'bleedTurns'),
+    frostfireEffects: Object.getOwnPropertyDescriptor(actor, 'frostfireEffects'),
+    phase: Object.getOwnPropertyDescriptor(actor, 'dotOwnerStartTicksApplied')
+  };
+  let duplicateStatusDescriptorReads = 0;
+  const duplicateCall = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns' || key === 'burnTurns'
+          || key === 'bleedStacks' || key === 'bleedTurns'
+          || key === 'frostfireEffects') {
+        duplicateStatusDescriptorReads += 1;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => effects.tickStartOfOwnerTurn(duplicateCall), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'dotOwnerStartTicksApplied'
+      && error.reason === 'already_applied');
+  assert.equal(duplicateStatusDescriptorReads, 0,
+    'duplicate entry rejects from the phase marker before reading status descriptors');
+  assert.deepEqual({
+    hp: Object.getOwnPropertyDescriptor(actor, 'hp'),
+    poisonTurns: Object.getOwnPropertyDescriptor(actor, 'poisonTurns'),
+    burnTurns: Object.getOwnPropertyDescriptor(actor, 'burnTurns'),
+    bleedStacks: Object.getOwnPropertyDescriptor(actor, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(actor, 'bleedTurns'),
+    frostfireEffects: Object.getOwnPropertyDescriptor(actor, 'frostfireEffects'),
+    phase: Object.getOwnPropertyDescriptor(actor, 'dotOwnerStartTicksApplied')
+  }, beforeDuplicate, 'duplicate direct owner-start must reject without any state mutation');
+
+  effects.advanceOwnerTurn(actor);
+  assert.equal(actor.poisonTurns, 0);
+  assert.equal(actor.dotOwnerStartTicksApplied, false,
+    'owner-turn finalization releases the one-shot owner-start phase');
+  const nextTurnEvents = effects.tickStartOfOwnerTurn(actor);
+  assert.deepEqual(nextTurnEvents, [],
+    'the next owner-start proceeds after the duration clock is consumed');
+  assert.equal(actor.hp, 990);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
 // Owner-turn consumption preflights a positive writable counter before any
 // owner-start DoT work and then consumes the same descriptor-captured value.
 {
