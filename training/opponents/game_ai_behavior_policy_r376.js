@@ -1313,22 +1313,30 @@ function sameSupportRecipientOwnDescriptor(current, captured) {
   return Object.is(current.get, captured.get) && Object.is(current.set, captured.set);
 }
 function confirmSupportRecipientPublicStateReadSet(readSet) {
-  try {
-    // Walk in reverse capture order: traps on a later recipient (or on maxHP
-    // within a row) that mutate an earlier-captured HP field are observed by
-    // the subsequent confirmation of that earlier descriptor.
-    for (let index = readSet.length - 1; index >= 0; index -= 1) {
-      const entry = readSet[index];
-      const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
-      if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+  const confirmEntry = entry => {
+    const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
+    if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+      return false;
+    }
+    for (const field of ['maxHP', 'hp', 'alive']) {
+      const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
+      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
         return false;
       }
-      for (const field of ['maxHP', 'hp', 'alive']) {
-        const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
-        if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
-          return false;
-        }
-      }
+    }
+    return true;
+  };
+  try {
+    // First walk in reverse capture order: a later recipient's trap that
+    // mutates an earlier row is observed when that earlier row is confirmed.
+    for (let index = readSet.length - 1; index >= 0; index -= 1) {
+      if (!confirmEntry(readSet[index])) return false;
+    }
+    // Then walk forward: an earlier row's trap during the reverse pass may
+    // mutate a later row that was already checked. The second direction
+    // confirms those later rows after the reverse-pass callbacks have run.
+    for (let index = 0; index < readSet.length; index += 1) {
+      if (!confirmEntry(readSet[index])) return false;
     }
   } catch (_reflectionError) {
     return false;
