@@ -1168,4 +1168,74 @@ for (const kind of ['mana', 'oath']) {
   }
 }
 
+// A nested Mana layer rollback callback can run after the DoT/owner-status
+// descriptors have already been restored. Revalidate those statuses after the
+// timed-effect rollback too, so a shield Proxy cannot silently republish Poison
+// state outside the failed owner-turn transaction.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-shield-rollback-cross-status', 'ally', [row]);
+  const rawLayer = { remaining: 0, grantedTotal: 100, turnsRemaining: 2 };
+  let poisonedFromShieldRollback = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value) {
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'turnsRemaining' && descriptor.value === 2
+          && inner.turnsRemaining === 2 && !poisonedFromShieldRollback) {
+        poisonedFromShieldRollback = true;
+        target.poisonTurns = 9;
+      }
+      return accepted;
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  target.manaShieldTurns = 2;
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'shield-rollback-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalManaTurns = Object.getOwnPropertyDescriptor(target, 'manaShieldTurns');
+  const originalLayerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+  const proxyTarget = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'partyArmorPenTurns') return false;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'ownerTurnShield'
+      && error.reason === 'rollback_failure');
+  assert.equal(poisonedFromShieldRollback, true,
+    'the nested Mana layer rollback callback must mutate Poison after status rollback');
+  assert.strictEqual(target.effects, originalEffects,
+    'recipient timer parent is restored before cross-state rollback validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer,
+    'recipient timer row is restored even when a later status rollback check fails');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'manaShieldTurns'), originalManaTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), originalLayerTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'the callback-published Poison state is reported, not silently overwritten');
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
