@@ -2000,6 +2000,8 @@ try {
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const OwnerPrivateActionValueResearch =
+    require('../training/pipeline/owner_private_action_value_research.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
   const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
   const CurrentViewerSkillDescriptorMetadata =
@@ -3818,6 +3820,32 @@ try {
   assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
   assert.deepEqual(Object.keys(r244Features).sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+
+  assert.equal(OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
+    'veyra.owner_private_action_value_research_run.r244.v1');
+  assert.equal(OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_ID,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256);
+  assert.deepEqual(OwnerPrivateActionValueResearch.R455_BASELINE_ID,
+    'veyra.public_r455_decision_baseline');
+  const privateResearchBaseline = OwnerPrivateActionValueResearch.createR455BaselineDescriptor();
+  const privateResearchBaselinePolicy = privateResearchBaseline.createPolicy();
+  assert.equal(privateResearchBaselinePolicy.id, privateResearchBaseline.id);
+  assert.equal(privateResearchBaselinePolicy.version, PolicyRuntime.MODEL_ID);
+  assert.equal(privateResearchBaselinePolicy.configSha256, PolicyRuntime.MODEL_SHA256);
+  assert.equal(typeof privateResearchBaselinePolicy.selectAction, 'function',
+    'the research runner pairs its private model with the unchanged public R455 decision selector');
+  assert.throws(
+    () => PolicyRuntime.createOwnerPrivateActionValueResearchChooser({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH',
+    'the opt-in chooser rejects unversioned or mismatched private model artifacts');
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID',
+    'a private chooser cannot be created without a completed versioned research run');
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
   assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
   assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
