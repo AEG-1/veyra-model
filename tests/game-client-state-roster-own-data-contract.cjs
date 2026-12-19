@@ -69,9 +69,9 @@ function battlePayload() {
   };
 }
 
-function normalize(payload) {
+function normalize(payload, pageUserId = 'u-1') {
   return gameClientState.normalizeGameClientBattleState(payload, {
-    pageUserId: 'u-1',
+    pageUserId,
     myBattleSide: 'ally'
   });
 }
@@ -439,6 +439,332 @@ function coercionSentinel(counter, label) {
   }]);
   assert.deepEqual(payload, sourceBefore);
   assert.ok(before, 'the fixture is a JSON-shaped response');
+}
+
+// Current-viewer UI resource wire states are kept separate from per-unit
+// Native ledgers, with the frontend's optimistic || defaults preserved.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 0;
+  payload.me.advanced_resource = 0;
+  payload.me.advanced_resource_max = 100;
+  const normalized = normalize(payload);
+  assert.deepEqual(normalized.me.sourceFieldStates, {
+    tokens: 'number_zero',
+    advanced_resource: 'number_zero',
+    advanced_resource_max: 'number_positive',
+    advanced_resource_name: 'absent'
+  });
+  assert.deepEqual(normalized.decision.clientActionChecks.uiFallbackApplied, {
+    tokenBalance: true,
+    advancedResource: true,
+    advancedResourceMax: false
+  }, 'the actual UI || fallback is marked even when the source value is explicit zero');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.sourceState, 'number_zero');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.fallbackApplied, true);
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.value, 0);
+}
+
+{
+  const payload = battlePayload();
+  payload.me.tokens = null;
+  payload.me.advanced_resource = undefined;
+  payload.me.advanced_resource_max = null;
+  const normalized = normalize(payload);
+  assert.deepEqual(normalized.me.sourceFieldStates, {
+    tokens: 'null',
+    advanced_resource: 'undefined',
+    advanced_resource_max: 'null',
+    advanced_resource_name: 'absent'
+  });
+  assert.deepEqual(normalized.decision.clientActionChecks.uiFallbackApplied, {
+    tokenBalance: true,
+    advancedResource: true,
+    advancedResourceMax: true
+  });
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.sourceState, 'undefined');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.fallbackApplied, true);
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.value, 0);
+}
+
+// Viewer-level UI precheck values and per-unit Native ledgers are distinct
+// source scopes. Preserve both without asserting cross-path numeric equality.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 1;
+  payload.me.advanced_resource = 8;
+  payload.me.advanced_resource_max = 50;
+  const row = payload.teams.ally.players_by_num['1'];
+  row.tokens = 7;
+  row.tokens_max = 40;
+  row.advanced_resource = 2;
+  row.advanced_resource_max = 100;
+
+  const normalized = normalize(payload);
+  assert.equal(normalized.decision.clientActionChecks.tokenBalance, 1);
+  assert.equal(normalized.decision.clientActionChecks.advancedResource, 8);
+  assert.equal(normalized.decision.clientActionChecks.advancedResourceMax, 50);
+  assert.deepEqual(normalized.decision.clientActionChecks.sourceFieldStates, {
+    tokens: 'number_positive',
+    advanced_resource: 'number_positive',
+    advanced_resource_max: 'number_positive',
+    advanced_resource_name: 'absent'
+  });
+  const affordance = normalized.clientActionCandidates[0];
+  assert.deepEqual(affordance.clientInputEvidence, {
+    schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
+    responseBinding: {
+      sourceEndpoint: 'pvp_battle_state.php',
+      responseScope: 'same_normalized_response_object',
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      actorBindingStatus: 'verified_current_viewer_turn',
+      actorUnitKey: 'ally:1',
+      actorSide: 'ally',
+      rosterUserIdSourcePath: 'teams.ally.players_by_num.1.user_id',
+      rosterUserIdSourceState: 'nonempty_string',
+      rosterUserIdMatchesPageUserId: true
+    },
+    tokenBalance: {
+      sourcePath: 'me.tokens',
+      sourceState: 'number_positive',
+      value: 1,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    },
+    advancedResource: {
+      sourcePath: 'me.advanced_resource',
+      sourceState: 'number_positive',
+      value: 8,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    },
+    advancedResourceMax: {
+      sourcePath: 'me.advanced_resource_max',
+      sourceState: 'number_positive',
+      value: 50,
+      preClampValue: 50,
+      fallbackApplied: false,
+      minimumClampApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    }
+  });
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.tokens, 7);
+  assert.equal(actor.tokensMax, 40);
+  assert.equal(actor.resource, 2);
+  assert.equal(actor.resourceMax, 100);
+  assert.equal(actor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'number_positive');
+}
+
+// Current-client roster identity is an additional same-response consistency
+// check. It is optional for old/partial responses, but an explicit owner value
+// must agree with me.user_id and turn.user_id using strict page-ID equality.
+{
+  const payload = battlePayload();
+  payload.me.user_id = 42;
+  payload.turn.user_id = 42;
+  payload.teams.ally.players_by_num['1'].user_id = 42;
+  const normalized = normalize(payload, 42);
+  assert.equal(normalized.decision.isViewerTurn, true);
+  assert.equal(normalized.decision.canSubmitServerRequest, true);
+  assert.deepEqual(normalized.decision.currentTurnRowUserId, {
+    sourcePath: 'teams.ally.players_by_num.1.user_id',
+    sourceState: 'number_positive',
+    matchesPageUserId: true
+  });
+  assert.equal(
+    normalized.clientActionCandidates[0].clientInputEvidence.responseBinding.rosterUserIdMatchesPageUserId,
+    true
+  );
+}
+
+{
+  const payload = battlePayload();
+  payload.me.user_id = 42;
+  payload.turn.user_id = 42;
+  payload.teams.ally.players_by_num['1'].user_id = '42';
+  const normalized = normalize(payload, 42);
+  assert.equal(normalized.decision.isViewerTurn, false,
+    'text-identical numeric/string owner IDs are not one same-response account binding');
+  assert.equal(normalized.decision.canSubmitServerRequest, false);
+  assert.equal(normalized.decision.requestBlockReason, 'turn_roster_user_id_mismatch');
+  assert.deepEqual(normalized.decision.currentTurnRowUserId, {
+    sourcePath: 'teams.ally.players_by_num.1.user_id',
+    sourceState: 'nonempty_string',
+    matchesPageUserId: false
+  });
+  const binding = normalized.clientActionCandidates[0].clientInputEvidence.responseBinding;
+  assert.equal(binding.actorBindingStatus, 'not_verified_current_viewer_turn');
+  assert.equal(binding.actorUnitKey, null);
+  assert.equal(binding.rosterUserIdMatchesPageUserId, false);
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized), null);
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(normalized), null);
+}
+
+for (const userIdState of ['absent', 'null', 'undefined']) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  if (userIdState === 'absent') delete row.user_id;
+  else row.user_id = userIdState === 'null' ? null : undefined;
+  const normalized = normalize(payload);
+  assert.equal(normalized.decision.isViewerTurn, true,
+    userIdState + ' roster user_id remains unavailable, not an invented contradiction');
+  assert.equal(normalized.decision.currentTurnRowUserId.matchesPageUserId, null);
+  assert.equal(normalized.decision.currentTurnRowUserId.sourceState, userIdState);
+  assert.equal(normalized.decision.canSubmitServerRequest, true);
+}
+
+// A turn key that resolves to multiple viewer-side roster rows is
+// ambiguous even when the first row's owner ID matches. Do not let the public
+// decision path pick a first match while the private capability path refuses it.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['2'] = {
+    ...payload.teams.ally.players_by_num['1']
+  };
+  assert.throws(() => normalize(payload), error =>
+    error?.code === 'GAME_CLIENT_TURN_KEY_AMBIGUOUS_IN_TEAM_ROSTER'
+      && error.turnKey === 'ally:1'
+      && error.matchingRows === 2);
+}
+
+// Descriptor-only read of the selected row owner: an accessor is rejected
+// without executing caller code while the current-viewer identity is checked.
+{
+  const payload = battlePayload();
+  let getterCalls = 0;
+  Object.defineProperty(payload.teams.ally.players_by_num['1'], 'user_id', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 'u-1'; }
+  });
+  assert.throws(() => normalize(payload), error =>
+    error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
+      && error.path === 'teams.ally.players_by_num.1.user_id'
+      && error.valueType === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+// Only the page panel that consumes Advanced Resource gets those inputs
+// attached to its affordance. Heal-grid candidates still carry the global
+// viewer token precheck, but do not claim to consume the attack-panel meter gate.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 3;
+  payload.me.advanced_resource = 0;
+  payload.me.advanced_resource_max = 100;
+  payload.me.skills = [{
+    id: 'heal-grid-1',
+    name: 'Heal',
+    target: 'ally_alive',
+    cost: 2,
+    resource_cost: 25,
+    requires_full_resource: 1
+  }];
+  const normalized = normalize(payload);
+  assert.equal(normalized.clientActionCandidates.length, 1);
+  const candidate = normalized.clientActionCandidates[0];
+  assert.equal(candidate.skillName, 'Heal');
+  assert.deepEqual(candidate.clientInputEvidence, {
+    schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
+    responseBinding: {
+      sourceEndpoint: 'pvp_battle_state.php',
+      responseScope: 'same_normalized_response_object',
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      actorBindingStatus: 'verified_current_viewer_turn',
+      actorUnitKey: 'ally:1',
+      actorSide: 'ally',
+      rosterUserIdSourcePath: 'teams.ally.players_by_num.1.user_id',
+      rosterUserIdSourceState: 'nonempty_string',
+      rosterUserIdMatchesPageUserId: true
+    },
+    tokenBalance: {
+      sourcePath: 'me.tokens',
+      sourceState: 'number_positive',
+      value: 3,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    }
+  });
+  assert.equal(Object.hasOwn(candidate.clientInputEvidence, 'advancedResource'), false);
+  assert.equal(Object.hasOwn(candidate.clientInputEvidence, 'advancedResourceMax'), false);
+  assert.equal(candidate.clientDisableReasons.includes('client_requires_full_advanced_resource'), false,
+    'the Heal panel does not use the skillsGrid full-meter UI check');
+  assert.equal(candidate.clientDisableReasons.includes('client_advanced_resource_below_skill_cost'), false,
+    'the Heal panel does not use the skillsGrid resource-cost UI check');
+}
+
+// The frontend's max-resource `Math.max(1, value || 100)` has two
+// distinct transforms. A truthy numeric string "0" bypasses the || default but
+// still triggers the minimum clamp; keep that separate from fallbackApplied.
+{
+  const payload = battlePayload();
+  payload.me.advanced_resource_max = '0';
+  const normalized = normalize(payload);
+  const candidate = normalized.clientActionCandidates[0];
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.sourceState, 'nonempty_string');
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.preClampValue, 0);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.value, 1);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.fallbackApplied, false);
+  assert.equal(candidate.clientInputEvidence.advancedResourceMax.minimumClampApplied, true);
+}
+
+// The viewer UI values can still describe the page's rendered affordances
+// outside an authenticated own-turn decision, but their evidence must not
+// claim a controlled-actor binding in that case.
+{
+  const payload = battlePayload();
+  payload.turn.user_id = 'another-account';
+  const normalized = normalize(payload);
+  const binding = normalized.clientActionCandidates[0].clientInputEvidence.responseBinding;
+  assert.equal(binding.actorBindingStatus, 'not_verified_current_viewer_turn');
+  assert.equal(binding.actorUnitKey, null);
+  assert.equal(binding.actorSide, null);
+  assert.equal(binding.matchId, 7001);
+  assert.equal(binding.turnNo, 4);
+  assert.equal(binding.lastLogId, 12);
+}
+
+// Unknown, null and malformed viewer-side copies do not fill or overwrite the
+// Engine roster. Only its own same-response source row can seed native state.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 9;
+  payload.me.advanced_resource = 25;
+  payload.me.advanced_resource_max = 100;
+  const row = payload.teams.ally.players_by_num['1'];
+  delete row.tokens;
+  delete row.advanced_resource;
+  delete row.advanced_resource_max;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.tokens, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.hasOwn(actor, 'tokens'), false);
+  assert.equal(Object.hasOwn(actor, 'resource'), false);
+  assert.equal(Object.hasOwn(actor, 'resourceMax'), false);
+}
+
+{
+  const payload = battlePayload();
+  payload.me.tokens = '0';
+  const normalized = normalize(payload);
+  assert.equal(normalized.me.sourceFieldStates.tokens, 'nonempty_string',
+    'a numeric-looking viewer string remains distinguishable from a JSON number');
+  assert.equal(normalized.teams.ally[0].tokensFieldState, 'number_zero',
+    'the roster source state remains independently typed');
 }
 
 // The controlled skill inventory is exposed to the belief provider only
