@@ -2101,19 +2101,20 @@ for (const mutation of [
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let aliveReadsAfterPhase = 0;
+  let aliveDescriptorReadsAfterPhase = 0;
   let injected = false;
   const proxy = new Proxy(unit, {
-    get(inner, key, receiver) {
+    getOwnPropertyDescriptor(inner, key) {
       if (key === 'alive' && inner.dotOwnerStartTicksApplied === true) {
-        aliveReadsAfterPhase += 1;
-        // Poison gate, Burn gate, Burn helper guard, then final Bleed gate.
-        if (aliveReadsAfterPhase === 4 && !injected) {
+        aliveDescriptorReadsAfterPhase += 1;
+        // Poison gate, Burn gate, then final Bleed gate. The private Burn
+        // consumer receives the captured decision and must not re-read it.
+        if (aliveDescriptorReadsAfterPhase === 3 && !injected) {
           injected = true;
           inner.burnActionPending = false;
         }
       }
-      return Reflect.get(inner, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(inner, key);
     }
   });
   assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy, {
@@ -2123,7 +2124,7 @@ for (const mutation of [
       && error.field === 'burnActionPending'
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true);
-  assert.equal(aliveReadsAfterPhase, 4);
+  assert.equal(aliveDescriptorReadsAfterPhase, 3);
   assert.equal(unit.burnActionPending, false,
     'the caller-published latch mutation survives transaction rollback');
   assert.equal(unit.burnTurns, 1);
