@@ -213,4 +213,255 @@ function assertMeteorTargetShieldAccessor({ nested }) {
 assertMeteorTargetShieldAccessor({nested:false});
 assertMeteorTargetShieldAccessor({nested:true});
 
+
+/*
+ * Delayed Meteor target liveness is part of a preflighted queue transaction.
+ * A Proxy [[Get]] cannot hide a descriptor-confirmed live target, and unsafe
+ * accessor/reflection cases fail before queue consumption or target damage.
+ */
+{
+ const queued=cast({seed:53528,resource:0});
+ const originalHp=queued.target.hp;
+ let aliveGetCalls=0;
+ const proxy=new Proxy(queued.target,{
+  get(target,key,receiver){
+   if(key==='alive'){aliveGetCalls+=1;return false;}
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[proxy]);
+ assert.equal(events.length,1,'a Proxy get trap cannot suppress a live delayed Meteor target');
+ assert.equal(events[0].source,'Meteor Sigil');
+ assert.equal(events[0].tag,'delayed_explosion');
+ assert.ok(queued.target.hp<originalHp);
+ assert.equal(aliveGetCalls,0,'Meteor resolution must never read alive through Proxy [[Get]]');
+ assert.equal(queued.owner.meteorQueue.length,0);
+}
+
+{
+ const queued=cast({seed:53529,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ let getterCalls=0;
+ Object.defineProperty(queued.target,'alive',{
+  configurable:true,enumerable:true,
+  get(){getterCalls+=1;return true;}
+ });
+ assert.throws(()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]),error=>
+  error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+   && error.field==='alive' && error.reason==='accessor');
+ assert.equal(getterCalls,0,'Meteor resolution must not invoke an own alive accessor');
+ assert.equal(queued.target.hp,originalHp);
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'invalid liveness must fail before any queued Meteor is consumed');
+}
+
+{
+ const queued=cast({seed:53530,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ let aliveGetCalls=0;
+ const proxy=new Proxy(queued.target,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive')throw new Error('Meteor alive descriptor unavailable');
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  },
+  get(target,key,receiver){
+   if(key==='alive'){aliveGetCalls+=1;return false;}
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ assert.throws(()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[proxy]),error=>
+  error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+   && error.field==='alive' && error.reason==='reflection_failure');
+ assert.equal(aliveGetCalls,0);
+ assert.equal(queued.target.hp,originalHp);
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'descriptor reflection failure must preserve the full pending queue');
+}
+
+
+/*
+ * A later target's own-descriptor callback must not invalidate an earlier
+ * target after the first preflight read. Queue two independent targets so the
+ * second target changes the first target before the second-pass confirmation.
+ */
+{
+ const owner=fighter({id:'meteor-two-target-owner',side:'ally',resource:100});
+ const first=fighter({id:'meteor-two-target-first',side:'enemy'});
+ const second=fighter({id:'meteor-two-target-second',side:'enemy'});
+ api.effects.meteorCast(owner,first,false);
+ api.effects.meteorCast(owner,second,false);
+ const queueBefore=structuredClone(owner.meteorQueue);
+ const firstHp=first.hp;
+ const secondHp=second.hp;
+ const firstAlive=Object.getOwnPropertyDescriptor(first,'alive');
+ let secondAliveCallback=false;
+ const secondProxy=new Proxy(second,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive'&&!secondAliveCallback){
+    secondAliveCallback=true;
+    Object.defineProperty(first,'alive',{...firstAlive,value:false});
+   }
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  }
+ });
+ let failure=null;
+ try{
+  api.effects.resolveMeteorAtTurnStart(owner,[first,secondProxy]);
+ }catch(error){
+  failure=error;
+ }
+ assert.equal(secondAliveCallback,true,
+  'the second target callback must run after the first target liveness was captured');
+ assert.ok(failure,'the second-pass confirmation must reject the earlier target drift');
+ assert.equal(failure.code,'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(failure.field,'alive');
+ assert.equal(failure.reason,'read_set_changed');
+ assert.equal(failure.targetId,first.id);
+ assert.equal(first.alive,false,'the caller-published liveness mutation is preserved');
+ assert.equal(first.hp,firstHp,'the earlier target receives no delayed damage');
+ assert.equal(second.hp,secondHp,'the later target receives no delayed damage');
+ assert.deepEqual(owner.meteorQueue,queueBefore,
+  'the complete multi-target queue remains available for retry after preflight rejection');
+}
+
+/*
+ * Typed Meteor failures can occur after caller-owned descriptor callbacks.
+ * An inherited TypeError setter must not intercept error metadata publication.
+ */
+{
+ const queued=cast({seed:53532,resource:0});
+ let setterCalls=0;
+ let failure=null;
+ const previous=Object.getOwnPropertyDescriptor(TypeError.prototype,'code');
+ Object.defineProperty(TypeError.prototype,'code',{
+  configurable:true,
+  set(){setterCalls+=1;}
+ });
+ try{
+  Object.defineProperty(queued.target,'alive',{
+   configurable:true,enumerable:true,
+   get(){throw new Error('Meteor must not invoke an alive getter');}
+  });
+  try{
+   api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]);
+  }catch(error){
+   failure=error;
+  }
+ }finally{
+  if(previous) Object.defineProperty(TypeError.prototype,'code',previous);
+  else delete TypeError.prototype.code;
+ }
+ assert.ok(failure,'an accessor-backed liveness value must fail with a typed error');
+ assert.equal(setterCalls,0,
+  'Meteor error construction must bypass inherited Error/TypeError setters');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'code').value,
+  'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'field').value,'alive');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'reason').value,'accessor');
+ assert.equal(Object.getOwnPropertyDescriptor(failure,'targetId').value,queued.target.id);
+ assert.equal(queued.owner.meteorQueue.length,1,
+  'typed error publication does not consume the pending Meteor queue');
+}
+
+/*
+ * The queue drain itself is a Proxy callback boundary. A queue set/delete trap
+ * that marks the selected target dead must be observed before the delayed hit
+ * is applied; the pre-drain liveness snapshot cannot authorize stale damage.
+ */
+{
+ const queued=cast({seed:53531,resource:0});
+ const originalHp=queued.target.hp;
+ const originalAlive=Object.getOwnPropertyDescriptor(queued.target,'alive');
+ let queueDrainCallback=false;
+ const originalQueue=queued.owner.meteorQueue;
+ const proxyQueue=new Proxy(originalQueue,{
+  set(target,key,value,receiver){
+   if(key==='length'&&value===0&&!queueDrainCallback){
+    queueDrainCallback=true;
+    Object.defineProperty(queued.target,'alive',{...originalAlive,value:false});
+   }
+   return Reflect.set(target,key,value,receiver);
+  }
+ });
+ queued.owner.meteorQueue=proxyQueue;
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]);
+ assert.equal(queueDrainCallback,true,'the callback must run during the captured splice queue drain');
+ assert.deepEqual(events,[],'a target made dead by queue-drain reentry must not receive a delayed Meteor hit');
+ assert.equal(queued.target.hp,originalHp,'the stale pre-drain liveness decision must not apply damage');
+ assert.equal(queued.target.alive,false,'the caller-published death remains intact');
+ assert.equal(proxyQueue.length,0,'the already-resolved queue is drained once');
+}
+
+
+/*
+ * If target liveness becomes uninspectable only after the queue-drain callback,
+ * the consumed row must be represented by an explicit unresolved result rather
+ * than disappearing or applying damage from a stale pre-drain snapshot.
+ */
+{
+ const queued=cast({seed:53534,resource:0});
+ const originalHp=queued.target.hp;
+ let queueDrainCallback=false, aliveGetCalls=0;
+ const originalQueue=queued.owner.meteorQueue;
+ queued.owner.meteorQueue=new Proxy(originalQueue,{
+  set(target,key,value,receiver){
+   if(key==='length'&&value===0) queueDrainCallback=true;
+   return Reflect.set(target,key,value,receiver);
+  }
+ });
+ const targetProxy=new Proxy(queued.target,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive'&&queueDrainCallback) throw new Error('post-drain target liveness unavailable');
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  },
+  get(target,key,receiver){
+   if(key==='alive') aliveGetCalls+=1;
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[targetProxy]);
+ assert.equal(queueDrainCallback,true,'the post-drain inspection failure must occur after queue consumption');
+ assert.equal(events.length,1,'the consumed queued row must have an explicit unresolved receipt');
+ assert.equal(events[0].status,'unresolved_target_liveness');
+ assert.equal(events[0].errorCode,'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(events[0].field,'alive');
+ assert.equal(events[0].reason,'post_drain_liveness_unverified');
+ assert.equal(events[0].actorId,queued.owner.id,
+  'the unresolved receipt retains the owner identity required by Native turn preparation');
+ assert.equal(events[0].targetId,queued.target.id);
+ assert.equal(events[0].input,0);
+ assert.equal(events[0].blocked,0);
+ assert.equal(events[0].dealt,0);
+ assert.equal(events[0].ignored,true);
+ assert.equal(queued.target.hp,originalHp,'unverified liveness must not apply delayed damage');
+ assert.equal(aliveGetCalls,0,'post-drain resolution never falls back to ordinary alive reads');
+ assert.equal(queued.owner.meteorQueue.length,0,'the consumed queue is drained exactly once');
+}
+
+// Direct Effects resolution must not coerce a caller-owned truthy string
+// into a live target. Native preflight already requires Boolean liveness; the
+// lower-level delayed queue boundary must enforce the same contract.
+{
+ const queued=cast({seed:53535,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ const previous=Object.getOwnPropertyDescriptor(queued.target,'alive');
+ Object.defineProperty(queued.target,'alive',{
+  configurable:true,enumerable:true,writable:true,value:'false'
+ });
+ assert.throws(
+  ()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]),
+  error=>error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+    && error.field==='alive' && error.reason==='invalid_value',
+  'a truthy non-Boolean own alive value must not be treated as a live Meteor target'
+ );
+ assert.equal(queued.target.hp,originalHp,
+  'malformed own liveness must fail before delayed target damage');
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'malformed own liveness must preserve the full pending queue');
+ Object.defineProperty(queued.target,'alive',previous);
+}
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
