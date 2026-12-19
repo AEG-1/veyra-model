@@ -1387,6 +1387,27 @@ async function main() {
   let diagnosticOnResult=null;
   const diagnosticKillSwitch = createTestKillSwitch();
   let ownedLegalProviderCalls=0;
+  const readinessUnboundFixture = {
+    schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+    status:'stable_across_enumerated_readiness_interpretations',
+    source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+    authority:'observational_only_not_legality',
+    observationCoverage:{
+      complete:true,totalCandidateCount:1,boundCandidateCount:1,
+      fullyObservedCandidateCount:1,unknownFields:[]
+    },
+    readinessRankings:[{
+      id:'descriptor_ignored',status:'unique_best_under_interpretation',
+      candidateCount:1,candidateRankings:[
+        {candidateHandle:'candidate:0',candidateIndex:0,rank:1,worstCaseScore:0.5}
+      ]
+    }],
+    recommendation:{
+      status:'stable_across_enumerated_readiness_interpretations',
+      candidateHandle:'candidate:0',liveSubmissionAuthorized:false
+    },
+    probabilitiesAssigned:false,liveSubmissionAuthorized:false
+  };
   const diagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
     production:{submissionEnabled:false,modelAccepted:false},
@@ -1458,6 +1479,7 @@ async function main() {
                   rankedCandidates:[
                     {
                       candidateHandle:'candidate:0',
+                      inputOrder:0,
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
                       availability:{presentWorldCount:3,totalWorldCount:3},
@@ -1526,16 +1548,60 @@ async function main() {
                       ]
                     },
                     {
-                      candidateHandle:'private-hypothesis-target',
+                      candidateHandle:'candidate:5',
+                      inputOrder:1,
                       scoreRange:{min:-0.5,max:0.1},
                       rankRange:{best:1,worst:2}
                     },
                     ...Array.from({length:4},(_,index)=>({
                       candidateHandle:'candidate:' + String(index + 1),
+                      inputOrder:index + 2,
                       scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
                       rankRange:{best:2,worst:4}
                     }))
                   ]
+                },
+                liveCurrentViewerReadinessRankings:{
+                  schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+                  status:'withheld_readiness_interpretation_sensitivity',
+                  source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+                  authority:'observational_only_not_legality',
+                  rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+                  observationCoverage:{
+                    complete:true,totalCandidateCount:6,boundCandidateCount:6,
+                    fullyObservedCandidateCount:6,unknownFields:[]
+                  },
+                  readinessRankings:[
+                    {id:'descriptor_ignored',status:'unique_best_under_interpretation',
+                      candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+                      unscoredCandidateHandles:[],unknownFields:[],candidateRankings:[
+                        {candidateHandle:'candidate:0',candidateIndex:0,rank:1,worstCaseScore:0.75},
+                        {candidateHandle:'candidate:1',candidateIndex:2,rank:2,worstCaseScore:0.25}
+                      ]},
+                    {id:'positive_cooldown_blocks',status:'unique_best_under_interpretation',
+                      candidateCount:1,blockedCandidateHandles:[],unknownCandidateHandles:[],
+                      unscoredCandidateHandles:[],unknownFields:[],candidateRankings:[
+                        {candidateHandle:'candidate:1',candidateIndex:2,rank:1,worstCaseScore:0.25}
+                      ]},
+                    {id:'zero_charges_blocks',status:'withheld_all_candidates_blocked',
+                      candidateCount:0,blockedCandidateHandles:['candidate:0'],
+                      unknownCandidateHandles:[],unscoredCandidateHandles:[],unknownFields:[],
+                      candidateRankings:[]},
+                    {id:'explicit_unavailable_blocks',status:'withheld_readiness_tie',
+                      candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+                      unscoredCandidateHandles:[],unknownFields:[],candidateRankings:[
+                        {candidateHandle:'candidate:0',candidateIndex:0,rank:1,worstCaseScore:0.75},
+                        {candidateHandle:'candidate:1',candidateIndex:2,rank:2,worstCaseScore:0.25}
+                      ]},
+                    {id:'any_observed_block',status:'withheld_incomplete_readiness_evidence',
+                      candidateCount:1,blockedCandidateHandles:[],unknownCandidateHandles:['candidate:0'],
+                      unscoredCandidateHandles:[],unknownFields:[],candidateRankings:[]}
+                  ],
+                  recommendation:{
+                    status:'withheld_readiness_interpretation_sensitivity',
+                    candidateHandle:null,liveSubmissionAuthorized:false
+                  },
+                  probabilitiesAssigned:false,liveSubmissionAuthorized:false
                 },
                 multiWorldPlanner:{
                   schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
@@ -1626,6 +1692,124 @@ async function main() {
     freshnessLimitMs:1300
   },'the preview carries the exact page-match, actor-side and same-response turn watermark');
   assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
+  assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.status,
+    'withheld_readiness_interpretation_sensitivity');
+  assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.authority,
+    'observational_only_not_legality');
+  assert.deepEqual(diagnosticStatus.lastResult.currentViewerReadinessRankings.readinessRankings[0]
+    .candidateRankings.map(row=>row.candidateIndex),[0,2],
+    'readiness rank rows retain verified ordinals into the raw candidate union');
+  assert.equal(JSON.stringify(diagnosticStatus.lastResult.currentViewerReadinessRankings)
+    .includes('candidate:0'),false,
+    'the browser readiness projection never exposes opaque candidate handles');
+  assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.liveSubmissionAuthorized,false);
+  assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.probabilitiesAssigned,false);
+
+  // The raw hypothesis union is score-sorted, so host ordinals must come
+  // from each row's inputOrder rather than its sorted array position.
+  diagnosticOnResult({
+    status:'shadow_only', actorId:'private-actor-id', actorBattleKey:'private-battle-key', turnNo:4,
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'complete_live_analysis', worldCount:1,
+        hypothesisSet:{complete:true,assumptions:[]}, probabilitiesAssigned:false,
+        recommendation:{status:'not_observed',candidateHandle:null,liveSubmissionAuthorized:false},
+        rankedCandidates:[
+          {candidateHandle:'candidate:1',inputOrder:2,status:'ranked',
+            scoreRange:{min:0.8,max:0.8},rankRange:{best:1,worst:1}},
+          {candidateHandle:'candidate:0',inputOrder:0,status:'ranked',
+            scoreRange:{min:0.2,max:0.2},rankRange:{best:2,worst:2}},
+          {candidateHandle:'candidate:2',inputOrder:1,status:'unavailable_in_all_worlds',
+            scoreRange:null,rankRange:null}
+        ]
+      },
+      liveCurrentViewerReadinessRankings:{
+        schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+        status:'stable_across_enumerated_readiness_interpretations',
+        source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        authority:'observational_only_not_legality',
+        rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+        observationCoverage:{
+          complete:true,totalCandidateCount:3,boundCandidateCount:3,
+          fullyObservedCandidateCount:3,unknownFields:[]
+        },
+        readinessRankings:[{
+          id:'descriptor_ignored',status:'unique_best_under_interpretation',
+          candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+          unscoredCandidateHandles:['candidate:2'],unknownFields:[],
+          candidateRankings:[
+            {candidateHandle:'candidate:1',candidateIndex:2,rank:1,worstCaseScore:0.8},
+            {candidateHandle:'candidate:0',candidateIndex:0,rank:2,worstCaseScore:0.2}
+          ]
+        }],
+        recommendation:{
+          status:'stable_across_enumerated_readiness_interpretations',
+          candidateHandle:'candidate:1',liveSubmissionAuthorized:false
+        },
+        probabilitiesAssigned:false,liveSubmissionAuthorized:false
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const reorderedHostRows = diagnosticHost.getStatus().lastResult.currentViewerReadinessRankings;
+  assert.deepEqual(reorderedHostRows.readinessRankings[0].candidateRankings.map(row=>row.candidateIndex),
+    [2,0],
+    'host handle resolution follows source inputOrder rather than score-sorted hypothesis row position');
+  assert.equal(reorderedHostRows.observationCoverage.complete,true,
+    'complete source ordinals retain the readiness coverage receipt');
+  assert.equal(reorderedHostRows.recommendation.candidateIndex,2,
+    'the recommendation uses the same source ordinal as its score-sorted candidate row');
+  assert.equal(JSON.stringify(reorderedHostRows).includes('candidate:1'),false,
+    'reordered readiness rows still strip opaque candidate handles');
+
+  // Duplicate source ordinals make candidate identity ambiguous. Fail closed
+  // rather than emitting a partial ranking under a complete-coverage label.
+  diagnosticOnResult({
+    status:'shadow_only', actorId:'private-actor-id', actorBattleKey:'private-battle-key', turnNo:4,
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'complete_live_analysis',worldCount:1,
+        hypothesisSet:{complete:true,assumptions:[]},probabilitiesAssigned:false,
+        recommendation:{status:'not_observed',candidateHandle:null,liveSubmissionAuthorized:false},
+        rankedCandidates:[
+          {candidateHandle:'candidate:1',inputOrder:0,status:'ranked'},
+          {candidateHandle:'candidate:0',inputOrder:0,status:'ranked'}
+        ]
+      },
+      liveCurrentViewerReadinessRankings:{
+        schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+        status:'stable_across_enumerated_readiness_interpretations',
+        source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        authority:'observational_only_not_legality',
+        rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+        observationCoverage:{
+          complete:true,totalCandidateCount:2,boundCandidateCount:2,
+          fullyObservedCandidateCount:2,unknownFields:[]
+        },
+        readinessRankings:[{
+          id:'descriptor_ignored',status:'unique_best_under_interpretation',
+          candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+          unscoredCandidateHandles:[],unknownFields:[],
+          candidateRankings:[
+            {candidateHandle:'candidate:1',candidateIndex:0,rank:1,worstCaseScore:0.8},
+            {candidateHandle:'candidate:0',candidateIndex:0,rank:2,worstCaseScore:0.2}
+          ]
+        }],
+        recommendation:{
+          status:'stable_across_enumerated_readiness_interpretations',
+          candidateHandle:'candidate:1',liveSubmissionAuthorized:false
+        },
+        probabilitiesAssigned:false,liveSubmissionAuthorized:false
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const duplicateOrdinalReadiness = diagnosticHost.getStatus().lastResult.currentViewerReadinessRankings;
+  assert.equal(duplicateOrdinalReadiness.status,'withheld_incomplete_candidate_coverage');
+  assert.equal(duplicateOrdinalReadiness.observationCoverage.complete,false);
+  assert.deepEqual(duplicateOrdinalReadiness.readinessRankings,[],
+    'ambiguous source ordinals withdraw the whole readiness ranking set');
+
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
     'an observed candidate count is not itself a completeness receipt');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
@@ -1769,7 +1953,7 @@ async function main() {
         ]
       },
       {
-        candidateHandle:null,
+        candidateHandle:'candidate:5',
         scoreRange:{min:-0.5,max:0.1},
         rankRange:{best:1,worst:2}
       },
@@ -1817,7 +2001,8 @@ async function main() {
           candidateHandle:'candidate:0',status:'ranked',
           scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
         }]
-      }
+      },
+      liveCurrentViewerReadinessRankings:readinessUnboundFixture
     },
     submission:{status:'disabled',requestSent:false}
   });
@@ -1828,6 +2013,9 @@ async function main() {
   assert.equal(mismatchedStatus.hypothesisAnalysis.recommendation.candidateHandle,null);
   assert.equal(mismatchedStatus.hypothesisAnalysis.rankedCandidates.length,0,
     'a stale or mismatched source watermark cannot expose an actionable ranked candidate');
+  assert.equal(mismatchedStatus.currentViewerReadinessRankings.status,'withheld_unbound_source');
+  assert.deepEqual(mismatchedStatus.currentViewerReadinessRankings.readinessRankings,[],
+    'readiness rankings are removed when the exact response watermark does not bind');
   assert.equal(mismatchedStatus.requestOutcome.requestSent,false);
   assert.equal(JSON.stringify(mismatchedStatus).includes('private-actor-id'),false);
   assert.equal(JSON.stringify(mismatchedStatus).includes('Taunt'),false);
@@ -1855,7 +2043,8 @@ async function main() {
           candidateHandle:'candidate:0',status:'ranked',
           scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
         }]
-      }
+      },
+      liveCurrentViewerReadinessRankings:readinessUnboundFixture
     },
     submission:{status:'disabled',requestSent:false}
   });
@@ -1873,6 +2062,9 @@ async function main() {
   assert.equal(expiredStatus.hypothesisAnalysis.recommendation.candidateHandle,null);
   assert.deepEqual(expiredStatus.hypothesisAnalysis.rankedCandidates,[],
     'a stale cached result exposes no ranked candidate rows');
+  assert.equal(expiredStatus.currentViewerReadinessRankings.status,'withheld_unbound_source');
+  assert.deepEqual(expiredStatus.currentViewerReadinessRankings.readinessRankings,[],
+    'a cached readiness ranking is withdrawn when the source response ages out');
   assert.equal(expiredStatus.requestOutcome.requestSent,false);
 
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates.some(
