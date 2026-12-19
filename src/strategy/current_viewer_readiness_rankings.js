@@ -20,6 +20,7 @@ const SAFE_SET_HAS = Set.prototype.has;
 const SAFE_REFLECT_APPLY = Reflect.apply;
 const SAFE_ERROR = Error;
 const SAFE_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_CREATE = Object.create;
 const SAFE_OBJECT_FREEZE = Object.freeze;
 
 function setAdd(set, value) {
@@ -116,7 +117,18 @@ function sortByWorstCaseScore(rows) {
  * then sorts the remaining candidates without rescoring or changing legality.
  */
 function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
-  const analysis = ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options);
+  return projectStrategicMovesAcrossReadinessHypothesisRankings(
+    ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options));
+}
+
+// Pure projection for callers that already hold the current-response
+// readiness analysis. This keeps UI diagnostics from repeating the full
+// mechanics-world scoring pass that produced the shared candidate set.
+function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
+  if (!analysis || typeof analysis !== 'object'
+      || !analysis.baselineAnalysis || typeof analysis.baselineAnalysis !== 'object') {
+    throw new TypeError('analysis must contain the maintained current-viewer readiness result');
+  }
   const baseline = analysis.baselineAnalysis;
   const ranking = baseline && baseline.ranking;
   const candidateRows = ranking && SAFE_ARRAY_IS_ARRAY(ranking.rankedCandidates)
@@ -125,6 +137,7 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
     ? analysis.readinessHypotheses : [];
 
   const seenCandidateHandles = new SAFE_SET();
+  const candidateIndexByHandle = SAFE_OBJECT_CREATE(null);
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
     const handle = candidate && candidate.candidateHandle;
@@ -133,6 +146,9 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
         'baseline mechanics ranking contains an invalid or duplicate candidate handle');
     }
     setAdd(seenCandidateHandles, handle);
+    SAFE_DEFINE_PROPERTY(candidateIndexByHandle, handle, {
+      value: index, enumerable: true, configurable: false, writable: false
+    });
   }
 
   const readinessRankings = [];
@@ -178,6 +194,7 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
       const rankValue = index === 0 || score !== previousScore ? index + 1 : previousRank;
       candidateRankings[candidateRankings.length] = {
         candidateHandle: candidate.candidateHandle,
+        candidateIndex: candidateIndexByHandle[candidate.candidateHandle],
         rank: rankValue,
         worstCaseScore: score
       };
@@ -211,5 +228,6 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
 module.exports = SAFE_OBJECT_FREEZE({
   RESULT_SCHEMA,
   RANKING_METRIC,
-  scoreStrategicMovesAcrossReadinessHypothesisRankings
+  scoreStrategicMovesAcrossReadinessHypothesisRankings,
+  projectStrategicMovesAcrossReadinessHypothesisRankings
 });
