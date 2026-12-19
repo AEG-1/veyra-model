@@ -167,6 +167,57 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
   'R824 must not accept an inherited Frostfire absence marker');
 }
 
+// R824 accepts an absent raw pet-defense field as unresolved optional
+// provenance on a roster row. Explicit zero is preserved, while accessor,
+// inherited and malformed values are rejected without invoking getters.
+{
+  const absent = structuredClone(baseScenario);
+  delete absent.initialState[0].petDefenseRaw;
+  assert.doesNotThrow(() => Runner.validateScenario(absent, 0),
+    'raw pet defense is optional for the initial counterfactual roster');
+
+  const explicitZero = structuredClone(baseScenario);
+  explicitZero.initialState[0].petDefenseRaw = 0;
+  assert.doesNotThrow(() => Runner.validateScenario(explicitZero, 0),
+    'an explicit own-data zero remains distinct from absence');
+
+  let getterCalls = 0;
+  const accessor = structuredClone(baseScenario);
+  Object.defineProperty(accessor.initialState[0], 'petDefenseRaw', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 0;
+    }
+  });
+  assert.throws(() => Runner.validateScenario(accessor, 0),
+    /petDefenseRaw must be an own enumerable data property/,
+    'an accessor-backed optional raw pet-defense field is rejected');
+  assert.equal(getterCalls, 0,
+    'optional raw pet-defense validation never invokes a caller getter');
+
+  const inherited = structuredClone(baseScenario);
+  const inheritedUnit = inherited.initialState[0];
+  delete inheritedUnit.petDefenseRaw;
+  Object.setPrototypeOf(inheritedUnit, Object.create(Object.prototype, {
+    petDefenseRaw: {
+      value: 0, enumerable: true, configurable: true
+    }
+  }));
+  assert.throws(() => Runner.validateScenario(inherited, 0),
+    /petDefenseRaw must not be inherited/,
+    'an inherited raw pet-defense value cannot satisfy an optional source channel');
+
+  for (const value of [NaN, -1, '0', null]) {
+    const malformed = structuredClone(baseScenario);
+    malformed.initialState[0].petDefenseRaw = value;
+    assert.throws(() => Runner.validateScenario(malformed, 0),
+      /petDefenseRaw must be a finite nonnegative number/,
+      'malformed raw pet-defense values are rejected: ' + String(value));
+  }
+}
+
 const nativeEmptyActionDescriptorReadCounts = [];
 
 function createNativeEmptyIssuedActionSet(roster, actorId, decisionContext = {}) {
