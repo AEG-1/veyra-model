@@ -758,7 +758,9 @@ function validateCurrentViewerSkillDescriptorCost({
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.sourceFieldsPresent',
       'source_field_presence_mismatch');
   }
-  return true;
+  // The caller must use the validated detached values, not [[Get]] on the
+  // caller-owned transition after its descriptors have been captured.
+  return preparedTransitionReadSet;
 }
 
 /**
@@ -1084,16 +1086,17 @@ function validateNativeTokenReadinessEvidence({
   if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
     tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
   }
-  validateCurrentViewerSkillDescriptorCost({
+  const preparedTransitionReadSet = validateCurrentViewerSkillDescriptorCost({
     action,
     actionViewerDescriptor,
     evidenceDescriptor: currentViewerDescriptor,
     transition,
     readSets: descriptorReadSets
   });
-  const before = transition.before;
-  const cost = transition.cost;
-  const afterCost = transition.afterCost;
+  const preparedTransitionValues = preparedTransitionReadSet.values;
+  const before = preparedTransitionValues.before;
+  const cost = preparedTransitionValues.cost;
+  const afterCost = preparedTransitionValues.afterCost;
 
   const currentTokens = readinessReadSet.values.currentTokens;
   const requiredTokens = readinessReadSet.values.requiredTokens;
@@ -1137,9 +1140,8 @@ function validateNativeTokenReadinessEvidence({
   const sourceReadSet = captureTokenTransitionReadSet(
     sourceTokenTransition, 'action.tokenTransition'
   );
-  const preparedReadSet = captureTokenTransitionReadSet(
-    transition, 'transition'
-  );
+  // Reuse the exact prepared transition snapshot already validated above.
+  const preparedReadSet = preparedTransitionReadSet;
   const sourceValues = sourceReadSet.values;
   const preparedValues = preparedReadSet.values;
 
@@ -1171,7 +1173,7 @@ function validateNativeTokenReadinessEvidence({
   // Bind candidate, identity, descriptor, readiness and prepared-ledger values
   // across the entire Proxy-capable read window. No later source-field callback
   // may change a previously-checked identity or cost and still pass.
-  appendOwnArrayValues(descriptorReadSets, sourceReadSet, preparedReadSet);
+  appendOwnArrayValues(descriptorReadSets, sourceReadSet);
   confirmOwnDataReadSets(descriptorReadSets);
   return true;
 }
