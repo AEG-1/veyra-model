@@ -2092,12 +2092,12 @@ const aegisObservedLogIds = [];
     if (liveMechanicsSetHas(seenTauntCandidateLogIds, logId)) return null;
     liveMechanicsSetAdd(seenTauntCandidateLogIds, logId);
 
-    tauntCandidateEvents[tauntCandidateEvents.length] = {
+    liveMechanicsArrayAppend(tauntCandidateEvents, {
       sourceActorId,
       recipientId,
       logId,
       skillName: 'Rampage Howl'
-    };
+    });
     recordUnmodeledMechanic(
       'Taunt',
       recipientId,
