@@ -978,9 +978,10 @@ function noMutationResolver({ state }) {
       getOwnPropertyDescriptor(target, field) {
         if (field === 'cost') {
           costDescriptorReads += 1;
-          // The initial prepared snapshot is read one; read two is the final
-          // cost descriptor in its reverse confirmation sweep.
-          if (costDescriptorReads === 2) {
+          // Descriptor-cost binding reads first and the initial prepared
+          // snapshot reads second; the third cost read is the final descriptor
+          // in the reverse confirmation sweep.
+          if (costDescriptorReads === 3) {
             const aliveGate = Reflect.getOwnPropertyDescriptor(target, 'gainOnlyIfActorAlive');
             Reflect.defineProperty(target, 'gainOnlyIfActorAlive', {
               ...aliveGate,
@@ -998,7 +999,7 @@ function noMutationResolver({ state }) {
       && error.field === 'transition.gainOnlyIfActorAlive'
       && error.reason === 'source_changed_during_snapshot',
     'a final reverse-sweep callback cannot mutate the already-confirmed prepared alive gate');
-    assert.equal(costDescriptorReads, 3,
+    assert.equal(costDescriptorReads, 4,
       'the prepared-record forward confirmation sweep must observe the callback mutation');
   }
 
