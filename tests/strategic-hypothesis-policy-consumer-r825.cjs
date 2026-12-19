@@ -3989,6 +3989,24 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(riderHypothesisSet.scenarios.length, 2,
     'the caller-owned base hypothesis set remains unchanged');
 
+  let accessorReads = 0;
+  const accessorCandidate = spellbreakerCandidate('r267-accessor-target', 90);
+  Object.defineProperty(accessorCandidate, 'skill', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      accessorReads += 1;
+      throw new Error('conditional outcome expansion must not execute candidate accessors');
+    }
+  });
+  assert.throws(() =>
+    LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+      riderHypothesisSet, [accessorCandidate], riderActor.id
+    ),
+  /own-data property/);
+  assert.equal(accessorReads, 0,
+    'the pre-scorer outcome expansion rejects accessor-backed candidates without invoking them');
+
   const overBudgetActions = Array.from({ length: 9 }, (_, index) =>
     spellbreakerCandidate('r267-budget-target-' + index, index));
   const overBudget = LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
