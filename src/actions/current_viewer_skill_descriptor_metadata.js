@@ -11,6 +11,8 @@
   const R420_SET = Set;
   const R420_SET_ADD = R420_SET.prototype.add;
   const R420_REFLECT_APPLY = Reflect.apply;
+  const R420_OBJECT = Object;
+  const R420_OBJECT_FREEZE = R420_OBJECT.freeze;
   const R420_REFLECT_OWN_KEYS = Reflect.ownKeys;
   const R420_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
   const R420_SET_SIZE_GET = R420_GET_OWN_PROPERTY_DESCRIPTOR(R420_SET.prototype, 'size').get;
@@ -24,10 +26,14 @@
   const R420_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
   const R420_ARRAY_IS_ARRAY = Array.isArray;
   const R420_STRING = String;
-  const R420_READINESS_FIELDS = Object.freeze([
+  const R420_READINESS_FIELDS = freezeR420([
     'cooldownRemaining', 'chargesRemaining', 'available'
   ]);
   const R420_STRING_TRIM = String.prototype.trim;
+
+  function freezeR420(value) {
+    return R420_REFLECT_APPLY(R420_OBJECT_FREEZE, R420_OBJECT, [value]);
+  }
 
   function own(value, key) {
     return R420_REFLECT_APPLY(R420_HAS_OWN_PROPERTY, value, [key]);
@@ -516,7 +522,7 @@
     // A changing Proxy cannot claim boolean_false/empty/whitespace for another
     // value that was captured into rawDescriptor.
     const rawDescriptorSnapshot = jsonValue(raw, `me.skills[${index}]`);
-    const tokenDescriptorSourceStates = Object.freeze({
+    const tokenDescriptorSourceStates = freezeR420({
       freeTokenChance: reconcileTokenDescriptorSourceState(
         readinessFieldSourceState(raw, ['free_token_chance'], index),
         rawDescriptorSnapshot, 'free_token_chance'),
@@ -524,7 +530,7 @@
         readinessFieldSourceState(raw, ['free_token_chance_mode'], index),
         rawDescriptorSnapshot, 'free_token_chance_mode')
     });
-    const resourceDescriptorSourceStates = Object.freeze({
+    const resourceDescriptorSourceStates = freezeR420({
       descriptorResourceCost: readinessFieldSourceState(raw, ['resource_cost', 'resCost'], index),
       requiresFullResource: readinessFieldSourceState(raw, ['requires_full_resource', 'full'], index)
     });
@@ -977,12 +983,12 @@
             throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
               `readiness field ${field} is not a complete own-data snapshot`);
           }
-          readiness[field] = Object.freeze({
+          readiness[field] = freezeR420({
             value: valueDescriptor.value,
             sourceState: stateDescriptor.value
           });
         }
-        const capability = Object.freeze({
+        const capability = freezeR420({
           sourceResponseIdentity,
           matchId: identity.matchId,
           lastLogId: identity.lastLogId,
@@ -994,7 +1000,7 @@
           pageUserIdType: identity.pageUserIdType,
           actorId: R420_STRING(context.gameClientActorId ?? actorId ?? ''),
           skillName: requestedSkillName,
-          readiness: Object.freeze(readiness),
+          readiness: freezeR420(readiness),
           descriptorMetadata: metadata
         });
         R420_REFLECT_APPLY(
@@ -1060,7 +1066,7 @@
       });
     }
     R420_DEFINE_PROPERTY(target, 'tokenDescriptorSourceStates', {
-      value: Object.freeze(copiedStates),
+      value: freezeR420(copiedStates),
       enumerable: false,
       configurable: false,
       writable: false
@@ -1126,7 +1132,7 @@
       });
     }
     R420_DEFINE_PROPERTY(target, 'resourceDescriptorSourceStates', {
-      value: Object.freeze(copiedStates),
+      value: freezeR420(copiedStates),
       enumerable: false,
       configurable: false,
       writable: false
@@ -1477,7 +1483,7 @@
   function readBoundCurrentViewerSkillAllowedModes(
     source, ownerProfileBinding, actorId, skillName
   ) {
-    const uninspectable = Object.freeze({
+    const uninspectable = freezeR420({
       bindingStatus: 'uninspectable',
       category: 'uninspectable',
       includesSolo: false,
@@ -1485,8 +1491,8 @@
       includesOther: false,
       valueCount: 0
     });
-    const stale = Object.freeze({ ...uninspectable, bindingStatus: 'stale' });
-    const skillMismatch = Object.freeze({ ...uninspectable, bindingStatus: 'skill_mismatch' });
+    const stale = freezeR420({ ...uninspectable, bindingStatus: 'stale' });
+    const skillMismatch = freezeR420({ ...uninspectable, bindingStatus: 'skill_mismatch' });
     if (!source || typeof source !== 'object') return uninspectable;
     const capability = R420_REFLECT_APPLY(
       R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
@@ -1517,7 +1523,7 @@
         || sourceStateDescriptor.enumerable !== false
         || typeof sourceStateDescriptor.value !== 'string') return uninspectable;
     const rawWire = allowedModesRawWireValue(metadata);
-    return Object.freeze({
+    return freezeR420({
       bindingStatus: 'bound',
       ...allowedModesObservation(
         sourceStateDescriptor.value, rawWire, normalizedModesDescriptor.value
@@ -1779,15 +1785,15 @@
       return uninspectable;
     }
 
-    return Object.freeze({
+    return freezeR420({
       bindingStatus: 'bound',
-      descriptorResourceCost: Object.freeze(resourceDescriptorFieldObservation(
+      descriptorResourceCost: freezeR420(resourceDescriptorFieldObservation(
         costState.value,
         resourceDescriptorRawWireValue(metadata, ['resource_cost', 'resCost']),
         costDescriptor.value,
         'number'
       )),
-      requiresFullResource: Object.freeze(resourceDescriptorFieldObservation(
+      requiresFullResource: freezeR420(resourceDescriptorFieldObservation(
         fullResourceState.value,
         resourceDescriptorRawWireValue(metadata, ['requires_full_resource', 'full']),
         fullResourceDescriptor.value,
