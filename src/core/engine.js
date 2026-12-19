@@ -1536,6 +1536,7 @@ function cloneCombatantSnapshot(value) {
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = 'reflection_failure';
+    error.cause = snapshotError;
     throw error;
   }
   try {
