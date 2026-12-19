@@ -5198,7 +5198,9 @@ function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntry = null) {
       let actual;
       try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
       catch (_reflectionError) { matches = false; continue; }
-      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) matches = false;
+      if (!sameDotOwnerStartDescriptor(
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+      )) matches = false;
     }
   }
   return matches;
@@ -5299,8 +5301,9 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
         if (rollbackFailureField === null) rollbackFailureField = entry.field;
         continue;
       }
-      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)
-          && rollbackFailureField === null) rollbackFailureField = entry.field;
+      if (!sameDotOwnerStartDescriptor(
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+      ) && rollbackFailureField === null) rollbackFailureField = entry.field;
     }
   }
 
