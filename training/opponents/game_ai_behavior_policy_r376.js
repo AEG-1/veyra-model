@@ -43,7 +43,7 @@ const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1'
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
 const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
-const R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION = 'r394-revive-highest-cumulative-damage-dealt-v1';
+const R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION = 'r394-revive-highest-damage-dealt-v1';
 
 // R391 evaluates caller-supplied selector input before applying its own-data
 // recipient read sets. Capture the intrinsic surface at module initialization
@@ -1464,7 +1464,7 @@ function makeActorProfile(profile = {}) {
   }
   const reviveTargetRule = profile.reviveTargetRule == null
     ? 'first_legal' : String(profile.reviveTargetRule);
-  if (!['first_legal', 'highest_max_hp', 'highest_cumulative_damage_dealt'].includes(reviveTargetRule)) {
+  if (!['first_legal', 'highest_max_hp', 'highest_damage_dealt'].includes(reviveTargetRule)) {
     const error = new TypeError(`unsupported reviveTargetRule: ${reviveTargetRule}`);
     error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
     throw error;
@@ -2049,8 +2049,8 @@ function confirmSupportRecipientPublicStateReadSet(readSet) {
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
       || profile.reviveTargetRule === 'first_legal') return selected;
-  const useCumulativeDamageDealt = profile.reviveTargetRule === 'highest_cumulative_damage_dealt';
-  if (profile.reviveTargetRule !== 'highest_max_hp' && !useCumulativeDamageDealt) {
+  const useDamageDealt = profile.reviveTargetRule === 'highest_damage_dealt';
+  if (profile.reviveTargetRule !== 'highest_max_hp' && !useDamageDealt) {
     const error = new TypeError('unsupported revive target rule in normalized actor profile');
     error.code = 'R376_REVIVE_TARGET_RULE_INVALID';
     throw error;
@@ -2074,7 +2074,7 @@ function applyReviveTargetPreference(profile, input, selected) {
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
       publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet,
-        useCumulativeDamageDealt ? ['damageDealt'] : []));
+        useDamageDealt ? ['damageDealt'] : []));
     }
   }
   if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
@@ -2118,13 +2118,13 @@ function applyReviveTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
-    let cumulativeDamageDealt = null;
-    if (useCumulativeDamageDealt) {
+    let damageDealtScore = null;
+    if (useDamageDealt) {
       const targetRead = publicReadSet.find(entry => entry.unit === target);
       const unreadable = targetRead?.fieldReadFailures?.filter(field => field === 'damageDealt') || [];
       if (!targetRead || unreadable.length > 0) {
         const error = new TypeError(
-          'R394 Revive triage requires a stable own-data snapshot of public cumulative damageDealt'
+          'R394 Revive triage requires a stable own-data snapshot of public damageDealt'
         );
         error.code = 'R394_REVIVE_DAMAGE_OBSERVATION_INVALID';
         error.candidateHandle = row.handle;
@@ -2147,21 +2147,21 @@ function applyReviveTargetPreference(profile, input, selected) {
         error.field = 'damageDealt';
         throw error;
       }
-      cumulativeDamageDealt = descriptor.value;
+      damageDealtScore = descriptor.value;
     }
     return {
       candidate: row,
       maxHP,
-      cumulativeDamageDealt,
+      damageDealtScore,
       slot: targetSlot,
       index: candidateIndex
     };
   });
-  if (useCumulativeDamageDealt) {
-    // The public cumulative damageDealt field records contribution already
+  if (useDamageDealt) {
+    // The public damageDealt field records contribution already
     // realized in this combat. It is not a prediction of future damage after
     // Revive or evidence of opponent targeting behavior.
-    ranked.sort((left, right) => right.cumulativeDamageDealt - left.cumulativeDamageDealt
+    ranked.sort((left, right) => right.damageDealtScore - left.damageDealtScore
       || right.maxHP - left.maxHP
       || left.slot - right.slot
       || left.index - right.index);
@@ -2539,14 +2539,14 @@ function createGameAiBehaviorPolicy(options = {}) {
   }
   const reviveProfiles = [normalizedDefault, ...Object.values(normalizedProfiles)];
   if (!isR394ReviveDamageDealtVersion
-      && reviveProfiles.some(profile => profile.reviveTargetRule === 'highest_cumulative_damage_dealt')) {
+      && reviveProfiles.some(profile => profile.reviveTargetRule === 'highest_damage_dealt')) {
     r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
-      'highest_cumulative_damage_dealt requires the exact R394 policy version');
+      'highest_damage_dealt requires the exact R394 policy version');
   }
   if (isR394ReviveDamageDealtVersion
-      && reviveProfiles.some(profile => profile.reviveTargetRule !== 'highest_cumulative_damage_dealt')) {
+      && reviveProfiles.some(profile => profile.reviveTargetRule !== 'highest_damage_dealt')) {
     r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
-      'R394 profiles must retain the version-pinned highest_cumulative_damage_dealt Revive rule');
+      'R394 profiles must retain the version-pinned highest_damage_dealt Revive rule');
   }
   const normalizedSeed = Number(seed) >>> 0;
   // Policy identity must be derived from the same normalized state the
@@ -2631,14 +2631,14 @@ function createGameAiBehaviorPolicy(options = {}) {
             'restored highest_applied_heal state requires the exact R391 policy version');
         }
         if (isR394ReviveDamageDealtVersion
-            && restoredProfile.reviveTargetRule !== 'highest_cumulative_damage_dealt') {
+            && restoredProfile.reviveTargetRule !== 'highest_damage_dealt') {
           r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
-            'restored R394 actor state must retain the version-pinned cumulative damage-dealt Revive rule');
+            'restored R394 actor state must retain the version-pinned damageDealt Revive rule');
         }
         if (!isR394ReviveDamageDealtVersion
-            && restoredProfile.reviveTargetRule === 'highest_cumulative_damage_dealt') {
+            && restoredProfile.reviveTargetRule === 'highest_damage_dealt') {
           r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
-            'restored highest_cumulative_damage_dealt state requires the exact R394 policy version');
+            'restored highest_damage_dealt state requires the exact R394 policy version');
         }
         staged.set(actorRef, restoredProfile);
       }
@@ -2702,7 +2702,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
         policyFamily: isR394ReviveDamageDealtVersion
-          ? 'r394_revive_cumulative_damage_dealt'
+          ? 'r394_revive_damage_dealt'
           : configuration.appliedHealTargetPreference === true
           ? 'r391_applied_heal_value'
           : configuration.finalSentencePoisonedLifestealPreference === true
@@ -2721,7 +2721,7 @@ function createGameAiBehaviorPolicy(options = {}) {
         actorReviveTargetRules: Object.fromEntries(Object.entries(normalizedProfiles)
           .map(([actorRef, actorProfile]) => [actorRef, actorProfile.reviveTargetRule])),
         reviveTargetRuleQualification: isR394ReviveDamageDealtVersion
-          ? 'simulator_only_cumulative_public_damageDealt; own-data decision-time value already present in PUBLIC_UNIT_FIELDS; not a future damage forecast, observed opponent targeting, or server target legality'
+          ? 'simulator_only_public_damageDealt_signal; own-data decision-state field in PUBLIC_UNIT_FIELDS; not an Engine-derived counter or future-damage forecast, observed opponent targeting, or server target legality'
           : 'simulator_policy_alternative_only; not_observed_opponent_targeting_or_server_legality',
         unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
       };
@@ -2954,13 +2954,13 @@ function r394ConfigurationError(code, message) {
 function normalizeR394ReviveDamageProfile(profile, label) {
   const snapshot = snapshotGameAiActorProfile(profile, label);
   if (snapshot.reviveTargetRule != null
-      && snapshot.reviveTargetRule !== 'highest_cumulative_damage_dealt') {
+      && snapshot.reviveTargetRule !== 'highest_damage_dealt') {
     r394ConfigurationError('R394_POLICY_PROFILE_MISMATCH',
-      label + '.reviveTargetRule is fixed by the R394 cumulative damage-dealt policy');
+      label + '.reviveTargetRule is fixed by the R394 damageDealt policy');
   }
   return Object.freeze({
     ...snapshot,
-    reviveTargetRule: 'highest_cumulative_damage_dealt'
+    reviveTargetRule: 'highest_damage_dealt'
   });
 }
 function createR394ReviveDamageDealtPolicyDescriptor(options = {}) {
@@ -2968,7 +2968,7 @@ function createR394ReviveDamageDealtPolicyDescriptor(options = {}) {
   if (safeOptions.version !== undefined
       && safeOptions.version !== R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION) {
     r394ConfigurationError('R394_POLICY_VERSION_MISMATCH',
-      'R394 Revive cumulative damage-dealt policy version is pinned and cannot be overridden');
+      'R394 Revive damageDealt policy version is pinned and cannot be overridden');
   }
   const configuration = safeOptions.configuration === undefined
     ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
