@@ -632,7 +632,9 @@ function noMutationResolver({ state }) {
       // typed cross-binding diagnostic. The combined and cost-only cases below
       // separately exercise the final raw-cost confirmation.
       expectedField: 'decisionSourceBinding',
-      expectedReason: 'current_viewer_identity_mismatch'
+      expectedReason: 'current_viewer_identity_mismatch',
+      expectedPolicyField: 'action.currentViewerSkillDescriptor.identity.matchId',
+      expectedPolicyReason: 'source_changed_during_snapshot'
     },
     {
       mutateIdentity: true,
