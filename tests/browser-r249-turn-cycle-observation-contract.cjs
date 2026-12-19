@@ -322,14 +322,15 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
     'a rejected next-response sequence clears the previous sanitized response summary');
   const rejectedStatus = host.getStatus();
   assert.equal(rejectedStatus.requestSent, false);
-  assert.equal(rejectedStatus.strategicDecisionAuthorized, false);
+  assert.equal(rejectedStatus.productionSubmissionEnabled, false);
+  assert.equal(rejectedStatus.modelAccepted, false);
   assert.equal(requests.length, 2,
     'one rejected refresh performs only its ordinary state GET');
 
   assert.equal(host.stop(), true);
   assert.equal(host.getStatus().killSwitchEngaged, true);
   assert.equal(host.getStatus().requestSent, false);
-  assert.equal(requests.length, 1,
+  assert.equal(requests.length, 2,
     'Stop does not trigger a follow-up read or action request');
 }
 
