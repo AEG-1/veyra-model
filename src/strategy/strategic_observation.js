@@ -2321,6 +2321,18 @@ function cloneActorObservableLegalAction(action) {
       [safe, tokenDescriptorBinding]
     );
   }
+  // Keep the R422 page-mode observation on the same detached selector action.
+  // It remains private and is revalidated against the selector observation's
+  // exact response capability when a policy feature consumes it.
+  const allowedModesBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION, [action]
+  );
+  if (allowedModesBinding) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION,
+      [safe, allowedModesBinding]
+    );
+  }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
