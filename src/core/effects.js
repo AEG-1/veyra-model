@@ -13138,14 +13138,13 @@ function assertBlackSkyRainTargetStateReadSet(plan,
     firstConflictTargetIndex = finalPassConflicts[0].targetPlanIndex;
     const targetConflicts = [];
     for (let index = 0; index < finalPassConflicts.length; index += 1) {
-      if (finalPassConflicts[index].targetPlanIndex === firstConflictTargetIndex) {
-        effectsAppendArrayValue(targetConflicts, {
-          owner: finalPassConflicts[index].owner,
-          key: finalPassConflicts[index].key,
-          field: finalPassConflicts[index].field,
-          descriptor: finalPassConflicts[index].descriptor
-        });
-      }
+      effectsAppendArrayValue(targetConflicts, {
+        targetPlanIndex: finalPassConflicts[index].targetPlanIndex,
+        owner: finalPassConflicts[index].owner,
+        key: finalPassConflicts[index].key,
+        field: finalPassConflicts[index].field,
+        descriptor: finalPassConflicts[index].descriptor
+      });
     }
     try {
       const first = targetConflicts[0];
@@ -13249,7 +13248,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
       assertBlackSkyRainTargetStateReadSet(plan);
       const result = applyDamageInternal(targetPlan.target, targetPlan.input, {
         source: 'Black Sky Volley', tag: 'rain_tick'
-      }, () => {
+      }, shieldWrites => {
         assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
         assertBlackSkyRainTickIdentityReadSet(plan);
         assertBlackSkyRainPoisonReadSet(targetPlan.target, targetPlan.poisonReadSet);
@@ -13258,13 +13257,13 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
           blackSkyRainQueueFailure('target_identity_changed',
             'Black Sky rain target identity changed before damage commit', 'id');
         }
-        assertBlackSkyRainTargetStateReadSet(plan, targetPlan.planIndex);
+        assertBlackSkyRainTargetStateReadSet(plan, targetPlan.planIndex, shieldWrites);
       });
       // Advance only this target's expected state after its damage and shield
       // writes have committed. Subsequent sibling callbacks must preserve that
       // committed projection until the complete queue transaction publishes.
       targetPlan.expectedTargetStateSnapshot = captureDotOwnerStartTransaction(targetPlan.target);
-      assertBlackSkyRainTargetStateReadSet(plan, targetPlan.planIndex);
+      assertBlackSkyRainTargetStateReadSet(plan);
       effectsAppendArrayValue(events, {
         ...result,
         actorId: plan.ownerIdDescriptor.value,
