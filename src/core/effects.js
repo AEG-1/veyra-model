@@ -9971,7 +9971,8 @@ function restoreOwnerTurnStatusDescriptors(
   // postcondition. That value belongs to the caller; preserve it and report the
   // conflict instead of silently overwriting it during rollback.
   for (let index = 0; index < originalDescriptors.length; index += 1) {
-    const [field, beforeDescriptor] = originalDescriptors[index];
+    const field = originalDescriptors[index][0];
+    const beforeDescriptor = originalDescriptors[index][1];
     const actual = readDescriptor(field);
     const afterDescriptor = expectedAfterFor(field);
     const isBefore = sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor);
@@ -10129,7 +10130,8 @@ function setOwnerTurnStatusDescriptorValue(expectedEntries, field, beforeDescrip
 
 function assertOwnerTurnStatusDescriptorEntries(unit, expectedEntries, { allowPendingPartyApFields = false } = {}) {
   for (let index = 0; index < expectedEntries.length; index += 1) {
-    const [field, expected] = expectedEntries[index];
+    const field = expectedEntries[index][0];
+    const expected = expectedEntries[index][1];
     // Party AP commits Oath cooldown and Miracle Thread as part of one
     // transaction. Its own read set verifies partial write progress; during
     // that commit, this cross-state check covers every other owner status.
