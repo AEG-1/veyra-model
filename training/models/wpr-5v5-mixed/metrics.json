@@ -1,0 +1,60 @@
+{
+  "schema": "veyra.wpr_training_run.v1",
+  "scope": "5v5 mixed-class, coverage-matrix-playable skills, Engine simulator only",
+  "liveServerParityAuthenticated": false,
+  "roots": 100,
+  "seed": 71000,
+  "classUnitCounts": {
+    "Grand Mage": 77,
+    "Mage": 97,
+    "Saint": 65,
+    "Warrior": 90,
+    "Archer": 85,
+    "Inquisitor": 88,
+    "Assassin": 93,
+    "Hunter": 93,
+    "Magic Knight": 84,
+    "Berserker": 82,
+    "Paladin": 75,
+    "Cleric": 71
+  },
+  "seatSwappedPairs": 79,
+  "blockedMatches": 21,
+  "blockedReasons": {
+    "ENGINE_SELF_PLAY_BLOCKED": 11,
+    "COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN": 8,
+    "STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED": 2
+  },
+  "rollouts": {
+    "total": 599,
+    "decisive": 599,
+    "train": 490,
+    "holdout": 109
+  },
+  "clusters": {
+    "train": 63,
+    "holdout": 16
+  },
+  "selfPlaySeconds": 214.5,
+  "modelSha256": "40c0f155e56cb2c9028525b22c161ae1c9360ec9f3b3710179424b895cd2d3c1",
+  "train": {
+    "n": 490,
+    "prevalence": 0.82449,
+    "brier": 0.096742,
+    "brierSkill": 0.33146,
+    "logLoss": 0.321472,
+    "logLossSkill": 0.307943,
+    "auc": 0.926951,
+    "accuracy": 0.840816
+  },
+  "holdout": {
+    "n": 109,
+    "prevalence": 0.697248,
+    "brier": 0.177519,
+    "brierSkill": 0.159051,
+    "logLoss": 0.526774,
+    "logLossSkill": 0.140911,
+    "auc": 0.810207,
+    "accuracy": 0.752294
+  }
+}
