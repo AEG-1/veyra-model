@@ -9,6 +9,10 @@ const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
 const EFFECTS_WEAKSET_HAS = WeakSet.prototype.has;
 const EFFECTS_WEAKSET_ADD = WeakSet.prototype.add;
 const EFFECTS_WEAKSET_DELETE = WeakSet.prototype.delete;
+const EFFECTS_WEAKMAP_CONSTRUCTOR = WeakMap;
+const EFFECTS_WEAKMAP_GET = WeakMap.prototype.get;
+const EFFECTS_WEAKMAP_SET = WeakMap.prototype.set;
+const EFFECTS_WEAKMAP_DELETE = WeakMap.prototype.delete;
 const EFFECTS_REFLECT_APPLY = Reflect.apply;
 const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
@@ -56,6 +60,15 @@ function effectsWeakSetAdd(value, item) {
 }
 function effectsWeakSetDelete(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, value, [item]);
+}
+function effectsWeakMapGet(value, key) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKMAP_GET, value, [key]);
+}
+function effectsWeakMapSet(value, key, item) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKMAP_SET, value, [key, item]);
+}
+function effectsWeakMapDelete(value, key) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKMAP_DELETE, value, [key]);
 }
 const EFFECTS_DOT_OWNER_START_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 // Owner-end consumes recipient-owned clocks and shields in one lifecycle
@@ -255,6 +268,7 @@ const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS;
 // Queue arrays are separate capabilities: only arrays created or committed by
 // this module may be treated as replaceable Engine-owned queue containers.
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new EFFECTS_WEAKSET_CONSTRUCTOR();
+const ENGINE_OWNED_BLACK_SKY_RAIN_TICK_PLANS = new EFFECTS_WEAKMAP_CONSTRUCTOR();
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 const TAUNT_SOURCES = effectsSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
@@ -11979,14 +11993,17 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
 
   assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
   return {
-    owner, ownerIdDescriptor, queueSnapshot: snapshot,
+    owner, combatants, ownerIdDescriptor, queueSnapshot: snapshot,
     targetPlans, outcomes, remainingQueue
   };
 }
 
 function preflightBlackSkyRainTick(owner, combatants, queueSnapshot = undefined) {
-  buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot);
-  return true;
+  const plan = buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot);
+  if (!plan) return null;
+  const token = EFFECTS_OBJECT_FREEZE({});
+  effectsWeakMapSet(ENGINE_OWNED_BLACK_SKY_RAIN_TICK_PLANS, token, plan);
+  return token;
 }
 
 function rollbackBlackSkyRainTickTargets(plan, cause) {
@@ -12010,10 +12027,35 @@ function rollbackBlackSkyRainTickTargets(plan, cause) {
   }
 }
 
-function tickBlackSkyRainWhenDue(owner, combatants, queueSnapshot = undefined) {
+function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefined) {
   if (!owner) return [];
-  const plan = buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot);
+  let plan;
+  if (preparedPlanToken === undefined) {
+    plan = buildBlackSkyRainTickPlan(owner, combatants);
+  } else {
+    plan = effectsWeakMapGet(ENGINE_OWNED_BLACK_SKY_RAIN_TICK_PLANS, preparedPlanToken);
+    if (!plan || plan.owner !== owner || plan.combatants !== combatants) {
+      blackSkyRainQueueFailure('tick_plan_invalid',
+        'Black Sky rain execution requires the matching single-use Native preflight plan',
+        'blackSkyRainQueue');
+    }
+    effectsWeakMapDelete(ENGINE_OWNED_BLACK_SKY_RAIN_TICK_PLANS, preparedPlanToken);
+  }
   if (!plan) return [];
+  assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+  for (let index = 0; index < plan.targetPlans.length; index += 1) {
+    const targetPlan = plan.targetPlans[index];
+    if (!dotOwnerStartSnapshotMatches(targetPlan.targetStateSnapshot)) {
+      blackSkyRainQueueFailure('target_source_changed',
+        'Black Sky rain target changed after Native owner-start preflight', 'target');
+    }
+    assertBlackSkyRainPoisonReadSet(targetPlan.target, targetPlan.poisonReadSet);
+    const actualId = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetPlan.target, 'id');
+    if (!sameOwnerTurnOwnDataDescriptor(actualId, targetPlan.targetIdDescriptor)) {
+      blackSkyRainQueueFailure('target_identity_changed',
+        'Black Sky rain target identity changed after Native owner-start preflight', 'id');
+    }
+  }
   const events = [];
   try {
     for (let index = 0; index < plan.outcomes.length; index += 1) {
