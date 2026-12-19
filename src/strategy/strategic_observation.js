@@ -4,6 +4,7 @@
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
 const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
+const GameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 
 const ACTOR_OBSERVATION_OBJECT = Object;
 const ACTOR_OBSERVATION_REFLECT = Reflect;
@@ -626,6 +627,8 @@ const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
 // Preserve canonical source roster side privately across the actor-observable
 // self/opponent redaction. This label never enters model features.
 const ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE = new ACTOR_OBSERVATION_WEAK_MAP();
+// Exact R244 normalized-response/current-viewer capability remains private across row cloning.
+const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -701,6 +704,18 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
         : sourceSideDescriptor && actorObservationHasOwn(sourceSideDescriptor, 'value')
           ? sourceSideDescriptor.value : null]
   );
+  const profileDescriptor = descriptors.currentCombatProfile;
+  if (profileDescriptor && actorObservationHasOwn(profileDescriptor, 'value')) {
+    const profileBinding = GameClientState.readNativeR244CurrentViewerProfileBinding(
+      unit, profileDescriptor.value
+    );
+    if (profileBinding) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
+        [safeUnit, profileBinding]
+      );
+    }
+  }
   for (let index = 0; index < snapshot.keys.length; index += 1) {
     const field = snapshot.keys[index];
     if (typeof field !== 'string' || field === 'sourceFieldStates') continue;
@@ -1092,6 +1107,9 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   const sourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
   );
+  const responseBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [unit]
+  );
   const side = sourceSide === undefined
     ? actorObservationReadOwnDataField(unit, 'side')
     : { status: sourceSide === null ? 'missing' : 'data', value: sourceSide };
@@ -1116,6 +1134,16 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
       || side.status !== 'data' || side.value !== actorSide.value
       || position.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(position.value)
       || position.value < 1 || position.value > 5
+      // Watermarks and actor identifiers are claims until matched against the
+      // opaque SourceResponseIdentity-backed Native row capability.
+      || !responseBinding || !responseBinding.sourceResponseIdentity
+      || typeof responseBinding.sourceResponseIdentity !== 'object'
+      || responseBinding.matchId !== matchId.value
+      || responseBinding.turnNo !== turnNo.value
+      || responseBinding.lastLogId !== lastLogId.value
+      || responseBinding.actorUnitKey !== actorUnitKey.value
+      || responseBinding.actorSide !== actorSide.value
+      || responseBinding.position !== position.value
       || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)
       || sourceStatesRead.status !== 'data' || !sourceStates || typeof sourceStates !== 'object'
       || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStates)) return null;
@@ -1711,6 +1739,17 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       projectedUnit,
       ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(safeSourceUnit)
     );
+    const r244ProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [safeSourceUnit]
+    );
+    if (r244ProfileBinding
+        && String(safeSourceUnit.id) === String(actorId)
+        && r244ProfileBinding.actorId === String(actorId)) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
+        [projectedUnit, r244ProfileBinding]
+      );
+    }
     ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [projectedUnit,
         ACTOR_OBSERVATION_REFLECT_APPLY(
