@@ -1663,7 +1663,10 @@ function noMutationResolver({ state }) {
   assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
     'the policy parity probe requires a maintained positive-cost Heal rule');
 
-  function chooseHeal(suppliedAction, resolverImplementation = null, suppliedRoster = null, stateEvaluator = null) {
+  function chooseHeal(
+    suppliedAction, resolverImplementation = null, suppliedRoster = null,
+    stateEvaluator = null, captureBefore = true
+  ) {
     let resolverCalls = 0;
     const implementation = resolverImplementation || (({ state }) => ({
       afterState: state.slice(), events: [], uncertainty: []
@@ -1673,7 +1676,7 @@ function noMutationResolver({ state }) {
       return implementation(args);
     };
     const roster = suppliedRoster || makeRoster();
-    const before = structuredClone(roster);
+    const before = captureBefore ? structuredClone(roster) : null;
     let decision = null;
     let failure = null;
     try {
@@ -1828,7 +1831,7 @@ function noMutationResolver({ state }) {
     const result = chooseHeal(candidate, ({ state }) => {
       resolverCalls += 1;
       return { afterState: state.slice(), events: [], uncertainty: [] };
-    }, suppliedRoster);
+    }, suppliedRoster, null, false);
     assert.equal(result.failure?.code, 'STRATEGY_TOKEN_LEDGER_STATE_INVALID');
     assert.equal(result.failure?.field, 'tokensMax');
     assert.equal(result.failure?.reason, 'accessor');
