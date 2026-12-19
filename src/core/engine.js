@@ -1463,6 +1463,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // original actor while the probe was being assembled.
   let attackerResourceState;
   let runicResourceName = null;
+  let runicIdentityUnknown = false;
   const attackerClass = resolveCombatClass(attackerProbe);
   if (riders.focusScaling === true) {
     const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
@@ -1511,6 +1512,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // mixed attackerProbe snapshot. Conflicting/invalid identity remains
         // an input error and must not be hidden.
         if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
+        runicIdentityUnknown = true;
         attackerResourceState = readAdvancedResource(attacker);
       }
     }
@@ -1530,15 +1532,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const isRunicMomentumAction = attackerClass === 'Magic Knight'
     && runicResourceName === 'Runic Energy' && fullResource;
   const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
-  const attackerFormulaSnapshot = requiresShieldFormulaSnapshot
+  const attackerFormulaSnapshot = requiresShieldFormulaSnapshot || runicIdentityUnknown
     ? snapshotAttackCombatantFields(attacker, ATTACKER_FORMULA_FIELDS)
     : null;
   const completeShieldPreflight = requiresShieldFormulaSnapshot
     ? validateCompleteShieldLedgerState(attackerFormulaSnapshot, { deferReviveOverlap: true })
     : null;
+  // If the original actor's Runic identity is unavailable or changes during
+  // the combined read, withhold only the Runic rider. Continue the ordinary
+  // action from a fresh own-data attacker projection instead of leaving the
+  // caller Proxy in the structuredClone preview graph.
   const attackerRead = requiresShieldFormulaSnapshot
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
-    : attacker;
+    : runicIdentityUnknown ? attackerFormulaSnapshot : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
@@ -1571,7 +1577,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
-  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  const combatantInputs = Array.isArray(combatants) ? [...combatants] : [];
+  if (runicIdentityUnknown) {
+    // Replace this exact caller-owned attacker reference in the preview graph
+    // with the detached projection used by the ordinary no-Runic continuation.
+    for (let index = 0; index < combatantInputs.length; index += 1) {
+      if (combatantInputs[index] === attacker) combatantInputs[index] = attackerRead;
+    }
+  }
+  const allCombatants = [...new Set([...combatantInputs, attackerRead, defender])];
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;
