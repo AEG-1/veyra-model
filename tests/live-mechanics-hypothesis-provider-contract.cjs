@@ -1867,25 +1867,26 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
     const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
     const mage = scenario.initialState.find(unit => unit.id === 'mage-2');
     return {
-      rogue: [rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, rogue.tauntSource],
+      rogue: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+        .map(field => Object.hasOwn(rogue, field)),
       mage: [mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, mage.tauntSource],
       trace: scenario.hypothesisTrace.map(row => [row.groupId, row.optionId, row.evidenceClass])
     };
   }), [
     {
-      rogue: [0, false, null],
+      rogue: [false, false, false],
       mage: [0, false, null],
-      trace: [['taunt-caster-mage-2-logs-49', 'not-applied-or-expired-before-decision', 'simulator_assumption']]
+      trace: [['taunt-caster-mage-2-log-49', 'not-applied-or-expired-before-decision', 'simulator_assumption']]
     },
     {
-      rogue: [0, false, null],
+      rogue: [false, false, false],
       mage: [1, true, 'Taunt'],
-      trace: [['taunt-caster-mage-2-logs-49', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption']]
+      trace: [['taunt-caster-mage-2-log-49', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption']]
     },
     {
-      rogue: [0, false, null],
+      rogue: [false, false, false],
       mage: [1, false, 'Taunt'],
-      trace: [['taunt-caster-mage-2-logs-49', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption']]
+      trace: [['taunt-caster-mage-2-log-49', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption']]
     }
   ], 'only the independent single-event caster contributes a bounded hypothesis group');
   assert.deepEqual([...new Set(mixedCasterSet.coverage.unmodeledMechanics
