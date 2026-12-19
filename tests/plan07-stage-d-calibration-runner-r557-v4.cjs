@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,17 @@ assert.equal(evaluatorIdentity.schema, 'veyra.plan07.stage_d.calibration_evaluat
 assert.equal(evaluatorIdentity.protocolVersion, 'r557.4');
 assert.equal(evaluatorIdentity.calibrationRunnerPath, 'scripts/run_stage_d_calibration_r557_v4.js');
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.calibrationRunnerSha256));
+assert.equal(evaluatorIdentity.calibrationRunnerSha256,
+  crypto.createHash('sha256').update(fs.readFileSync(
+    path.join(__dirname, '../scripts/run_stage_d_calibration_r557_v4.js')
+  )).digest('hex'),
+  'the exact changed calibration runner source must be bound into evaluator provenance');
+assert.deepEqual(Runner.CALIBRATION_UNCERTAINTY_INTERVALS, [
+  'prevalence', 'brier', 'brier_baseline', 'brier_skill_score',
+  'log_loss', 'log_loss_baseline', 'log_loss_skill_score',
+  'fixed_bin_ece', 'adaptive_equal_mass_ece', 'calibration_intercept',
+  'calibration_slope', 'roc_auc', 'precision_recall_average_precision'
+], 'the frozen plan interval inventory must cover every bootstrapped WPR skill and baseline metric');
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.implementationSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.identitySha256));
 assert.ok(evaluatorIdentity.dependencyFiles.length >= 15);
@@ -595,13 +607,44 @@ assert.ok(separatedBootstrap.validReplicates >= 64);
 assert.equal(separatedBootstrap.intervals.calibrationIntercept, null);
 assert.equal(separatedBootstrap.intervals.calibrationSlope, null);
 
-const bootstrapA = Runner.clusterBootstrapIntervals(metricRows, 80);
-const bootstrapB = Runner.clusterBootstrapIntervals(metricRows, 80);
+const variedPrevalenceRows = [];
+for (let cluster = 0; cluster < 12; cluster += 1) {
+  for (let index = 0; index < 10; index += 1) {
+    const y = index < 2 + (cluster % 5) ? 1 : 0;
+    const p = [0.1, 0.2, 0.5, 0.9][(cluster + index) % 4];
+    variedPrevalenceRows.push({ cluster: 'varying-prevalence-root-' + cluster, y, p });
+  }
+}
+const bootstrapA = Runner.clusterBootstrapIntervals(variedPrevalenceRows, 80);
+const bootstrapB = Runner.clusterBootstrapIntervals(variedPrevalenceRows, 80);
 assert.deepEqual(bootstrapA, bootstrapB, 'cluster bootstrap must be deterministic');
 assert.equal(bootstrapA.requestedReplicates, 80);
 assert.ok(bootstrapA.validReplicates >= 64);
 assert.ok(Object.hasOwn(bootstrapA.intervals, 'adaptiveEce'));
 assert.ok(Object.hasOwn(bootstrapA.intervals, 'precisionRecallAuc'));
+for (const key of ['prevalence', 'brierBaseline', 'brierSkillScore',
+  'logLossBaseline', 'logLossSkillScore']) {
+  const interval = bootstrapA.intervals[key];
+  assert.ok(interval, key + ' should have an independent-root bootstrap interval');
+  assert.ok(Number.isFinite(interval.lower) && Number.isFinite(interval.upper));
+  assert.equal(interval.validReplicates, bootstrapA.requestedReplicates);
+}
+assert.ok(bootstrapA.intervals.prevalence.upper > bootstrapA.intervals.prevalence.lower,
+  'resampling independent roots must preserve between-root prevalence variation');
+// One-class resamples have a prevalence reference score but no defined skill
+// denominator. They must not be reported as zero-skill observations.
+const oneClassRows = Array.from({ length: 12 }, (_, cluster) => ({
+  cluster: 'one-class-root-' + cluster, y: 1, p: 0.8
+}));
+const oneClassBootstrap = Runner.clusterBootstrapIntervals(oneClassRows, 80);
+assert.ok(oneClassBootstrap.validReplicates >= 64);
+assert.equal(oneClassBootstrap.intervals.prevalence.lower, 1);
+assert.equal(oneClassBootstrap.intervals.brierBaseline.lower, 0);
+assert.equal(oneClassBootstrap.intervals.brierSkillScore, null);
+assert.deepEqual(oneClassBootstrap.intervals.logLossBaseline, {
+  lower: 0, upper: 0, validReplicates: oneClassBootstrap.requestedReplicates
+}, 'one-class resamples retain their zero-valued constant-prevalence log-loss reference interval');
+assert.equal(oneClassBootstrap.intervals.logLossSkillScore, null);
 
 assert.throws(() => Runner.parseArgs([]), error => error.code === 'R495_V4_ARGUMENT_INVALID');
 assert.throws(() => Runner.parseArgs([
