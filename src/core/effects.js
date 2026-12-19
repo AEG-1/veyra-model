@@ -4006,6 +4006,86 @@ function frostfireCounterStateError(index, field, reason) {
   return error;
 }
 
+// Liveness is a decision-time input, not a convenience property read. A
+// caller-owned Proxy get trap or accessor must not decide whether an owner-start
+// tick runs; use the same own-data boundary as the status and damage snapshots.
+function readOwnerStartAliveDescriptor(unit, onFailure) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'alive') || null;
+  } catch (_reflectionError) {
+    onFailure('alive', 'reflection_failure');
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(unit, 'alive');
+    if (inherited.status === 'reflection_failure') {
+      onFailure('alive', 'reflection_failure');
+    }
+    if (inherited.present) onFailure('alive', 'inherited_value');
+    // Preserve the historic no-op for a record with no liveness field.
+    return null;
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    onFailure('alive', 'accessor');
+  }
+  return descriptor;
+}
+
+function readOwnerStartAliveOwnData(unit, onFailure) {
+  const descriptor = readOwnerStartAliveDescriptor(unit, onFailure);
+  return descriptor === null ? false : !!descriptor.value;
+}
+
+// Bind standalone Burn/Frostfire liveness to the exact transaction snapshot.
+// Snapshot construction invokes caller-owned descriptor traps, so a Boolean
+// captured before it must not authorize a tick against the later snapshot.
+// Reconfirm the bounded root/layer descriptor set after the post-snapshot
+// liveness read to reject any mixed HP/alive/shield state before damage.
+function bindOwnerStartAliveToTransaction(unit, snapshot) {
+  let aliveEntry = null;
+  for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+    if (snapshot.rootEntries[index].key === 'alive') {
+      aliveEntry = snapshot.rootEntries[index];
+      break;
+    }
+  }
+  const expectedDescriptor = aliveEntry ? aliveEntry.descriptor : null;
+  const latestDescriptor = readOwnerStartAliveDescriptor(unit,
+    (field, reason) => dotOwnerStartStateFailure(field, reason));
+  if (!sameDotOwnerStartDescriptor(latestDescriptor, expectedDescriptor)) {
+    dotOwnerStartStateFailure('alive', 'read_set_changed_after_preflight',
+      'Standalone DoT liveness changed while binding to its transaction snapshot',
+      latestDescriptor);
+  }
+
+  const rootCount = snapshot.rootEntries.length;
+  const layerCount = snapshot.layerEntries.length;
+  const total = rootCount + layerCount;
+  // Alternate directions so a descriptor callback cannot mutate a field that
+  // was already confirmed earlier in the same sweep and still authorize tick.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass !== 1;
+    for (let offset = 0; offset < total; offset += 1) {
+      const combinedIndex = reverse ? total - 1 - offset : offset;
+      const entry = combinedIndex < rootCount
+        ? snapshot.rootEntries[combinedIndex]
+        : snapshot.layerEntries[combinedIndex - rootCount];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null;
+      } catch (_reflectionError) {
+        dotOwnerStartStateFailure(entry.field, 'reflection_failure');
+      }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+        dotOwnerStartStateFailure(entry.field, 'read_set_changed_after_preflight',
+          'Standalone DoT transaction input changed while binding liveness: ' + entry.field,
+          actual);
+      }
+    }
+  }
+  return latestDescriptor === null ? false : !!latestDescriptor.value;
+}
+
 function frostfireParentIsInherited(target) {
   const visited = new EFFECTS_SET_CONSTRUCTOR();
   let prototype;
@@ -4927,7 +5007,6 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
 }
 
 function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
-  if (!unit.alive) return [];
 
   let effectsDescriptor;
   try {
@@ -5149,9 +5228,13 @@ function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
 }
 
 function tickFrostfireWhenDue(unit) {
-  if (!unit.alive) return [];
+  if (!readOwnerStartAliveOwnData(unit, (field, reason) => {
+    throw frostfireCounterStateError(null, field, reason);
+  })) return [];
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
+    const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    if (!snapshotAlive) return [];
     return tickFrostfireWhenDueInternal(unit, 0);
   } catch (frostfireError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, frostfireError);
@@ -5536,7 +5619,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   effectsWeakSetAdd(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
   try {
   const events = [];
-  if (!unit.alive) return events;
+  if (!readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure)) return events;
   // Reject duplicate entry before invoking any status descriptor/Proxy hooks;
   // the Native lifecycle uses the same marker to enforce one owner-start phase.
   const ownerStartPhase = inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
@@ -5584,7 +5667,13 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
 
     // Include later Poison/Burn/Bleed damage in Frostfire's own preflight,
     // then keep every committed tick inside the same rollback boundary.
-    const frostfireEvents = tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage);
+    // The earlier status snapshot callbacks may have changed liveness.
+    // Re-read the own-data decision at Frostfire's actual commit boundary, as
+    // the previous internal property guard did, without invoking [[Get]].
+    const aliveBeforeFrostfire = readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure);
+    const frostfireEvents = aliveBeforeFrostfire
+      ? tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage)
+      : [];
     // Frostfire row/parent publication may execute Proxy traps. Any changed
     // DoT source input aborts before the next ordered tick is committed.
     assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
@@ -5596,17 +5685,21 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
 
     // Captured target-owned DoT order: Frostfire → Poison → Burn → Bleed.
     // Black Sky rain is caster-owned and resolved separately.
-    if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
+    if (readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure)
+        && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
       effectsAppendArrayValue(events,
         applyDamage(unit, poisonTickAmount, { source: 'poison', tag: 'poison_tick' }));
     }
     // Poison damage callbacks cannot rebind the later Burn/Bleed source clocks.
     assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
-    if (unit.alive && burnStatus.turns > 0) {
+    const aliveBeforeBurn = readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure);
+    if (aliveBeforeBurn && burnStatus.turns > 0) {
       const burnEvent = tickBurnWhenDueWithSnapshot(unit, {
         outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
         statusSnapshot: burnStatus,
-        damageAmount: burnTickAmount
+        damageAmount: burnTickAmount,
+        aliveSnapshot: aliveBeforeBurn,
+        hasAliveSnapshot: true
       });
       effectsAppendArrayValue(events, burnEvent);
       // The private Burn helper may set only this one validated latch for the
@@ -5628,7 +5721,8 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     // The exact expected Burn latch write is now part of the read-set. Check
     // all inputs again before the final Bleed tick can commit.
     assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
-    if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
+    if (readOwnerStartAliveOwnData(unit, dotOwnerStartStateFailure)
+        && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
       effectsAppendArrayValue(events,
         applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
     }
@@ -5654,9 +5748,12 @@ function tickBurnWhenDueWithSnapshot(unit, {
   hasAliveSnapshot = false
 } = {}) {
   const burnStatus = statusSnapshot;
-  // The standalone helper supplies its one captured alive decision. The
-  // private owner-start caller keeps its existing local read behavior.
-  const isAlive = hasAliveSnapshot ? aliveSnapshot : unit.alive;
+  // Both public callers pass one descriptor-captured liveness decision;
+  // retain an own-data fallback for any future private call site.
+  const isAlive = hasAliveSnapshot
+    ? aliveSnapshot
+    : readOwnerStartAliveOwnData(unit, (field, reason) =>
+      dotOwnerStartStateFailure(field, reason));
   if (!isAlive || burnStatus.turns <= 0) return null;
   const turnsRemainingAtTick = burnStatus.turns;
   // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
@@ -5682,7 +5779,8 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const statusSnapshot = inspectBurnStatus(unit);
   // Capture the caller-facing liveness decision once. The private helper must
   // not re-read a Proxy/getter after the rollback snapshot has been captured.
-  const aliveSnapshot = unit.alive;
+  const aliveSnapshot = readOwnerStartAliveOwnData(unit, (field, reason) =>
+    burnStatusFailure(reason, field));
   if (!aliveSnapshot || statusSnapshot.turns <= 0) return null;
 
   // The standalone helper has the same damage-before-final-action-latch order
@@ -5691,8 +5789,10 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   // Burn latch write cannot leave its already-applied tick damage committed.
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
+    const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    if (!snapshotAlive || statusSnapshot.turns <= 0) return null;
     return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot, hasAliveSnapshot: true
+      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot: snapshotAlive, hasAliveSnapshot: true
     });
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);

@@ -2097,23 +2097,22 @@ for (const mutation of [
     poisoned: false,
     burnTurns: 1,
     burnDamagePenaltyActive: true,
-    burnActionPending: true
+    burnActionPending: false
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let aliveReadsAfterPhase = 0;
   let injected = false;
   const proxy = new Proxy(unit, {
-    get(inner, key, receiver) {
-      if (key === 'alive' && inner.dotOwnerStartTicksApplied === true) {
-        aliveReadsAfterPhase += 1;
-        // Poison gate, Burn gate, Burn helper guard, then final Bleed gate.
-        if (aliveReadsAfterPhase === 4 && !injected) {
-          injected = true;
-          inner.burnActionPending = false;
-        }
+    getOwnPropertyDescriptor(inner, key) {
+      // Burn's validated latch write and damage commit are complete when the
+      // post-Burn read-set sweep reaches bleedTurns. Mutate the already-read
+      // latch there; the second sweep must detect it before Bleed can execute.
+      if (key === 'bleedTurns' && inner.dotOwnerStartTicksApplied === true
+          && inner.hp === 990 && inner.burnActionPending === true && !injected) {
+        injected = true;
+        inner.burnActionPending = false;
       }
-      return Reflect.get(inner, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(inner, key);
     }
   });
   assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy, {
@@ -2123,7 +2122,6 @@ for (const mutation of [
       && error.field === 'burnActionPending'
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true);
-  assert.equal(aliveReadsAfterPhase, 4);
   assert.equal(unit.burnActionPending, false,
     'the caller-published latch mutation survives transaction rollback');
   assert.equal(unit.burnTurns, 1);
@@ -2171,6 +2169,166 @@ for (const mutation of [
   assert.equal(unit.hp, 990);
   assert.equal(maxHPGetCalls, 0,
     'the owner-start Burn resolver must not reread maxHP after preflight');
+}
+
+
+/*
+ * Alive is part of the owner-start decision snapshot. Accessors and inherited
+ * values must not be invoked, and a Proxy [[Get]] cannot hide a live target.
+ */
+{
+  const unit = makeCombatant({
+    id: 'frostfire-alive-own-accessor',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  let aliveGetterCalls = 0;
+  Object.defineProperty(unit, 'alive', {
+    configurable: true,
+    enumerable: true,
+    get() { aliveGetterCalls += 1; return true; }
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'accessor');
+  assert.equal(aliveGetterCalls, 0, 'Frostfire must not invoke an own alive accessor');
+  assert.equal(unit.hp, hpBefore, 'unsafe liveness must reject before the Frostfire tick');
+  assert.strictEqual(unit.frostfireEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'dot-owner-start-alive-inherited-accessor',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  delete unit.alive;
+  let aliveGetterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'alive', {
+    configurable: true,
+    get() { aliveGetterCalls += 1; return true; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'inherited_value');
+  assert.equal(aliveGetterCalls, 0, 'inherited liveness accessors must never execute');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'dot-owner-start-alive-proxy-get',
+    side: 'enemy', maxHP: 1000, hp: 1000,
+    poisonTurns: 1, poisoned: true,
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  unit.bleedStacks = 0;
+  unit.bleedTurns = 0;
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'alive') {
+        aliveGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const poisonTick = events.find(event => event && event.tag === 'poison_tick');
+  const burnTick = events.find(event => event && event.tag === 'burn_tick');
+  assert.ok(poisonTick, 'a Proxy [[Get]] cannot suppress a descriptor-confirmed Poison tick');
+  assert.ok(burnTick, 'the Burn death gate must use descriptor-backed liveness');
+  assert.equal(poisonTick.dealt, 10);
+  assert.equal(burnTick.dealt, 10);
+  assert.equal(unit.hp, 980);
+  assert.equal(aliveGetCalls, 0, 'owner-start liveness must never use the Proxy [[Get]] trap');
+  assert.equal(unit.dotOwnerStartTicksApplied, true);
+}
+
+
+/*
+ * Liveness can change during a caller-controlled status descriptor callback
+ * after the public owner-start entry check. Preserve the fresh pre-Frostfire
+ * decision without dispatching through the Proxy [[Get]] trap.
+ */
+{
+  const unit = makeCombatant({
+    id: 'frostfire-alive-changed-during-poison-snapshot',
+    side: 'enemy', maxHP: 1000, hp: 1000,
+    poisonTurns: 0, poisoned: false
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  const aliveDescriptor = Object.getOwnPropertyDescriptor(unit, 'alive');
+  let poisonDescriptorCalls = 0;
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns' && poisonDescriptorCalls++ === 0) {
+        Object.defineProperty(target, 'alive', { ...aliveDescriptor, value: false });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'alive') {
+        aliveGetCalls += 1;
+        throw new Error('owner-start must not read alive through Proxy [[Get]]');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  assert.equal(events.some(event => event && event.tag === 'frostfire_tick'), false,
+    'a target made dead during status snapshot must not receive the later Frostfire tick');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.equal(aliveGetCalls, 0,
+    'the fresh pre-Frostfire liveness decision must use own descriptors, not Proxy [[Get]]');
+}
+
+// Standalone Frostfire must bind its tick/no-tick decision to the
+// transaction snapshot, not carry the pre-snapshot alive Boolean across a
+// caller-controlled descriptor callback on an earlier root field.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-standalone-snapshot-alive',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  let hpDescriptorCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'hp' && hpDescriptorCalls++ === 0) {
+        const alive = Reflect.getOwnPropertyDescriptor(target, 'alive');
+        Object.defineProperty(target, 'alive', { ...alive, value: false });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'alive') throw new Error('standalone Frostfire must not use Proxy [[Get]] for liveness');
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = tickFrostfireWhenDue(proxy);
+  assert.deepEqual(events, [],
+    'a target made dead during transaction snapshot must not receive a standalone Frostfire tick');
+  assert.equal(unit.alive, false, 'the caller-published liveness change is preserved');
+  assert.equal(unit.hp, hpBefore);
+  assert.strictEqual(unit.frostfireEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
 }
 
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');

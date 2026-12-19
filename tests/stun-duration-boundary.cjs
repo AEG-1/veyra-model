@@ -1361,20 +1361,13 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
     hp: 1000,
     poisonTurns: 1
   });
-  let throwFirstAliveRead = true;
+  let throwFirstPoisonDescriptor = true;
   let attemptedNestedCall = false;
   let nestedError = null;
   let statusDescriptorReads = 0;
   let nestedDescriptorReads = null;
   let proxy;
   proxy = new Proxy(actor, {
-    get(target, key, receiver) {
-      if (key === 'alive' && throwFirstAliveRead) {
-        throwFirstAliveRead = false;
-        throw new Error('first alive read failed');
-      }
-      return Reflect.get(target, key, receiver);
-    },
     getOwnPropertyDescriptor(target, key) {
       if (key === 'poisonTurns') {
         statusDescriptorReads += 1;
@@ -1388,12 +1381,19 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
           }
           nestedDescriptorReads = statusDescriptorReads - beforeNested;
         }
+        if (throwFirstPoisonDescriptor) {
+          throwFirstPoisonDescriptor = false;
+          throw new Error('first poison descriptor read failed');
+        }
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
 
-  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), /first alive read failed/);
+  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_POISON_STATUS_STATE_INVALID'
+      && error.field === 'poisonTurns'
+      && error.reason === 'reflection_failure');
   const events = effects.tickStartOfOwnerTurn(proxy);
   assert.equal(events.length, 1,
     'the failed first invocation must release the guard so the next invocation can tick');
