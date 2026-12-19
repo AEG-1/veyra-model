@@ -1,0 +1,40 @@
+{
+  "schema": "veyra.wpr_training_run.v1",
+  "scope": "1v1 Paladin / Judgment Bash, Engine simulator only",
+  "liveServerParityAuthenticated": false,
+  "roots": 800,
+  "seed": 71000,
+  "seatSwappedPairs": 418,
+  "blockedMatches": 382,
+  "rollouts": {
+    "total": 853,
+    "train": 677,
+    "holdout": 176
+  },
+  "clusters": {
+    "train": 334,
+    "holdout": 84
+  },
+  "selfPlaySeconds": 28.7,
+  "modelSha256": "d5d04afbbcb6aa5eaad7f916fd633a7ed6addc586d42f7cda7e00ea7f60ab197",
+  "train": {
+    "n": 677,
+    "prevalence": 0.506647,
+    "brier": 0.04971,
+    "brierSkill": 0.801125,
+    "logLoss": 0.226796,
+    "logLossSkill": 0.672761,
+    "auc": 0.999791,
+    "accuracy": 0.994092
+  },
+  "holdout": {
+    "n": 176,
+    "prevalence": 0.522727,
+    "brier": 0.065294,
+    "brierSkill": 0.738282,
+    "logLoss": 0.26704,
+    "logLossSkill": 0.614168,
+    "auc": 0.997671,
+    "accuracy": 0.977273
+  }
+}
