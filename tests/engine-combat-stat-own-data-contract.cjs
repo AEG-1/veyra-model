@@ -152,8 +152,9 @@ expectInvalidStat({
   accessor: true
 });
 
-// The same-realm Number.isFinite method is mutable. The Engine must use its
-// captured intrinsic when validating the raw damage-stat snapshot.
+// The same-realm Number.isFinite method is mutable. The attack snapshot
+// integrity guard rejects this changed intrinsic before formula/stat work;
+// it must not continue with an untrusted realm or mutate either combatant.
 {
   const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   let failure;
@@ -171,12 +172,14 @@ expectInvalidStat({
     } catch (error) {
       failure = error;
     }
-    assert.ok(failure, 'poisoned Number.isFinite must not admit an infinite attackCore');
-    assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
-    assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'attackCore');
-    assert.equal(failure.reason, 'invalid_value');
-    assert.deepEqual(unchangedState(attacker, defender), before);
+    assert.ok(failure, 'an altered same-realm intrinsic must reject the attack snapshot');
+    assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(failure.field, 'combatant');
+    assert.equal(failure.reason, 'intrinsic_mutation');
+    assert.equal(Object.hasOwn(failure, 'code'), true);
+    assert.equal(Object.hasOwn(failure, 'field'), true);
+    assert.deepEqual(unchangedState(attacker, defender), before,
+      'intrinsic mutation must be detected before combatant mutation');
   } finally {
     Object.defineProperty(Number, 'isFinite', originalIsFinite);
   }
