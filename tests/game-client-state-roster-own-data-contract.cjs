@@ -2878,6 +2878,8 @@ function addCombatProfile(row, values = {}) {
   // tuple to be known. Keep it explicit on both same-response rows so this
   // regression isolates only the unused actor-side raw-defense input.
   const knownMechanicState = {
+    poisonTurns: 0,
+    poisoned: false,
     chaosMarks: 0,
     stunTurns: 0,
     burnTurns: 0,
