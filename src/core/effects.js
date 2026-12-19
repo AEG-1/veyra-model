@@ -8682,7 +8682,7 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       const expected = {
         value: nextValue, writable: true, enumerable: true, configurable: true
       };
-      entries.push({ target, field, before: null, expected });
+      effectsAppendArrayValue(entries, { target, field, before: null, expected });
       return;
     }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
@@ -8704,7 +8704,7 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       configurable: descriptor.configurable === true
     };
     const expected = { ...before, value: nextValue };
-    entries.push({ target, field, before, expected });
+    effectsAppendArrayValue(entries, { target, field, before, expected });
     // A descriptor trap is caller code too: bind the identity again before
     // accepting the captured destination as part of this transaction.
     assertIdentity();
