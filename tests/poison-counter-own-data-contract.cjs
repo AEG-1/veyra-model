@@ -322,15 +322,15 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   });
   let cooldownMutated = false;
   const proxy = new Proxy(target, {
-    defineProperty(inner, field, descriptor) {
-      if (field === 'partyArmorPenTurns' && !cooldownMutated) {
+    set(inner, field, value) {
+      if (field === 'dotOwnerStartTicksApplied' && !cooldownMutated) {
         cooldownMutated = true;
         const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
         Object.defineProperty(inner, 'oathShieldCooldown', {
           ...cooldownDescriptor, value: 99
         });
       }
-      return Reflect.defineProperty(inner, field, descriptor);
+      return Reflect.set(inner, field, value, inner);
     }
   });
 
@@ -339,7 +339,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
       && error.field === 'oathShieldCooldown'
       && error.reason === 'source_changed_during_snapshot');
   assert.equal(cooldownMutated, true,
-    'the Party AP writer must exercise a callback after the initial cooldown snapshot');
+    'the DoT phase-marker writer must exercise a callback after the initial cooldown snapshot');
   assert.equal(target.oathShieldCooldown, 2,
     'the callback-mutated cooldown must be restored to its original descriptor value');
   assert.equal(target.poisonTurns, 1,
