@@ -1315,6 +1315,7 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
 
   let decisionMultiplier = null;
   let unknownMiracleThreadCount = 0;
+  const unknownMiracleThreadIndexByTarget = new Map();
   const candidates = rows.map(row => {
     const getField = field => {
       let descriptor;
@@ -1389,7 +1390,15 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
       miracleThreadKnown = true;
       miracleThreadHealCut = miracleDescriptor.value;
     }
-    const unknownMiracleThreadIndex = miracleThreadKnown ? null : unknownMiracleThreadCount++;
+    let unknownMiracleThreadIndex = null;
+    if (!miracleThreadKnown) {
+      if (!unknownMiracleThreadIndexByTarget.has(targetRef)) {
+        unknownMiracleThreadIndexByTarget.set(
+          targetRef, unknownMiracleThreadCount++
+        );
+      }
+      unknownMiracleThreadIndex = unknownMiracleThreadIndexByTarget.get(targetRef);
+    }
     return {
       candidate: row,
       multiplier,
