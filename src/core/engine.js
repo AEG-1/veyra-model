@@ -24,6 +24,7 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -36,6 +37,8 @@ const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
+const ENGINE_ARRAY_CONSTRUCTOR = Array;
+const ENGINE_STRING_CONSTRUCTOR = String;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
@@ -508,12 +511,13 @@ function snapshotStatusProcConfig(procConfig) {
       });
     }
     if (invalidStunFields.length) {
-      STATUS_PROC_INVALID_FIELDS.set(snapshot, Object.freeze(invalidStunFields));
+      STATUS_PROC_INVALID_FIELDS.set(snapshot, ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [invalidStunFields]));
     }
 
     // Mark the exact immutable record so downstream arrays can be assembled
     // without losing descriptor-validation metadata.
-    Object.freeze(snapshot);
+    ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshot]);
     STATUS_PROC_RECORD_SNAPSHOTS.add(snapshot);
 
     // Validate every helper-bound value before the first HP, shield, status or
@@ -607,7 +611,7 @@ function snapshotStatusProcConfig(procConfig) {
     }
     snapshots.push(snapshot);
   }
-  const result = Object.freeze(snapshots);
+  const result = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshots]);
   STATUS_PROC_CONFIG_SNAPSHOTS.add(result);
   return result;
 }
@@ -739,7 +743,7 @@ function snapshotSkillRiders(value) {
       configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  return ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshot]);
 }
 
 // getSkill() derives noBarBonus, pierce and fullBarMultiplier before it returns
@@ -906,12 +910,20 @@ const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 
+// Formula modifier helpers consume only these own-data fields. In particular,
+// they must never receive a caller-owned combatant whose `effects` [[Get]] or
+// live Array methods could run after attack-stat preflight.
+const ATTACK_MODIFIER_SNAPSHOT_FIELDS = Object.freeze([
+  'effects', 'targetMarks', 'combatOutgoingMultiplier', 'burnTurns',
+  'burnDamagePenaltyActive', 'burnActionPending'
+]);
+
 function combatDamageStatInputFailure(role, field, reason) {
-  const error = new TypeError('Combatant damage stat input is not valid own numeric data');
-  error.code = 'STRATEGY_COMBAT_STAT_INPUT_INVALID';
-  error.role = role;
-  error.field = field;
-  error.reason = reason;
+  const error = new ENGINE_TYPE_ERROR('Combatant damage stat input is not valid own numeric data');
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_COMBAT_STAT_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'role', { value: role, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'field', { value: field, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'reason', { value: reason, enumerable: true, writable: true, configurable: true });
   throw error;
 }
 
@@ -1052,6 +1064,7 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
       combatDamageStatInputFailure(role, field, 'source_changed');
     }
   }
+  assertAttackSnapshotIntrinsicsUnchanged('combatant.' + role);
   return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
@@ -1090,66 +1103,128 @@ const ATTACKER_AEGIS_ROW_FIELDS = Object.freeze([
   'protectorId', 'actionsRemaining', 'sacredOathExtended', 'source'
 ]);
 
-function attackCombatantSnapshotFailure(field, reason, unitId = null) {
-  const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
-  error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (unitId != null) error.unitId = unitId;
+function attackCombatantSnapshotFailure(field, reason, unitId = null, integrityDetail = null) {
+  const error = new ENGINE_TYPE_ERROR('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'field', { value: field, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'reason', { value: reason, enumerable: true, writable: true, configurable: true });
+  if (unitId != null) ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unitId', { value: unitId, enumerable: true, writable: true, configurable: true });
+  // Preserve the private intrinsic guard's Engine-authored mismatch category
+  // for diagnostics. It contains only a bounded prototype/constructor/global
+  // label and property ordinal/name, never caller-owned values.
+  if (typeof integrityDetail === 'string') {
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'integrityDetail', {
+      value: integrityDetail, enumerable: true, writable: true, configurable: true
+    });
+  }
   throw error;
 }
 
-function snapshotAttackEffectRows(value, field, unitId = null) {
-  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
-  let lengthDescriptor;
+function assertAttackSnapshotIntrinsicsUnchanged(field, unitId = null) {
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-  } catch (_reflectionError) {
-    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId);
+    assertRiderSnapshotIntrinsicsUnchanged();
+  } catch (_integrityError) {
+    attackCombatantSnapshotFailure(
+      field, 'intrinsic_mutation', unitId, RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL
+    );
   }
-  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 4096) {
+}
+
+function snapshotAttackEffectRows(value, field, unitId = null) {
+  let isArray;
+  try { isArray = ENGINE_ARRAY_IS_ARRAY(value); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
+  if (!isArray) {
+    // Effects modifier and target-mark consumers require array semantics.
+    // Keep legacy falsy sentinels (null/undefined/false/zero/empty string),
+    // but never forward a truthy caller object with custom .filter/.some
+    // behavior into a formula or clone consumer.
+    if (value) attackCombatantSnapshotFailure(field, 'invalid_array_type', unitId);
+    return value;
+  }
+  let lengthDescriptor;
+  try { lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length'); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId); }
+  if (!lengthDescriptor
+      || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 4096) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
-  const rows = new Array(lengthDescriptor.value);
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
   const effectFields = ATTACKER_EFFECT_ROW_FIELDS;
+  // Descriptor traps are callbacks too. Keep the exact bounded input read set,
+  // including absent slots/fields, so a later row cannot mutate an earlier one
+  // after it has already been copied into the detached formula snapshot.
+  const maxReadSetLength = 1 + lengthDescriptor.value * (effectFields.length + 1);
+  const readSet = new ENGINE_ARRAY_CONSTRUCTOR(maxReadSetLength);
+  let readSetCount = 0;
+  const remember = (owner, key, descriptor, label) => {
+    ENGINE_OBJECT_DEFINE_PROPERTY(readSet, ENGINE_STRING_CONSTRUCTOR(readSetCount), {
+      value: { owner, key, descriptor: descriptor || undefined, label },
+      enumerable: true, writable: false, configurable: false
+    });
+    readSetCount += 1;
+  };
+  remember(value, 'length', lengthDescriptor, field + '.length');
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const indexKey = ENGINE_STRING_CONSTRUCTOR(index);
     let slot;
-    try {
-      slot = Object.getOwnPropertyDescriptor(value, String(index));
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
-    }
+    try { slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, indexKey); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId); }
+    remember(value, indexKey, slot, field + '[' + index + ']');
     if (!slot) continue;
-    if (!Object.prototype.hasOwnProperty.call(slot, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const row = slot.value;
     if (!row || typeof row !== 'object') {
-      rows[index] = row;
+      ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
+        value: row, enumerable: true, writable: true, configurable: true
+      });
       continue;
     }
-    const detached = Object.create(null);
+    const detached = ENGINE_OBJECT_CREATE(null);
     for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
       const name = effectFields[fieldIndex];
       let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(row, name);
-      } catch (_reflectionError) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId);
-      }
+      try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, name); }
+      catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId); }
+      remember(row, name, descriptor, field + '[' + index + '].' + name);
       if (!descriptor) continue;
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor', unitId);
       }
-      Object.defineProperty(detached, name, {
+      ENGINE_OBJECT_DEFINE_PROPERTY(detached, name, {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
       });
     }
-    rows[index] = Object.freeze(detached);
+    const detachedRow = ENGINE_OBJECT_FREEZE(detached);
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
+      value: detachedRow, enumerable: true, writable: true, configurable: true
+    });
   }
-  return Object.freeze(rows);
+
+  // Three alternating confirmations catch one-shot descriptor callbacks
+  // that mutate previously captured rows while later descriptors are read.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSetCount; offset += 1) {
+      const entryIndex = reverse ? readSetCount - 1 - offset : offset;
+      const entry = readSet[entryIndex];
+      let actual;
+      try {
+        actual = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(entry.label, 'reflection_failure', unitId);
+      }
+      if (!sameAttackModifierOwnDescriptor(actual || undefined, entry.descriptor)) {
+        attackCombatantSnapshotFailure(entry.label, 'read_set_changed', unitId);
+      }
+    }
+  }
+  assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
+  return ENGINE_OBJECT_FREEZE(rows);
 }
 
 function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
@@ -1175,14 +1250,31 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
-  const rows = [];
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+  // Bind the detached ledger to every caller-owned descriptor consumed while
+  // copying it. A later row callback must not be able to change an earlier
+  // protector identity/lifetime field and still publish a semantically valid
+  // but different ownership link.
+  const maxReadSetLength = 1 + lengthDescriptor.value * (ATTACKER_AEGIS_ROW_FIELDS.length + 1);
+  const readSet = new ENGINE_ARRAY_CONSTRUCTOR(maxReadSetLength);
+  let readSetCount = 0;
+  const remember = (owner, key, descriptor, label) => {
+    ENGINE_OBJECT_DEFINE_PROPERTY(readSet, ENGINE_STRING_CONSTRUCTOR(readSetCount), {
+      value: { owner, key, descriptor: descriptor || undefined, label },
+      enumerable: true, writable: false, configurable: false
+    });
+    readSetCount += 1;
+  };
+  remember(value, 'length', lengthDescriptor, field + '.length');
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const indexKey = ENGINE_STRING_CONSTRUCTOR(index);
     let slot;
     try {
-      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, indexKey);
     } catch (_reflectionError) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
     }
+    remember(value, indexKey, slot, field + '[' + index + ']');
     if (!slot || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_data_element_required', unitId);
     }
@@ -1202,14 +1294,17 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
     const row = ENGINE_OBJECT_CREATE(null);
     for (let fieldIndex = 0; fieldIndex < ATTACKER_AEGIS_ROW_FIELDS.length; fieldIndex += 1) {
       const key = ATTACKER_AEGIS_ROW_FIELDS[fieldIndex];
+      const label = field + '[' + index + '].' + key;
       let descriptor;
       try {
         descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
       } catch (_reflectionError) {
-        attackCombatantSnapshotFailure(
-          field + '[' + index + '].' + key, 'reflection_failure', unitId
-        );
+        attackCombatantSnapshotFailure(label, 'reflection_failure', unitId);
       }
+      remember(sourceRow, key, descriptor, label);
+      // The descriptor callback above is caller-controlled. Recheck the
+      // captured Engine realm at the exact Aegis row that invoked the callback.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       if (!descriptor) {
         if (key === 'source') {
           ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
@@ -1217,93 +1312,423 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
           });
           continue;
         }
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'missing_required_field', unitId);
+        attackCombatantSnapshotFailure(label, 'missing_required_field', unitId);
       }
       if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+        attackCombatantSnapshotFailure(label, 'own_accessor', unitId);
       }
       ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
       });
     }
-    rows[index] = ENGINE_OBJECT_FREEZE(row);
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
+      value: ENGINE_OBJECT_FREEZE(row), enumerable: true, writable: true, configurable: true
+    });
   }
+
+  // Three alternating confirmations catch a one-shot Proxy callback that
+  // changes an earlier protectorId/lifetime field while a later row field is
+  // being read. Include original array identity, length, slots and optional
+  // absent fields so a changed ledger cannot be republished as another valid
+  // but different ownership relation.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSetCount; offset += 1) {
+      const entryIndex = reverse ? readSetCount - 1 - offset : offset;
+      const entry = readSet[entryIndex];
+      let actual;
+      try {
+        actual = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(entry.label, 'reflection_failure', unitId);
+      }
+      if (!sameAttackModifierOwnDescriptor(actual || undefined, entry.descriptor)) {
+        attackCombatantSnapshotFailure(entry.label, 'read_set_changed', unitId);
+      }
+    }
+  }
+  assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
   return ENGINE_OBJECT_FREEZE(rows);
 }
 
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
-  const snapshot = Object.create(null);
+  const snapshot = ENGINE_OBJECT_CREATE(null);
   const sourceStateFields = ['advanced_resource', 'advanced_resource_max'];
   for (let fieldIndex = 0; fieldIndex < sourceStateFields.length; fieldIndex += 1) {
     const field = sourceStateFields[fieldIndex];
     let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(value, field);
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure', unitId);
-    }
+    try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, field); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure', unitId); }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'own_accessor', unitId);
     }
-    Object.defineProperty(snapshot, field, {
+    ENGINE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value: descriptor.value, enumerable: true, writable: false, configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  assertAttackSnapshotIntrinsicsUnchanged('sourceFieldStates', unitId);
+  return ENGINE_OBJECT_FREEZE(snapshot);
+}
+
+function validateAttackAegisProtectionState(unit, unitId = null) {
+  initializeRiderSnapshotIntrinsicGuard();
+  let validated;
+  let validationError = null;
+  try {
+    validated = validateAegisProtectionState(unit);
+  } catch (error) {
+    validationError = error;
+  }
+  // Every validation can execute caller Proxy descriptor traps, including
+  // all-combatant checks outside snapshotAttackCombatantFields(). Check the
+  // captured realm immediately before exposing a result or propagating error.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (validationError) throw validationError;
+  return validated;
+}
+
+
+function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
+  let snapshot;
+  let snapshotError = null;
+  try {
+    // Preserve private Effects capabilities only for exact combatants already
+    // issued by that module. Caller-owned records must be fully projected from
+    // own data descriptors before the generic structured clone can execute a
+    // sibling getter and mutate the already-validated Aegis ledger.
+    snapshot = cloneCombatantsPreservingExistingOwnership(value);
+    if (snapshot === null) {
+      const sanitizedInput = snapshotAttackAegisEngineOwnedInput(value, unitId);
+      // Reuse the Effects bounded own-data graph snapshotter after the
+      // top-level combatant projection. structuredClone would still execute
+      // getters nested inside otherwise own-data fields such as effect rows.
+      snapshot = cloneAegisEngineOwnedCombatants(sanitizedInput);
+    } else {
+      // The ownership-preserving clone is descriptor-only too, but retain the
+      // same explicit Aegis semantics check for a caller-replaced ledger.
+      snapshotAttackCombatantFields(value, ['id', 'aegisProtections']);
+    }
+  } catch (error) {
+    snapshotError = error;
+  }
+  // Both clone paths can traverse nested caller-owned descriptors; reject an
+  // altered realm before the preview graph is handed to another consumer.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (snapshotError) throw snapshotError;
+  return snapshot;
+}
+
+function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
+  let isRoster;
+  try { isRoster = ENGINE_ARRAY_IS_ARRAY(value); }
+  catch (_reflectionError) {
+    attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+  }
+
+  let rosterLength = 1;
+  let rosterLengthDescriptor = null;
+  if (isRoster) {
+    let rosterPrototype;
+    try { rosterPrototype = ENGINE_OBJECT_GET_PROTOTYPE_OF(value); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (rosterPrototype !== ENGINE_ARRAY_CONSTRUCTOR.prototype) {
+      attackCombatantSnapshotFailure('combatant', 'array_prototype_invalid', unitId);
+    }
+    try {
+      rosterLengthDescriptor =
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (!rosterLengthDescriptor
+        || !ENGINE_REFLECT_APPLY(
+          ENGINE_OBJECT_HAS_OWN_PROPERTY, rosterLengthDescriptor, ['value']
+        )
+        || !ENGINE_NUMBER_IS_SAFE_INTEGER(rosterLengthDescriptor.value)
+        || rosterLengthDescriptor.value < 1
+        || rosterLengthDescriptor.value > 4096) {
+      attackCombatantSnapshotFailure('combatant', 'invalid_array_length', unitId);
+    }
+    rosterLength = rosterLengthDescriptor.value;
+  }
+
+  const sanitizedRoster = isRoster
+    ? new ENGINE_ARRAY_CONSTRUCTOR(rosterLength) : null;
+  const sourceRosterSlots = isRoster
+    ? new ENGINE_ARRAY_CONSTRUCTOR(rosterLength) : null;
+  let sanitizedSingle = null;
+  for (let index = 0; index < rosterLength; index += 1) {
+    let participant = value;
+    if (isRoster) {
+      let slot;
+      try {
+        slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          value, ENGINE_STRING_CONSTRUCTOR(index)
+        );
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      if (!slot
+          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_data_element_required', unitId
+        );
+      }
+      let participantIsArray;
+      try { participantIsArray = ENGINE_ARRAY_IS_ARRAY(slot.value); }
+      catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      if (!slot.value || typeof slot.value !== 'object' || participantIsArray) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_data_element_required', unitId
+        );
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(sourceRosterSlots, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: slot, enumerable: true, writable: false, configurable: false
+      });
+      participant = slot.value;
+    }
+
+    // Preserve the specific Aegis ledger boundary: this preflight reads and
+    // validates the participant identity/ledger before the detached record is
+    // handed to Effects. A row Proxy can poison same-realm intrinsics here;
+    // snapshotAttackCombatantFields checks the captured baseline immediately.
+    const aegisBoundarySnapshot =
+      snapshotAttackCombatantFields(participant, ['id', 'aegisProtections']);
+    let participantPrototype;
+    try { participantPrototype = ENGINE_OBJECT_GET_PROTOTYPE_OF(participant); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'reflection_failure', unitId
+      );
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (participantPrototype !== ENGINE_OBJECT_CONSTRUCTOR.prototype
+        && participantPrototype !== null) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'object_prototype_invalid', unitId
+      );
+    }
+
+    let keys;
+    try { keys = ENGINE_REFLECT_OWN_KEYS(participant); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'reflection_failure', unitId
+      );
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (keys.length > 4096) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'too_many_own_fields', unitId
+      );
+    }
+
+    const sanitizedParticipant = ENGINE_OBJECT_CREATE(null);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      let descriptor;
+      try {
+        // Reuse the already detached, validated identity and Aegis ledger.
+        // Re-reading the caller ledger here would reopen its Proxy descriptor
+        // callbacks after the Engine's own-data boundary had completed.
+        descriptor = key === 'id' || key === 'aegisProtections'
+          ? ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(aegisBoundarySnapshot, key)
+          : ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      if (!descriptor) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'descriptor_missing', unitId
+        );
+      }
+      const hasOwnDataValue = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+      );
+      if (!hasOwnDataValue) {
+        // Preserve the established non-trigger exception: an accessor-backed
+        // stunTurns value is unknown and is never invoked by this unrelated
+        // Aegis preview. Other enumerable accessors must not disappear from
+        // the detached graph; keep their existing fail-closed behavior.
+        if (key === 'stunTurns' || descriptor.enumerable !== true) continue;
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_accessor', unitId
+        );
+      }
+      let detachedValue = descriptor.value;
+      // The Aegis-preserving clone must not forward caller-owned nested
+      // effects/target-mark Proxy arrays into the Effects graph copier. The
+      // ordinary formula modifier snapshot is not enough: this secondary
+      // continuation clone also traverses those fields before resolution.
+      if (key === 'effects' || key === 'targetMarks') {
+        detachedValue = snapshotAttackEffectRows(detachedValue, key, unitId);
+      } else if (key === 'sourceFieldStates') {
+        detachedValue = snapshotAttackResourceSourceStates(detachedValue, unitId);
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedParticipant, key, {
+        value: detachedValue,
+        enumerable: descriptor.enumerable === true,
+        writable: true,
+        configurable: true
+      });
+    }
+
+    if (isRoster) {
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedRoster, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: sanitizedParticipant,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    } else {
+      sanitizedSingle = sanitizedParticipant;
+    }
+  }
+
+  if (isRoster) {
+    // Nested participant descriptor callbacks may have altered the caller's
+    // roster after its initial length/slot snapshot. Revalidate the exact
+    // roster identity before the detached graph crosses the Effects boundary.
+    let currentLength;
+    try {
+      currentLength = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (!currentLength
+        || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, currentLength, ['value'])
+        || currentLength.value !== rosterLength
+        || currentLength.writable !== rosterLengthDescriptor.writable) {
+      attackCombatantSnapshotFailure('combatant', 'source_changed', unitId);
+    }
+    for (let index = 0; index < rosterLength; index += 1) {
+      let current;
+      try {
+        current = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          value, ENGINE_STRING_CONSTRUCTOR(index)
+        );
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      const originalSlotRecord = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceRosterSlots, ENGINE_STRING_CONSTRUCTOR(index)
+      );
+      const originalSlot = originalSlotRecord && ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, originalSlotRecord, ['value']
+      ) ? originalSlotRecord.value : null;
+      if (!current || !ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value']
+      ) || !originalSlot || current.value !== originalSlot.value
+        || current.enumerable !== originalSlot.enumerable
+        || current.configurable !== originalSlot.configurable
+        || current.writable !== originalSlot.writable) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'source_changed', unitId
+        );
+      }
+    }
+  }
+
+  return isRoster ? sanitizedRoster : sanitizedSingle;
+}
+
+function cloneAttackAegisEngineOwnedCombatants(value, unitId = null) {
+  let snapshot;
+  let snapshotError = null;
+  let sanitizedInput = null;
+  try {
+    sanitizedInput = snapshotAttackAegisEngineOwnedInput(value, unitId);
+    snapshot = cloneAegisEngineOwnedCombatants(sanitizedInput);
+  } catch (error) {
+    snapshotError = error;
+  }
+  // Effects validates and detaches the complete participant graph here.
+  // A Proxy may mutate the intrinsic baseline from an Aegis row descriptor
+  // during that traversal; reject at this exact boundary, before a later
+  // whole-combatant check obscures the source.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (snapshotError) throw snapshotError;
+  return snapshot;
+}
+
+function applyAttackAegisInterventionRedirect(recipient, protector, incomingDamage, options, unitId = null) {
+  let result;
+  let redirectError = null;
+  try {
+    result = applyAegisInterventionRedirect(recipient, protector, incomingDamage, options);
+  } catch (error) {
+    redirectError = error;
+  }
+  // The Effects redirect validates caller-owned ledgers while splitting both
+  // participants. Check the captured realm before later Engine projections.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (redirectError) throw redirectError;
+  return result;
 }
 
 function snapshotAttackCombatantFields(unit, fields) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  let isArray;
+  try { isArray = ENGINE_ARRAY_IS_ARRAY(unit); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure('combatant', 'reflection_failure'); }
+  if (!unit || typeof unit !== 'object' || isArray) {
     attackCombatantSnapshotFailure('combatant', 'object_required');
   }
-  const snapshot = Object.create(null);
+  const snapshot = ENGINE_OBJECT_CREATE(null);
   let unitId = null;
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
     const field = fields[fieldIndex];
     let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
-    }
+    try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
     if (!descriptor) {
       if (field === 'aegisProtections') {
-        // An absent own descriptor is not enough to classify the recipient
-        // ledger as absent: the canonical validator rejects inherited state.
-        validateAegisProtectionState(unit);
+        assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
+        validateAttackAegisProtectionState(unit, unitId);
       }
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       attackCombatantSnapshotFailure(field, 'own_accessor', unitId);
     }
     let value = descriptor.value;
     if (field === 'id') unitId = value;
-    // Penetration remains owned by the established attacker snapshot/error
-    // contract, but it is still a numeric arithmetic input. Validate its
-    // primitive finite representation here rather than reclassifying it as a
-    // raw attack/defense stat in the newer combat-stat boundary.
     if ((field === 'armorPenBuff' || field === 'backStabPenetration')
         && value !== null && value !== undefined
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
     }
-    if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'effects' || field === 'targetMarks') {
+      value = snapshotAttackEffectRows(value, field, unitId);
+    }
     if (field === 'aegisProtections') {
-      // Use the exact ledger identity returned by canonical validation; do not
-      // validate a later read and then snapshot the earlier descriptor value.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       let validatedLedger;
       try {
-        validatedLedger = validateAegisProtectionState(unit);
+        validatedLedger = validateAttackAegisProtectionState(unit, unitId);
       } catch (validationError) {
         let codeDescriptor = null;
-        try {
-          codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code');
-        } catch (_reflectionError) {
-          // A thrown Proxy/error object is itself untrusted input.
-        }
+        try { codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code'); }
+        catch (_reflectionError) { }
         const validationCode = codeDescriptor
           && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, codeDescriptor, ['value'])
           ? codeDescriptor.value : null;
@@ -1313,22 +1738,27 @@ function snapshotAttackCombatantFields(unit, fields) {
         }
         throw validationError;
       }
+      // Aegis validation traverses caller-owned row descriptors. Recheck the
+      // captured realm immediately after that callback boundary, before any
+      // detached-row projection or later combatant fields can hide the source.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
-      // Revalidate the detached rows. This catches a Proxy that changes a
-      // member while its own descriptors are being copied, and the explicit
-      // null source keeps a formerly Engine-owned row valid after detachment.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       const detachedLedgerOwner = ENGINE_OBJECT_CREATE(null);
       ENGINE_OBJECT_DEFINE_PROPERTY(detachedLedgerOwner, 'aegisProtections', {
         value, enumerable: true, writable: false, configurable: false
       });
-      validateAegisProtectionState(detachedLedgerOwner);
+      validateAttackAegisProtectionState(detachedLedgerOwner, unitId);
     }
-    if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
-    Object.defineProperty(snapshot, field, {
+    if (field === 'sourceFieldStates') {
+      value = snapshotAttackResourceSourceStates(value, unitId);
+    }
+    ENGINE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+  return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
 // Build a writable Engine working graph from an immutable own-data source
@@ -1336,16 +1766,18 @@ function snapshotAttackCombatantFields(unit, fields) {
 // continuation; source descriptors and formula reads remain detached.
 function mutableAttackContinuationRows(value, field, unitId = null) {
   if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
-  const rows = [];
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(value.length);
   for (let index = 0; index < value.length; index += 1) {
-    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
     if (!slot) continue;
     if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const sourceRow = slot.value;
     if (sourceRow == null || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
-      rows[index] = sourceRow;
+      ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: sourceRow, enumerable: true, writable: true, configurable: true
+      });
       continue;
     }
     const row = ENGINE_OBJECT_CREATE(null);
@@ -1362,7 +1794,9 @@ function mutableAttackContinuationRows(value, field, unitId = null) {
         value: descriptor.value, enumerable: true, writable: true, configurable: true
       });
     }
-    rows[index] = row;
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+      value: row, enumerable: true, writable: true, configurable: true
+    });
   }
   return rows;
 }
@@ -1752,6 +2186,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
     : runicIdentityUnknown ? mutableAttackContinuationProjection(attackerFormulaSnapshot) : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
+  // Detach every field consumed by Effects' modifier helpers. The ordinary
+  // (non-Runic) attack path otherwise leaves attackerRead as the caller object,
+  // and defender remains caller-owned on every path. A Proxy-backed effects
+  // array could therefore execute [[Get]] / mutable Array.filter in formula
+  // construction after the numeric combatant snapshots had already passed.
+  const attackerModifierRead = snapshotAttackCombatantFields(
+    attackerRead, ATTACK_MODIFIER_SNAPSHOT_FIELDS
+  );
+  const defenderModifierRead = snapshotAttackCombatantFields(
+    defender, ATTACK_MODIFIER_SNAPSHOT_FIELDS
+  );
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
@@ -1792,6 +2237,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   const allCombatants = [...new Set([...combatantInputs, attackerRead, defender])];
+  // Capture each participant's target-mark rows once before formula evaluation
+  // or owner-action cleanup. Caller-supplied roster peers are no less
+  // untrusted than the acting attacker/defender.
+  const targetMarksByUnit = new Map();
+  for (const unit of allCombatants) {
+    const snapshot = unit === defender ? defenderModifierRead
+      : (unit === attacker || unit === attackerRead) ? attackerModifierRead
+        : snapshotAttackCombatantFields(unit, ['targetMarks']);
+    targetMarksByUnit.set(unit, snapshot.targetMarks);
+  }
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;
@@ -2172,20 +2627,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (!completeShieldPreflight) inspectShieldLedger(attackerRead);
   inspectShieldLedger(defender);
 
-  const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
-    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerRead, 'attack_core'),
-    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerRead, 'attack_equipment'),
-    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerRead, 'pet_attack'),
-    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * activeModifier(attackerRead, 'defense_core'),
-    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * activeModifier(attackerRead, 'defense_equipment'),
-    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * activeModifier(attackerRead, 'pet_defense') };
+  const attackerCurrent = { ...cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id),
+    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerModifierRead, 'attack_core'),
+    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerModifierRead, 'attack_equipment'),
+    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerModifierRead, 'pet_attack'),
+    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * activeModifier(attackerModifierRead, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * activeModifier(attackerModifierRead, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * activeModifier(attackerModifierRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
-    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defender, 'defense_core'),
-    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defender, 'defense_equipment'),
-    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defender, 'pet_defense') };
+  const defenderCurrent = { ...cloneAttackAegisCombatantSnapshot(defender, defender.id),
+    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defenderModifierRead, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defenderModifierRead, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defenderModifierRead, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   // Caller-supplied damage modifiers are event-time formula inputs. Capture
@@ -2197,13 +2652,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     backStabBase: attackerBackStabPenetration,
     poisoned: isPoisonActive(defender),
     armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
-      + activeAdditiveModifier(attackerRead, 'armor_penetration')
+      + activeAdditiveModifier(attackerModifierRead, 'armor_penetration')
   });
   const rawPetDefense = defenderDamageStatInputs.petDefenseRaw;
   const defenderPetRaw = (rawPetDefense !== null && rawPetDefense !== undefined
     ? rawPetDefense
     : combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') / 0.2)
-    * activeModifier(defender, 'pet_defense');
+    * activeModifier(defenderModifierRead, 'pet_defense');
   const defenseUsed = armorChannels({ core: defenderCurrent.defenseCore,
     equipment: defenderCurrent.defenseEquipment, pet: defenderPetRaw }, pen);
   const attackerWithCurrentPet = { ...attackerCurrent };
@@ -2269,10 +2724,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
     + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
-    + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
+    + (Array.isArray(defenderModifierRead.effects) ? defenderModifierRead.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
     || (Array.isArray(defender.buffs) && defender.buffs.length > 0)
-    || (Array.isArray(defender.effects) && defender.effects.some(x => x && (x.buff === true || x.kind === 'buff')));
+    || (Array.isArray(defenderModifierRead.effects) && defenderModifierRead.effects.some(x => x && (x.buff === true || x.kind === 'buff')));
   let skillMultiplier = sk.exchangeMultiplier || 1;
   let skillExtraDamage = (sk.extra || 0) * (attackerCurrent.attackCore || 0);
   let targetBaseForSkill = aBase.targetBase;
@@ -2288,7 +2743,21 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.baseDamageMultiplier) skillRiderMultiplier *= riders.baseDamageMultiplier;
   if (riders.perDebuffMultiplier) {
     let countedDebuffs = Math.min(riders.maxDebuffStacks || 3, debuffCount);
-    const ownCondemn = (defender.targetMarks || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
+    let ownCondemn = false;
+    const defenderTargetMarkRows = targetMarksByUnit.get(defender);
+    if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
+      for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
+        const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          defenderTargetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+        );
+        if (!slot) continue;
+        const mark = slot.value;
+        if (mark.applierId === attackerRead.id && mark.source === 'Condemn') {
+          ownCondemn = true;
+          break;
+        }
+      }
+    }
     if (resolveCombatClass(attackerRead) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
     skillRiderMultiplier *= 1 + riders.perDebuffMultiplier * countedDebuffs;
   }
@@ -2300,7 +2769,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Resolve every active outgoing status in one source-agnostic combat lane.
   // Burn and timed outgoing_damage effects compete in that lane; source names,
   // duplicate applications and effect clocks do not create separate products.
-  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attackerRead);
+  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attackerModifierRead);
   // Equipment/passive outgoing contribution is a separate additive rate lane.
   // Example from capture: status lane 0.90 + Kuraihong +0.0875 = 0.9875.
   let outgoingMultiplier = attackerRead.outgoingMultiplier ?? attackModifiers.outgoingMultiplier ?? 1;
@@ -2315,8 +2784,24 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     outgoingSkillMultiplier *= 2 - hpBeforeCost / attackerRead.maxHP;
   }
 
-  const currentMarks = (defender.targetMarks || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
-  const markMultiplier = currentMarks.reduce((v, m) => v * (m.multiplier || 1), 1);
+  const currentMarks = [];
+  const defenderTargetMarkRows = targetMarksByUnit.get(defender);
+  if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
+    for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
+      const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        defenderTargetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+      );
+      if (!slot) continue;
+      const mark = slot.value;
+      if (mark.applierId === attackerRead.id && mark.turns > 0) {
+        currentMarks[currentMarks.length] = mark;
+      }
+    }
+  }
+  let markMultiplier = 1;
+  for (let markIndex = 0; markIndex < currentMarks.length; markIndex += 1) {
+    markMultiplier *= currentMarks[markIndex].multiplier || 1;
+  }
 
   const damage = deterministicDamage({
     targetBase: targetBaseForSkill,
@@ -2330,14 +2815,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     turnBonusMultiplier: turnBonus,
     powerSlashMultiplier,
     globalDamageMultiplier: attackModifiers.globalDamageMultiplier == null ? 0.5 : attackModifiers.globalDamageMultiplier,
-    actorExchangeMultiplier: (attackerRead.exchangeDamageMultiplier || 1) * activeModifier(attackerRead, 'exchange_damage'),
-    targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
-    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defender, 'damage_taken') * activeModifierFrom(defender, 'source_damage_taken', attackerRead.id),
+    actorExchangeMultiplier: (attackerRead.exchangeDamageMultiplier || 1) * activeModifier(attackerModifierRead, 'exchange_damage'),
+    targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defenderModifierRead, 'exchange_damage'),
+    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defenderModifierRead, 'damage_taken') * activeModifierFrom(defenderModifierRead, 'source_damage_taken', attackerRead.id),
     postGlobalTargetMultiplier: (attackModifiers.postGlobalTargetMultiplier || 1) * markMultiplier,
     targetGuardMultiplier: attackModifiers.targetGuardMultiplier || 1,
     retaliationTokenMultiplier: sk.retaliationMultiplier || 1,
-    attackerTakenMultiplier: (attackerRead.damageTakenMultiplier || 1) * activeModifier(attackerRead, 'damage_taken') * activeModifierFrom(attackerRead, 'source_damage_taken', defender.id),
-    retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
+    attackerTakenMultiplier: (attackerRead.damageTakenMultiplier || 1) * activeModifier(attackerModifierRead, 'damage_taken') * activeModifierFrom(attackerModifierRead, 'source_damage_taken', defender.id),
+    retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defenderModifierRead, 'exchange_damage'),
     armorPenetration: pen,
     targetShield: defender.shield || 0,
     attackerShield: attackerRead.shield || 0,
@@ -2351,11 +2836,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (critChanceInput != null) {
     let riderCritBonus = Number(riders.critChanceBonus || 0);
     if (riders.focusScaling) riderCritBonus += attackerResourceState.value / 500;
-    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerRead, 'crit_chance') + activeAdditiveModifier(attackerRead, 'crit_chance_add')));
+    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerModifierRead, 'crit_chance') + activeAdditiveModifier(attackerModifierRead, 'crit_chance_add')));
     if (riders.forceCrit) critChanceInput = 1;
   }
   const crit = trigger(rng.fork(`${eventKey}:crit`), critChanceInput, 'critical');
-  const retaliationCritChance = defender.retaliationCritChance == null ? null : Math.max(0, Math.min(1, defender.retaliationCritChance * activeModifier(defender, 'crit_chance') + activeAdditiveModifier(defender, 'crit_chance_add')));
+  const retaliationCritChance = defender.retaliationCritChance == null ? null : Math.max(0, Math.min(1, defender.retaliationCritChance * activeModifier(defenderModifierRead, 'crit_chance') + activeAdditiveModifier(defenderModifierRead, 'crit_chance_add')));
   const retaliationCrit = trigger(rng.fork(`${eventKey}:retaliation-crit`), retaliationCritChance, 'retaliation_critical');
   const evadeChance = resolveCombatClass(defender) === 'Assassin'
     ? (defender.evadeChance == null
@@ -2364,10 +2849,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     : (resolveCombatClass(defender) ? 0 : defender.evadeChance);
   const evade = trigger(rng.fork(`${eventKey}:evade`), evadeChance, 'evasion');
   const conditionalCritDamage = Number(riders.critDamageBonus || 0) + (poisonedTarget ? Number(riders.poisonedCritDamageBonus || 0) : 0) + (riders.focusScaling ? attackerResourceState.value / 100 : 0);
-  const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerRead, 'crit_damage') + activeAdditiveModifier(attackerRead, 'crit_damage_add'));
+  const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerModifierRead, 'crit_damage') + activeAdditiveModifier(attackerModifierRead, 'crit_damage_add'));
   const targetCritDamage = resolveCrit(damage.stages.preCritTarget, crit.triggered === true, targetCritMultiplier);
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
-    retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
+    retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defenderModifierRead, 'crit_damage') + activeAdditiveModifier(defenderModifierRead, 'crit_damage_add')));
   const evaded = evade.triggered === true;
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
@@ -2430,7 +2915,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // allocated. Preview the exact source ledger and floor-removed arithmetic
   // before mutating either participant, so normal and Aegis paths share one
   // post-strip state.
-  const targetBeforeHitPreview = cloneCombatantSnapshot(defender);
+  const targetBeforeHitPreview = cloneAttackAegisCombatantSnapshot(defender, defender.id);
   if (riders.shieldStripRate && targetBeforeHitPreview.shield > 0) {
     stripShield(targetBeforeHitPreview, riders.shieldStripRate, {
       source: sk.name || 'shield_strip', rounding: 'floor_removed'
@@ -2444,7 +2929,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let incomingAegisPreviewProtector = null;
   const aegisLifecycleUncertainty = [];
   if (targetDamageInputPreflight > 0) {
-    const activeLinks = validateAegisProtectionState(defender).filter(link => link.actionsRemaining > 0);
+    const activeLinks = validateAttackAegisProtectionState(defender).filter(link => link.actionsRemaining > 0);
     if (activeLinks.length > 1) {
       const error = new Error(`Recipient ${defender.id} has multiple active Aegis protectors; damage priority is unresolved`);
       error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
@@ -2475,14 +2960,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Preview the primary split on retained clones. Final Wish's separate
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
-        const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
-        const previewProtector = cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(protector));
+        const previewRecipient = cloneAttackAegisEngineOwnedCombatants(targetBeforeHitPreview, defender.id);
+        const previewProtector = cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(protector, protector.id), protector.id);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
-        incomingAegisPreview = applyAegisInterventionRedirect(
+        incomingAegisPreview = applyAttackAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
           { source: attackerRead.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
-            overkillPolicy: aegisOverkillPolicy });
+            overkillPolicy: aegisOverkillPolicy }, defender.id);
       }
     }
   }
@@ -2524,7 +3009,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy is not combined with a same-exchange Miracle Thread revival and its heal cut',
         { recipientId: String(defender.id), primaryRecipientResult: incomingAegisPreview.recipientResult });
     }
-    const retaliationPreviewTarget = cloneCombatantSnapshot(attackerRead);
+    const retaliationPreviewTarget = cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
     const retaliationPreview = applyDamage(retaliationPreviewTarget, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -2578,7 +3063,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const secondaryAegisTargets = allCombatants.filter(unit => unit.side !== attackerRead.side
     && unit.alive === true && String(unit.id) !== String(defender.id)
-    && validateAegisProtectionState(unit).some(link => link.actionsRemaining > 0));
+    && validateAttackAegisProtectionState(unit).some(link => link.actionsRemaining > 0));
   if (secondaryAegisTargets.length && (riders.splashRate || riders.splashSkillDamageMultiplier || riders.rainRate)) {
     const error = new Error('This area/secondary-damage action would bypass an active Aegis recipient; secondary interception is not yet capture-resolved');
     error.code = 'STRATEGY_AEGIS_SECONDARY_DAMAGE_INTERACTION_UNRESOLVED';
@@ -2589,7 +3074,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Simulate retaliation against a clone so shields/layers count toward
     // survival. A raw HP-vs-damage comparison incorrectly rejects protected
     // Paladins whose own shields absorb the retaliation.
-    const retaliationPreview = cloneCombatantSnapshot(attackerRead);
+    const retaliationPreview = cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
     applyDamage(retaliationPreview, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -2625,13 +3110,69 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // not only the ledger on the directly hit target. Validate the complete
   // source graph and retain Engine ownership across every replacement in the
   // preview graph whenever any Aegis ledger is present.
-  const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
-    || allCombatants.some(unit => validateAegisProtectionState(unit).length > 0);
+  // Only Aegis ledger holders and recipients of this action need the
+  // strict Engine-owned Aegis participant snapshot. Other combatants still
+  // belong in the preview roster, but may carry unrelated accessor-backed
+  // status fields that the generic combatant snapshot safely strips.
+  const aegisPreviewParticipantSources = [];
+  function appendAegisPreviewParticipant(unit, identitySnapshot) {
+    if (!unit || !identitySnapshot || typeof identitySnapshot !== 'object') return;
+    // Bind source object identity once through the same own-data snapshot
+    // boundary used by the later clone. Never reopen unit.id for deduplication
+    // or diagnostics after a caller-owned roster Proxy has been inspected.
+    const participantId = identitySnapshot.id;
+    if (participantId == null) return;
+    const validParticipantId = typeof participantId === 'string'
+      ? participantId.length > 0
+      : typeof participantId === 'number'
+        ? ENGINE_NUMBER_IS_FINITE(participantId)
+        : typeof participantId === 'bigint';
+    if (!validParticipantId) {
+      attackCombatantSnapshotFailure('id', 'invalid_value');
+    }
+    const participantIdKey = ENGINE_STRING_CONSTRUCTOR(participantId);
+    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
+      if (aegisPreviewParticipantSources[index].idKey === participantIdKey) return;
+    }
+    const source = ENGINE_OBJECT_CREATE(null);
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'unit', {
+      value: unit, enumerable: true, writable: false, configurable: false
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'id', {
+      value: participantId, enumerable: true, writable: false, configurable: false
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'idKey', {
+      value: participantIdKey, enumerable: true, writable: false, configurable: false
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(
+      aegisPreviewParticipantSources,
+      ENGINE_STRING_CONSTRUCTOR(aegisPreviewParticipantSources.length),
+      { value: source, enumerable: true, writable: true, configurable: true }
+    );
+  }
+  for (let index = 0; index < allCombatants.length; index += 1) {
+    const unit = allCombatants[index];
+    if (!unit || typeof unit !== 'object') continue;
+    const participantSnapshot = snapshotAttackCombatantFields(unit, ['id', 'aegisProtections']);
+    const ledger = participantSnapshot.aegisProtections;
+    if (ENGINE_ARRAY_IS_ARRAY(ledger) && ledger.length > 0) {
+      appendAegisPreviewParticipant(unit, participantSnapshot);
+    }
+  }
+  if (Array.isArray(aegisRecipients)) {
+    for (let index = 0; index < aegisRecipients.length; index += 1) {
+      const recipient = aegisRecipients[index];
+      if (!recipient || typeof recipient !== 'object') continue;
+      const identitySnapshot = snapshotAttackCombatantFields(recipient, ['id']);
+      appendAegisPreviewParticipant(recipient, identitySnapshot);
+    }
+  }
+  const hasAegisLifecycle = aegisPreviewParticipantSources.length > 0;
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
   const previewDefender = incomingAegisPreviewTarget
     || (hasAegisLifecycle
-      ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
+      ? cloneAttackAegisEngineOwnedCombatants(targetBeforeHitPreview, defender.id)
       : cloneCombatantSnapshot(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   let previewTargetEvent = null;
@@ -2672,16 +3213,48 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     applyClericPassive(previewDefender, previewTargetEvent?.input ?? 0);
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
-    : cloneCombatantSnapshot(attackerRead);
+    ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id), attackerRead.id)
+    : cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
-  const previewCombatants = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
-    : cloneCombatantSnapshot(allCombatants);
+  const previewCombatants = cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
+  if (hasAegisLifecycle) {
+    const sanitizedAegisParticipants = new Array(aegisPreviewParticipantSources.length);
+    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
+      const source = aegisPreviewParticipantSources[index];
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedAegisParticipants, String(index), {
+        value: cloneAttackAegisCombatantSnapshot(source.unit, source.id),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
+    const ownedAegisParticipants = cloneAttackAegisEngineOwnedCombatants(
+      sanitizedAegisParticipants, null
+    );
+    for (let index = 0; index < ownedAegisParticipants.length; index += 1) {
+      const participant = ownedAegisParticipants[index];
+      const previewIndex = previewIndexById.get(String(participant.id));
+      if (previewIndex !== undefined) {
+        ENGINE_OBJECT_DEFINE_PROPERTY(previewCombatants, String(previewIndex), {
+          value: participant,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+    }
+  }
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
-    if (index !== undefined) previewCombatants[index] = replacement;
+    if (index !== undefined) {
+      ENGINE_OBJECT_DEFINE_PROPERTY(previewCombatants, String(index), {
+        value: replacement,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
   };
   replacePreviewUnit(attacker, previewAttackerAfterExchange);
   replacePreviewUnit(defender, previewDefender);
@@ -2720,7 +3293,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // ordinary exchange even when the attacker has an unrelated active Aegis
     // link; target-side Aegis still blocks unresolved trigger attribution.
     const recipientAegisLinks = triggerWillFire
-      ? validateAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
+      ? validateAttackAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
       : [];
     if (incomingAegis || aegisLifecycleUncertainty.length > 0 || recipientAegisLinks.length > 0) {
       const error = new Error('Mirror Aegis counter hypothesis requires a direct hit without unresolved Aegis interception or recipient protection');
@@ -3111,9 +3684,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let aegisRedirect = null;
   let targetEvent;
   if (incomingAegis && !evaded && targetCritDamage > 0) {
-    aegisRedirect = applyAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
+    aegisRedirect = applyAttackAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
       { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
-            overkillPolicy: aegisOverkillPolicy });
+            overkillPolicy: aegisOverkillPolicy }, defender.id);
     targetEvent = { ...aegisRedirect.recipientResult,
       input: aegisRedirect.incomingDamage, blocked: aegisRedirect.blockedTotal, dealt: aegisRedirect.dealtTotal,
       aegisRecipientDealt: aegisRedirect.recipientResult.dealt,
@@ -3376,7 +3949,46 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Rebuild from that post-clock state, retaining the early destination check.
     riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
-  for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  for (const u of allCombatants) {
+    const targetMarkRows = targetMarksByUnit.get(u);
+    if (ENGINE_ARRAY_IS_ARRAY(targetMarkRows)) {
+      const remainingTargetMarks = [];
+      let removedOwnedMark = false;
+      for (let markIndex = 0; markIndex < targetMarkRows.length; markIndex += 1) {
+        const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          targetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+        );
+        if (!slot) continue;
+        const mark = slot.value;
+        if (mark.applierId !== attackerRead.id) {
+          remainingTargetMarks[remainingTargetMarks.length] = mark;
+        } else {
+          removedOwnedMark = true;
+        }
+      }
+      // Preserve the original array/reference when no owned marks expired and
+      // no holes were compacted. Unchanged opponent-owned marks are not new
+      // model events merely because this action inspected them.
+      if (removedOwnedMark || remainingTargetMarks.length !== targetMarkRows.length) {
+        u.targetMarks = remainingTargetMarks;
+        targetMarksByUnit.set(u, remainingTargetMarks);
+      }
+    }
+  }
+  const appendDefenderTargetMark = mark => {
+    const sourceRows = targetMarksByUnit.get(defender);
+    const sourceLength = ENGINE_ARRAY_IS_ARRAY(sourceRows) ? sourceRows.length : 0;
+    const nextRows = new ENGINE_ARRAY_CONSTRUCTOR(sourceLength + 1);
+    for (let markIndex = 0; markIndex < sourceLength; markIndex += 1) {
+      const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+      );
+      if (slot) nextRows[markIndex] = slot.value;
+    }
+    nextRows[sourceLength] = mark;
+    defender.targetMarks = nextRows;
+    targetMarksByUnit.set(defender, nextRows);
+  };
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
   switch (sk.name) {
     case 'Taunt': {
@@ -3474,12 +4086,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   if (riders.applyNextCasterActionMark && defender.alive) {
-    defender.targetMarks = defender.targetMarks || [];
-    defender.targetMarks.push({ applierId: attacker.id, multiplier: 1 + riders.applyNextCasterActionMark, turns: 1, source: sk.name });
+    appendDefenderTargetMark({
+      applierId: attackerRead.id,
+      multiplier: 1 + riders.applyNextCasterActionMark,
+      turns: 1,
+      source: sk.name
+    });
   }
-  if (resolveCombatClass(attacker) === 'Inquisitor' && fullResource && defender.alive) {
-    defender.targetMarks = defender.targetMarks || [];
-    defender.targetMarks.push({ applierId: attacker.id, multiplier: 1.15, turns: 1, source: 'Condemn' });
+  if (resolveCombatClass(attackerRead) === 'Inquisitor' && fullResource && defender.alive) {
+    appendDefenderTargetMark({
+      applierId: attackerRead.id,
+      multiplier: 1.15,
+      turns: 1,
+      source: 'Condemn'
+    });
   }
 
   // Track only this Engine transaction's verified Stun commits. Subsequent
