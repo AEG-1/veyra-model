@@ -434,6 +434,8 @@ export function mountVeyraStatusPanel({
       'withheld_unbound_source', 'not_observed'
     ]);
     const observationCoverage = ownDataValue(value, 'observationCoverage');
+    const totalCandidateCount = boundedDisplayInteger(
+      ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000);
     const projectedProfiles = [];
     const profileIds = [
       'descriptor_ignored', 'positive_cooldown_blocks', 'zero_charges_blocks',
@@ -458,7 +460,8 @@ export function mountVeyraStatusPanel({
           ownDataValue(row, 'candidateIndex'), 0, 999999);
         const rank = boundedDisplayInteger(ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
         const worstCaseScore = ownDataValue(row, 'worstCaseScore');
-        if (candidateIndex === null || rank === null
+        if (candidateIndex === null || totalCandidateCount === null
+            || candidateIndex >= totalCandidateCount || rank === null
             || !Number.isFinite(worstCaseScore) || Math.abs(worstCaseScore) > 1000000000) continue;
         candidateRankings.push({ candidateIndex, rank, worstCaseScore });
       }
