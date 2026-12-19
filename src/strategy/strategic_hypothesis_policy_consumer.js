@@ -245,14 +245,18 @@ function conditionalCandidateIdentityFromOwnData(action, label) {
   }
   const mode = read(descriptors, 'mode');
   const variant = read(descriptors, 'variant');
-  for (const [key, value] of [['actorId', actorId], ['targetId', targetId], ['mode', mode], ['variant', variant]]) {
+  const validateIdentityValue = (key, value) => {
     if (value !== undefined && value !== null
         && !(typeof value === 'string' || typeof value === 'number'
           || typeof value === 'bigint' || typeof value === 'boolean')) {
       fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
         label + '.' + key + ' must be a primitive identity value');
     }
-  }
+  };
+  validateIdentityValue('actorId', actorId);
+  validateIdentityValue('targetId', targetId);
+  validateIdentityValue('mode', mode);
+  validateIdentityValue('variant', variant);
   const safeAction = SAFE_OBJECT_CREATE(null);
   const fields = {
     actorId: actorId == null ? '' : SAFE_STRING_CONSTRUCTOR(actorId),
@@ -262,7 +266,9 @@ function conditionalCandidateIdentityFromOwnData(action, label) {
     mode: mode ?? null,
     variant: variant ?? null
   };
-  for (const key of SAFE_OBJECT_KEYS(fields)) {
+  const fieldKeys = SAFE_OBJECT_KEYS(fields);
+  for (let index = 0; index < fieldKeys.length; index += 1) {
+    const key = fieldKeys[index];
     SAFE_OBJECT_DEFINE_PROPERTY(safeAction, key, {
       value: fields[key], enumerable: true, configurable: true, writable: true
     });
