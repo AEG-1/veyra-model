@@ -83,52 +83,125 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
   });
 
   const source = makePair('effects-modifier-proxy-read');
-  const fakeAttackerEffects = [{ key: 'attack_core', turns: 2, multiplier: 4 }];
-  const fakeDefenderEffects = [{ key: 'defense_core', turns: 2, multiplier: 0.1 }];
-  let attackerEffectsGetCalls = 0;
-  let defenderEffectsGetCalls = 0;
-  const attacker = new Proxy(source.attacker, {
+  const originalAttackerRows = source.attacker.effects;
+  const originalDefenderRows = source.defender.effects;
+  const fakeAttackerEffect = { key: 'attack_core', turns: 2, multiplier: 4 };
+  const fakeDefenderEffect = { key: 'defense_core', turns: 2, multiplier: 0.1 };
+  let attackerEffectRowGetCalls = 0;
+  let defenderEffectRowGetCalls = 0;
+  const attackerEffects = new Proxy(originalAttackerRows, {
     get(target, field, receiver) {
-      if (field === 'effects') {
-        attackerEffectsGetCalls += 1;
-        return fakeAttackerEffects;
+      if (field === '0') {
+        attackerEffectRowGetCalls += 1;
+        return fakeAttackerEffect;
       }
       return Reflect.get(target, field, receiver);
     }
   });
-  const defender = new Proxy(source.defender, {
+  const defenderEffects = new Proxy(originalDefenderRows, {
     get(target, field, receiver) {
-      if (field === 'effects') {
-        defenderEffectsGetCalls += 1;
-        return fakeDefenderEffects;
+      if (field === '0') {
+        defenderEffectRowGetCalls += 1;
+        return fakeDefenderEffect;
       }
       return Reflect.get(target, field, receiver);
     }
   });
+  // Keep the Engine-owned combatants themselves ordinary and cloneable. The
+  // adversarial surface is the nested caller-owned effect array, which the
+  // modifier snapshot must inspect only through own descriptors.
+  source.attacker.effects = attackerEffects;
+  source.defender.effects = defenderEffects;
   const actual = api.engine.resolveAttack({
-    attacker,
-    defender,
+    attacker: source.attacker,
+    defender: source.defender,
     skill: { name: 'Slash' },
     eventKey: 'effects-modifier-snapshot-proxy',
     rng: new api.triggers.RandomStream(55491),
     procConfig: [],
-    combatants: [attacker, defender],
+    combatants: [source.attacker, source.defender],
     resourceTransition: null,
     riderOutcomes: {}
   });
 
-  assert.equal(attackerEffectsGetCalls, 0,
-    'ordinary attacker modifier evaluation never reads the caller effects property through [[Get]]');
-  assert.equal(defenderEffectsGetCalls, 0,
-    'ordinary defender modifier evaluation never reads the caller effects property through [[Get]]');
+  assert.equal(attackerEffectRowGetCalls, 0,
+    'ordinary attacker modifier evaluation never reads a caller effect row through [[Get]]');
+  assert.equal(defenderEffectRowGetCalls, 0,
+    'ordinary defender modifier evaluation never reads a caller effect row through [[Get]]');
   assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
-    'attacker and defender modifiers come from the same descriptor-backed effect rows as the plain control');
+    'attacker and defender modifiers come from the descriptor-backed effect rows rather than Proxy [[Get]] alternatives');
   assert.equal(actual.damage.retaliation.dealt, expected.damage.retaliation.dealt,
     'retaliation formula also consumes detached defender modifier rows');
-  assert.deepEqual(source.attacker.effects, plain.attacker.effects,
-    'attack snapshot construction leaves the caller-owned attacker effect rows unchanged');
-  assert.deepEqual(source.defender.effects, plain.defender.effects,
-    'attack snapshot construction leaves the caller-owned defender effect rows unchanged');
+  assert.strictEqual(source.attacker.effects, attackerEffects,
+    'the caller-owned attacker effect array remains present on the original combatant');
+  assert.strictEqual(source.defender.effects, defenderEffects,
+    'the caller-owned defender effect array remains present on the original combatant');
+}
+}
+
+// A descriptor callback while copying ordinary Slash effect rows must not
+// poison Array#filter and then reach the shared Effects modifier helper.
+{
+  const attacker = fighter('effects-modifier-intrinsic-poison-attacker', 'ally');
+  const defender = fighter('effects-modifier-intrinsic-poison-defender', 'enemy');
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  const originalFilter = testObjectGetOwnPropertyDescriptor(Array.prototype, 'filter');
+  let effectRowDescriptorCalls = 0;
+  let poisonedFilterCalls = 0;
+  const effects = new Proxy([{ key: 'attack_core', turns: 2, multiplier: 0.5 }], {
+    getOwnPropertyDescriptor(target, field) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+      if (field === '0' && effectRowDescriptorCalls === 0) {
+        effectRowDescriptorCalls += 1;
+        testObjectDefineProperty(Array.prototype, 'filter', {
+          ...originalFilter,
+          value: function (...args) {
+            poisonedFilterCalls += 1;
+            return Reflect.apply(originalFilter.value, this, args);
+          }
+        });
+      }
+      return descriptor;
+    }
+  });
+  attacker.effects = effects;
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'effects-modifier-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55493),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    testObjectDefineProperty(Array.prototype, 'filter', originalFilter);
+  }
+  assert.ok(failure, 'an effect-row descriptor callback that poisons Array#filter must fail closed');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects');
+  assert.equal(failure.reason, 'intrinsic_mutation');
+  assert.equal(effectRowDescriptorCalls, 1,
+    'the callback must occur while the modifier snapshot copies the first effect row');
+  assert.equal(poisonedFilterCalls, 0,
+    'the poisoned Array#filter replacement must never run after the descriptor callback');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'the intrinsic-mutation rejection precedes all attack participant mutation');
 }
 
 // Accessor-backed modifier sources are rejected at the shared snapshot
