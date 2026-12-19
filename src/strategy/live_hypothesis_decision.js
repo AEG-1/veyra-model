@@ -1451,13 +1451,18 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
   const skip = valueDescriptors.tauntSkipNextOwnerEnd.value;
   const source = valueDescriptors.tauntSource.value;
   const inactive = turns === 0 && skip === false && source === null;
-  const activeTaunt = turns === 1 && skip === false && source === 'Taunt';
-  const activeRampageHowl = skip === false && source === 'Rampage Howl'
+  // Effects.applyTaunt() creates the tuple with skipNextOwnerEnd=true. The
+  // first caster owner-end preserves turns and consumes only that latch, so
+  // both fresh and consumed forms are legitimate simulator states. The source
+  // still constrains duration: Taunt is one action; Rampage Howl is one or two.
+  const activeLatch = skip === true || skip === false;
+  const activeTaunt = turns === 1 && activeLatch && source === 'Taunt';
+  const activeRampageHowl = activeLatch && source === 'Rampage Howl'
     && (turns === 1 || turns === 2);
   if (!inactive && !activeTaunt && !activeRampageHowl) {
     throw new TypeError(
-      'Taunt tuple must be inactive (0,false,null), active Taunt (1,false,Taunt), '
-        + 'or active Rampage Howl (1|2,false,Rampage Howl)'
+      'Taunt tuple must be inactive (0,false,null), active Taunt (1,true|false,Taunt), '
+        + 'or active Rampage Howl (1|2,true|false,Rampage Howl)'
     );
   }
 }
