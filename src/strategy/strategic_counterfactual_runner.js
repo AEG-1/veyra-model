@@ -42,6 +42,29 @@ const R824_TYPE_ERROR = TypeError;
 const R824_NUMBER_IS_FINITE = Number.isFinite;
 const R824_NUMBER_IS_INTEGER = Number.isInteger;
 const R824_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const R824_MAP_CONSTRUCTOR = Map;
+const R824_MAP_PROTOTYPE = Map.prototype;
+
+function captureR824IntrinsicSurface(target) {
+  const keys = R824_REFLECT_OWN_KEYS(target);
+  const descriptors = new R824_ARRAY_CONSTRUCTOR(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    R824_OBJECT_DEFINE_PROPERTY(descriptors, index, {
+      value: R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  return { target, keys, descriptors };
+}
+
+// Array/Map prototype methods are used after caller-owned target-mark Proxy
+// callbacks during roster ownership validation. Snapshot their complete own
+// descriptor surfaces, including Symbol.iterator and Map#get, before input is
+// inspected so a Proxy cannot replace an unguarded continuation operation.
+const R824_ARRAY_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_ARRAY_PROTOTYPE);
+const R824_MAP_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_MAP_PROTOTYPE);
+const R824_MAP_GLOBAL_DESCRIPTOR =
+  R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(R824_GLOBAL_THIS, 'Map');
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -1344,12 +1367,38 @@ function validateFrostfireSourceFieldState(unit, index) {
   return descriptor.value;
 }
 
+function r824SameOwnPropertyDescriptor(current, expected) {
+  if (!current || !expected
+      || current.enumerable !== expected.enumerable
+      || current.configurable !== expected.configurable) return false;
+  const currentIsData = R824_OBJECT_HAS_OWN(current, 'value');
+  const expectedIsData = R824_OBJECT_HAS_OWN(expected, 'value');
+  if (currentIsData !== expectedIsData) return false;
+  if (currentIsData) {
+    return current.value === expected.value && current.writable === expected.writable;
+  }
+  return current.get === expected.get && current.set === expected.set;
+}
+
+function r824IntrinsicSurfaceIntact(snapshot) {
+  const keys = R824_REFLECT_OWN_KEYS(snapshot.target);
+  if (keys.length !== snapshot.keys.length) return false;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const key = snapshot.keys[index];
+    if (keys[index] !== key) return false;
+    const descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+    if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.descriptors[index])) return false;
+  }
+  return true;
+}
+
 function r824ValidationIntrinsicsIntact() {
   return R824_GLOBAL_THIS.Object === R824_OBJECT_CONSTRUCTOR
     && R824_GLOBAL_THIS.Array === R824_ARRAY_CONSTRUCTOR
     && R824_GLOBAL_THIS.Number === R824_NUMBER_CONSTRUCTOR
     && R824_GLOBAL_THIS.Reflect === R824_REFLECT_CONSTRUCTOR
     && R824_GLOBAL_THIS.Set === R824_SET_CONSTRUCTOR
+    && R824_GLOBAL_THIS.Map === R824_MAP_CONSTRUCTOR
     && R824_GLOBAL_THIS.TypeError === R824_TYPE_ERROR
     && R824_OBJECT_CONSTRUCTOR.defineProperty === R824_OBJECT_DEFINE_PROPERTY
     && R824_OBJECT_CONSTRUCTOR.prototype === R824_OBJECT_PROTOTYPE
@@ -1366,6 +1415,13 @@ function r824ValidationIntrinsicsIntact() {
     && R824_REFLECT_CONSTRUCTOR.apply === R824_REFLECT_APPLY
     && R824_REFLECT_CONSTRUCTOR.ownKeys === R824_REFLECT_OWN_KEYS
     && R824_ARRAY_CONSTRUCTOR.prototype === R824_ARRAY_PROTOTYPE
+    && R824_MAP_CONSTRUCTOR.prototype === R824_MAP_PROTOTYPE
+    && r824SameOwnPropertyDescriptor(
+      R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(R824_GLOBAL_THIS, 'Map'),
+      R824_MAP_GLOBAL_DESCRIPTOR
+    )
+    && r824IntrinsicSurfaceIntact(R824_ARRAY_PROTOTYPE_SURFACE)
+    && r824IntrinsicSurfaceIntact(R824_MAP_PROTOTYPE_SURFACE)
     && R824_NUMBER_CONSTRUCTOR.isFinite === R824_NUMBER_IS_FINITE
     && R824_NUMBER_CONSTRUCTOR.isInteger === R824_NUMBER_IS_INTEGER
     && R824_NUMBER_CONSTRUCTOR.isSafeInteger === R824_NUMBER_IS_SAFE_INTEGER;
