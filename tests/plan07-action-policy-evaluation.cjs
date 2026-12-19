@@ -4133,6 +4133,37 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
 
+  // The readiness value and the recorded source-state must agree about the
+  // original JSON wire type. Equal Number(...) results do not erase this
+  // provenance distinction.
+  const numericWireMislabelledAsString = makeR420ReadinessCandidate(
+    boundObservation, r244AttackCandidate, { readinessValues: { cooldown_remaining: 3 } }
+  );
+  const numericWireMetadata =
+    numericWireMislabelledAsString.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+  numericWireMetadata.readinessSourceStates.cooldownRemaining = 'numeric_string_positive';
+  const numericWireMislabelledFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, numericWireMislabelledAsString
+  );
+  assert.equal(numericWireMislabelledFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(numericWireMislabelledFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
+  assert.equal(numericWireMislabelledFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
+  assert.equal(numericWireMislabelledFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+
+  const stringWireMislabelledAsNumber = makeR420ReadinessCandidate(
+    boundObservation, r244AttackCandidate, { readinessValues: { cooldown_remaining: '3' } }
+  );
+  const stringWireMetadata =
+    stringWireMislabelledAsNumber.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+  stringWireMetadata.readinessSourceStates.cooldownRemaining = 'number_positive';
+  const stringWireMislabelledFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, stringWireMislabelledAsNumber
+  );
+  assert.equal(stringWireMislabelledFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(stringWireMislabelledFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
+  assert.equal(stringWireMislabelledFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
+  assert.equal(stringWireMislabelledFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+
   const multipleAliasCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
     readinessValues: { cooldownRemaining: 2 }
   });
