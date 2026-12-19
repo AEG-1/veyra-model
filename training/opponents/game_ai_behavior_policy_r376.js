@@ -44,6 +44,7 @@ const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poison
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
 const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
 const R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION = 'r394-revive-highest-resource-fraction-v1';
+const R395_COMPOUND_TARGET_VALUE_POLICY_VERSION = 'r395-compound-target-value-policy-v1';
 
 // R391 evaluates caller-supplied selector input before applying its own-data
 // recipient read sets. Capture the intrinsic surface at module initialization
@@ -2530,13 +2531,16 @@ function createGameAiBehaviorPolicy(options = {}) {
     throw new TypeError('configuration.poisonedTargetSynergyPreference must be boolean when supplied');
   }
   const poisonedTargetSynergyEnabled = configuration.poisonedTargetSynergyPreference === true;
-  const isR384PoisonSynergyVersion = version === R384_POISON_SYNERGY_POLICY_VERSION;
+  const isR395CompoundTargetValueVersion = version === R395_COMPOUND_TARGET_VALUE_POLICY_VERSION;
+  const isR384PoisonSynergyVersion = version === R384_POISON_SYNERGY_POLICY_VERSION
+    || isR395CompoundTargetValueVersion;
   if (poisonedTargetSynergyEnabled !== isR384PoisonSynergyVersion) {
     r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
       'the poisoned-target synergy preference requires the exact R384 policy version and cannot be disabled under that version');
   }
   const shieldAwareTargetPreferenceEnabled = configuration.shieldAwareTargetPreference === true;
-  const isR386ShieldSynergyVersion = version === R386_SHIELD_SYNERGY_POLICY_VERSION;
+  const isR386ShieldSynergyVersion = version === R386_SHIELD_SYNERGY_POLICY_VERSION
+    || isR395CompoundTargetValueVersion;
   if (shieldAwareTargetPreferenceEnabled !== isR386ShieldSynergyVersion) {
     r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
       'the shield-aware target preference requires the exact R386 policy version and cannot be disabled under that version');
@@ -2546,13 +2550,15 @@ function createGameAiBehaviorPolicy(options = {}) {
     throw new TypeError('configuration.finalSentencePoisonedLifestealPreference must be boolean when supplied');
   }
   const finalSentencePoisonedLifestealEnabled = configuration.finalSentencePoisonedLifestealPreference === true;
-  const isR387FinalSentenceLifestealVersion = version === R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION;
+  const isR387FinalSentenceLifestealVersion = version === R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION
+    || isR395CompoundTargetValueVersion;
   if (finalSentencePoisonedLifestealEnabled !== isR387FinalSentenceLifestealVersion) {
     r387ConfigurationError('R387_POLICY_VERSION_MISMATCH',
       'the Final Sentence poisoned-lifesteal preference requires the exact R387 policy version and cannot be disabled under that version');
   }
   const maxHpRiderTargetPreferenceEnabled = configuration.maxHpRiderTargetPreference === true;
-  const isR388MaxHpRiderValueVersion = version === R388_MAX_HP_RIDER_VALUE_POLICY_VERSION;
+  const isR388MaxHpRiderValueVersion = version === R388_MAX_HP_RIDER_VALUE_POLICY_VERSION
+    || isR395CompoundTargetValueVersion;
   if (maxHpRiderTargetPreferenceEnabled !== isR388MaxHpRiderValueVersion) {
     r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
       'the max-HP rider target preference requires the exact R388 policy version and cannot be disabled under that version');
@@ -2757,9 +2763,17 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
+        compoundTargetValuePolicy: isR395CompoundTargetValueVersion
+          ? 'composes_existing_R384_poison_R387_Final_Sentence_lifesteal_R386_shield_and_R388_maxHP_target_preferences_without_a_joint_numeric_expected_damage_score'
+          : 'not_applicable',
+        compoundTargetValueQualification: isR395CompoundTargetValueVersion
+          ? 'simulator_assumption_only;each_preference_activates_only_for_its_canonical_skill_rider_and_complete_actor_observable_state;current_Engine_legal_candidate_set_is_preserved;unknown_inputs_do_not_become_zero_or_trigger_a_preference'
+          : 'not_applicable',
         policyFamily: isR394ReviveResourceFractionVersion
           ? 'r394_revive_resource_fraction'
-          : configuration.appliedHealTargetPreference === true
+          : isR395CompoundTargetValueVersion
+            ? 'r395_compound_target_value'
+            : configuration.appliedHealTargetPreference === true
           ? 'r391_applied_heal_value'
           : configuration.finalSentencePoisonedLifestealPreference === true
           ? 'r387_final_sentence_poisoned_lifesteal'
@@ -2955,6 +2969,73 @@ function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
   return Object.freeze({
     id: firstPolicy.id,
     version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
+function r395ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+/**
+ * Compose the existing per-skill R384/R386/R387/R388 target-value preferences
+ * under one immutable response-policy identity. The preferences remain
+ * conditional on their canonical skill riders and complete actor-observable
+ * inputs; this does not create candidates or calculate a joint expected-damage
+ * score.
+ */
+function createR395CompoundTargetValuePolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R395_COMPOUND_TARGET_VALUE_POLICY_VERSION) {
+    r395ConfigurationError('R395_POLICY_VERSION_MISMATCH',
+      'R395 compound target-value policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  const requiredPreferences = [
+    'poisonedTargetSynergyPreference',
+    'finalSentencePoisonedLifestealPreference',
+    'shieldAwareTargetPreference',
+    'maxHpRiderTargetPreference'
+  ];
+  for (let index = 0; index < requiredPreferences.length; index += 1) {
+    const preference = requiredPreferences[index];
+    if (callerConfiguration[preference] === false) {
+      r395ConfigurationError('R395_COMPOUND_TARGET_VALUE_CONFIGURATION_INVALID',
+        'R395 cannot disable its version-pinned ' + preference);
+    }
+  }
+  if (callerConfiguration.appliedHealTargetPreference === true) {
+    r395ConfigurationError('R395_COMPOUND_TARGET_VALUE_CONFIGURATION_INVALID',
+      'R395 does not combine the separately versioned R391 applied-Heal policy');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    poisonedTargetSynergyPreference: true,
+    finalSentencePoisonedLifestealPreference: true,
+    shieldAwareTargetPreference: true,
+    maxHpRiderTargetPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r395-compound-target-value-policy'
+      : safeOptions.id,
+    version: R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 39501 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
     configSha256: firstPolicy.configSha256,
     createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
   });
@@ -3208,6 +3289,8 @@ module.exports = {
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   createR388MaxHpRiderValuePolicyDescriptor,
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
+  createR395CompoundTargetValuePolicyDescriptor,
+  R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
   createR391AppliedHealValuePolicyDescriptor,
   R391_APPLIED_HEAL_POLICY_VERSION,
   createR394ReviveResourceFractionPolicyDescriptor,
