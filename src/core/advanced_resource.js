@@ -175,19 +175,13 @@ function previewInquisitorZealOwnerTurnGain(unit) {
   if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
     throw resourceOwnerTurnError('unit must be a combatant object', 'RESOURCE_OWNER_TURN_INPUT_INVALID');
   }
-  const names = [];
-  const nameEntries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS);
-  for (let index = 0; index < nameEntries.length; index += 1) {
-    const entry = nameEntries[index];
-    if (entry.present && entry.value != null) resourceArrayAppend(names, entry.value);
-  }
-  let allNamesAreZeal = names.length > 0;
-  for (let index = 0; index < names.length; index += 1) {
-    if (names[index] !== 'Zeal') allNamesAreZeal = false;
-  }
-  if (!allNamesAreZeal) {
+  // Use the same own-data alias contract as Native admission and Engine rider
+  // resolution. In particular, a null or conflicting second alias must not be
+  // silently discarded while the first alias supplies "Zeal".
+  const resourceName = readAdvancedResourceName(unit);
+  if (resourceName !== 'Zeal') {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires an explicit Zeal resource name',
-      'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: names });
+      'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: [resourceName] });
   }
   let state;
   try {

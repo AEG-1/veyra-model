@@ -1237,6 +1237,52 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 
 
 {
+  const { previewInquisitorZealOwnerTurnGain } = require('../src/core/advanced_resource.js');
+  const valid = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: 'Zeal'
+  };
+  const validBefore = structuredClone(valid);
+  const preview = previewInquisitorZealOwnerTurnGain(valid);
+  assert.equal(preview.resource, 'Zeal');
+  assert.equal(preview.before, 25);
+  assert.equal(preview.after, 50);
+  assert.deepEqual(valid, validBefore,
+    'the shared identity reader preserves the non-mutating owner-turn preview');
+
+  const nullAlias = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: null
+  };
+  const nullAliasBefore = structuredClone(nullAlias);
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(nullAlias), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advanced_resource_name'),
+  'a null own alias cannot be discarded in favour of the other Zeal alias');
+  assert.deepEqual(nullAlias, nullAliasBefore,
+    'a rejected null resource identity leaves the owner-turn actor unchanged');
+
+  const conflictingAliases = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: 'Rage'
+  };
+  const conflictingBefore = structuredClone(conflictingAliases);
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(conflictingAliases), error =>
+    error.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+      && error.resourceNameFields.advancedResourceName === 'Zeal'
+      && error.resourceNameFields.advanced_resource_name === 'Rage',
+  'owner-turn identity cannot select one conflicting resource alias by precedence');
+  assert.deepEqual(conflictingAliases, conflictingBefore,
+    'a rejected resource identity conflict leaves the owner-turn actor unchanged');
+}
+
+{
   let getterReads = 0;
   const unit = { resource: 25, resourceMax: 100 };
   Object.defineProperty(unit, 'advancedResourceName', {
