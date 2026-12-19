@@ -1458,7 +1458,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }, resourceTransition)
     : null;
   const fullResource = attackerResourceState.value >= attackerResourceState.max;
-  const runicResourceName = attackerProbe.advanced_resource_name ?? attackerProbe.advancedResourceName ?? null;
+  let runicResourceName = null;
+  if (resolveCombatClass(attackerProbe) === 'Magic Knight' && fullResource) {
+    try {
+      runicResourceName = readAdvancedResourceName(attackerProbe);
+    } catch (error) {
+      // A completely absent name historically did not activate Runic
+      // Momentum. Preserve that neutral path, but never select one populated
+      // alias when the other is null; conflicting/invalid names remain typed
+      // input errors instead of receiving the shield rider by precedence.
+      if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
+    }
+  }
   const isRunicMomentumAction = resolveCombatClass(attackerProbe) === 'Magic Knight'
     && runicResourceName === 'Runic Energy' && fullResource;
   const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
