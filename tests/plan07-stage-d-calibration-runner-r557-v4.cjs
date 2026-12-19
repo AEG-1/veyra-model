@@ -1,6 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const Runner = require('../scripts/run_stage_d_calibration_r557_v4.js');
 
 process.env.VEYRA_STAGE_D_R557_PROTOCOL_VERSION = 'r557.4';
@@ -43,6 +46,128 @@ assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
 assert.equal(Runner.RECEIPT_SCHEMA, 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1');
 assert.equal(Runner.CALIBRATION_ONCE_TAG, 'veyra-plan07-r557-v4-model-calibration-r495-once');
+
+const calibrationRunnerSource = fs.readFileSync(path.join(
+  __dirname, '../scripts/run_stage_d_calibration_r557_v4.js'
+), 'utf8');
+const capabilityGuardStart =
+  calibrationRunnerSource.indexOf('function requireCalibrationPlanCapability(');
+const capabilityGuardEnd =
+  calibrationRunnerSource.indexOf('function reserveCalibrationAttempt(', capabilityGuardStart);
+assert.ok(capabilityGuardStart >= 0 && capabilityGuardEnd > capabilityGuardStart,
+  'the calibration attempt boundary must retain its private plan-capability validator');
+const capabilityGuardSource = calibrationRunnerSource.slice(
+  capabilityGuardStart, capabilityGuardEnd
+);
+assert.ok(capabilityGuardSource.includes(
+  'verifyCalibrationPlanIntegrity(plan, Stack)'
+), 'attempt reservation and validation must call the live plan-integrity verifier');
+const integrityStart =
+  calibrationRunnerSource.indexOf('function verifyCalibrationPlanIntegrity(');
+const integrityEnd =
+  calibrationRunnerSource.indexOf('function requireCalibrationPlanCapability(', integrityStart);
+assert.ok(integrityStart >= 0 && integrityEnd > integrityStart,
+  'the calibration plan-integrity verifier must remain a separate maintained boundary');
+assert.ok(calibrationRunnerSource.slice(integrityStart, integrityEnd).includes(
+  "verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack)"
+), 'the plan-integrity verifier must reproduce the canonical calibration digest');
+
+{
+  const planCore = {
+    schema: Runner.PLAN_SCHEMA,
+    nested: { calibrationSeedIds: ['calibration-a', 'calibration-b'], cells: [{ policies: ['policy-a'] }] }
+  };
+  const issuedPlanShape = Object.freeze({
+    ...planCore,
+    planSha256: Stack.Learning.digest(planCore)
+  });
+  assert.equal(Runner.verifyCalibrationPlanIntegrity(issuedPlanShape, Stack), true,
+    'the issued-plan integrity validator admits an unchanged nested plan');
+  issuedPlanShape.nested.cells[0].policies[0] = 'mutated-policy';
+  assert.throws(
+    () => Runner.verifyCalibrationPlanIntegrity(issuedPlanShape, Stack),
+    error => error.code === 'R495_V4_ARTIFACT_DIGEST_MISMATCH',
+    'mutating a nested plan value after shallow freeze invalidates the issued plan digest'
+  );
+}
+
+assert.match(calibrationRunnerSource,
+  /requireCalibrationPlanCapability\(\s*frozenPlan,\s*'calibration execution',\s*Stack\s*\)/,
+  'root execution must revalidate the exact issued plan before reading calibration seed inventory');
+
+
+const forgedCalibrationPlan = {
+  schema: Runner.PLAN_SCHEMA,
+  status: 'frozen_pre_read',
+  protocolVersion: 'r557.4',
+  planSha256: '1'.repeat(64),
+  trainingReceiptSha256: '2'.repeat(64),
+  selectionReceiptSha256: '3'.repeat(64),
+  selectedPolicyGroupsSha256: '4'.repeat(64),
+  calibrationSeedIds: Array.from({ length: 12 }, (_, index) =>
+    'forged-calibration-seed-' + String(index).padStart(2, '0'))
+};
+const reservationTempDirectory = fs.mkdtempSync(
+  path.join(os.tmpdir(), 'veyra-r495-v4-attempt-capability-')
+);
+const reservationMarkerPath = path.join(reservationTempDirectory, 'attempt.json');
+try {
+  assert.throws(
+    () => Runner.reserveCalibrationAttempt(forgedCalibrationPlan, reservationMarkerPath, Stack),
+    error => error.code === 'R495_V4_PLAN_CAPABILITY_REQUIRED',
+    'a caller-created frozen-plan-shaped object cannot reserve a calibration attempt'
+  );
+  assert.equal(fs.existsSync(reservationMarkerPath), false,
+    'an unissued plan must be rejected before any local attempt marker is written');
+
+  assert.throws(
+    () => Runner.validateAttemptMarker({}, forgedCalibrationPlan, Stack),
+    error => error.code === 'R495_V4_PLAN_CAPABILITY_REQUIRED',
+    'attempt validation also requires the exact source-authorized plan object'
+  );
+  assert.equal(fs.existsSync(reservationMarkerPath), false,
+    'an unissued plan cannot progress from marker validation toward root execution');
+} finally {
+  fs.rmSync(reservationTempDirectory, { recursive: true, force: true });
+}
+
+// The permanent Git ref and immutable artifact close the one-shot boundary
+// across distinct ephemeral GitHub runners. Keep the guard, local marker,
+// artifact publication, permanent tag creation and root execution ordered.
+const calibrationWorkflow = fs.readFileSync(path.join(
+  __dirname, '../.github/workflows/plan07-stage-d-calibration-r557-v4.yml'
+), 'utf8');
+const calibrationAttemptArtifact =
+  'veyra-plan07-r557-v4-model-calibration-attempt-r495';
+const requiredReservationSteps = [
+  'Confirm the calibration one-shot namespace is absent',
+  'Reserve the one-shot calibration attempt before root generation',
+  'Publish the immutable calibration attempt marker',
+  'Create permanent R557.4 calibration one-shot tag',
+  'Execute only the frozen calibration partition'
+];
+const reservationStepOffsets = requiredReservationSteps.map(step =>
+  calibrationWorkflow.indexOf('- name: ' + step)
+);
+assert.ok(reservationStepOffsets.every(offset => offset >= 0),
+  'the protected-main calibration job must retain every one-shot reservation stage');
+assert.ok(reservationStepOffsets.every((offset, index) =>
+  index === 0 || offset > reservationStepOffsets[index - 1]),
+'the permanent reservation must be completed before any calibration root generation');
+assert.ok(calibrationWorkflow.includes('TAG="' + Runner.CALIBRATION_ONCE_TAG + '"'),
+  'the namespace absence check must use the runner-owned permanent tag identity');
+assert.ok(calibrationWorkflow.includes(
+  '-f ref="refs/tags/' + Runner.CALIBRATION_ONCE_TAG + '"'
+), 'the successful reservation must create the exact permanent tag checked on reruns');
+assert.ok(calibrationWorkflow.includes(
+  'select(.name == "' + calibrationAttemptArtifact + '" and .expired == false)'
+), 'a still-retained attempt artifact must also block a later run');
+assert.ok(calibrationWorkflow.includes('name: ' + calibrationAttemptArtifact),
+  'the marker must be uploaded under the artifact name checked by the absence guard');
+assert.ok(calibrationWorkflow.includes(
+  "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+), 'only PR contract runs may be cancelled; protected-main one-shot execution is not cancellable');
+
 assert.deepEqual([Runner.TRAINING_ROOT_COUNT, Runner.MODEL_SELECTION_ROOT_COUNT,
   Runner.CALIBRATION_ROOT_COUNT, Runner.FINAL_TEST_ROOT_COUNT], [20, 12, 12, 12]);
 assert.equal(Runner.CROSSFIT_FOLD_PROTOCOL.id, 'r557_v4_balanced_independent_source_root_crossfit_v1');

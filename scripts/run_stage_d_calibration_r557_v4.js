@@ -772,7 +772,27 @@ function validateCalibrationPlan(
   return expected;
 }
 
+function verifyCalibrationPlanIntegrity(plan, Stack = loadModules()) {
+  // Object.freeze(plan) is shallow. Reproduce the canonical digest whenever
+  // the source-issued plan capability is consumed.
+  verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack);
+  return true;
+}
+
+function requireCalibrationPlanCapability(plan, operation, Stack = loadModules()) {
+  const capability = isRecord(plan)
+    ? R557_V4_CALIBRATION_AUTHORIZATION_BY_PLAN.get(plan)
+    : null;
+  if (!capability || !capability.calibrationAuthorization) {
+    fail(operation + ' requires the exact source-authorized frozen calibration plan',
+      'R495_V4_PLAN_CAPABILITY_REQUIRED');
+  }
+  verifyCalibrationPlanIntegrity(plan, Stack);
+  return capability;
+}
+
 function reserveCalibrationAttempt(plan, markerPath, Stack = loadModules()) {
+  requireCalibrationPlanCapability(plan, 'calibration attempt reservation', Stack);
   const markerCore = {
     schema: ATTEMPT_SCHEMA,
     planSha256: plan.planSha256,
@@ -790,6 +810,7 @@ function reserveCalibrationAttempt(plan, markerPath, Stack = loadModules()) {
   return marker;
 }
 function validateAttemptMarker(marker, plan, Stack = loadModules()) {
+  requireCalibrationPlanCapability(plan, 'calibration attempt validation', Stack);
   if (!isRecord(marker) || marker.schema !== ATTEMPT_SCHEMA
       || marker.planSha256 !== plan.planSha256
       || marker.trainingReceiptSha256 !== plan.trainingReceiptSha256
@@ -1416,11 +1437,9 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
   const trainingPolicyCoverage = validateSelectedTrainingCoverage(selection, training, lock, selectionReceipt, providerIdentity, Stack, rootInventory);
   if (trainingPolicyCoverage.coverageSha256 !== frozenPlan.trainingPolicyCoverage.coverageSha256) fail('training coverage changed after plan freeze', 'R495_V4_TRAINING_COVERAGE_CHANGED');
   const activeCells = buildCalibrationCells(training, lock, selectionReceipt, selection, Stack);
-  const authorization = R557_V4_CALIBRATION_AUTHORIZATION_BY_PLAN.get(frozenPlan);
-  if (!authorization) {
-    fail('validated calibration plan has no source-issued attestation capabilities',
-      'R495_V4_CALIBRATION_AUTHORIZATION_REQUIRED');
-  }
+  const authorization = requireCalibrationPlanCapability(
+    frozenPlan, 'calibration execution', Stack
+  );
   const calibrationInventory = Stack.RootSource.getCalibrationSeedInventory(
     ROOT_GENERATOR_VERSION, selectionReceipt, authorization.calibrationAuthorization
   );
@@ -1729,7 +1748,7 @@ module.exports = Object.freeze({
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
   selectedGroupRecords, validateTrainingRows, validateTrainingModelClusterCoverage,
   validateSelectedTrainingCoverage, validateFrozenSelectionPlan,
-  buildCalibrationPlan, validateCalibrationPlan,
+  buildCalibrationPlan, validateCalibrationPlan, verifyCalibrationPlanIntegrity,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
   fitLogitCalibrationRegression, clusterBootstrapIntervals, applyCalibration,
