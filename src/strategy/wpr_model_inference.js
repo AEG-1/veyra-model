@@ -26,6 +26,18 @@ const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 // collection primitives before any such object is inspected, and verify that a
 // Proxy callback did not mutate the same-realm intrinsics before control returns
 // to the rest of this module (which intentionally uses the normal built-ins).
+// for-of and spread consume iterator objects, whose mutable next methods live
+// on distinct Array/Map/Set iterator prototypes rather than the collections.
+const WPR_ARRAY_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
+  Reflect.apply(Array.prototype[Symbol.iterator], [], [])
+);
+const WPR_MAP_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
+  Reflect.apply(Map.prototype.values, new Map(), [])
+);
+const WPR_SET_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
+  Reflect.apply(Set.prototype.values, new Set(), [])
+);
+
 const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   globalObject: globalThis,
   arrayConstructor: Array,
@@ -130,6 +142,9 @@ const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
   [Array.prototype, 'sort', Array.prototype.sort],
   [Array.prototype, 'values', Array.prototype.values],
   [Array.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]],
+  [WPR_ARRAY_ITERATOR_PROTOTYPE, 'next', WPR_ARRAY_ITERATOR_PROTOTYPE.next],
+  [WPR_MAP_ITERATOR_PROTOTYPE, 'next', WPR_MAP_ITERATOR_PROTOTYPE.next],
+  [WPR_SET_ITERATOR_PROTOTYPE, 'next', WPR_SET_ITERATOR_PROTOTYPE.next],
   [Function, 'prototype', Function.prototype],
   [Function.prototype, 'call', Function.prototype.call],
   [Number, 'isFinite', Number.isFinite],
