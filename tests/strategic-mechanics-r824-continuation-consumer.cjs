@@ -1741,7 +1741,9 @@ function createRolloutContextProvider({
         baselineLegalActions,
         rolloutContextProvider(args) {
           const mapped = createRolloutContextProvider({
-            stateWorldCount: 1,
+            // The R824 consumer requires at least two dense rollout worlds;
+            // this probe only inspects world 0 before the Engine root preflight.
+            stateWorldCount: 2,
             opponentPolicies: [lowTargetPolicy]
           })({
             initialState: args.initialState,
