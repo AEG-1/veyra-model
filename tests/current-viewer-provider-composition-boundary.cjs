@@ -141,7 +141,7 @@ const CurrentViewerSkillDescriptorMetadata =
 
 // The viewer-level me.tokens value is a client button precheck, not the
 // Native per-unit token ledger. A disabled optimistic button must not suppress
-// a Native candidate when the exact controlled actor's roster row is funded.
+// a supported Native candidate when the exact controlled actor's roster row funds its fixed cost.
 {
   const payload = {
     ok: true,
@@ -157,11 +157,11 @@ const CurrentViewerSkillDescriptorMetadata =
       advanced_resource_max: 100,
       advanced_resource_name: 'Mana',
       skills: [{
-        id: 'fireball-ui-roster-split',
-        name: 'Fireball',
-        type: 'atk',
-        target: 'enemy',
-        cost: 6,
+        id: 'heal-ui-roster-split',
+        name: 'Heal',
+        type: 'heal',
+        target: 'ally_alive',
+        cost: 5,
         resource_cost: 0,
         requires_full_resource: 0
       }]
@@ -180,9 +180,9 @@ const CurrentViewerSkillDescriptorMetadata =
         alive: true,
         hp: 100,
         hp_max: 100,
-        role: 'Mage',
-        advanced_class_name: 'Mage',
-        tokens: 6,
+        role: 'Cleric',
+        advanced_class_name: 'Cleric',
+        tokens: 5,
         tokens_max: 40,
         advanced_resource: 0,
         advanced_resource_max: 100,
@@ -211,7 +211,7 @@ const CurrentViewerSkillDescriptorMetadata =
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
-  const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Fireball');
+  const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Heal');
   assert.ok(uiCandidate, 'the UI affordance remains visible for the current skill');
   assert.equal(uiCandidate.clientButtonEnabledAfterTargetSelection, false,
     'the viewer-level me.tokens precheck disables the optimistic button');
@@ -271,13 +271,15 @@ const CurrentViewerSkillDescriptorMetadata =
     gameClientPageUserId: 'u-1'
   };
   const actions = provider(bridge.roster, bridge.actorId, context);
-  const fireballDisposition = actions._nativeDecisionMetadata.skillDispositionReport
-    .find(row => row.skillName === 'Fireball');
+  const healDisposition = actions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
   assert.equal(actions.length, 1,
-    'the production Native provider must retain Fireball because the roster ledger covers its canonical six-token cost; disposition='
-      + JSON.stringify(fireballDisposition));
-  assert.equal(actions[0].skill.name, 'Fireball');
-  assert.equal(actions[0].tokenTransition.cost, 6);
+    'the production Native provider must retain Heal because the roster ledger covers its canonical six-token cost; disposition='
+      + JSON.stringify(healDisposition));
+  assert.equal(actions[0].skill.name, 'Heal');
+  assert.equal(actions[0].tokenTransition.cost, 5);
+  assert.equal(actions[0].resourceTransition, null,
+    'R189 explicitly defines Heal with no Advanced Resource transition');
 }
 
 console.log('PASS current-viewer provider composition boundary');
