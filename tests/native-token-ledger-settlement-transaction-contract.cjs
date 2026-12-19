@@ -3618,6 +3618,67 @@ function noMutationResolver({ state }) {
     'a failed collateral token settlement must not mutate caller-owned target HP');
 }
 
+// Token settlement is the final bridge-owned write, but its postcondition spans the
+// complete detached roster. Pin that a token Proxy cannot hide collateral changes
+// to the combat status clocks, owner cooldowns, or advanced-resource ledger.
+{
+  const collateralCases = [
+    {
+      name: 'status counters',
+      mutate(actor, target) {
+        target.poisonTurns = 1;
+        target.poisoned = true;
+      }
+    },
+    {
+      name: 'owner cooldown',
+      mutate(actor) {
+        actor.oathShieldCooldown = 1;
+      }
+    },
+    {
+      name: 'advanced resource',
+      mutate(actor) {
+        actor.resource = 1;
+      }
+    }
+  ];
+
+  for (const [index, testCase] of collateralCases.entries()) {
+    const roster = makeRoster();
+    const original = structuredClone(roster);
+    let rawActor = null;
+    let rawTarget = null;
+    const resolver = ({ state }) => {
+      rawActor = state[0];
+      rawTarget = state[1];
+      const proxyActor = new Proxy(rawActor, {
+        set(record, field, value) {
+          if (field === 'tokens') testCase.mutate(record, rawTarget);
+          return Reflect.set(record, field, value, record);
+        }
+      });
+      return { afterState: [proxyActor, rawTarget], mutations: [], uncertainty: [] };
+    };
+
+    assert.throws(() => transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(7352 + index),
+      eventKey: 'native-token-ledger-collateral-' + testCase.name.replace(/ /g, '-')
+    }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+      && error.field === 'roster'
+      && error.reason === 'collateral_state_mutation',
+    'token settlement must reject collateral ' + testCase.name + ' mutation');
+
+    assert.deepStrictEqual(roster, original,
+      'failed ' + testCase.name + ' settlement must not alter the caller-owned root');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[1].poisonTurns, 0);
+    assert.equal(roster[1].poisoned, false);
+    assert.equal(roster[0].oathShieldCooldown, 0);
+    assert.equal(roster[0].resource, 0);
+  }
+}
+
 // Resolver-owned token ledgers are immutable by descriptor as well as value.
 // These changes keep the same enumerable key and numeric value, so an
 // Object.keys()/value-only mutation audit would silently accept them.
