@@ -30,6 +30,8 @@ const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
+const ENGINE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const ENGINE_TYPE_ERROR = TypeError;
 const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
@@ -1479,10 +1481,21 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // silently create a false crit-chance and crit-damage bonus.
     const resourceName = readAdvancedResourceName(attackerProbe);
     if (resourceName !== 'Focus') {
-      const error = new TypeError('focusScaling skill rider requires the Focus resource');
-      error.code = 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH';
-      error.skill = skillName;
-      error.resourceName = resourceName;
+      const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
+      // Caller-owned skill/rider descriptor callbacks have already run by
+      // this point and may have installed inherited Error metadata setters.
+      // Publish the typed identity and diagnostics as own data properties so
+      // the Focus mismatch boundary remains trustworthy after those callbacks.
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+        writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'skill', {
+        value: skillName, writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'resourceName', {
+        value: resourceName, writable: true, enumerable: true, configurable: true
+      });
       throw error;
     }
   }
