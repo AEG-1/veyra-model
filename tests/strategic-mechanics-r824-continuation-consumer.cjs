@@ -231,6 +231,62 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
   }
 }
 
+// A caller-owned Proxy descriptor trap cannot replace the reflection or
+// Set operations used by the optional pet-defense validator and then let the
+// remainder of scenario validation continue on poisoned page intrinsics.
+{
+  const scenario = structuredClone(baseScenario);
+  const row = scenario.initialState[0];
+  delete row.petDefenseRaw;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetPrototypeDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'getPrototypeOf');
+  const originalSetHasDescriptor =
+    originalGetOwnPropertyDescriptor(Set.prototype, 'has');
+  let descriptorTrapCalls = 0;
+  let poisonedPrototypeCalls = 0;
+  let poisonedSetHasCalls = 0;
+  scenario.initialState[0] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'petDefenseRaw') {
+        descriptorTrapCalls += 1;
+        originalDefineProperty(Object, 'getPrototypeOf', {
+          ...originalGetPrototypeDescriptor,
+          value() {
+            poisonedPrototypeCalls += 1;
+            throw new Error('replacement Object.getPrototypeOf must never run');
+          }
+        });
+        originalDefineProperty(Set.prototype, 'has', {
+          ...originalSetHasDescriptor,
+          value() {
+            poisonedSetHasCalls += 1;
+            throw new Error('replacement Set.prototype.has must never run');
+          }
+        });
+      }
+      return originalGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    assert.throws(
+      () => Runner.validateScenario(scenario, 0),
+      error => error?.code === 'STRATEGY_R824_VALIDATION_INTRINSICS_CHANGED',
+      'a petDefenseRaw descriptor callback that poisons validation intrinsics must fail closed'
+    );
+    assert.equal(descriptorTrapCalls, 1,
+      'the owned optional-field descriptor path must exercise the Proxy callback');
+    assert.equal(poisonedPrototypeCalls, 0,
+      'the optional-field path must not dispatch through a replaced Object.getPrototypeOf');
+    assert.equal(poisonedSetHasCalls, 0,
+      'the optional-field path must not dispatch through a replaced Set.prototype.has');
+  } finally {
+    originalDefineProperty(Object, 'getPrototypeOf', originalGetPrototypeDescriptor);
+    originalDefineProperty(Set.prototype, 'has', originalSetHasDescriptor);
+  }
+}
+
 const nativeEmptyActionDescriptorReadCounts = [];
 
 function createNativeEmptyIssuedActionSet(roster, actorId, decisionContext = {}) {
