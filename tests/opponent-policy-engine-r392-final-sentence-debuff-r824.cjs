@@ -610,7 +610,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     sourceSha256: DIGEST('d')
   };
   const baseline = Ensemble.createR376OpponentPolicyDescriptor({
-    id: 'r392-final-sentence-policy',
+    id: 'r392-r376-final-sentence-debuff-control',
     version: R392_BASE_VERSION,
     seed: POLICY_SEED,
     defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
@@ -721,6 +721,9 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     }
   });
 
+  assert.notEqual(baseline.id, r392.id,
+    'matched R376 and R392 policies require distinct IDs so cell comparisons cannot alias');
+
   const comparisons = [];
   const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
   let evaluation;
@@ -800,7 +803,9 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     );
     assert.ok(response, 'the simulated Inquisitor must execute its legal Final Sentence response');
     assert.equal(response.skill, 'Final Sentence');
-    const usesR392 = cell.opponentPolicyIdentity.id === r392.id;
+    const usesR392 = cell.opponentPolicyIdentity.id === r392.id
+      && cell.opponentPolicyIdentity.version === r392.version
+      && cell.opponentPolicyIdentity.configSha256 === r392.configSha256;
     const expectedTarget = usesR392 ? HIGH_DEBUFF_ID : LOW_HP_ID;
     assert.equal(response.targetId, expectedTarget,
       'R392 must select the target that wins under every admissible own-Condemn state; R376 retains its low-HP target. Actual R392 input: '
