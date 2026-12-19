@@ -1510,6 +1510,7 @@ function controlledSideGameplayStateDigest(initialState, side) {
 const R384_POISON_SYNERGY_POLICY_VERSION = GameAI.R384_POISON_SYNERGY_POLICY_VERSION;
 const R386_SHIELD_SYNERGY_POLICY_VERSION = GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION;
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = GameAI.R388_MAX_HP_RIDER_VALUE_POLICY_VERSION;
+const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = GameAI.R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION;
 
 function createR384PoisonSynergyPolicyDescriptor(options = {}) {
   const supplied = snapshotR824ResponsePolicyDescriptorOptions(
@@ -1586,6 +1587,38 @@ function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
     id,
     version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
     seed: supplied.seed ?? 38801,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
+
+/**
+ * Expose the maintained R387 Final Sentence lifesteal target policy through
+ * the R824 ensemble. The shared GameAI descriptor owns the cap-safe target
+ * preference and rejects version/configuration overrides; this adapter only
+ * snapshots the bounded ensemble options and pins the public policy identity.
+ */
+function createR387FinalSentencePoisonedLifestealPolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R387');
+  const id = requiredText(supplied.id, 'R387 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R387 descriptor id must be a short stable identifier');
+  }
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
+    rotationSlots: ['Final Sentence'],
+    targetType: 'st_low'
+  };
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R387 profiles, defaultProfile and configuration must be objects');
+  }
+  return GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id,
+    version: R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
+    seed: supplied.seed ?? 38701,
     profiles,
     defaultProfile,
     configuration
@@ -4193,6 +4226,8 @@ module.exports = Object.freeze({
   createR386ShieldSynergyPolicyDescriptor,
   createR388MaxHpRiderValuePolicyDescriptor,
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
+  createR387FinalSentencePoisonedLifestealPolicyDescriptor,
+  R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
