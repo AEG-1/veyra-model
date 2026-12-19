@@ -2723,9 +2723,48 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
-  const beforeRoster = snapshotOwnDescriptorGraph(bridge.roster);
+  // R244's bridge is a source-bound observation projection, not a completed
+  // simulator combatant ledger. Build the explicit fixture-only Native rows
+  // with the maintained constructor, keeping every observed actor/resource
+  // value while letting the Engine own its empty shield/effect ledgers.
+  const nativeRoster = bridge.roster.map(unit => api.effects.makeCombatant({
+    id: unit.id,
+    side: unit.side,
+    class: unit.class,
+    position: unit.position,
+    hp: unit.hp,
+    maxHP: unit.maxHP,
+    shield: unit.shield,
+    resource: unit.resource,
+    resourceMax: unit.resourceMax,
+    advancedResourceName: unit.advancedResourceName,
+    tokens: unit.tokens,
+    tokensMax: unit.tokensMax,
+    reviveShieldAmount: unit.reviveShieldAmount ?? 0,
+    reviveShieldTurns: unit.reviveShieldTurns ?? 0,
+    chaosMarks: unit.chaosMarks ?? 0,
+    stunTurns: unit.stunTurns ?? 0,
+    burnTurns: unit.burnTurns ?? 0,
+    burnDamagePenaltyActive: unit.burnDamagePenaltyActive ?? false,
+    burnActionPending: unit.burnActionPending ?? false,
+    attackCore: unit.attackCore ?? 0,
+    attackEquipment: unit.attackEquipment ?? 0,
+    petAttackContribution: unit.petAttackContribution ?? 0,
+    defenseCore: unit.defenseCore ?? 0,
+    defenseEquipment: unit.defenseEquipment ?? 0,
+    petDefenseContribution: unit.petDefenseContribution ?? 0,
+    petDefenseRaw: unit.petDefenseRaw ?? 0,
+    critChance: 0,
+    critMultiplier: 1,
+    armorPenBuff: 0,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0
+  }));
+  const beforeRoster = snapshotOwnDescriptorGraph(nativeRoster);
+  const beforeDecisionRoster = snapshotOwnDescriptorGraph(bridge.roster);
   const result = NativeTransition.createNativeActionTransition()(
-    bridge.roster,
+    nativeRoster,
     candidate,
     {
       rng: new RandomStream(18201),
@@ -2779,12 +2818,17 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(costObservation.rawOwnDataPresent, true);
   assert.equal(costObservation.value, 6);
 
-  assert.notStrictEqual(result.afterState, bridge.roster,
+  assert.notStrictEqual(result.afterState, nativeRoster,
     'Native execution returns a detached committed state');
   assert.deepEqual(
-    snapshotOwnDescriptorGraph(bridge.roster),
+    snapshotOwnDescriptorGraph(nativeRoster),
     beforeRoster,
-    'the current-viewer decision input remains unchanged after detached Native execution'
+    'the Native input roster remains unchanged after detached execution'
+  );
+  assert.deepEqual(
+    snapshotOwnDescriptorGraph(bridge.roster),
+    beforeDecisionRoster,
+    'the original R244 current-viewer decision input remains unchanged'
   );
 }
 
