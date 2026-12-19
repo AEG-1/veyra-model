@@ -10328,6 +10328,44 @@ function advanceOwnerTurn(unit) {
   const mana = validateManaShieldLayerState(unit);
   const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
   const shieldRootDescriptors = shieldLedger.sourceReferences.rootDescriptors;
+
+  // validateMana/Oath preserve their existing field/range diagnostics, but
+  // they read the original nested layer objects through ordinary [[Get]].
+  // Reconcile every consumed value and reference back to inspectShieldLedger's
+  // earlier descriptor-only snapshot before any owner-turn write can occur.
+  const findShieldLayerSnapshot = key => {
+    for (let index = 0; index < shieldLedger.layers.length; index += 1) {
+      if (shieldLedger.layers[index].key === key) return shieldLedger.layers[index];
+    }
+    return null;
+  };
+  const capturedManaLayer = findShieldLayerSnapshot('mana_shield');
+  const capturedOathLayer = findShieldLayerSnapshot('oathshield');
+  const capturedReviveLayer = findShieldLayerSnapshot('revive');
+  const capturedManaRoot = shieldRootDescriptors.manaShieldLayer;
+  const capturedOathRoot = shieldRootDescriptors.oathShieldLayer;
+  if (Boolean(mana) !== Boolean(capturedManaLayer)
+      || (mana && (!capturedManaRoot || !effectsHasOwnProperty(capturedManaRoot, 'value')
+        || mana.layer !== capturedManaRoot.value
+        || !EFFECTS_OBJECT_IS(mana.remaining, capturedManaLayer.remaining)
+        || !EFFECTS_OBJECT_IS(mana.grantedTotal, capturedManaLayer.grantedTotal)
+        || !EFFECTS_OBJECT_IS(mana.turnsRemaining, capturedManaLayer.turnsRemaining)))) {
+    ownerTurnShieldStateFailure('manaShieldLayer', 'source_changed_after_preflight');
+  }
+  if (Boolean(oath) !== Boolean(capturedOathLayer)
+      || (oath && (!capturedOathRoot || !effectsHasOwnProperty(capturedOathRoot, 'value')
+        || oath.layer !== capturedOathRoot.value
+        || !EFFECTS_OBJECT_IS(oath.remaining, capturedOathLayer.remaining)
+        || !EFFECTS_OBJECT_IS(oath.capacity, capturedOathLayer.capacity)
+        || !EFFECTS_OBJECT_IS(oath.turnsRemaining, capturedOathLayer.turnsRemaining)))) {
+    ownerTurnShieldStateFailure('oathShieldLayer', 'source_changed_after_preflight');
+  }
+  const capturedReviveRemaining = capturedReviveLayer ? capturedReviveLayer.remaining : 0;
+  if ((mana && mana.remaining > 0
+      && ((capturedOathLayer && capturedOathLayer.remaining > 0) || capturedReviveRemaining > 0))
+      || (oath && oath.remaining > 0 && capturedReviveRemaining > 0)) {
+    ownerTurnShieldStateFailure('shieldLayers', 'overlap_unresolved');
+  }
   const manaShieldTurnsDescriptor = shieldRootDescriptors.manaShieldTurns;
   if (manaShieldTurnsDescriptor
       && !effectsHasOwnProperty(manaShieldTurnsDescriptor, 'value')) {
@@ -10341,8 +10379,18 @@ function advanceOwnerTurn(unit) {
   }
   const manaShieldTurnsBefore = manaShieldTurnsDescriptor
     ? manaShieldTurnsDescriptor.value : undefined;
-  const manaShieldLayerForReceipt = mana ? { ...mana.layer } : null;
-  const oathShieldLayerForReceipt = oath ? { ...oath.layer } : null;
+  // Build receipts only from descriptor-derived shield-ledger values. Never
+  // re-enumerate or spread the caller-owned nested Proxy layer after validation.
+  const manaShieldLayerForReceipt = capturedManaLayer ? {
+    remaining: capturedManaLayer.remaining,
+    grantedTotal: capturedManaLayer.grantedTotal,
+    turnsRemaining: capturedManaLayer.turnsRemaining
+  } : null;
+  const oathShieldLayerForReceipt = capturedOathLayer ? {
+    remaining: capturedOathLayer.remaining,
+    capacity: capturedOathLayer.capacity,
+    turnsRemaining: capturedOathLayer.turnsRemaining
+  } : null;
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
