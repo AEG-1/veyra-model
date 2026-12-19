@@ -5717,10 +5717,23 @@ function meteorCast(owner, target, fullBar = false) {
 }
 function meteorTargetStateFailure(targetId, reason) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Meteor delayed target liveness must be own non-accessor data');
-  error.code = 'STRATEGY_METEOR_TARGET_STATE_INVALID';
-  error.field = 'alive';
-  error.reason = reason;
-  error.targetId = targetId == null ? null : String(targetId);
+  // This helper may run after caller-owned Proxy descriptor callbacks. Publish
+  // every diagnostic as an own data property through the captured primitive;
+  // inherited Error/TypeError setters must never intercept typed failures.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+    enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: 'alive', enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'targetId', {
+    value: typeof targetId === 'string' ? targetId : null,
+    enumerable: true, writable: true, configurable: true
+  });
   throw error;
 }
 
