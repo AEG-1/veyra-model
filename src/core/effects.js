@@ -9458,7 +9458,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
       const transactionSet = [];
       let transactionCount = 0;
       for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
-        const [field, snapshot] = sourceSnapshots[snapshotIndex];
+        const field = sourceSnapshots[snapshotIndex][0];
+        const snapshot = sourceSnapshots[snapshotIndex][1];
         let write = null;
         let writeIndexForField = -1;
         for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
