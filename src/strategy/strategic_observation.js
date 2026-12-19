@@ -623,6 +623,9 @@ function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_
 }// Retain source-ledger origin separately from synthesized mechanic annotations.
 // This identity metadata is private to the projection and never enters the model input.
 const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
+// Preserve canonical source roster side privately across the actor-observable
+// self/opponent redaction. This label never enters model features.
+const ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -688,6 +691,16 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   const runtimeStateFields = ACTOR_OBSERVATION_OBJECT_KEYS(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES);
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
   ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
+  const inheritedSourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
+  );
+  const sourceSideDescriptor = descriptors.side;
+  ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [safeUnit,
+      inheritedSourceSide !== undefined ? inheritedSourceSide
+        : sourceSideDescriptor && actorObservationHasOwn(sourceSideDescriptor, 'value')
+          ? sourceSideDescriptor.value : null]
+  );
   for (let index = 0; index < snapshot.keys.length; index += 1) {
     const field = snapshot.keys[index];
     if (typeof field !== 'string' || field === 'sourceFieldStates') continue;
@@ -835,6 +848,14 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   }
 
   const safeSource = ACTOR_OBSERVATION_OBJECT_CREATE(prototype);
+  const preservedSourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
+  );
+  if (preservedSourceSide !== undefined) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [safeSource, preservedSourceSide]
+    );
+  }
   for (let keyIndex = 0; keyIndex < snapshot.keys.length; keyIndex += 1) {
     const key = snapshot.keys[keyIndex];
     if (typeof key !== 'string' || !actorObservationHasOwn(allowedFields, key)) continue;
@@ -1068,7 +1089,12 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   const actorUnitKey = read('actorUnitKey');
   const actorSide = read('actorSide');
   const fieldsRead = read('fields');
-  const side = actorObservationReadOwnDataField(unit, 'side');
+  const sourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
+  );
+  const side = sourceSide === undefined
+    ? actorObservationReadOwnDataField(unit, 'side')
+    : { status: sourceSide === null ? 'missing' : 'data', value: sourceSide };
   const position = actorObservationReadOwnDataField(unit, 'position');
   const matchIdValid = matchId.status === 'data'
     && ((typeof matchId.value === 'string' && matchId.value.trim().length > 0)
@@ -1684,6 +1710,12 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
     ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(
       projectedUnit,
       ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.get(safeSourceUnit)
+    );
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [projectedUnit,
+        ACTOR_OBSERVATION_REFLECT_APPLY(
+          ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [safeSourceUnit]
+        )]
     );
     return projectedUnit;
   });
