@@ -1218,7 +1218,7 @@ function mutableAttackContinuationRows(value, field, unitId = null) {
   for (let index = 0; index < value.length; index += 1) {
     const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
     if (!slot) continue;
-    if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(slot, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const sourceRow = slot.value;
@@ -1231,7 +1231,7 @@ function mutableAttackContinuationRows(value, field, unitId = null) {
       const key = ATTACKER_EFFECT_ROW_FIELDS[fieldIndex];
       const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
       if (!descriptor) continue;
-      if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(descriptor, 'value')) {
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
       }
       ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
@@ -1250,7 +1250,7 @@ function mutableAttackContinuationProjection(snapshot) {
     const field = ATTACKER_FORMULA_FIELDS[fieldIndex];
     const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, field);
     if (!descriptor) continue;
-    if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       attackCombatantSnapshotFailure(field, 'snapshot_accessor');
     }
     if (field === 'id') unitId = descriptor.value;
