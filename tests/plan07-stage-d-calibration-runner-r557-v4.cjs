@@ -559,7 +559,7 @@ error => error.code === 'R495_V4_FOLD_ASSIGNMENT_INVALID');
 const metricRows = [];
 for (let cluster = 0; cluster < 12; cluster += 1) {
   for (let index = 0; index < 10; index += 1) {
-    const y = index % 2;
+    const y = index < 2 + (cluster % 5) ? 1 : 0;
     const p = [0.1, 0.2, 0.5, 0.9][(cluster + index) % 4];
     metricRows.push({ cluster: 'metric-root-' + cluster, y, p });
   }
@@ -609,6 +609,8 @@ for (const key of ['prevalence', 'brierBaseline', 'brierSkillScore',
   assert.ok(Number.isFinite(interval.lower) && Number.isFinite(interval.upper));
   assert.equal(interval.validReplicates, bootstrapA.requestedReplicates);
 }
+assert.ok(bootstrapA.intervals.prevalence.upper > bootstrapA.intervals.prevalence.lower,
+  'resampling independent roots must preserve between-root prevalence variation');
 // One-class resamples have a prevalence reference score but no defined skill
 // denominator. They must not be reported as zero-skill observations.
 const oneClassRows = Array.from({ length: 12 }, (_, cluster) => ({
