@@ -24,6 +24,7 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -1322,11 +1323,179 @@ function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
   return snapshot;
 }
 
+function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
+  let isRoster;
+  try { isRoster = ENGINE_ARRAY_IS_ARRAY(value); }
+  catch (_reflectionError) {
+    attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+  }
+
+  let rosterLength = 1;
+  let rosterLengthDescriptor = null;
+  if (isRoster) {
+    try {
+      rosterLengthDescriptor =
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (!rosterLengthDescriptor
+        || !ENGINE_REFLECT_APPLY(
+          ENGINE_OBJECT_HAS_OWN_PROPERTY, rosterLengthDescriptor, ['value']
+        )
+        || !ENGINE_NUMBER_IS_SAFE_INTEGER(rosterLengthDescriptor.value)
+        || rosterLengthDescriptor.value < 1
+        || rosterLengthDescriptor.value > 4096) {
+      attackCombatantSnapshotFailure('combatant', 'invalid_array_length', unitId);
+    }
+    rosterLength = rosterLengthDescriptor.value;
+  }
+
+  const sanitizedRoster = isRoster
+    ? new ENGINE_ARRAY_CONSTRUCTOR(rosterLength) : null;
+  let sanitizedSingle = null;
+  for (let index = 0; index < rosterLength; index += 1) {
+    let participant = value;
+    if (isRoster) {
+      let slot;
+      try {
+        slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          value, ENGINE_STRING_CONSTRUCTOR(index)
+        );
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      if (!slot
+          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])
+          || !slot.value || typeof slot.value !== 'object'
+          || ENGINE_ARRAY_IS_ARRAY(slot.value)) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_data_element_required', unitId
+        );
+      }
+      participant = slot.value;
+    }
+
+    // Preserve the specific Aegis ledger boundary: this preflight reads and
+    // validates the participant identity/ledger before the detached record is
+    // handed to Effects. A row Proxy can poison same-realm intrinsics here;
+    // snapshotAttackCombatantFields checks the captured baseline immediately.
+    snapshotAttackCombatantFields(participant, ['id', 'aegisProtections']);
+
+    let keys;
+    try { keys = ENGINE_REFLECT_OWN_KEYS(participant); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'reflection_failure', unitId
+      );
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (keys.length > 4096) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'too_many_own_fields', unitId
+      );
+    }
+
+    const sanitizedParticipant = ENGINE_OBJECT_CREATE(null);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      let descriptor;
+      try {
+        descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      if (!descriptor) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'descriptor_missing', unitId
+        );
+      }
+      // Match the established combatant preview sanitizer: accessor-backed
+      // status fields such as stunTurns remain unknown/absent, never invoked.
+      // Other Aegis-critical fields were already required to be own data by
+      // the explicit preflight above.
+      if (!ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+      )) continue;
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedParticipant, key, {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable === true,
+        writable: true,
+        configurable: true
+      });
+    }
+
+    if (isRoster) {
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedRoster, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: sanitizedParticipant,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    } else {
+      sanitizedSingle = sanitizedParticipant;
+    }
+  }
+
+  if (isRoster) {
+    // Nested participant descriptor callbacks may have altered the caller's
+    // roster after its initial length/slot snapshot. Revalidate the exact
+    // roster identity before the detached graph crosses the Effects boundary.
+    let currentLength;
+    try {
+      currentLength = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (!currentLength
+        || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, currentLength, ['value'])
+        || currentLength.value !== rosterLength
+        || currentLength.writable !== rosterLengthDescriptor.writable) {
+      attackCombatantSnapshotFailure('combatant', 'source_changed', unitId);
+    }
+    for (let index = 0; index < rosterLength; index += 1) {
+      let current;
+      try {
+        current = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          value, ENGINE_STRING_CONSTRUCTOR(index)
+        );
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+      const sanitized = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        sanitizedRoster, ENGINE_STRING_CONSTRUCTOR(index)
+      );
+      if (!current || !ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value']
+      ) || !sanitized || current.value !== value[index]) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'source_changed', unitId
+        );
+      }
+    }
+  }
+
+  return isRoster ? sanitizedRoster : sanitizedSingle;
+}
+
 function cloneAttackAegisEngineOwnedCombatants(value, unitId = null) {
   let snapshot;
   let snapshotError = null;
+  let sanitizedInput = null;
   try {
-    snapshot = cloneAegisEngineOwnedCombatants(value);
+    sanitizedInput = snapshotAttackAegisEngineOwnedInput(value, unitId);
+    snapshot = cloneAegisEngineOwnedCombatants(sanitizedInput);
   } catch (error) {
     snapshotError = error;
   }
