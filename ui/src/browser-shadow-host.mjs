@@ -1583,7 +1583,7 @@ export function createVeyraBrowserShadowHost({
     const profileCount = boundedDiagnosticArrayLength(rawProfiles, 5);
     const readinessRankings = [];
     const seenProfiles = HOST_OBJECT_CREATE(null);
-    if (profileCount !== null) {
+    if (profileCount !== null && sourceBindingStatus === 'same_response_bound') {
       for (let profileIndex = 0; profileIndex < profileCount; profileIndex += 1) {
         const profile = ownDataValue(rawProfiles, HOST_STRING(profileIndex));
         const id = ownDataValue(profile, 'id');
