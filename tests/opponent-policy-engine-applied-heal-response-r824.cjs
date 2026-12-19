@@ -298,4 +298,36 @@ for (const scenario of [
     'an inherited status field cannot advance the R391 rotation policy');
 }
 
+// R391 applied-heal targeting is exclusive to the pinned R391 version.
+// Legacy R376 profiles and restored snapshots cannot opt into the new rule.
+{
+  assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-r391-profile-version-bypass',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_applied_heal' }
+  }), error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
+  'legacy R376 default profiles must not activate R391 applied-heal scoring');
+  assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-r391-named-profile-version-bypass',
+    profiles: {
+      'self:1': { rotationSlots: ['Heal'], supportTargetRule: 'highest_applied_heal' }
+    }
+  }), error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
+  'legacy R376 named actor profiles must not activate R391 applied-heal scoring');
+
+  const fixture = makeFixture();
+  const legacy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-r391-restore-version-bypass',
+    defaultProfile: { rotationSlots: ['Heal'] }
+  });
+  legacy.selectAction(fixture.input);
+  const priorState = legacy.snapshotState();
+  const snapshot = structuredClone(priorState);
+  snapshot.actors['self:1'].supportTargetRule = 'highest_applied_heal';
+  assert.throws(() => legacy.restoreState(snapshot),
+    error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
+    'legacy state restore must not inject R391 applied-heal scoring');
+  assert.deepEqual(legacy.snapshotState(), priorState,
+    'rejecting an R391-only restored profile must leave the legacy policy state unchanged');
+}
+
 console.log('R824 R391 applied-Heal response passed: shared Engine scoring, robust unknown-state enumeration, exact own-data modifier binding, fail-closed evidence handling, and policy-state rollback.');
