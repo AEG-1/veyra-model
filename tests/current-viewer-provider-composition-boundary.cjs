@@ -447,6 +447,56 @@ const CurrentViewerSkillDescriptorMetadata =
   assert.equal(conditionalPolicyRows[0].policy.gainMode, 'none');
   assert.equal(conditionalPolicyRows[0].policy.nativeDecisionKey, blockedDecisionMetadata.decisionKey);
   assert.equal(conditionalPolicyRows[0].candidateCount, 1);
+  const cloneSubstitutionCalls = [];
+  for (const includeOriginal of [false, true]) {
+    let providerCallCount = 0;
+    assert.throws(() =>
+      StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+        hypothesisSet: tokenHypotheses,
+        actorId: blockedBridge.actorId,
+        legalActions: blockedActions,
+        candidateSetProvider({
+          baselineLegalActions,
+          hypothesisOnlyTokenCandidates: issuedCandidates,
+          tokenTransitionPolicy
+        }) {
+          if (tokenTransitionPolicy?.hypothesisOnlyCandidate !== true) {
+            return { legalActions: baselineLegalActions, complete: true };
+          }
+          providerCallCount += 1;
+          const replacement = structuredClone(issuedCandidates[0]);
+          // Preserve actor/skill/target execution identity and the Native
+          // decision key while changing an own-data transition field. A clone
+          // must not inherit the private WeakMap issuer's free-proc exception.
+          replacement.tokenTransition.cost = 0;
+          cloneSubstitutionCalls.push({ includeOriginal, policy: tokenTransitionPolicy });
+          return {
+            legalActions: includeOriginal ? [issuedCandidates[0], replacement] : [replacement],
+            complete: true
+          };
+        },
+        policyOptions: {
+          actionResolvers: {
+            Heal({ state, action }) {
+              const afterState = structuredClone(state);
+              const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+              assert.ok(target);
+              target.hp = Math.min(Number(target.maxHP ?? target.hp_max ?? 100),
+                Number(target.hp ?? 0) + 5);
+              target.alive = target.hp > 0;
+              return { afterState, events: [], uncertainty: [] };
+            }
+          }
+        }
+      }),
+      error => error?.code === 'STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'a caller provider cannot substitute a clone for a Native-issued conditional candidate'
+    );
+    assert.equal(providerCallCount, 1,
+      'the cloned candidate is rejected immediately after the per-world provider returns');
+  }
+  assert.equal(cloneSubstitutionCalls.length, 2);
+
   assert.ok(conditionalConsumerResult.worldPolicyEvaluations.some(row => row.candidateCount === 1),
     'the conditional candidate reaches the per-world policy evaluation after complete Native validation');
   assert.equal(conditionalConsumerResult.probabilitiesAssigned, false);

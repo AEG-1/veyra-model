@@ -28,6 +28,9 @@ const SAFE_ARRAY_SLICE = Array.prototype.slice;
 const SAFE_ARRAY_PUSH = Array.prototype.push;
 const SAFE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const SAFE_ARRAY_CONSTRUCTOR = Array;
+const SAFE_ARRAY_PROTOTYPE = Array.prototype;
+const SAFE_STRING_CONSTRUCTOR = String;
 const SAFE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const SAFE_OBJECT_CREATE = Object.create;
 const SAFE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
@@ -131,6 +134,203 @@ function ownDataRecord(value, label, allowedKeys = null) {
     });
   }
   return output;
+}
+
+
+function conditionalCandidateIdentityFromOwnData(action, label) {
+  if (!action || typeof action !== 'object' || SAFE_ARRAY_IS_ARRAY(action)) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      label + ' must be an own-data action record');
+  }
+  let prototype;
+  let descriptors;
+  try {
+    prototype = SAFE_OBJECT_GET_PROTOTYPE_OF(action);
+    descriptors = SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  } catch (_reflectionError) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      label + ' descriptors must be safely readable');
+  }
+  if (prototype !== SAFE_OBJECT_PROTOTYPE && prototype !== null) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      label + ' must not inherit candidate identity fields');
+  }
+  const read = (record, key, required = false) => {
+    const descriptor = record[key];
+    if (!descriptor) {
+      if (required) fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + ' is missing own ' + key);
+      return undefined;
+    }
+    if (!safeObjectHasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.' + key + ' must be an enumerable own data property');
+    }
+    return descriptor.value;
+  };
+  const actorId = read(descriptors, 'actorId');
+  const skillValue = read(descriptors, 'skill', true);
+  let skill;
+  if (typeof skillValue === 'string') {
+    skill = skillValue;
+  } else {
+    if (!skillValue || typeof skillValue !== 'object' || SAFE_ARRAY_IS_ARRAY(skillValue)) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.skill must be a string or own-data skill record');
+    }
+    let skillPrototype;
+    let skillDescriptors;
+    try {
+      skillPrototype = SAFE_OBJECT_GET_PROTOTYPE_OF(skillValue);
+      skillDescriptors = SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(skillValue);
+    } catch (_reflectionError) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.skill descriptors must be safely readable');
+    }
+    if (skillPrototype !== SAFE_OBJECT_PROTOTYPE && skillPrototype !== null) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.skill must not inherit its name');
+    }
+    const nameDescriptor = skillDescriptors.name;
+    if (!nameDescriptor || !safeObjectHasOwn(nameDescriptor, 'value')
+        || nameDescriptor.enumerable !== true || typeof nameDescriptor.value !== 'string') {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.skill.name must be an enumerable own string');
+    }
+    skill = SAFE_OBJECT_CREATE(null);
+    SAFE_OBJECT_DEFINE_PROPERTY(skill, 'name', {
+      value: nameDescriptor.value, enumerable: true, configurable: true, writable: true
+    });
+  }
+  const targetId = read(descriptors, 'targetId');
+  const rawTargetIds = read(descriptors, 'targetIds');
+  let targetIds;
+  if (SAFE_ARRAY_IS_ARRAY(rawTargetIds)) {
+    let targetIdsPrototype;
+    let targetIdsDescriptors;
+    try {
+      targetIdsPrototype = SAFE_OBJECT_GET_PROTOTYPE_OF(rawTargetIds);
+      targetIdsDescriptors = SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(rawTargetIds);
+    } catch (_reflectionError) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.targetIds descriptors must be safely readable');
+    }
+    const lengthDescriptor = targetIdsDescriptors.length;
+    const length = lengthDescriptor && safeObjectHasOwn(lengthDescriptor, 'value')
+      ? lengthDescriptor.value : -1;
+    if ((targetIdsPrototype !== SAFE_ARRAY_PROTOTYPE && targetIdsPrototype !== null)
+        || !SAFE_NUMBER_IS_SAFE_INTEGER(length) || length < 0 || length > 512
+        || SAFE_REFLECT_OWN_KEYS(targetIdsDescriptors).length !== length + 1) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.targetIds must be a dense, bounded own-data array');
+    }
+    targetIds = new SAFE_ARRAY_CONSTRUCTOR(length);
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = targetIdsDescriptors[SAFE_STRING_CONSTRUCTOR(index)];
+      if (!descriptor || !safeObjectHasOwn(descriptor, 'value')
+          || descriptor.enumerable !== true
+          || !['string', 'number', 'bigint', 'boolean'].includes(typeof descriptor.value)) {
+        fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+          label + '.targetIds must contain primitive own-data identities');
+      }
+      SAFE_OBJECT_DEFINE_PROPERTY(targetIds, SAFE_STRING_CONSTRUCTOR(index), {
+        value: SAFE_STRING_CONSTRUCTOR(descriptor.value),
+        enumerable: true, configurable: true, writable: true
+      });
+    }
+  } else {
+    targetIds = [];
+  }
+  const mode = read(descriptors, 'mode');
+  const variant = read(descriptors, 'variant');
+  for (const [key, value] of [['actorId', actorId], ['targetId', targetId], ['mode', mode], ['variant', variant]]) {
+    if (value !== undefined && value !== null
+        && !['string', 'number', 'bigint', 'boolean'].includes(typeof value)) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        label + '.' + key + ' must be a primitive identity value');
+    }
+  }
+  const safeAction = SAFE_OBJECT_CREATE(null);
+  const fields = {
+    actorId: actorId == null ? '' : SAFE_STRING_CONSTRUCTOR(actorId),
+    skill,
+    targetId: targetId == null ? null : SAFE_STRING_CONSTRUCTOR(targetId),
+    targetIds,
+    mode: mode ?? null,
+    variant: variant ?? null
+  };
+  for (const key of SAFE_OBJECT_KEYS(fields)) {
+    SAFE_OBJECT_DEFINE_PROPERTY(safeAction, key, {
+      value: fields[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  return LiveHypothesis.candidateExecutionIdentity(safeAction);
+}
+
+function validateConditionalNativeCandidateProviderResult(providerResult, issuedCandidate, tokenTransitionPolicy) {
+  let result;
+  try {
+    result = ownDataRecord(providerResult, 'conditional candidateSetProvider result');
+  } catch (_reflectionError) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'conditional candidateSetProvider must return a safely readable own-data result record');
+  }
+  if (!SAFE_OBJECT_HAS_OWN(result, 'legalActions')
+      || !SAFE_ARRAY_IS_ARRAY(result.legalActions)) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'conditional candidateSetProvider must return an action array containing the exact Native-issued candidate');
+  }
+  let arrayPrototype;
+  let arrayDescriptors;
+  try {
+    arrayPrototype = SAFE_OBJECT_GET_PROTOTYPE_OF(result.legalActions);
+    arrayDescriptors = SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(result.legalActions);
+  } catch (_reflectionError) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'conditional candidate action-array descriptors must be safely readable');
+  }
+  const lengthDescriptor = arrayDescriptors.length;
+  const length = lengthDescriptor && safeObjectHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : -1;
+  if ((arrayPrototype !== SAFE_ARRAY_PROTOTYPE && arrayPrototype !== null)
+      || !SAFE_NUMBER_IS_SAFE_INTEGER(length) || length < 1 || length > 10000
+      || SAFE_REFLECT_OWN_KEYS(arrayDescriptors).length !== length + 1) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'conditional candidate action array must be dense, bounded and own-data only');
+  }
+  const expectedIdentity = conditionalCandidateIdentityFromOwnData(
+    issuedCandidate, 'Native-issued conditional candidate'
+  );
+  let exactIssuedCandidateCount = 0;
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = arrayDescriptors[SAFE_STRING_CONSTRUCTOR(index)];
+    if (!descriptor || !safeObjectHasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        'conditional candidate action array cannot contain holes or accessors');
+    }
+    const row = descriptor.value;
+    if (row === issuedCandidate) {
+      exactIssuedCandidateCount += 1;
+      continue;
+    }
+    if (conditionalCandidateIdentityFromOwnData(row,
+        'conditional candidateSetProvider action[' + index + ']') === expectedIdentity) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+        'conditional candidateSetProvider substituted a clone for the exact Native-issued candidate');
+    }
+  }
+  if (exactIssuedCandidateCount !== 1
+      || !Object.isFrozen(issuedCandidate)
+      || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+        issuedCandidate, tokenTransitionPolicy.actorId, undefined, undefined,
+        tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey)
+      || conditionalCandidateIdentityFromOwnData(
+        issuedCandidate, 'Native-issued conditional candidate'
+      ) !== expectedIdentity) {
+    fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+      'conditional candidate provider must preserve the exact frozen Native-issued candidate exactly once');
+  }
+  return result;
 }
 
 function normalizePolicyOptions(policyOptions) {
@@ -430,11 +630,17 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
           'conditional token hypothesis must resolve to exactly one candidate from its issuing Native decision');
       }
     }
-    return candidateSetProvider({
+    const providerResult = candidateSetProvider({
       ...worldInput,
       hypothesisOnlyTokenCandidates: candidateMatches,
       tokenTransitionPolicy
     });
+    if (tokenTransitionPolicy?.hypothesisOnlyCandidate === true) {
+      return validateConditionalNativeCandidateProviderResult(
+        providerResult, candidateMatches[0], tokenTransitionPolicy
+      );
+    }
+    return providerResult;
   };
 
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
