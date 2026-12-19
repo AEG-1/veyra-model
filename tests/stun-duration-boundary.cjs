@@ -298,12 +298,12 @@ for (const recipient of ['attacker', 'defender']) {
       riderOutcomes: {}
     });
     const stunProcs = result.procs.filter(row => row.effect === 'stun');
-    assert.deepEqual(stunProcs.map(row => [row.triggered, row.applied]), durations.map(duration => [
-      true, { status: 'applied', turns: Math.max(...durations.slice(0, durations.indexOf(duration) + 1)) }
-    ]).map(([, pair]) => pair).length === 2 ? [
-      [true, { status: 'applied', turns: durations[0] }],
-      [true, { status: 'applied', turns: Math.max(...durations) }]
-    ] : [], 'each same-recipient Stun proc commits in order from the preceding verified descriptor');
+    assert.deepEqual(stunProcs.map(row => row.triggered), [true, true],
+      'both same-recipient Stun procs retain their independent trigger outcomes');
+    assert.deepEqual(stunProcs.map(row => row.applied), [
+      { status: 'applied', turns: durations[0] },
+      { status: 'applied', turns: Math.max(...durations) }
+    ], 'each same-recipient Stun proc commits in order from the preceding verified descriptor');
     assert.equal((recipient === 'attacker' ? attacker : defender).stunTurns, Math.max(...durations),
       'same-recipient Stun procs preserve the max-refresh rule');
   }
