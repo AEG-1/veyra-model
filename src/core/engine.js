@@ -2244,7 +2244,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
+  const defenderCurrent = { ...cloneAttackAegisCombatantSnapshot(defender, defender.id),
     defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defender, 'defense_core'),
     defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defender, 'defense_equipment'),
     petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defender, 'pet_defense') };
@@ -2586,7 +2586,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy is not combined with a same-exchange Miracle Thread revival and its heal cut',
         { recipientId: String(defender.id), primaryRecipientResult: incomingAegisPreview.recipientResult });
     }
-    const retaliationPreviewTarget = cloneCombatantSnapshot(attackerRead);
+    const retaliationPreviewTarget = cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
     const retaliationPreview = applyDamage(retaliationPreviewTarget, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -2651,7 +2651,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Simulate retaliation against a clone so shields/layers count toward
     // survival. A raw HP-vs-damage comparison incorrectly rejects protected
     // Paladins whose own shields absorb the retaliation.
-    const retaliationPreview = cloneCombatantSnapshot(attackerRead);
+    const retaliationPreview = cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
     applyDamage(retaliationPreview, retaliationCritDamage, {
       source: defender.id || 'defender', tag: 'retaliation_preflight'
     });
@@ -2735,7 +2735,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
     ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id), attackerRead.id)
-    : cloneCombatantSnapshot(attackerRead);
+    : cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
     ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(allCombatants), null)
