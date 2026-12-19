@@ -1213,8 +1213,9 @@ for (const kind of ['mana', 'oath']) {
       && error.reason === 'postcondition_mismatch');
   assert.equal(crossFieldMutation, true,
     'the phase-marker Proxy callback must run after the planned Poison decrement');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), originalPoison,
-    'the failed owner-turn restores the original Poison descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'rollback preserves and reports the caller-published Poison value instead of overwriting it');
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), originalPoisoned,
     'the failed owner-turn retains the paired legacy Poison flag');
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'), originalPhase,
