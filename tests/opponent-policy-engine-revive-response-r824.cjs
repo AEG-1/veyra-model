@@ -489,9 +489,9 @@ function makeR394ReviveSelectorInput() {
     'the existing max-HP alternative does not require the new R394 attack-channel read set');
 }
 for (const [label, mutate, expectedField] of [
-  ['accessor-backed attack channel', public => {
+  ['accessor-backed attack channel', attackState => {
     let getterCalls = 0;
-    Object.defineProperty(public, 'attackEquipment', {
+    Object.defineProperty(attackState, 'attackEquipment', {
       enumerable: true,
       configurable: true,
       get() { getterCalls += 1; return 500; }
@@ -499,27 +499,27 @@ for (const [label, mutate, expectedField] of [
     return () => assert.equal(getterCalls, 0,
       'R394 must not invoke an accessor-backed attack channel');
   }, 'attackEquipment'],
-  ['missing attack channel', public => {
+  ['missing attack channel', attackState => {
+    delete attackState.attackEquipment;
+    return () => {};
+  }, 'attackEquipment'],
+  ['inherited attack channel', attackState => {
     delete public.attackEquipment;
+    Object.setPrototypeOf(attackState, { attackEquipment: 500 });
     return () => {};
   }, 'attackEquipment'],
-  ['inherited attack channel', public => {
-    delete public.attackEquipment;
-    Object.setPrototypeOf(public, { attackEquipment: 500 });
+  ['negative attack channel', attackState => {
+    attackState.attackEquipment = -1;
     return () => {};
   }, 'attackEquipment'],
-  ['negative attack channel', public => {
-    public.attackEquipment = -1;
+  ['nonfinite attack channel', attackState => {
+    attackState.attackEquipment = Infinity;
     return () => {};
   }, 'attackEquipment'],
-  ['nonfinite attack channel', public => {
-    public.attackEquipment = Infinity;
-    return () => {};
-  }, 'attackEquipment'],
-  ['overflowing attack-channel sum', public => {
-    public.attackCore = Number.MAX_VALUE;
-    public.attackEquipment = Number.MAX_VALUE;
-    public.petAttackContribution = 0;
+  ['overflowing attack-channel sum', attackState => {
+    attackState.attackCore = Number.MAX_VALUE;
+    attackState.attackEquipment = Number.MAX_VALUE;
+    attackState.petAttackContribution = 0;
     return () => {};
   }, null]
 ]) {
