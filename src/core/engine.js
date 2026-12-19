@@ -1748,31 +1748,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (!completeShieldPreflight) inspectShieldLedger(attackerRead);
   inspectShieldLedger(defender);
 
-  const attackerBaseSnapshot = cloneCombatantSnapshot(attackerRead);
-  const defenderBaseSnapshot = cloneCombatantSnapshot(defender);
-  const attackerAttackCoreModifier = activeModifier(attackerRead, 'attack_core');
-  const attackerAttackEquipmentModifier = activeModifier(attackerRead, 'attack_equipment');
-  const attackerPetAttackModifier = activeModifier(attackerRead, 'pet_attack');
-  const attackerDefenseCoreModifier = activeModifier(attackerRead, 'defense_core');
-  const attackerDefenseEquipmentModifier = activeModifier(attackerRead, 'defense_equipment');
-  const attackerPetDefenseModifier = activeModifier(attackerRead, 'pet_defense');
-  const defenderDefenseCoreModifier = activeModifier(defender, 'defense_core');
-  const defenderDefenseEquipmentModifier = activeModifier(defender, 'defense_equipment');
-  const defenderPetDefenseModifier = activeModifier(defender, 'pet_defense');
-  const attackerCurrent = { ...attackerBaseSnapshot,
-    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * attackerAttackCoreModifier,
-    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * attackerAttackEquipmentModifier,
-    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * attackerPetAttackModifier,
-    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * attackerDefenseCoreModifier,
-    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * attackerDefenseEquipmentModifier,
-    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * attackerPetDefenseModifier };
+  const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
+    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerRead, 'attack_core'),
+    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerRead, 'attack_equipment'),
+    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerRead, 'pet_attack'),
+    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * activeModifier(attackerRead, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * activeModifier(attackerRead, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * activeModifier(attackerRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
-  const defenderCurrent = { ...defenderBaseSnapshot,
-    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * defenderDefenseCoreModifier,
-    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * defenderDefenseEquipmentModifier,
-    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * defenderPetDefenseModifier };
+  const defenderCurrent = { ...cloneCombatantSnapshot(defender),
+    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defender, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defender, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defender, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   // Caller-supplied damage modifiers are event-time formula inputs. Capture
@@ -1790,7 +1779,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const defenderPetRaw = (rawPetDefense !== null && rawPetDefense !== undefined
     ? rawPetDefense
     : combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') / 0.2)
-    * defenderPetDefenseModifier;
+    * activeModifier(defender, 'pet_defense');
   const defenseUsed = armorChannels({ core: defenderCurrent.defenseCore,
     equipment: defenderCurrent.defenseEquipment, pet: defenderPetRaw }, pen);
   const attackerWithCurrentPet = { ...attackerCurrent };
