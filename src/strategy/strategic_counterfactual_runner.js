@@ -2842,7 +2842,17 @@ function resolveAction(roster, action, eventId, traceEvents,
   const shieldLedgersBefore = shieldRosterSnapshot(roster);
   const aegisProtectionsBefore = aegisRosterSnapshot(roster);
   const ownerQueuesBefore = ownerQueueRosterSnapshot(roster);
-  const targetMarkMultiplier = (target.targetMarks || [])
+  let targetIndex = -1;
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    if (roster[rosterIndex] === target) {
+      targetIndex = rosterIndex;
+      break;
+    }
+  }
+  if (targetIndex < 0) {
+    throw new R824_TYPE_ERROR('target mark recipient is not present in the current roster');
+  }
+  const targetMarkMultiplier = validateTargetMarks(target, targetIndex)
     .filter(mark => String(mark.applierId) === String(actor.id) && mark.turns > 0)
     .reduce((multiplier, mark) => multiplier * mark.multiplier, 1);
 
@@ -4452,9 +4462,11 @@ function preflightCatalogAttackAction(roster, action) {
     retaliationDamage: preview.result.damage.retaliation.dealt,
     ancillaryEvents: clone(preview.result.riderEvents || []),
     targetMarkTransitions: buildTargetMarkTransitions(roster, preview.afterState.combatants, normalized.actorId),
-    targetMarksAfter: preview.afterState.combatants.flatMap(unit => (unit.targetMarks || []).map(mark => ({
-      targetId: String(unit.id), ...clone(mark)
-    }))),
+    targetMarksAfter: preview.afterState.combatants.flatMap((unit, unitIndex) =>
+      validateTargetMarks(unit, unitIndex).map(mark => ({
+        targetId: String(unit.id), ...clone(mark)
+      }))
+    ),
     appliedProcs: clone(preview.result.procs || []),
     timedEffectsAfter: preview.afterState.combatants.flatMap(unit => (unit.effects || []).map(effect => ({
       unitId: unit.id,
