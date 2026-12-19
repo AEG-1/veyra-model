@@ -357,7 +357,7 @@ assert.equal(capturedRuns.length, 4);
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]));
 for (const cell of evaluation.evaluation.worldCells) {
-  const scenario = cell.worldId.endsWith('full-meter') ? scenarios[0] : scenarios[1];
+  const scenario = cell.worldId === 'r824-r389-world-full-meter' ? scenarios[0] : scenarios[1];
   const run = runsByCell.get(scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id);
   assert.ok(run, 'every world-policy cell must retain its exact Engine comparison');
   assert.equal(run.comparison.metadata.syntheticOnly, true);
