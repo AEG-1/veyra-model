@@ -1549,7 +1549,20 @@ function validateSelectionPlan(plan, training, lock, runtime = loadModules(), tr
   }
   return rebuilt;
 }
+function requireR557V4SelectionPlanCapability(plan, operation) {
+  if (!IS_R557_V4) return null;
+  const authorization = isRecord(plan)
+    ? R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan)
+    : null;
+  if (!authorization) {
+    fail(operation + ' requires the exact source-authorized frozen R557.4 selection plan',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
+  return authorization;
+}
+
 function reserveSelectionAttempt(plan, markerPath, runtime = loadModules()) {
+  requireR557V4SelectionPlanCapability(plan, 'model-selection attempt reservation');
   const markerCore = {
     schema: ATTEMPT_SCHEMA,
     planSha256: requireSha(plan.planSha256, 'planSha256'),
@@ -1566,6 +1579,7 @@ function reserveSelectionAttempt(plan, markerPath, runtime = loadModules()) {
   return marker;
 }
 function validateAttemptMarker(marker, plan, runtime = loadModules()) {
+  requireR557V4SelectionPlanCapability(plan, 'model-selection attempt validation');
   if (!isRecord(marker) || marker.schema !== ATTEMPT_SCHEMA
       || marker.disposition !== 'reserved_before_model_selection_root_generation'
       || marker.selectionRootsGenerated !== false
