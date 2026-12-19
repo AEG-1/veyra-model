@@ -225,6 +225,43 @@ function assertMechanicError(fn, field, reason) {
   );
 }
 
+// A valid optional descriptor callback cannot change an already-validated
+// damage input and let the forecast clone/consume the mixed state.
+{
+  const attacker = makeUnit('attacker-readset-window', 'ally');
+  const defender = makeUnit('defender-readset-window', 'enemy');
+  defender.evadeChance = 0.15;
+  const originalPetDefenseRaw = defender.petDefenseRaw;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let mutationCalls = 0;
+  const proxy = new Proxy(defender, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'evadeChance' && mutationCalls === 0) {
+        mutationCalls += 1;
+        const current = originalGetOwnPropertyDescriptor(target, 'petDefenseRaw');
+        Object.defineProperty(target, 'petDefenseRaw', {
+          ...current,
+          value: current.value + 1
+        });
+      }
+      return originalGetOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(
+    () => preview(attacker, proxy),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_CHANGED_DURING_SNAPSHOT'
+      && error.field === 'defender.petDefenseRaw'
+      && error.reason === 'source_changed_during_snapshot',
+    'a valid evadeChance descriptor callback that changes validated petDefenseRaw must reject before clone/Engine resolution'
+  );
+  assert.equal(mutationCalls, 1,
+    'the own-data mutation must occur inside the optional evadeChance descriptor callback');
+  assert.equal(defender.petDefenseRaw, originalPetDefenseRaw + 1,
+    'the caller-published mutation is preserved; the forecast refuses to consume the mixed read set');
+}
+
 // The defender's optional-source Proxy callback must not poison the Array/Map
 // operations used later by cloneRosterGraph and the attack preview.
 {
