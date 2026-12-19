@@ -3224,6 +3224,12 @@ const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischar
 // Ensemble descriptor also exposes describe(), which is metadata API rather
 // than a rollout input. Adapt at this consumer boundary instead of widening
 // normalizeContext() to accept arbitrary methods or metadata.
+const r389StrategicConsumerControlPolicy = Object.freeze({
+  id: r389ControlPolicy.id,
+  version: r389ControlPolicy.version,
+  configSha256: r389ControlPolicy.configSha256,
+  createPolicy: r389ControlPolicy.createPolicy
+});
 const r389StrategicConsumerPolicy = Object.freeze({
   id: r389UltimatePolicy.id,
   version: r389UltimatePolicy.version,
@@ -3235,6 +3241,8 @@ assert.deepEqual(Object.keys(r389StrategicConsumerPolicy).sort(),
   'R389 Strategic Move adapter must expose only the bounded R824 descriptor contract');
 assert.equal(Object.prototype.hasOwnProperty.call(r389StrategicConsumerPolicy, 'describe'), false,
   'R389 metadata methods must not leak into the strict rollout context');
+assert.equal(r389StrategicConsumerControlPolicy.createPolicy, r389ControlPolicy.createPolicy,
+  'R389 control adapter must preserve the original stateful R376 policy factory');
 assert.equal(r389StrategicConsumerPolicy.createPolicy, r389UltimatePolicy.createPolicy,
   'R389 Strategic Move adapter must preserve the original stateful policy factory');
 assert.equal(skillRules.getSkill('Deadeye Release').ultimate, false);
@@ -4012,7 +4020,7 @@ const r389StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
   hypothesisSet: r389ConsumerHypotheses,
   baselineLegalActions: r389PreparedRootCandidates,
   stateWorlds: r389Worlds,
-  opponentPolicies: [r389ControlPolicy, r389StrategicConsumerPolicy],
+  opponentPolicies: [r389StrategicConsumerControlPolicy, r389StrategicConsumerPolicy],
   legalActionsProvider: r389ResponseLegalActionsProvider,
   legalActionProviderIdentity: r389ProviderIdentity,
   maxCells: 4
