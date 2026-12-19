@@ -538,7 +538,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     const invalidTarget = invalidState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
     invalidTarget.debuffCount = invalid;
     assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: invalidState }, 0),
-      /debuffCount must be an own enumerable nonnegative safe integer/);
+      /debuffCount must be an own enumerable nonnegative safe-integer data property/);
   }
   {
     const inheritedState = structuredClone(scenarios[0].initialState);
@@ -558,7 +558,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       get() { getterCalls += 1; return 3; }
     });
     assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: accessorState }, 0),
-      /debuffCount must be an own enumerable nonnegative safe integer/);
+      /debuffCount must be an own enumerable nonnegative safe-integer data property/);
     assert.equal(getterCalls, 0);
   }
   {
@@ -571,7 +571,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       writable: true
     });
     assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: nonEnumerableState }, 0),
-      /debuffCount must be an own enumerable nonnegative safe integer/);
+      /debuffCount must be an own enumerable nonnegative safe-integer data property/);
   }
   assert.equal(rootCandidates.length, 1);
   assert.equal(rootCandidates[0].skill, 'Slash');
