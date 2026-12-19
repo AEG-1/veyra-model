@@ -1586,6 +1586,86 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// A combatant-row Proxy can poison inherited TypeError metadata while the
+// Native snapshot is validating the token/resource own-data ledger. The ledger
+// boundary must preserve its typed failure without invoking the reported getter.
+{
+  const NativeTypeError = TypeError;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'field', 'reason'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, field: 0, reason: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeTypeError.prototype, field);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const sourceActor = roster[0];
+  roster[0] = new Proxy(sourceActor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokens' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeTypeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+        return {
+          get() { getterCalls += 1; return 10; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, action(), {
+      rng: new RandomStream(780),
+      eventKey: 'native-token-ledger-preflight-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) {
+        nativeDefine(NativeTypeError.prototype, field, originalDescriptors[field]);
+      } else {
+        delete NativeTypeError.prototype[field];
+      }
+    }
+  }
+  assert.equal(poisoned, true,
+    'the token descriptor callback must poison TypeError.prototype before ledger rejection');
+  assert.ok(failure instanceof NativeTypeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_LEDGER_STATE_INVALID');
+  assert.equal(failure.field, 'tokens');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'a token ledger accessor must not be invoked');
+  assert.equal(resolverCalls, 0, 'invalid token ledger state must reject before resolver dispatch');
+  assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+    'Native ledger errors must not dispatch through inherited TypeError metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Native ledger failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeTypeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(sourceActor.tokens, 10,
+    'rejected source token balance remains unchanged');
+  assert.equal(sourceActor.resource, 0,
+    'rejected source resource remains unchanged');
+}
+
 // An action Proxy can poison inherited Error metadata before the affordability
 // check. The Engine must still return the typed token failure as own data and
 // must not invoke the resolver or mutate the caller-owned roster.
