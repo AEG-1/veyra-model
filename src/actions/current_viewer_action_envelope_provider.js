@@ -16,6 +16,7 @@ const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescrip
 const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
 const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
 const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const ACTION_ENVELOPE_NUMBER_IS_FINITE = Number.isFinite;
 const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
@@ -163,7 +164,7 @@ function tokenLifecycleValueState(value) {
   if (value === undefined) return 'undefined';
   if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return 'number_nonfinite';
+    if (!ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_NUMBER_IS_FINITE, Number, [value])) return 'number_nonfinite';
     return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
   }
   if (typeof value === 'string') return value.length === 0 ? 'string_empty' : 'string_nonempty';
