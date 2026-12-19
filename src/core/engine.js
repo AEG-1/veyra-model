@@ -956,6 +956,34 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
       combatDamageStatInputFailure(role, field, 'source_changed');
     }
   }
+  // A descriptor callback at the end of the reverse sweep can mutate a stat
+  // that was already checked earlier in that sweep. Confirm the full bounded
+  // set again in forward order before publishing the immutable snapshot.
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const captured = descriptors[index];
+    let current;
+    try {
+      current = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [unit, field]
+      );
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (captured === undefined) {
+      if (current !== undefined) combatDamageStatInputFailure(role, field, 'source_changed');
+      rejectInheritedCombatDamageStat(unit, role, field);
+      continue;
+    }
+    if (current === undefined
+        || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value'])
+        || !ENGINE_OBJECT_IS(current.value, captured.value)
+        || current.enumerable !== captured.enumerable
+        || current.configurable !== captured.configurable
+        || current.writable !== captured.writable) {
+      combatDamageStatInputFailure(role, field, 'source_changed');
+    }
+  }
   return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
