@@ -1168,7 +1168,7 @@ function projectActorPrivateCombatProfile(unit) {
     const proof = r244Proofs && actorObservationHasOwn(r244Proofs, spec.engineField)
       ? r244Proofs[spec.engineField] : null;
     const provenance = proof ? 'r244_same_response_declared'
-      : sourceStates ? 'source_field_state_projection' : 'engine_state_projection';
+      : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection';
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(channels, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
       value: Object.freeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
