@@ -4018,6 +4018,7 @@ function createNativeLegalActionProvider({
       const hypothesisOnlyTokenStartIndex = hypothesisOnlyTokenCandidates.length;
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
+      let lifecycleObservationCandidateCount = 0;
       let unresolvedActionEnvelope = false;
       let healOutcomeState = null;
       let conditionalOutcomeState = null;
@@ -4338,6 +4339,9 @@ function createNativeLegalActionProvider({
         }
         if (tokenReadiness.status === 'blocked' || tokenLifecycleObservation !== null) {
           tokenBoundaryArrayPush(hypothesisOnlyTokenCandidates, action);
+          if (tokenReadiness.status !== 'blocked' && tokenLifecycleObservation !== null) {
+            lifecycleObservationCandidateCount += 1;
+          }
         } else {
           tokenBoundaryArrayPush(legal, action);
         }
@@ -4396,8 +4400,7 @@ function createNativeLegalActionProvider({
       }
       const unresolvedOutcome = unresolvedConditionalOutcome || unresolvedHealOutcome;
       const outcomeUnresolved = unresolvedOutcome !== null;
-      const hasLifecycleOnlyCandidates = tokenLifecycleObservation !== null
-        && tokenReadiness.status !== 'blocked' && hypothesisOnlyGeneratedCount > 0;
+      const hasLifecycleOnlyCandidates = lifecycleObservationCandidateCount > 0;
       const disposition = hasLifecycleOnlyCandidates ? {
         skillName, kind: skill.kind,
         status: 'excluded',
