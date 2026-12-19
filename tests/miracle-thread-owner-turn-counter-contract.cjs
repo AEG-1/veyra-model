@@ -129,6 +129,7 @@ for (const value of [-1, 1.5, NaN, Infinity, '1', null]) {
 }
 
 function assertRejectedWithoutCooldownMutation(actor, reason) {
+  const cooldownDescriptorBefore = Object.getOwnPropertyDescriptor(actor, 'oathShieldCooldown');
   const before = {
     miracleThreadHealCut: actor.miracleThreadHealCut,
     burnTurns: actor.burnTurns,
@@ -149,6 +150,8 @@ function assertRejectedWithoutCooldownMutation(actor, reason) {
   assert.equal(actor.poisonTurns, before.poisonTurns);
   assert.equal(actor.poisoned, before.poisoned);
   assert.equal(actor.dotOwnerStartTicksApplied, before.dotOwnerStartTicksApplied);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'oathShieldCooldown'),
+    cooldownDescriptorBefore, 'failed preflight must preserve the exact cooldown descriptor');
 }
 
 // Oath Shield cooldown is a strict own nonnegative safe-integer counter.
