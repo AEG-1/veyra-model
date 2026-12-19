@@ -1027,11 +1027,13 @@ function verifyBoundWprModel(boundModel) {
   const expected = [
     'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
     'populationContractSha256', 'trainingInitialStateClusters',
-    'trainingInitialStateHashes',
-    ...(identityBound ? ['simulatorIdentity', 'simulatorIdentitySha256'] : []),
-    'calibrationBindingSha256', 'calibrationBinding',
-    'bindingSha256', 'model'
+    'trainingInitialStateHashes'
   ];
+  if (identityBound) {
+    expected.push('simulatorIdentity', 'simulatorIdentitySha256');
+  }
+  expected.push('calibrationBindingSha256', 'calibrationBinding',
+    'bindingSha256', 'model');
   exactKeys(boundModel, expected, 'boundWprModel');
   if (!isRecord(boundModel)
       || (!identityBound && boundModel.schema !== R419_BOUND_MODEL_SCHEMA)) {
