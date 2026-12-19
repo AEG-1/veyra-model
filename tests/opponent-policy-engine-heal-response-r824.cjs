@@ -1160,6 +1160,44 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     assert.equal(run.comparison.metadata.syntheticOnly, true);
     assert.equal(run.comparison.decisions.length, 1);
     assert.equal(run.comparison.traces.length, 5);
+    const responseDiagnosticCell = r391Evaluation.diagnostics.cells.find(row =>
+      row.worldId === cell.worldId
+        && row.opponentPolicyIdentity?.id === cell.opponentPolicyIdentity.id);
+    assert.ok(responseDiagnosticCell,
+      'the R824 diagnostics must expose the exact world/policy cell for the native Heal response');
+    const responseRows = responseDiagnosticCell.opponentResponseActionTracesByCandidate;
+    assert.equal(responseRows.length, run.comparison.traces.length,
+      'the response-action diagnostic must retain all five root candidate traces');
+
+    for (let candidateIndex = 0; candidateIndex < run.comparison.traces.length; candidateIndex += 1) {
+      const trace = run.comparison.traces[candidateIndex];
+      const responseTrace = responseRows[candidateIndex];
+      assert.equal(responseTrace.candidateHandle, 'candidate:' + String(candidateIndex));
+      assert.equal(responseTrace.sourceTrajectorySha256, runner.hashJson(trace.events),
+        'the native response projection must bind the exact Engine trajectory');
+      assert.equal(responseTrace.evidenceClass, 'simulator_assumption');
+      assert.equal(responseTrace.traceEventIndexBasis,
+        'zero_based_position_in_R173_trace_events_array');
+      const healEvent = trace.events.find(event => event.type === 'native_action'
+        && event.actorId === HEALER_ID && event.skill === 'Heal');
+      assert.ok(healEvent,
+        'the Engine trace must contain the existing R391 native Heal action');
+      const projectedHeal = responseTrace.actions.find(action =>
+        action.eventType === 'native_action'
+          && action.actorId === HEALER_ID
+          && action.skill === 'Heal');
+      assert.ok(projectedHeal,
+        'the advertised native_action projection must include the concrete Heal response');
+      assert.equal(projectedHeal.traceEventIndex, trace.events.indexOf(healEvent));
+      assert.equal(projectedHeal.actorId, healEvent.actorId);
+      assert.equal(projectedHeal.actorSide, 'enemy');
+      assert.equal(projectedHeal.skill, healEvent.skill);
+      assert.equal(projectedHeal.targetId, healEvent.targetId);
+      if (Array.isArray(healEvent.targetIds)) {
+        assert.deepEqual(projectedHeal.targetIds,
+          healEvent.targetIds.filter(targetId => typeof targetId === 'string'));
+      }
+    }
 
     for (const trace of run.comparison.traces) {
       const healEvent = trace.events.find(event => event.type === 'native_action'
