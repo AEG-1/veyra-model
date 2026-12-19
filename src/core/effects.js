@@ -9457,7 +9457,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
           beforeDescriptor,
           expectedDescriptor: write
             ? expectedPartyArmorPenDescriptor(write.destination, write.value)
-            : beforeDescriptor
+            : beforeDescriptor,
+          customValidationAfterWrite: sourceSnapshots[snapshotIndex][5]
         };
         transactionCount += 1;
       }
@@ -9481,6 +9482,13 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
             ? row.expectedDescriptor : row.beforeDescriptor;
           if (!samePartyArmorPenDescriptor(actual, expectedDescriptor)) {
             return { write: row, reason: 'postcondition_mismatch' };
+          }
+          if (typeof row.customValidationAfterWrite === 'function') {
+            try {
+              row.customValidationAfterWrite();
+            } catch (cause) {
+              return { write: row, reason: 'postcondition_mismatch', cause };
+            }
           }
         }
         return null;
@@ -9944,6 +9952,333 @@ function ownerTurnAdvanceReentryFailure() {
   });
   throw error;
 }
+function ownerTurnShieldStateFailure(field, reason, cause = null) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Owner-turn shield transition could not be committed from its captured own-data state'
+  );
+  error.code = 'STRATEGY_OWNER_TURN_SHIELD_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  throw error;
+}
+
+function ownerTurnShieldDescriptorMatches(actual, expected) {
+  return timedModifierDescriptorMatches(actual || null, expected || null);
+}
+
+function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, reviveShieldState, {
+  manaShieldTurnsBefore,
+  manaShieldLayerForReceipt,
+  oathShieldLayerForReceipt
+} = {}) {
+  const references = shieldLedger && shieldLedger.sourceReferences;
+  const rootDescriptors = references && references.rootDescriptors;
+  if (!rootDescriptors) ownerTurnShieldStateFailure('shieldLedger', 'missing_source_references');
+
+  const readSet = [];
+  const root = EFFECTS_OBJECT_CREATE(null);
+  const nested = EFFECTS_OBJECT_CREATE(null);
+  const addRead = (target, field, descriptor, label, expectedValue, checkValue = false) => {
+    const beforeDescriptor = descriptor || null;
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+    } catch (cause) {
+      ownerTurnShieldStateFailure(label || field, 'reflection_failure', cause);
+    }
+    if (!ownerTurnShieldDescriptorMatches(actual, beforeDescriptor)) {
+      ownerTurnShieldStateFailure(label || field, 'source_changed_during_preflight');
+    }
+    if (beforeDescriptor) {
+      if (!effectsHasOwnProperty(beforeDescriptor, 'value')) {
+        ownerTurnShieldStateFailure(label || field, 'accessor');
+      }
+      if (checkValue && !EFFECTS_OBJECT_IS(beforeDescriptor.value, expectedValue)) {
+        ownerTurnShieldStateFailure(label || field, 'source_changed_during_preflight');
+      }
+    } else {
+      const inherited = effectsHasInheritedOwnDescriptor(target, field);
+      if (inherited.status !== 'absent') {
+        ownerTurnShieldStateFailure(label || field,
+          inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited_property');
+      }
+    }
+    const entry = {
+      target, field, label: label || field,
+      beforeDescriptor, afterDescriptor: beforeDescriptor, writeIndex: -1
+    };
+    effectsAppendArrayValue(readSet, entry);
+    return entry;
+  };
+
+  const rootFields = [
+    ['shield', true, shieldLedger.aggregate],
+    ['manaShieldTurns', manaShieldTurnsBefore !== undefined, manaShieldTurnsBefore],
+    ['manaShieldLayer', Boolean(mana), mana ? mana.layer : undefined],
+    ['oathShieldLayer', Boolean(oath), oath ? oath.layer : undefined],
+    ['reviveShieldTurns', Boolean(reviveShieldState),
+      reviveShieldState ? reviveShieldState.turnsRemaining : undefined],
+    ['reviveShieldAmount', Boolean(reviveShieldState),
+      reviveShieldState ? reviveShieldState.remaining : undefined]
+  ];
+  for (let index = 0; index < rootFields.length; index += 1) {
+    const [field, checkValue, expectedValue] = rootFields[index];
+    root[field] = addRead(unit, field, rootDescriptors[field], field, expectedValue, checkValue);
+  }
+
+  const addLayerReads = (key, layer, fields) => {
+    if (!layer) return;
+    const rows = EFFECTS_OBJECT_CREATE(null);
+    for (let index = 0; index < fields.length; index += 1) {
+      const [field, expectedValue] = fields[index];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(layer, field);
+      } catch (cause) {
+        ownerTurnShieldStateFailure(key + '.' + field, 'reflection_failure', cause);
+      }
+      if (!descriptor) ownerTurnShieldStateFailure(key + '.' + field, 'missing_own_data');
+      if (!effectsHasOwnProperty(descriptor, 'value')) {
+        ownerTurnShieldStateFailure(key + '.' + field, 'accessor');
+      }
+      if (!EFFECTS_OBJECT_IS(descriptor.value, expectedValue)) {
+        ownerTurnShieldStateFailure(key + '.' + field, 'source_changed_during_preflight');
+      }
+      rows[field] = addRead(layer, field, descriptor, key + '.' + field, expectedValue, true);
+    }
+    nested[key] = rows;
+  };
+
+  addLayerReads('manaShieldLayer', mana && mana.layer, [
+    ['remaining', mana && mana.remaining],
+    ['grantedTotal', mana && mana.grantedTotal],
+    ['turnsRemaining', mana && mana.turnsRemaining]
+  ]);
+  addLayerReads('oathShieldLayer', oath && oath.layer, [
+    ['remaining', oath && oath.remaining],
+    ['capacity', oath && oath.capacity],
+    ['turnsRemaining', oath && oath.turnsRemaining]
+  ]);
+
+  const writes = [];
+  const stage = (entry, value) => {
+    if (!entry) ownerTurnShieldStateFailure('destination', 'missing_snapshot');
+    const before = entry.beforeDescriptor;
+    if (before) {
+      if (!effectsHasOwnProperty(before, 'value')) {
+        ownerTurnShieldStateFailure(entry.label, 'accessor');
+      }
+      if (before.writable !== true) ownerTurnShieldStateFailure(entry.label, 'not_writable');
+      if (EFFECTS_OBJECT_IS(before.value, value)) return;
+      entry.afterDescriptor = { ...before, value };
+    } else {
+      const inherited = effectsHasInheritedOwnDescriptor(entry.target, entry.field);
+      if (inherited.status !== 'absent') {
+        ownerTurnShieldStateFailure(entry.label,
+          inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited_property');
+      }
+      let extensible;
+      try {
+        extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(entry.target);
+      } catch (cause) {
+        ownerTurnShieldStateFailure(entry.label, 'reflection_failure', cause);
+      }
+      if (!extensible) ownerTurnShieldStateFailure(entry.label, 'not_extensible');
+      entry.afterDescriptor = { value, writable: true, enumerable: true, configurable: true };
+    }
+    entry.writeIndex = writes.length;
+    effectsAppendArrayValue(writes, {
+      target: entry.target, field: entry.field, label: entry.label,
+      beforeDescriptor: before, afterDescriptor: entry.afterDescriptor, value
+    });
+  };
+
+  const manaShieldTurnsAfter = mana ? mana.turnsRemaining - 1 : manaShieldTurnsBefore;
+  let manaShieldLayerAfter = manaShieldLayerForReceipt;
+  if (mana) {
+    stage(root.manaShieldTurns, manaShieldTurnsAfter);
+    stage(nested.manaShieldLayer.turnsRemaining, manaShieldTurnsAfter);
+    if (manaShieldTurnsAfter === 0) {
+      stage(root.manaShieldLayer, null);
+      manaShieldLayerAfter = null;
+    } else {
+      manaShieldLayerAfter = { ...manaShieldLayerForReceipt, turnsRemaining: manaShieldTurnsAfter };
+    }
+  }
+
+  const oathTurnsAfter = oath ? oath.turnsRemaining - 1 : null;
+  let oathShieldExpired = 0;
+  let oathShieldLayerAfter = oathShieldLayerForReceipt;
+  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
+  if (oath) {
+    stage(nested.oathShieldLayer.turnsRemaining, oathTurnsAfter);
+    if (oathTurnsAfter === 0) {
+      oathShieldExpired = oath.remaining;
+      shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+        0, shieldRemainingAfterOwnerTurn - oathShieldExpired
+      );
+      stage(root.oathShieldLayer, null);
+      oathShieldLayerAfter = null;
+    } else {
+      oathShieldLayerAfter = { ...oathShieldLayerForReceipt, turnsRemaining: oathTurnsAfter };
+    }
+  }
+
+  let reviveShieldExpired = 0;
+  const reviveTurnsBefore = reviveShieldState ? reviveShieldState.turnsRemaining : 0;
+  if (reviveTurnsBefore > 0) {
+    const reviveTurnsAfter = reviveTurnsBefore - 1;
+    stage(root.reviveShieldTurns, reviveTurnsAfter);
+    if (reviveTurnsAfter === 0) {
+      reviveShieldExpired = reviveShieldState.remaining;
+      if (reviveShieldExpired > 0) {
+        shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+          0, shieldRemainingAfterOwnerTurn - reviveShieldExpired
+        );
+      }
+      stage(root.reviveShieldAmount, 0);
+    }
+  }
+  if (!EFFECTS_OBJECT_IS(shieldRemainingAfterOwnerTurn, shieldLedger.aggregate)) {
+    stage(root.shield, shieldRemainingAfterOwnerTurn);
+  }
+
+  return {
+    unit, readSet, writes,
+    manaShieldTurnsAfter, manaShieldLayerAfter,
+    oathShieldLayerAfter, oathShieldExpired, reviveShieldExpired,
+    shieldRemainingAfterOwnerTurn
+  };
+}
+
+function assertOwnerTurnShieldTransitionState(plan, phase, completedWriteCount = plan.writes.length) {
+  for (let index = 0; index < plan.readSet.length; index += 1) {
+    const row = plan.readSet[index];
+    const expected = phase === 'before'
+      ? row.beforeDescriptor
+      : row.writeIndex >= 0 && row.writeIndex < completedWriteCount
+        ? row.afterDescriptor : row.beforeDescriptor;
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row.target, row.field);
+    } catch (cause) {
+      ownerTurnShieldStateFailure(row.label, 'reflection_failure', cause);
+    }
+    if (!ownerTurnShieldDescriptorMatches(actual, expected)) {
+      ownerTurnShieldStateFailure(row.label,
+        phase === 'before' ? 'source_changed_after_preflight' : 'postcondition_mismatch');
+    }
+    if (!expected) {
+      const inherited = effectsHasInheritedOwnDescriptor(row.target, row.field);
+      if (inherited.status !== 'absent') {
+        ownerTurnShieldStateFailure(row.label,
+          inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited_property');
+      }
+    }
+  }
+}
+
+function restoreOwnerTurnShieldTransition(plan, attemptedWriteCount) {
+  let failure = null;
+  for (let index = attemptedWriteCount - 1; index >= 0; index -= 1) {
+    const write = plan.writes[index];
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(write.target, write.field);
+    } catch (cause) {
+      if (!failure) failure = { field: write.label, cause };
+      continue;
+    }
+    if (ownerTurnShieldDescriptorMatches(actual, write.beforeDescriptor)) continue;
+    if (!ownerTurnShieldDescriptorMatches(actual, write.afterDescriptor)) {
+      if (!failure) failure = { field: write.label };
+      continue;
+    }
+    try {
+      if (write.beforeDescriptor) {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+      } else {
+        EFFECTS_REFLECT_DELETE_PROPERTY(write.target, write.field);
+      }
+    } catch (cause) {
+      if (!failure) failure = { field: write.label, cause };
+    }
+  }
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    try {
+      assertOwnerTurnShieldTransitionState(plan, 'before');
+    } catch (cause) {
+      if (!failure) failure = { field: cause.field || 'shield', cause };
+    }
+  }
+  if (failure) ownerTurnShieldStateFailure(failure.field, 'rollback_failure', failure.cause || null);
+}
+
+function commitOwnerTurnShieldTransition(plan) {
+  for (let pass = 0; pass < 4; pass += 1) {
+    assertOwnerTurnShieldTransitionState(plan, 'before');
+  }
+
+  let attemptedWriteCount = 0;
+  let commitFailure = null;
+  for (let index = 0; index < plan.writes.length; index += 1) {
+    const write = plan.writes[index];
+    attemptedWriteCount = index + 1;
+    let accepted = false;
+    try {
+      accepted = EFFECTS_REFLECT_SET(write.target, write.field, write.value);
+    } catch (cause) {
+      commitFailure = { field: write.label, reason: 'write_failure', cause };
+      break;
+    }
+    if (!accepted) {
+      commitFailure = { field: write.label, reason: 'write_failure' };
+      break;
+    }
+    try {
+      for (let pass = 0; pass < 2; pass += 1) {
+        assertOwnerTurnShieldTransitionState(plan, 'mixed', attemptedWriteCount);
+      }
+    } catch (cause) {
+      commitFailure = { field: cause.field || write.label, reason: 'write_failure', cause };
+      break;
+    }
+  }
+
+  if (!commitFailure) {
+    try {
+      for (let pass = 0; pass < 4; pass += 1) {
+        assertOwnerTurnShieldTransitionState(plan, 'after');
+      }
+    } catch (cause) {
+      commitFailure = { field: cause.field || 'shield', reason: 'write_failure', cause };
+    }
+  }
+
+  if (commitFailure) {
+    try {
+      restoreOwnerTurnShieldTransition(plan, attemptedWriteCount);
+    } catch (rollbackError) {
+      ownerTurnShieldStateFailure(rollbackError.field || commitFailure.field, 'rollback_failure', rollbackError);
+    }
+    ownerTurnShieldStateFailure(commitFailure.field, commitFailure.reason, commitFailure.cause || null);
+  }
+
+  let rolledBack = false;
+  return {
+    rollback() {
+      if (rolledBack) return;
+      for (let pass = 0; pass < 4; pass += 1) {
+        assertOwnerTurnShieldTransitionState(plan, 'after');
+      }
+      restoreOwnerTurnShieldTransition(plan, plan.writes.length);
+      rolledBack = true;
+    }
+  };
+}
+
 function advanceOwnerTurn(unit) {
   const canTrackOwnerTurnAdvance = unit !== null
     && (typeof unit === 'object' || typeof unit === 'function');
@@ -9962,7 +10297,7 @@ function advanceOwnerTurn(unit) {
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
-  const shieldLedger = inspectShieldLedger(unit);
+  const shieldLedger = inspectShieldLedger(unit, true);
   const reviveLayer = shieldLedger.activeLayers.find(layer => layer.key === 'revive');
   const reviveShieldState = shieldLedger.layers.find(layer => layer.key === 'revive') || null;
   if (reviveLayer && (shieldLedger.genericRemaining > SHIELD_EPSILON
@@ -9980,7 +10315,8 @@ function advanceOwnerTurn(unit) {
   const oath = validateOathShieldLayerState(unit);
   const mana = validateManaShieldLayerState(unit);
   const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
-  const manaShieldTurnsDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'manaShieldTurns');
+  const shieldRootDescriptors = shieldLedger.sourceReferences.rootDescriptors;
+  const manaShieldTurnsDescriptor = shieldRootDescriptors.manaShieldTurns;
   if (manaShieldTurnsDescriptor
       && !effectsHasOwnProperty(manaShieldTurnsDescriptor, 'value')) {
     const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
@@ -9995,6 +10331,18 @@ function advanceOwnerTurn(unit) {
     ? manaShieldTurnsDescriptor.value : undefined;
   const manaShieldLayerForReceipt = mana ? { ...mana.layer } : null;
   const oathShieldLayerForReceipt = oath ? { ...oath.layer } : null;
+  const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
+    unit, shieldLedger, oath, mana, reviveShieldState, {
+      manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt
+    }
+  );
+  let ownerTurnShieldExpectedPhase = 'before';
+  const validateOwnerTurnShieldCurrent = () =>
+    assertOwnerTurnShieldTransitionState(ownerTurnShieldPlan, ownerTurnShieldExpectedPhase);
+  const validateOwnerTurnShieldAfter = () =>
+    assertOwnerTurnShieldTransitionState(ownerTurnShieldPlan, 'after');
+  const validateOwnerTurnShieldBefore = () =>
+    assertOwnerTurnShieldTransitionState(ownerTurnShieldPlan, 'before');
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
@@ -10087,6 +10435,7 @@ function advanceOwnerTurn(unit) {
     ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
   let partyArmorPenTurnAfter = null;
   let recipientTimedEffectCommit = null;
+  let ownerTurnShieldCommit = null;
   try {
     const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
       ['oathShieldCooldown', oathShieldCooldownState, null,
@@ -10094,7 +10443,9 @@ function advanceOwnerTurn(unit) {
         oathShieldCooldownAfter],
       ['miracleThreadHealCut', miracleThreadHealCutState, 0,
         () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
-        miracleThreadHealCutAfter]
+        miracleThreadHealCutAfter],
+      ['ownerTurnShieldTransition', { descriptor: null, value: undefined }, null,
+        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAfter]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10121,9 +10472,17 @@ function advanceOwnerTurn(unit) {
     if (dotOwnerTurnWasPrepared) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
+
+    ownerTurnShieldCommit = commitOwnerTurnShieldTransition(ownerTurnShieldPlan);
+    ownerTurnShieldExpectedPhase = 'after';
+
     if (recipientTimedEffectPlan) {
       recipientTimedEffectCommit = commitTimedModifierPlans(
-        [recipientTimedEffectPlan], { retainRollback: true }
+        [recipientTimedEffectPlan], {
+          retainRollback: true,
+          additionalCommitValidation: validateOwnerTurnShieldAfter,
+          additionalRollbackValidation: validateOwnerTurnShieldBefore
+        }
       );
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
@@ -10139,10 +10498,16 @@ function advanceOwnerTurn(unit) {
       statusRollbackError = rollbackError;
     }
 
-    // Restore timed effects last: the owner-status rollback above can itself
-    // invoke caller Proxy callbacks. The timer transaction's final precondition
-    // sweep must run after those callbacks so it never overwrites a competing
-    // effects parent or row published during status restoration.
+    let shieldRollbackError = null;
+    if (ownerTurnShieldCommit) {
+      try {
+        ownerTurnShieldCommit.rollback();
+      } catch (rollbackError) {
+        shieldRollbackError = rollbackError;
+      }
+    }
+    ownerTurnShieldExpectedPhase = 'before';
+
     let timedEffectRollbackError = null;
     if (recipientTimedEffectCommit) {
       try {
@@ -10151,11 +10516,19 @@ function advanceOwnerTurn(unit) {
         timedEffectRollbackError = rollbackError;
       }
     }
-    if (statusRollbackError) {
-      if (timedEffectRollbackError) statusRollbackError.cause = timedEffectRollbackError;
-      throw statusRollbackError;
+    const rollbackError = statusRollbackError || shieldRollbackError || timedEffectRollbackError;
+    if (rollbackError) {
+      if (rollbackError !== statusRollbackError) {
+        rollbackError.cause = statusRollbackError || ownerTurnCommitError;
+      }
+      if (rollbackError !== shieldRollbackError && shieldRollbackError) {
+        rollbackError.cause = shieldRollbackError;
+      }
+      if (rollbackError !== timedEffectRollbackError && timedEffectRollbackError) {
+        rollbackError.cause = timedEffectRollbackError;
+      }
+      throw rollbackError;
     }
-    if (timedEffectRollbackError) throw timedEffectRollbackError;
     throw ownerTurnCommitError;
   }
   const dotDurationAfter = {
@@ -10164,56 +10537,11 @@ function advanceOwnerTurn(unit) {
     bleedTurns: bleedTurnsAfter,
     bleedStacks: bleedStacksAfter
   };
-  let manaShieldTurnsAfter = manaShieldTurnsBefore;
-  let manaShieldLayerAfter = manaShieldLayerForReceipt;
-  if (mana) {
-    manaShieldTurnsAfter = mana.turnsRemaining - 1;
-    mana.layer.turnsRemaining = manaShieldTurnsAfter;
-    manaShieldLayerAfter.turnsRemaining = manaShieldTurnsAfter;
-    unit.manaShieldTurns = manaShieldTurnsAfter;
-    if (manaShieldTurnsAfter === 0) {
-      unit.manaShieldLayer = null;
-      manaShieldLayerAfter = null;
-    }
-  }
-  // Captures expose duration_full_turns=2 and status counters of 1/2; this
-  // runtime interpretation advances the recipient's own-turn clock.
-  let oathShieldExpired = 0;
-  let oathShieldLayerAfter = oathShieldLayerForReceipt;
-  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
-  if (oath) {
-    const oathTurnsAfter = oath.turnsRemaining - 1;
-    oath.layer.turnsRemaining = oathTurnsAfter;
-    oathShieldLayerAfter.turnsRemaining = oathTurnsAfter;
-    if (oathTurnsAfter === 0) {
-      oathShieldExpired = oath.remaining;
-      shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
-        0, shieldRemainingAfterOwnerTurn - oathShieldExpired
-      );
-      unit.shield = shieldRemainingAfterOwnerTurn;
-      unit.oathShieldLayer = null;
-      oathShieldLayerAfter = null;
-    }
-  }
-  let reviveShieldExpired = 0;
-  const reviveTurnsBefore = reviveShieldState ? reviveShieldState.turnsRemaining : 0;
-  if (reviveTurnsBefore > 0) {
-    const reviveTurnsAfter = reviveTurnsBefore - 1;
-    unit.reviveShieldTurns = reviveTurnsAfter;
-    if (reviveTurnsAfter === 0) {
-      // A positive Revive layer was proven to be the only active/aggregate
-      // shield source above. Remove its exact residual; a depleted Revive
-      // clock may coexist with a later shield grant and therefore expires 0.
-      reviveShieldExpired = reviveShieldState.remaining;
-      if (reviveShieldExpired > 0) {
-        shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
-          0, shieldRemainingAfterOwnerTurn - reviveShieldExpired
-        );
-        unit.shield = shieldRemainingAfterOwnerTurn;
-      }
-      unit.reviveShieldAmount = 0;
-    }
-  }
+  const manaShieldTurnsAfter = ownerTurnShieldPlan.manaShieldTurnsAfter;
+  const manaShieldLayerAfter = ownerTurnShieldPlan.manaShieldLayerAfter;
+  const oathShieldExpired = ownerTurnShieldPlan.oathShieldExpired;
+  const oathShieldLayerAfter = ownerTurnShieldPlan.oathShieldLayerAfter;
+  const reviveShieldExpired = ownerTurnShieldPlan.reviveShieldExpired;
   return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
     manaShieldLayer: manaShieldLayerAfter,
     oathShieldExpired, reviveShieldExpired,
@@ -10495,7 +10823,7 @@ function inspectTimedModifierWriteDestinations(allWrites, expectedKey, mismatchR
   return null;
 }
 
-function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
+function commitTimedModifierPlans(plans, { retainRollback = false, additionalCommitValidation = null, additionalRollbackValidation = null } = {}) {
   const counterWrites = [];
   const parentWrites = [];
   for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
@@ -10627,6 +10955,17 @@ function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
         'nextDescriptor', 'write_failure', 'source_changed_during_commit',
         pass % 2 === 1
       );
+      if (!commitFailure && typeof additionalCommitValidation === 'function') {
+        try {
+          additionalCommitValidation();
+        } catch (cause) {
+          commitFailure = {
+            write: { unitIndex: 0, effectIndex: null, field: 'ownerTurnShield' },
+            reason: 'additional_state_changed',
+            cause
+          };
+        }
+      }
       if (commitFailure) break;
     }
   }
@@ -10649,6 +10988,17 @@ function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
             'rollback_source_changed',
             pass % 2 === 1
           );
+          if (!preconditionFailure && typeof additionalRollbackValidation === 'function') {
+            try {
+              additionalRollbackValidation();
+            } catch (cause) {
+              preconditionFailure = {
+                write: { unitIndex: 0, effectIndex: null, field: 'ownerTurnShield' },
+                reason: 'rollback_destination_changed',
+                cause
+              };
+            }
+          }
           if (preconditionFailure) break;
         }
         if (preconditionFailure) {
@@ -10689,6 +11039,17 @@ function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
             'source_changed_during_rollback',
             pass % 2 === 1
           );
+          if (!rollbackFailure && typeof additionalRollbackValidation === 'function') {
+            try {
+              additionalRollbackValidation();
+            } catch (cause) {
+              rollbackFailure = {
+                write: { unitIndex: 0, effectIndex: null, field: 'ownerTurnShield' },
+                reason: 'rollback_failure',
+                cause
+              };
+            }
+          }
           if (rollbackFailure) break;
         }
         if (rollbackFailure) {
