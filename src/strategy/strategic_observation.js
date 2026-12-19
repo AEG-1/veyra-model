@@ -2044,6 +2044,12 @@ function cloneActorObservableLegalAction(action) {
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;
+    if (key === 'currentViewerSkillDescriptor' || key === 'legalityEvidence') {
+      // Readiness is transferred by its opaque WeakMap capability below.
+      // Raw descriptors and their duplicated identity echo do not cross into
+      // the detached actor-observable action graph.
+      continue;
+    }
     if (key === 'healMultiplier' || key === 'healMultiplierComplete'
         || key === 'healMultiplierStage') {
       // Preserve Heal inputs only as primitive own data; never invoke their accessors.
