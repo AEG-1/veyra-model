@@ -4093,6 +4093,49 @@ try {
   assert.equal(poisonedArtifactError?.code, 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
     'a root Proxy that poisons ambient descriptor and array intrinsics is rejected');
 
+  // A caller-controlled descriptor callback can also install an inherited
+  // numeric setter without changing the Array.prototype identity or the
+  // captured Array methods. The graph copier must publish scratch and output
+  // array slots through captured defineProperty rather than [[Set]].
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeDeleteProperty = Reflect.deleteProperty;
+  const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let arraySlotPoisonTriggered = false;
+  let inheritedArraySlotSetterCalls = 0;
+  let inheritedSetterSnapshot = null;
+  const arraySlotPoisonArtifact = new Proxy(privateResearchModelArtifact, {
+    getOwnPropertyDescriptor(target, key) {
+      if (!arraySlotPoisonTriggered) {
+        arraySlotPoisonTriggered = true;
+        nativeDefineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          set() {
+            inheritedArraySlotSetterCalls += 1;
+            throw new Error('inherited Array.prototype[0] setter must not receive detached graph publication');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    inheritedSetterSnapshot =
+      PolicyRuntime.validateOwnerPrivateActionValueResearchModel(arraySlotPoisonArtifact);
+  } finally {
+    if (originalArrayZeroDescriptor) {
+      nativeDefineProperty(Array.prototype, '0', originalArrayZeroDescriptor);
+    } else {
+      nativeDeleteProperty(Array.prototype, '0');
+    }
+  }
+  assert.equal(arraySlotPoisonTriggered, true,
+    'the source descriptor callback must install the inherited numeric setter');
+  assert.equal(inheritedArraySlotSetterCalls, 0,
+    'graph snapshot scratch and output arrays must bypass inherited numeric setters');
+  assert.equal(inheritedSetterSnapshot.featureNames.length,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length,
+    'the detached graph snapshot remains complete after the inherited setter is installed');
 
   const mutableResearchRun = {
     ...syntheticResearchRun,
