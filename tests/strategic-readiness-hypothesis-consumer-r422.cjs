@@ -20,6 +20,8 @@ assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypotheses,
 assert.equal(Consumer.READINESS_RANKINGS_RESULT_SCHEMA, ReadinessRankings.RESULT_SCHEMA);
 assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings,
   ReadinessRankings.scoreStrategicMovesAcrossReadinessHypothesisRankings);
+assert.equal(typeof ConsumerModule.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis, 'function');
+assert.equal(typeof ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings, 'function');
 
 const baselineState = [
   {
@@ -619,6 +621,8 @@ assert.equal(rankingResult.readinessRankings.length, 5);
 const ignoredRanking = rankingResult.readinessRankings.find(row => row.id === 'descriptor_ignored');
 assert.equal(ignoredRanking.candidateRankings.length, 2);
 assert.equal(ignoredRanking.candidateRankings.length, ignoredRanking.candidateCount);
+assert.deepEqual(ignoredRanking.candidateRankings.map(row => row.candidateIndex), [0, 1],
+  'readiness rankings retain zero-based ordinals into the exact baseline candidate array');
 assert.equal(ignoredRanking.candidateRankings[0].worstCaseScore,
   ignoredRanking.candidateRankings[1].worstCaseScore,
   'two distinct action identities with identical Heal execution inputs must produce a deterministic score tie');
@@ -653,4 +657,30 @@ assert.equal(positiveCooldownRanking.candidateRankings.some(row =>
   positiveCooldownRanking.blockedCandidateHandles.includes(row.candidateHandle)), false,
   'an explicit positive cooldown blocks only the second tied candidate in its named interpretation');
 
-console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
+// The browser transport already owns this exact mechanics ranking. Its
+// readiness display projection must not invoke the world scorer again.
+const reusedReadinessAnalysis =
+  ConsumerModule.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(
+    rankingResult.baselineAnalysis);
+const reusedReadinessRankings =
+  ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings(
+    reusedReadinessAnalysis);
+assert.deepEqual(
+  reusedReadinessRankings.readinessRankings.map(profile => ({
+    id: profile.id,
+    candidateRankings: profile.candidateRankings.map(row => ({
+      candidateIndex: row.candidateIndex, rank: row.rank, worstCaseScore: row.worstCaseScore
+    }))
+  })),
+  rankingResult.readinessRankings.map(profile => ({
+    id: profile.id,
+    candidateRankings: profile.candidateRankings.map(row => ({
+      candidateIndex: row.candidateIndex, rank: row.rank, worstCaseScore: row.worstCaseScore
+    }))
+  })),
+  'projection over the already-computed baseline ranking is identical to the standalone API result'
+);
+assert.equal(reusedReadinessRankings.liveSubmissionAuthorized, false);
+assert.equal(reusedReadinessRankings.probabilitiesAssigned, false);
+
+console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, projection reuse, stable candidate ordinals, unweighted readiness sensitivity, unknown-state abstention, no inferred legality or live submission');
