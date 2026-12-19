@@ -10583,6 +10583,15 @@ function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
         failure.write.field, failure.reason
       );
     }
+    if (typeof additionalCommitValidation === 'function') {
+      try {
+        additionalCommitValidation();
+      } catch (cause) {
+        throw timedModifierStateError(
+          0, null, 'ownerTurnShield', 'additional_state_changed'
+        );
+      }
+    }
   }
 
   let commitFailure = null;

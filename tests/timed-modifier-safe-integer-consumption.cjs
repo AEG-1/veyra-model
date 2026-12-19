@@ -992,4 +992,75 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
+// A descriptor-valid Mana Shield layer Proxy that acknowledges but drops
+// the nested owner-turn clock write must abort the complete owner-end prelude.
+// The root Mana counter is staged first, exercising partial shield rollback.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-mana-shield-rollback', 'ally', [row]);
+  target.manaShieldLayer = {
+    remaining: 0,
+    grantedTotal: 100,
+    turnsRemaining: 2
+  };
+  target.manaShieldTurns = 2;
+  const rawLayer = target.manaShieldLayer;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value, receiver) {
+      if (key === 'turnsRemaining') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  Object.assign(target, {
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    bleedStacks: 2,
+    bleedTurns: 2,
+    dotOwnerStartTicksApplied: true,
+    miracleThreadHealCut: 2,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 2,
+    partyArmorPenBuff: 0.10,
+    partyArmorPenApplierId: 'timed-recipient-mana-shield-applier',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 0.10
+  });
+
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+  const fields = [
+    'shield', 'manaShieldTurns', 'manaShieldLayer',
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'bleedStacks', 'bleedTurns', 'dotOwnerStartTicksApplied',
+    'miracleThreadHealCut', 'oathShieldCooldown',
+    'partyArmorPenTurns', 'partyArmorPenBuff', 'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const before = Object.fromEntries(fields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+  const layerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_SHIELD_STATE_INVALID'
+      && error.field === 'manaShieldLayer.turnsRemaining'
+      && error.reason === 'write_failure');
+  assert.strictEqual(target.effects, originalEffects,
+    'recipient timed-effect parent remains unchanged after a shield transition rejects');
+  assert.strictEqual(target.effects[0], row);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'recipient timed-effect counter remains at its original descriptor');
+  assert.strictEqual(target.manaShieldLayer, proxyLayer,
+    'the original Mana Shield layer identity remains published');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), layerTurns,
+    'the nested Mana Shield layer clock remains unchanged');
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'owner-turn rejection restores exact descriptor for ' + field);
+  }
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
