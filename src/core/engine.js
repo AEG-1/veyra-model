@@ -1571,8 +1571,14 @@ function cloneCombatantSnapshot(value) {
     if (snapshotError && snapshotError.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') {
       throw snapshotError;
     }
-    fail('stunTurns', 'reflection_failure',
-      'Combatant snapshot contains an uninspectable combatant graph');
+    const error = new ENGINE_TYPE_ERROR(
+      'Combatant snapshot contains an uninspectable combatant graph'
+    );
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = 'reflection_failure';
+    error.cause = snapshotError;
+    throw error;
   }
 }
 
