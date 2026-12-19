@@ -23,6 +23,8 @@ const R385_NUMERIC_STRING_PATTERN = /^[-+]?(?:\d+\.?\d*|\.\d+)$/;
 function r385Apply(fn, receiver, args) {
   return R385_REFLECT_APPLY(fn, receiver, args);
 }
+// Use indexed traversal rather than Array.prototype callbacks. This module
+// is lazily loaded in the page realm and cannot assume those methods are pristine.
 function r385ArrayFilter(array, callback) {
   const result = [];
   for (let index = 0; index < array.length; index += 1) {
