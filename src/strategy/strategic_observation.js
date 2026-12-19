@@ -1560,7 +1560,10 @@ function getActorObservableR244ProfileBinding(observation) {
     actorSide: binding.actorSide,
     viewerUserId: binding.viewerUserId,
     pageUserId: binding.pageUserId,
-    pageUserIdType: binding.pageUserIdType
+    pageUserIdType: binding.pageUserIdType,
+    // This opaque token is returned only to internal feature consumers. It is
+    // never written into the observation graph or the learned feature vector.
+    sourceResponseIdentity: binding.sourceResponseIdentity
   });
 }
 
@@ -1737,7 +1740,10 @@ function projectLegalActions(
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET,
         ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION,
-        [projected, readiness]
+        [projected, Object.freeze({
+          sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
+          readiness
+        })]
       );
     }
     return projected;
@@ -1909,11 +1915,15 @@ function projectVeyraDecisionObservation({
   };
 }
 
-function readCurrentViewerSkillReadiness(action) {
+function readCurrentViewerSkillReadiness(action, expectedSourceResponseIdentity = null) {
   if (!action || typeof action !== 'object') return null;
-  return ACTOR_OBSERVATION_REFLECT_APPLY(
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION, [action]
-  ) || null;
+  );
+  if (!binding || !binding.sourceResponseIdentity
+      || (expectedSourceResponseIdentity !== null
+        && binding.sourceResponseIdentity !== expectedSourceResponseIdentity)) return null;
+  return binding.readiness;
 }
 
 function deepFreezeSelectorInput(value) {
