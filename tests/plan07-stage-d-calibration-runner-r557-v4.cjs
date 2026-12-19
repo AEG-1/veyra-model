@@ -602,6 +602,24 @@ assert.equal(bootstrapA.requestedReplicates, 80);
 assert.ok(bootstrapA.validReplicates >= 64);
 assert.ok(Object.hasOwn(bootstrapA.intervals, 'adaptiveEce'));
 assert.ok(Object.hasOwn(bootstrapA.intervals, 'precisionRecallAuc'));
+for (const key of ['prevalence', 'brierBaseline', 'brierSkillScore',
+  'logLossBaseline', 'logLossSkillScore']) {
+  const interval = bootstrapA.intervals[key];
+  assert.ok(interval, key + ' should have an independent-root bootstrap interval');
+  assert.ok(Number.isFinite(interval.lower) && Number.isFinite(interval.upper));
+  assert.equal(interval.validReplicates, bootstrapA.requestedReplicates);
+}
+// One-class resamples have a prevalence reference score but no defined skill
+// denominator. They must not be reported as zero-skill observations.
+const oneClassRows = Array.from({ length: 12 }, (_, cluster) => ({
+  cluster: 'one-class-root-' + cluster, y: 1, p: 0.8
+}));
+const oneClassBootstrap = Runner.clusterBootstrapIntervals(oneClassRows, 80);
+assert.ok(oneClassBootstrap.validReplicates >= 64);
+assert.equal(oneClassBootstrap.intervals.prevalence.lower, 1);
+assert.equal(oneClassBootstrap.intervals.brierBaseline.lower, 0);
+assert.equal(oneClassBootstrap.intervals.brierSkillScore, null);
+assert.equal(oneClassBootstrap.intervals.logLossSkillScore, null);
 
 assert.throws(() => Runner.parseArgs([]), error => error.code === 'R495_V4_ARGUMENT_INVALID');
 assert.throws(() => Runner.parseArgs([

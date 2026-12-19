@@ -1166,8 +1166,13 @@ function clusterBootstrapIntervals(rows, requestedReplicates = BOOTSTRAP_REPLICA
     state ^= state << 5;
     return (state >>> 0) / 0x100000000;
   };
+  // Recompute skill scores against each resample's own prevalence baseline.
+  // This keeps the uncertainty interval paired with the natural-prevalence forecast.
   const metrics = {
-    brier: [], logLoss: [], ece: [], adaptiveEce: [], rocAuc: [], precisionRecallAuc: [], calibrationIntercept: [], calibrationSlope: []
+    prevalence: [], brier: [], brierBaseline: [], brierSkillScore: [],
+    logLoss: [], logLossBaseline: [], logLossSkillScore: [],
+    ece: [], adaptiveEce: [], rocAuc: [], precisionRecallAuc: [],
+    calibrationIntercept: [], calibrationSlope: []
   };
   let validReplicates = 0;
   for (let replicate = 0; replicate < requestedReplicates; replicate++) {
