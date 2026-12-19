@@ -11239,10 +11239,20 @@ function assertEngineOwnedBlackSkyRainParticipant(participant, label) {
       'Black Sky rain ' + label + ' must retain its Engine-owned ordinary prototype');
   }
 }
-function blackSkyRainQueueFailure(reason, message) {
+function blackSkyRainQueueFailure(reason, message, field = null) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message);
-  error.code = 'STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID';
-  error.reason = reason;
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  if (field !== null) {
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: field, writable: true, enumerable: true, configurable: true
+    });
+  }
   throw error;
 }
 const BLACK_SKY_RAIN_ROW_FIELDS = [
@@ -11580,28 +11590,480 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   commitBlackSkyRainQueue(owner, preparedQueue);
   return { rainDamage: amount, turns, queued: true, refreshed: preparedQueue.refreshed, immediate };
 }
-function tickBlackSkyRainWhenDue(owner, combatants) {
-  if (!owner || !EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
-  if (!EFFECTS_ARRAY_IS_ARRAY(combatants)) throw new TypeError('Black Sky rain requires the current combatant list');
-  const byId = new Map(combatants.map(unit => [String(unit.id), unit]));
-  const events = [];
-  for (const effect of owner.blackSkyRainQueue) {
-    if (!(effect.turnsRemaining > 0)) continue;
-    const target = byId.get(String(effect.targetId));
-    if (target && target.alive) {
-      const input = effect.damage * (isPoisonActive(target) ? effect.poisonedMultiplier : 1);
-      events.push({ ...applyDamage(target, input, { source: 'Black Sky Volley', tag: 'rain_tick' }),
-        actorId: owner.id, targetId: target.id, turnsRemaining: effect.turnsRemaining - 1 });
-    } else {
-      events.push({ source: 'Black Sky Volley', tag: 'rain_tick', actorId: owner.id,
-        targetId: effect.targetId, input: 0, dealt: 0, ignored: true, reason: target ? 'target_not_alive' : 'target_missing',
-        turnsRemaining: effect.turnsRemaining - 1 });
-    }
-    effect.turnsRemaining--;
+const BLACK_SKY_RAIN_ROW_FIELDS = [
+  'targetId', 'damage', 'turnsRemaining', 'poisonedMultiplier'
+];
+
+function inspectBlackSkyRainQueue(owner) {
+  if (!owner) return null;
+  assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
+  let ownerDescriptor;
+  try {
+    ownerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, 'blackSkyRainQueue');
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('owner_reflection_failure',
+      'Black Sky rain owner queue destination could not be inspected', 'blackSkyRainQueue');
   }
-  const remainingQueue = owner.blackSkyRainQueue.filter(effect => effect.turnsRemaining > 0);
-  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, remainingQueue);
-  owner.blackSkyRainQueue = remainingQueue;
+  if (!ownerDescriptor) return null;
+  if (!effectsHasOwnProperty(ownerDescriptor, 'value')) {
+    blackSkyRainQueueFailure('owner_accessor',
+      'Black Sky rain owner queue destination must be an own data property', 'blackSkyRainQueue');
+  }
+  if (!EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)) {
+    blackSkyRainQueueFailure('queue_shape_invalid',
+      'An existing Black Sky rain queue destination must contain an array', 'blackSkyRainQueue');
+  }
+  const queue = ownerDescriptor.value;
+  let queuePrototype, lengthDescriptor;
+  try {
+    queuePrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(queue);
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(queue, 'length');
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('queue_reflection_failure',
+      'Black Sky rain queue structure could not be inspected', 'blackSkyRainQueue');
+  }
+  if (queuePrototype !== EFFECTS_ARRAY_CONSTRUCTOR.prototype
+      || !lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+    blackSkyRainQueueFailure('queue_shape_invalid',
+      'Black Sky rain queue must be a bounded ordinary array', 'blackSkyRainQueue');
+  }
+
+  const rows = [];
+  const seenTargetIds = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const fieldPrefix = 'blackSkyRainQueue[' + EFFECTS_STRING_CONSTRUCTOR(index) + ']';
+    let slotDescriptor;
+    try {
+      slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        queue, EFFECTS_STRING_CONSTRUCTOR(index));
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('queue_reflection_failure',
+        'Black Sky rain queue row could not be inspected', fieldPrefix);
+    }
+    if (!slotDescriptor || slotDescriptor.enumerable !== true
+        || !effectsHasOwnProperty(slotDescriptor, 'value')) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain queue rows must be dense enumerable own-data entries', fieldPrefix);
+    }
+    const row = slotDescriptor.value;
+    if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain queue rows must be plain own-data records', fieldPrefix);
+    }
+    let rowPrototype;
+    try {
+      rowPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(row);
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('queue_row_reflection_failure',
+        'Black Sky rain queue row prototype could not be inspected', fieldPrefix);
+    }
+    if (rowPrototype !== EFFECTS_OBJECT_PROTOTYPE && rowPrototype !== null) {
+      blackSkyRainQueueFailure('queue_row_shape_invalid',
+        'Black Sky rain queue rows must have an ordinary or null prototype', fieldPrefix);
+    }
+
+    const descriptors = EFFECTS_OBJECT_CREATE(null);
+    const values = EFFECTS_OBJECT_CREATE(null);
+    for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+      const field = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, field);
+      } catch (_reflectionError) {
+        blackSkyRainQueueFailure('queue_row_reflection_failure',
+          'Black Sky rain queue row fields could not be inspected', fieldPrefix + '.' + field);
+      }
+      if (!descriptor || descriptor.enumerable !== true
+          || !effectsHasOwnProperty(descriptor, 'value')) {
+        blackSkyRainQueueFailure('queue_row_invalid',
+          'Black Sky rain queue rows require enumerable own-data fields', fieldPrefix + '.' + field);
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(descriptors, field, {
+        value: descriptor, enumerable: true, configurable: false, writable: false
+      });
+      EFFECTS_OBJECT_DEFINE_PROPERTY(values, field, {
+        value: descriptor.value, enumerable: true, configurable: false, writable: false
+      });
+    }
+
+    const targetId = values.targetId;
+    if (typeof targetId !== 'string'
+        || EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, targetId, []).length === 0) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain targetId must be an own nonempty string', fieldPrefix + '.targetId');
+    }
+    if (typeof values.damage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(values.damage)
+        || values.damage < 0) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain damage must be a finite nonnegative number', fieldPrefix + '.damage');
+    }
+    if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(values.turnsRemaining) || values.turnsRemaining < 0) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain turnsRemaining must be a nonnegative safe integer', fieldPrefix + '.turnsRemaining');
+    }
+    if (typeof values.poisonedMultiplier !== 'number'
+        || !EFFECTS_NUMBER_IS_FINITE(values.poisonedMultiplier)
+        || values.poisonedMultiplier < 0) {
+      blackSkyRainQueueFailure('queue_row_invalid',
+        'Black Sky rain poisonedMultiplier must be a finite nonnegative number',
+        fieldPrefix + '.poisonedMultiplier');
+    }
+    if (values.turnsRemaining > 0) {
+      for (let priorIndex = 0; priorIndex < seenTargetIds.length; priorIndex += 1) {
+        if (seenTargetIds[priorIndex] === targetId) {
+          blackSkyRainQueueFailure('duplicate_target',
+            'Black Sky rain queue cannot contain duplicate pending target IDs',
+            fieldPrefix + '.targetId');
+        }
+      }
+      effectsAppendArrayValue(seenTargetIds, targetId);
+    }
+    EFFECTS_OBJECT_FREEZE(descriptors);
+    EFFECTS_OBJECT_FREEZE(values);
+    effectsAppendArrayValue(rows, EFFECTS_OBJECT_FREEZE({
+      index, row, rowPrototype, slotDescriptor, descriptors, values
+    }));
+  }
+  EFFECTS_OBJECT_FREEZE(rows);
+  const snapshot = EFFECTS_OBJECT_FREEZE({
+    owner, ownerDescriptor, queue, queuePrototype, lengthDescriptor, rows
+  });
+  assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
+  return snapshot;
+}
+
+function assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot) {
+  if (!snapshot || snapshot.owner !== owner) {
+    blackSkyRainQueueFailure('queue_snapshot_invalid',
+      'Black Sky rain queue snapshot is not bound to this owner', 'blackSkyRainQueue');
+  }
+  for (let pass = 0; pass < 2; pass += 1) {
+    let actualOwnerDescriptor, actualPrototype, actualLengthDescriptor;
+    try {
+      actualOwnerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, 'blackSkyRainQueue');
+      actualPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(snapshot.queue);
+      actualLengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.queue, 'length');
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('queue_reflection_failure',
+        'Black Sky rain queue changed or became uninspectable during its tick', 'blackSkyRainQueue');
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(actualOwnerDescriptor, snapshot.ownerDescriptor)
+        || snapshot.ownerDescriptor.value !== snapshot.queue
+        || actualPrototype !== snapshot.queuePrototype
+        || !sameOwnerTurnOwnDataDescriptor(actualLengthDescriptor, snapshot.lengthDescriptor)) {
+      blackSkyRainQueueFailure('queue_source_changed',
+        'Black Sky rain queue changed after the tick snapshot', 'blackSkyRainQueue');
+    }
+    for (let index = 0; index < snapshot.rows.length; index += 1) {
+      const rowSnapshot = snapshot.rows[index];
+      let actualSlot, actualRowPrototype;
+      try {
+        actualSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          snapshot.queue, EFFECTS_STRING_CONSTRUCTOR(rowSnapshot.index));
+        actualRowPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(rowSnapshot.row);
+      } catch (_reflectionError) {
+        blackSkyRainQueueFailure('queue_reflection_failure',
+          'Black Sky rain row changed or became uninspectable during its tick',
+          'blackSkyRainQueue[' + EFFECTS_STRING_CONSTRUCTOR(rowSnapshot.index) + ']');
+      }
+      if (!sameOwnerTurnOwnDataDescriptor(actualSlot, rowSnapshot.slotDescriptor)
+          || rowSnapshot.slotDescriptor.value !== rowSnapshot.row
+          || actualRowPrototype !== rowSnapshot.rowPrototype) {
+        blackSkyRainQueueFailure('queue_source_changed',
+          'Black Sky rain queue row changed after the tick snapshot',
+          'blackSkyRainQueue[' + EFFECTS_STRING_CONSTRUCTOR(rowSnapshot.index) + ']');
+      }
+      for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+        const field = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+        let actualDescriptor;
+        try {
+          actualDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rowSnapshot.row, field);
+        } catch (_reflectionError) {
+          blackSkyRainQueueFailure('queue_row_reflection_failure',
+            'Black Sky rain queue row field became uninspectable',
+            'blackSkyRainQueue[' + EFFECTS_STRING_CONSTRUCTOR(rowSnapshot.index) + '].' + field);
+        }
+        if (!sameOwnerTurnOwnDataDescriptor(actualDescriptor, rowSnapshot.descriptors[field])) {
+          blackSkyRainQueueFailure('queue_source_changed',
+            'Black Sky rain queue row field changed after the tick snapshot',
+            'blackSkyRainQueue[' + EFFECTS_STRING_CONSTRUCTOR(rowSnapshot.index) + '].' + field);
+        }
+      }
+    }
+  }
+}
+
+function captureBlackSkyRainPoisonReadSet(target) {
+  const entries = [];
+  for (const field of ['poisonTurns', 'poisoned']) {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field) || null;
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('target_reflection_failure',
+        'Black Sky rain target Poison state could not be inspected', field);
+    }
+    effectsAppendArrayValue(entries, { field, descriptor });
+  }
+  return entries;
+}
+
+function assertBlackSkyRainPoisonReadSet(target, entries) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, entry.field) || null;
+      } catch (_reflectionError) {
+        blackSkyRainQueueFailure('target_reflection_failure',
+          'Black Sky rain target Poison state could not be revalidated', entry.field);
+      }
+      if (!sameOwnerTurnOwnDataDescriptor(actual, entry.descriptor)) {
+        blackSkyRainQueueFailure('target_source_changed',
+          'Black Sky rain target Poison state changed after the tick snapshot', entry.field);
+      }
+    }
+  }
+}
+
+function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined) {
+  if (!owner) return null;
+  assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
+  const snapshot = queueSnapshot === undefined
+    ? inspectBlackSkyRainQueue(owner) : queueSnapshot;
+  if (!snapshot) return null;
+  assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
+  if (!EFFECTS_ARRAY_IS_ARRAY(combatants)) {
+    blackSkyRainQueueFailure('combatants_invalid',
+      'Black Sky rain requires the current combatant list', 'combatants');
+  }
+  if (snapshot.rows.length > 0 && snapshot.ownerDescriptor.writable !== true) {
+    blackSkyRainQueueFailure('owner_not_writable',
+      'Black Sky rain owner queue must be writable before target damage', 'blackSkyRainQueue');
+  }
+
+  let ownerIdDescriptor;
+  try {
+    ownerIdDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, 'id');
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('owner_reflection_failure',
+      'Black Sky rain owner identity could not be inspected', 'id');
+  }
+  if (!ownerIdDescriptor || !effectsHasOwnProperty(ownerIdDescriptor, 'value')
+      || (typeof ownerIdDescriptor.value !== 'string'
+        && !(typeof ownerIdDescriptor.value === 'number'
+          && EFFECTS_NUMBER_IS_FINITE(ownerIdDescriptor.value)))) {
+    blackSkyRainQueueFailure('owner_identity_invalid',
+      'Black Sky rain owner requires an own string or finite numeric identity', 'id');
+  }
+
+  const rosterLengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(combatants, 'length');
+  if (!rosterLengthDescriptor || !effectsHasOwnProperty(rosterLengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(rosterLengthDescriptor.value)
+      || rosterLengthDescriptor.value < 0
+      || rosterLengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+    blackSkyRainQueueFailure('combatants_invalid',
+      'Black Sky rain combatant list must be a bounded dense array', 'combatants.length');
+  }
+  const rosterRows = [];
+  for (let index = 0; index < rosterLengthDescriptor.value; index += 1) {
+    const field = 'combatants[' + EFFECTS_STRING_CONSTRUCTOR(index) + ']';
+    const slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(combatants, EFFECTS_STRING_CONSTRUCTOR(index));
+    if (!slot || !effectsHasOwnProperty(slot, 'value') || !slot.value
+        || typeof slot.value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(slot.value)) {
+      blackSkyRainQueueFailure('combatants_invalid',
+        'Black Sky rain combatant rows must be dense own-data records', field);
+    }
+    const unit = slot.value;
+    const idDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+    if (!idDescriptor || !effectsHasOwnProperty(idDescriptor, 'value')
+        || (typeof idDescriptor.value !== 'string'
+          && !(typeof idDescriptor.value === 'number'
+            && EFFECTS_NUMBER_IS_FINITE(idDescriptor.value)))) {
+      blackSkyRainQueueFailure('target_identity_invalid',
+        'Black Sky rain combatant requires an own string or finite numeric identity', field + '.id');
+    }
+    const id = EFFECTS_STRING_CONSTRUCTOR(idDescriptor.value);
+    for (let priorIndex = 0; priorIndex < rosterRows.length; priorIndex += 1) {
+      if (rosterRows[priorIndex].id === id) {
+        blackSkyRainQueueFailure('target_identity_ambiguous',
+          'Black Sky rain combatant list must not contain duplicate identities', field + '.id');
+      }
+    }
+    effectsAppendArrayValue(rosterRows, { unit, id, idDescriptor });
+  }
+
+  const targetPlans = [];
+  const outcomes = [];
+  const remainingQueue = [];
+  for (let index = 0; index < snapshot.rows.length; index += 1) {
+    const rowSnapshot = snapshot.rows[index];
+    const values = rowSnapshot.values;
+    if (values.turnsRemaining <= 0) continue;
+    const targetId = values.targetId;
+    let targetRow = null;
+    for (let rosterIndex = 0; rosterIndex < rosterRows.length; rosterIndex += 1) {
+      if (rosterRows[rosterIndex].id === targetId) {
+        targetRow = rosterRows[rosterIndex];
+        break;
+      }
+    }
+    const remainingTurns = values.turnsRemaining - 1;
+    if (remainingTurns > 0) {
+      effectsAppendArrayValue(remainingQueue, {
+        targetId, damage: values.damage,
+        turnsRemaining: remainingTurns, poisonedMultiplier: values.poisonedMultiplier
+      });
+    }
+
+    if (!targetRow) {
+      effectsAppendArrayValue(outcomes, {
+        target: null, targetId, remainingTurns, reason: 'target_missing',
+        input: 0
+      });
+      continue;
+    }
+    const target = targetRow.unit;
+    assertEngineOwnedBlackSkyRainParticipant(target, 'target');
+    let aliveDescriptor;
+    try {
+      aliveDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'alive');
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('target_reflection_failure',
+        'Black Sky rain target life state could not be inspected', 'alive');
+    }
+    if (!aliveDescriptor || !effectsHasOwnProperty(aliveDescriptor, 'value')
+        || typeof aliveDescriptor.value !== 'boolean') {
+      blackSkyRainQueueFailure('target_life_state_invalid',
+        'Black Sky rain target alive must be an own data boolean', 'alive');
+    }
+    if (aliveDescriptor.value !== true) {
+      effectsAppendArrayValue(outcomes, {
+        target: null, targetId, remainingTurns, reason: 'target_not_alive',
+        input: 0
+      });
+      continue;
+    }
+
+    const targetStateSnapshot = captureDotOwnerStartTransaction(target);
+    const poisonReadSet = captureBlackSkyRainPoisonReadSet(target);
+    const poisoned = isPoisonActive(target);
+    assertBlackSkyRainPoisonReadSet(target, poisonReadSet);
+    const input = values.damage * (poisoned ? values.poisonedMultiplier : 1);
+    if (input > 0) preflightOwnerStartDamage(target, input, {
+      source: 'Black Sky Volley', tag: 'rain_tick'
+    });
+    if (!dotOwnerStartSnapshotMatches(targetStateSnapshot)) {
+      blackSkyRainQueueFailure('target_source_changed',
+        'Black Sky rain target state changed during damage preflight', 'target');
+    }
+    assertBlackSkyRainPoisonReadSet(target, poisonReadSet);
+    const targetPlan = {
+      target, targetId, targetIdDescriptor: targetRow.idDescriptor,
+      remainingTurns, input, targetStateSnapshot, poisonReadSet
+    };
+    effectsAppendArrayValue(targetPlans, targetPlan);
+    effectsAppendArrayValue(outcomes, { targetPlan, targetId, remainingTurns, input });
+  }
+
+  assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
+  return {
+    owner, ownerIdDescriptor, queueSnapshot: snapshot,
+    targetPlans, outcomes, remainingQueue
+  };
+}
+
+function preflightBlackSkyRainTick(owner, combatants, queueSnapshot = undefined) {
+  buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot);
+  return true;
+}
+
+function rollbackBlackSkyRainTickTargets(plan, cause) {
+  let rollbackFailure = null;
+  for (let index = plan.targetPlans.length - 1; index >= 0; index -= 1) {
+    try {
+      rollbackDotOwnerStartTransaction(plan.targetPlans[index].targetStateSnapshot, cause);
+    } catch (error) {
+      if (rollbackFailure === null) rollbackFailure = error;
+    }
+  }
+  if (rollbackFailure !== null) {
+    if (cause && typeof cause === 'object') {
+      try {
+        EFFECTS_OBJECT_DEFINE_PROPERTY(rollbackFailure, 'cause', {
+          value: cause, writable: true, enumerable: true, configurable: true
+        });
+      } catch (_metadataError) { /* preserve the verified rollback error */ }
+    }
+    throw rollbackFailure;
+  }
+}
+
+function tickBlackSkyRainWhenDue(owner, combatants, queueSnapshot = undefined) {
+  if (!owner) return [];
+  const plan = buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot);
+  if (!plan) return [];
+  const events = [];
+  try {
+    for (let index = 0; index < plan.outcomes.length; index += 1) {
+      const outcome = plan.outcomes[index];
+      if (!outcome.targetPlan) {
+        effectsAppendArrayValue(events, {
+          source: 'Black Sky Volley', tag: 'rain_tick',
+          actorId: plan.ownerIdDescriptor.value,
+          targetId: outcome.targetId,
+          input: 0, dealt: 0, ignored: true,
+          reason: outcome.reason,
+          turnsRemaining: outcome.remainingTurns
+        });
+        continue;
+      }
+      const targetPlan = outcome.targetPlan;
+      assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+      const result = applyDamageInternal(targetPlan.target, targetPlan.input, {
+        source: 'Black Sky Volley', tag: 'rain_tick'
+      }, () => {
+        assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+        assertBlackSkyRainPoisonReadSet(targetPlan.target, targetPlan.poisonReadSet);
+        const actualId = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetPlan.target, 'id');
+        if (!sameOwnerTurnOwnDataDescriptor(actualId, targetPlan.targetIdDescriptor)) {
+          blackSkyRainQueueFailure('target_identity_changed',
+            'Black Sky rain target identity changed before damage commit', 'id');
+        }
+      });
+      effectsAppendArrayValue(events, {
+        ...result,
+        actorId: plan.ownerIdDescriptor.value,
+        targetId: targetPlan.targetIdDescriptor.value,
+        turnsRemaining: targetPlan.remainingTurns
+      });
+    }
+
+    assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+    const nextDescriptor = {
+      ...plan.queueSnapshot.ownerDescriptor,
+      value: plan.remainingQueue
+    };
+    EFFECTS_OBJECT_DEFINE_PROPERTY(owner, 'blackSkyRainQueue', nextDescriptor);
+    for (let pass = 0; pass < 2; pass += 1) {
+      const actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, 'blackSkyRainQueue');
+      if (!sameOwnerTurnOwnDataDescriptor(actual, nextDescriptor)) {
+        blackSkyRainQueueFailure('queue_commit_mismatch',
+          'Black Sky rain queue did not retain its exact staged descriptor', 'blackSkyRainQueue');
+      }
+    }
+    effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, plan.remainingQueue);
+    for (let index = 0; index < plan.remainingQueue.length; index += 1) {
+      effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, plan.remainingQueue[index]);
+    }
+  } catch (error) {
+    rollbackBlackSkyRainTickTargets(plan, error);
+    throw error;
+  }
   return events;
 }
 
@@ -11629,7 +12091,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   assertSupportShieldGrantReady, radiantGuardShieldAmount, sacredOathShieldAmount,
   applyRadiantGuardShield, expireRadiantGuardShieldAtOwnerTurnStart, applySacredOathShield, applyRadiantGuardSacredOathBundle, expireSacredOathAtOwnerTurnStart,
   expireRadiantGuardSacredOathBundleAtOwnerTurnStart,
-  activateManaShield, oathshieldOnStun, OATHSHIELD_BALANCE_PROFILES, partyArmorPenetration, tickBlackSkyRainWhenDue, keraunionThunderChain,
+  activateManaShield, oathshieldOnStun, OATHSHIELD_BALANCE_PROFILES, partyArmorPenetration, inspectBlackSkyRainQueue, preflightBlackSkyRainTick, tickBlackSkyRainWhenDue, keraunionThunderChain,
   consumeStunOnOwnerTurn, advanceOwnerTurn, applyTaunt, validateTauntState, applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeDamageTakenModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   reviveUnit, applyCritCurse, applyVarkhorynCurse, addRain, isPoisonActive, stochasticProc };
 
