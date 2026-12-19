@@ -1408,4 +1408,174 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
     'both Focus crit channels must use the atomic 75-point meter, not stale attackerProbe.resource=50');
 }
 
+
+{
+  const attacker = fighter('intrinsic-poison-attacker', 'ally');
+  const defender = fighter('intrinsic-poison-defender', 'enemy');
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  let descriptorTrapCalls = 0;
+  let poisonedDefinePropertyCalls = 0;
+  const attackerProxy = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'id' && descriptorTrapCalls === 0) {
+        descriptorTrapCalls += 1;
+        testObjectDefineProperty(Object, 'defineProperty', {
+          value: function (...args) {
+            poisonedDefinePropertyCalls += 1;
+            return Reflect.apply(originalDefineProperty.value, Object, args);
+          },
+          enumerable: originalDefineProperty.enumerable,
+          writable: true,
+          configurable: originalDefineProperty.configurable
+        });
+      }
+      return descriptor;
+    }
+  });
+  const before = structuredClone([attacker, defender]);
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker: attackerProxy, defender, skill: { name: 'Slash' },
+      eventKey: 'attack-snapshot-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55482),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    testObjectDefineProperty(Object, 'defineProperty', originalDefineProperty);
+  }
+  assert.ok(thrown, 'an attacker Proxy that mutates Object.defineProperty must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.field, 'combatant');
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(poisonedDefinePropertyCalls, 0,
+    'combatant snapshot publication must use the captured Object.defineProperty');
+  assert.deepEqual([attacker, defender], before,
+    'intrinsic mutation rejection must happen before either combatant is mutated');
+}
+
+{
+  const attacker = fighter('effect-array-poison-attacker', 'ally');
+  const defender = fighter('effect-array-poison-defender', 'enemy');
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let descriptorTrapCalls = 0;
+  let inheritedSetterCalls = 0;
+  const effects = new Proxy([{ key: 'proof', turns: 1, multiplier: 1 }], {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0' && descriptorTrapCalls === 0) {
+        descriptorTrapCalls += 1;
+        testObjectDefineProperty(Array.prototype, '0', {
+          set() { inheritedSetterCalls += 1; },
+          enumerable: false,
+          configurable: true
+        });
+      }
+      return descriptor;
+    }
+  });
+  attacker.effects = effects;
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Runebound Slash' },
+      eventKey: 'attack-effect-array-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55483),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.ok(thrown, 'an effect-array Proxy that mutates Array.prototype must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(inheritedSetterCalls, 0,
+    'detached effect row publication must not invoke a poisoned inherited array-index setter');
+}
+
+
+
+{
+  const attacker = fighter('aegis-row-intrinsic-poison-attacker', 'ally');
+  const defender = fighter('aegis-row-intrinsic-poison-defender', 'enemy');
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let sourceDescriptorReads = 0;
+  let inheritedSetterCalls = 0;
+  const sourceRow = new Proxy({
+    protectorId: 'aegis-row-intrinsic-poison-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'source') {
+        sourceDescriptorReads += 1;
+        // The canonical ledger validator reads this once; the subsequent
+        // detached attack snapshot reads it again. Poison the inherited
+        // array-index setter during the latter caller-controlled callback.
+        if (sourceDescriptorReads === 2) {
+          testObjectDefineProperty(Array.prototype, '0', {
+            set() { inheritedSetterCalls += 1; },
+            enumerable: false,
+            configurable: true
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  attacker.aegisProtections = [sourceRow];
+  const before = {
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  };
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Slash' },
+      eventKey: 'attack-aegis-row-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55484),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.ok(thrown, 'an Aegis row Proxy that mutates Array.prototype must be rejected');
+  assert.equal(inheritedSetterCalls, 0,
+    'Aegis row snapshot publication must bypass a poisoned inherited array-index setter');
+  assert.equal(sourceDescriptorReads, 2,
+    'the Aegis row mutation must occur during detached own-data row capture; reads='
+      + String(sourceDescriptorReads) + '; inheritedSetterCalls=' + String(inheritedSetterCalls)
+      + '; thrown=' + String(thrown && thrown.stack));
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.field, 'aegisProtections',
+    'Aegis intrinsic mutation must reject at the row boundary before the wider combatant snapshot; stack: '
+      + String(thrown.stack));
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  }, before, 'intrinsic mutation rejection must occur before either combatant mutates');
+  assert.strictEqual(attacker.aegisProtections[0], sourceRow,
+    'the caller-owned Aegis ledger and row must remain installed and unmodified');
+}
+
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
