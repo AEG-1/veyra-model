@@ -729,10 +729,14 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
-  const partialStatusObservation = StrategicObservation.projectVeyraDecisionObservation({
+  const partialStatusSelectorInput = StrategicObservation.buildActorObservableSelectorInput({
     roster: partialStatusBridge.roster,
-    actorId: partialStatusBridge.actorId
+    actorId: partialStatusBridge.actorId,
+    legalActions: [],
+    perspectiveSide: 'ally',
+    ply: 1
   });
+  const partialStatusObservation = partialStatusSelectorInput.observation;
   const partialStatus = StrategicObservation.readCurrentViewerPrivateEffectState(partialStatusObservation);
   assert.equal(partialStatus.bindingStatus, 'bound');
   assert.equal(partialStatus.fields.poisonTurns.category, 'missing');
