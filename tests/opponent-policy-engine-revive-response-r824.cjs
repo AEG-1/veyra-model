@@ -417,7 +417,7 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
   'the max-HP Revive and attack response policies must have distinct immutable identities');
 assert.notEqual(revivePolicy.configSha256, damageValueRevivePolicy.configSha256,
-  'the R394 cumulative-damage-dealt Revive policy must have a distinct immutable identity');
+  'the R394 cumulative-damage Revive policy must have a distinct immutable identity');
 assert.equal(damageValueRevivePolicy.version,
   Ensemble.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION);
 assert.ok(
@@ -468,9 +468,9 @@ function makeR394ReviveSelectorInput() {
 }
 {
   const input = makeR394ReviveSelectorInput();
-  const attackPolicyInstance = damageValueRevivePolicy.createPolicy();
+  const damagePolicyInstance = damageValueRevivePolicy.createPolicy();
   const maxHpPolicyInstance = revivePolicy.createPolicy();
-  assert.equal(attackPolicyInstance.selectAction(input), 'candidate:0',
+  assert.equal(damagePolicyInstance.selectAction(input), 'candidate:0',
     'R394 chooses the lower-maxHP target with the greater own-data public damageDealt');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
