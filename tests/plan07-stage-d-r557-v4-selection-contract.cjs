@@ -1911,6 +1911,49 @@ try {
     fs.rmSync(capabilityAttemptDirectory, { recursive: true, force: true });
   }
 
+  // A valid reservation does not make later shallow-frozen plan edits safe.
+  // Mutate the same capability-bearing plan only after its marker is written,
+  // then drive the actual execution entry point. It must revalidate before
+  // requesting selection seeds or generating source/population roots.
+  const postReservationPlan = selectionRunner.buildSelectionPlan(
+    readinessTraining, lock, selectionCapabilityRuntime
+  );
+  const postReservationDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'veyra-r494-v4-post-reservation-integrity-')
+  );
+  const postReservationMarkerPath = path.join(postReservationDirectory, 'selection-attempt.json');
+  const postReservationOutputPath = path.join(postReservationDirectory, 'selection-receipt.json');
+  const rootsBeforePostReservationCheck = {
+    source: sourceRootGeneratorCalls.count,
+    population: populationRootGeneratorCalls.count
+  };
+  try {
+    const reservedMarker = selectionRunner.reserveSelectionAttempt(
+      postReservationPlan, postReservationMarkerPath, selectionCapabilityRuntime
+    );
+    assert.equal(fs.existsSync(postReservationMarkerPath), true,
+      'an intact issued plan can reserve its one-shot attempt marker');
+    postReservationPlan.modelSelectionSeeds[0].seed -= 1;
+    assert.throws(
+      () => selectionRunner.executeSelection(
+        readinessTraining, lock, postReservationPlan, reservedMarker,
+        postReservationOutputPath, null, selectionCapabilityRuntime
+      ),
+      error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+      'execution must reject a post-reservation nested plan mutation before model-selection root access'
+    );
+    assert.equal(fs.existsSync(postReservationMarkerPath), true,
+      'failed post-reservation integrity validation must not rewrite or delete the already-reserved marker');
+    assert.equal(fs.existsSync(postReservationOutputPath), false,
+      'a tampered post-reservation plan must not produce a selection receipt');
+    assert.equal(sourceRootGeneratorCalls.count, rootsBeforePostReservationCheck.source,
+      'post-reservation plan mutation must be rejected before selection source-root generation');
+    assert.equal(populationRootGeneratorCalls.count, rootsBeforePostReservationCheck.population,
+      'post-reservation plan mutation must be rejected before selection population-root generation');
+  } finally {
+    fs.rmSync(postReservationDirectory, { recursive: true, force: true });
+  }
+
   const readinessPolicyContext = rootSourceModule.validateR557V4TrainingPolicyRowsForTest(
     readinessTraining, lock, receiptOnlyTrainingRootInventory, providerIdentity
   );
