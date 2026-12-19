@@ -5365,15 +5365,63 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'the provider must classify nested Frostfire source accessors without invoking them');
 }
 
-// A status-provider descriptor trap runs before the legacy Array membership
-// checks below. It must not be able to turn an attack row into a status row and
-// mint a Frostfire sensitivity from a mismatched event kind.
+// A caller-owned observation descriptor trap can run before status
+// classification and replace page collection methods. None of those methods
+// may control event-kind attribution, candidate hypotheses or session maps.
 {
-  const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const arrayMethodNames = [
+    'includes', 'some', 'every', 'find', 'map', 'filter', 'flatMap', 'sort', 'slice'
+  ];
+  const mapMethodNames = ['get', 'set', 'has', 'forEach', 'values', 'entries', Symbol.iterator];
   const savedDefineProperty = Object.defineProperty;
   const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalArrayDescriptors = {};
+  const originalMapDescriptors = {};
+  for (let index = 0; index < arrayMethodNames.length; index += 1) {
+    const name = arrayMethodNames[index];
+    originalArrayDescriptors[name] = savedGetOwnPropertyDescriptor(Array.prototype, name);
+  }
+  for (let index = 0; index < mapMethodNames.length; index += 1) {
+    const name = mapMethodNames[index];
+    originalMapDescriptors[name] = savedGetOwnPropertyDescriptor(Map.prototype, name);
+  }
+  const originalObjectEntriesDescriptor = savedGetOwnPropertyDescriptor(Object, 'entries');
+  const poisonedCalls = {};
+  for (let index = 0; index < arrayMethodNames.length; index += 1) poisonedCalls[arrayMethodNames[index]] = 0;
+  for (let index = 0; index < mapMethodNames.length; index += 1) poisonedCalls['Map.' + String(mapMethodNames[index])] = 0;
+  poisonedCalls.objectEntries = 0;
   let poisonInstalled = false;
-  let poisonedIncludesCalls = 0;
+  const installPoison = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
+      savedDefineProperty(Array.prototype, name, {
+        ...originalArrayDescriptors[name],
+        value() {
+          poisonedCalls[name] += 1;
+          return true;
+        }
+      });
+    }
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
+      savedDefineProperty(Map.prototype, name, {
+        ...originalMapDescriptors[name],
+        value() {
+          poisonedCalls['Map.' + String(name)] += 1;
+          return true;
+        }
+      });
+    }
+    savedDefineProperty(Object, 'entries', {
+      ...originalObjectEntriesDescriptor,
+      value() {
+        poisonedCalls.objectEntries += 1;
+        return [];
+      }
+    });
+  };
   const sourceRow = {
     ...poisonObservation,
     logId: 45,
@@ -5383,16 +5431,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   };
   const hostileRow = new Proxy(sourceRow, {
     getOwnPropertyDescriptor(target, key) {
-      if (key === 'source' && !poisonInstalled) {
-        poisonInstalled = true;
-        savedDefineProperty(Array.prototype, 'includes', {
-          ...originalIncludesDescriptor,
-          value() {
-            poisonedIncludesCalls += 1;
-            return true;
-          }
-        });
-      }
+      if (key === 'source') installPoison();
       return savedGetOwnPropertyDescriptor(target, key);
     }
   });
@@ -5421,23 +5460,44 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     failure = error;
   } finally {
     if (poisonInstalled) {
-      savedDefineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+      for (let index = 0; index < arrayMethodNames.length; index += 1) {
+        const name = arrayMethodNames[index];
+        savedDefineProperty(Array.prototype, name, originalArrayDescriptors[name]);
+      }
+      for (let index = 0; index < mapMethodNames.length; index += 1) {
+        const name = mapMethodNames[index];
+        savedDefineProperty(Map.prototype, name, originalMapDescriptors[name]);
+      }
+      savedDefineProperty(Object, 'entries', originalObjectEntriesDescriptor);
     }
   }
   assert.equal(poisonInstalled, true,
     'the event-row descriptor callback must exercise the page-prototype mutation seam');
   assert.equal(failure, null,
-    'a hostile includes replacement must not turn provider analysis into an implementation failure');
-  assert.equal(poisonedIncludesCalls, 0,
-    'live mechanics classification must use indexed membership after caller-owned descriptor traps');
+    'a hostile collection-method replacement must not turn provider analysis into an implementation failure');
+  for (let index = 0; index < arrayMethodNames.length; index += 1) {
+    const name = arrayMethodNames[index];
+    assert.equal(poisonedCalls[name], 0,
+      'live mechanics must not dispatch through page-owned Array.prototype.' + name);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Array.prototype, name), originalArrayDescriptors[name],
+      'Array.prototype.' + name + ' is restored with its exact descriptor');
+  }
+  for (let index = 0; index < mapMethodNames.length; index += 1) {
+    const name = mapMethodNames[index];
+    assert.equal(poisonedCalls['Map.' + String(name)], 0,
+      'live mechanics must not dispatch through page-owned Map.prototype.' + String(name));
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, name), originalMapDescriptors[name],
+      'Map.prototype.' + String(name) + ' is restored with its exact descriptor');
+  }
+  assert.equal(poisonedCalls.objectEntries, 0,
+    'live mechanics must use its captured Object.entries implementation');
+  assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'entries'), originalObjectEntriesDescriptor,
+    'Object.entries is restored with its exact descriptor');
   assert.ok(result, 'the original Aegis evidence remains available');
   assert.deepEqual(result.hypothesisGroups, baseline.hypothesisGroups,
-    'an attack-kind event must not acquire a Frostfire hypothesis through poisoned membership');
+    'an attack-kind event must not acquire a Frostfire hypothesis through poisoned collection methods');
   assert.deepEqual(result.unmodeledMechanics, baseline.unmodeledMechanics,
     'the mismatched attack observation must not be relabelled as status-mechanic evidence');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
-    originalIncludesDescriptor,
-    'the page-owned Array membership method descriptor is restored exactly');
 }
 
 // The formula descriptor callback is caller-controlled and can poison page
