@@ -590,6 +590,7 @@ function buildLiveMechanicsHypothesisSet({
   const statusSensitivityByMechanicRecipient = new Map();
   const frostfireSensitivityByRecipient = new Map();
   const tauntCandidateEvents = [];
+  const seenTauntCandidateLogIds = new LIVE_MECHANICS_SET();
   const incompleteStatusRecipients = new LIVE_MECHANICS_SET();
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
@@ -1150,6 +1151,7 @@ const aegisObservedLogIds = [];
   }
 
   const effectObservationRows = eventEvidence.effectObservations || [];
+  let lastTauntEffectObservationLogId = null;
   for (let rowIndex = 0; rowIndex < effectObservationRows.length; rowIndex += 1) {
     const row = effectObservationRows[rowIndex];
     const effectSource = row?.effectSource;
@@ -1303,6 +1305,10 @@ const aegisObservedLogIds = [];
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
+      if (lastTauntEffectObservationLogId !== null && row.logId <= lastTauntEffectObservationLogId) return null;
+      lastTauntEffectObservationLogId = row.logId;
+      if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
+      liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
       const rampageHowlField = readOwnDataValue(row, 'rampageHowl');
       if (rampageHowlField.present
           && (!rampageHowlField.valid || typeof rampageHowlField.value !== 'boolean')) return null;
@@ -1486,9 +1492,8 @@ const aegisObservedLogIds = [];
     if (currentStatusStateKnown) continue;
 
     // Preserve every valid event for this mechanic/recipient, including rows
-    // that cannot be patched. A repeated or partially-known event set must
-    // suppress a single-row sensitivity rather than letting a later row vanish
-    // and making the first event look like the only possible refresh.
+    // that cannot be patched. An upper-envelope sensitivity is eligible only
+    // when every row is known and the full set remains in R246's source log order.
     const sensitivityKey = liveMechanicsJsonStringify([row.effect, recipientId]);
     let sensitivity = liveMechanicsMapGet(statusSensitivityByMechanicRecipient, sensitivityKey);
     if (!sensitivity) {
@@ -1500,6 +1505,15 @@ const aegisObservedLogIds = [];
       };
       liveMechanicsMapSet(statusSensitivityByMechanicRecipient, sensitivityKey, sensitivity);
     }
+    // R246 preserves the strictly increasing new_logs[] order when it
+    // projects effectObservations. Require that same order within each
+    // mechanic/recipient set before building a multi-event envelope; a
+    // caller-reordered or duplicate event list remains unmodeled.
+    const priorStatusEvent = sensitivity.events.length > 0
+      ? sensitivity.events[sensitivity.events.length - 1] : null;
+    if (priorStatusEvent && row.logId <= priorStatusEvent.logId) {
+      sensitivity.patchEligible = false;
+    }
     liveMechanicsArrayAppend(sensitivity.events, {
       logId: row.logId,
       sourceActorId: actorId,
@@ -1510,28 +1524,50 @@ const aegisObservedLogIds = [];
 
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
       row.effect === 'Poison'
-        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). The event duration is not a remaining clock; a prior longer clock and intervening owner-turn chronology remain unresolved. A bounded sensitivity is emitted only for one event with explicit absence of both source Poison fields.'
+        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
         : row.effect === 'Bleed'
-          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. The event duration is not a remaining clock; a prior longer clock, stack count and intervening owner-turn chronology remain unresolved. Bounded sensitivities require one event, explicit absence of both source fields and a clock inside the supported patch range.'
-          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. The event duration is not a current remaining clock. Bounded alternatives require one event and explicit absence of all three R244 Burn tuple fields; repeated refresh chronology remains unresolved.',
+          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
+          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.',
       actorId);
   }
 
-  // One bounded option group is safe only for a single current-response event
-  // with explicit source absence. Multiple events may include refreshes, but
-  // their event order does not establish the exact retained duration/stack
-  // state. Keep them in unmodeled coverage rather than choosing an arbitrary
-  // max/min row. These are unweighted simulator sensitivities, never observed
-  // counters or claims of accepted candidate legality.
+  // A single event and a repeated same-recipient event set can both support a
+  // bounded sensitivity when every row is source-joined, the event IDs retain
+  // R246's strict new_logs[] order, and the recipient's status tuple is absent.
+  // For repeats, max(existingClock, appliedDuration) makes the maximum
+  // observed application duration an upper-envelope world; recipient owner-end
+  // ticks between/after rows are still unknown, so an expired world remains
+  // mandatory and neither branch is a reconstructed current counter. These
+  // remain unweighted simulator sensitivities, never legality or chronology proof.
   // A truly unscoped status cannot be assigned to a candidate recipient.
   // Fail the full candidate set closed rather than scoring a partial baseline.
   if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
       if (liveMechanicsSetHas(incompleteStatusRecipients, sensitivity.recipientId)
-          || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
-      const event = sensitivity.events[0];
-      const evidenceRefs = [event.evidenceRef];
+          || !sensitivity.patchEligible || sensitivity.events.length === 0) continue;
+      const eventCount = sensitivity.events.length;
+      const event = sensitivity.events[eventCount - 1];
+      let durationFullTurns = 0;
+      const evidenceRefs = [];
+      for (let eventIndex = 0; eventIndex < eventCount; eventIndex += 1) {
+        const sourceEvent = sensitivity.events[eventIndex];
+        if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(sourceEvent.durationFullTurns)
+            || sourceEvent.durationFullTurns < 1
+            || (eventIndex > 0
+              && sourceEvent.logId <= sensitivity.events[eventIndex - 1].logId)) {
+          durationFullTurns = 0;
+          break;
+        }
+        if (sourceEvent.durationFullTurns > durationFullTurns) {
+          durationFullTurns = sourceEvent.durationFullTurns;
+        }
+        liveMechanicsArrayAppend(evidenceRefs, sourceEvent.evidenceRef);
+      }
+      if (durationFullTurns < 1 || evidenceRefs.length !== eventCount) continue;
+      const isMultiEvent = eventCount > 1;
+      const activeDurationLabel = isMultiEvent
+        ? 'max-observed-application-duration' : 'applied-duration';
       let options;
       if (sensitivity.mechanic === 'Poison') {
         options = [
@@ -1549,9 +1585,12 @@ const aegisObservedLogIds = [];
             }]
           },
           {
-            id: 'active-at-applied-duration',
-            assumption: 'Simulator alternative: Poison remains active at the event duration ('
-              + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: Poison remains active at the maximum same-response application duration ('
+                + durationFullTurns + ' turns), assuming no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: Poison remains active at the event duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1559,7 +1598,7 @@ const aegisObservedLogIds = [];
               unitId: sensitivity.recipientId,
               path: ['poisonTurns'],
               op: 'set',
-              value: event.durationFullTurns
+              value: durationFullTurns
             }]
           }
         ];
@@ -1579,9 +1618,12 @@ const aegisObservedLogIds = [];
         }];
         for (let stacks = 1; stacks <= 3; stacks += 1) {
           options[options.length] = {
-            id: 'active-' + stacks + '-stack-at-applied-duration',
-            assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
-              + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-' + stacks + '-stack-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the maximum same-response application duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
+                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1589,7 +1631,7 @@ const aegisObservedLogIds = [];
               unitId: sensitivity.recipientId,
               path: ['bleedStacks', 'bleedTurns'],
               op: 'set',
-              value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
+              value: { bleedStacks: stacks, bleedTurns: durationFullTurns }
             }]
           };
         }
@@ -1610,22 +1652,25 @@ const aegisObservedLogIds = [];
             patches: [burnPatch(0, false, false)]
           },
           {
-            id: 'active-at-applied-duration',
-            assumption: 'Simulator alternative: Burn remains active at the event duration ('
-              + event.durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: 'active-at-' + activeDurationLabel,
+            assumption: isMultiEvent
+              ? 'Simulator alternative: Burn remains active at the maximum same-response application duration ('
+                + durationFullTurns + ' owner turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+              : 'Simulator alternative: Burn remains active at the event duration ('
+                + durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns, true, false)]
+            patches: [burnPatch(durationFullTurns, true, false)]
           },
-          ...(event.durationFullTurns > 1 ? [{
+          ...(durationFullTurns > 1 ? [{
             id: 'one-recipient-owner-turn-already-consumed',
-            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
-              + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
+            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed after the maximum-duration application, leaving '
+              + (durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns - 1, true, false)]
+            patches: [burnPatch(durationFullTurns - 1, true, false)]
           }] : []),
           {
             id: 'final-action-penalty-pending',
@@ -1641,16 +1686,24 @@ const aegisObservedLogIds = [];
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns, false, false)]
+            patches: [burnPatch(durationFullTurns, false, false)]
           }
         ];
       } else {
         continue;
       }
       liveMechanicsArrayAppend(statusHypothesisGroups, {
-        id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
-        rationale: 'A same-response status event binds source actor ' + event.sourceActorId
-          + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
+        id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId
+          + (isMultiEvent
+            ? '-logs-' + sensitivity.events[0].logId + '-' + event.logId
+            : '-log-' + event.logId),
+        rationale: isMultiEvent
+          ? sensitivity.events.length + ' same-response ' + sensitivity.mechanic
+            + ' application/refresh events bind this recipient in strictly increasing R246 log-ID order ('
+            + sensitivity.events[0].logId + ' through ' + event.logId
+            + '). The maintained Engine keeps the maximum applied duration; the maximum observed event duration is therefore used only as an upper-envelope simulator world, paired with expiry and existing stack/penalty alternatives. The GET response does not reveal recipient owner-end ticks between or after events, a pre-existing longer clock, or cleanse chronology. All options remain unweighted assumptions.'
+          : 'A same-response status event binds source actor ' + event.sourceActorId
+            + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
         evidenceRefs,
         options
       });
@@ -1995,7 +2048,7 @@ const aegisObservedLogIds = [];
   // identifies only a candidate skill; it does not prove a connected/non-evaded
   // cast, rider application, or the pre-gain consumption state.
   const rampageHowlAttackRows = eventEvidence.attackObservations || [];
-  const seenRampageHowlLogs = new LIVE_MECHANICS_SET();
+  let lastRampageHowlAttackLogId = null;
   for (let rowIndex = 0; rowIndex < rampageHowlAttackRows.length; rowIndex += 1) {
     const row = rampageHowlAttackRows[rowIndex];
     if (row?.skill?.name !== 'Rampage Howl') continue;
@@ -2026,8 +2079,10 @@ const aegisObservedLogIds = [];
         || actorSide.value !== sourceActor.side
         || targetSide.value !== recipient.side
         || sourceActor.side === recipient.side) return null;
-    if (liveMechanicsSetHas(seenRampageHowlLogs, logId)) return null;
-    liveMechanicsSetAdd(seenRampageHowlLogs, logId);
+    if (lastRampageHowlAttackLogId !== null && logId <= lastRampageHowlAttackLogId) return null;
+    lastRampageHowlAttackLogId = logId;
+    if (liveMechanicsSetHas(seenTauntCandidateLogIds, logId)) return null;
+    liveMechanicsSetAdd(seenTauntCandidateLogIds, logId);
 
     tauntCandidateEvents[tauntCandidateEvents.length] = {
       sourceActorId,
@@ -2046,135 +2101,171 @@ const aegisObservedLogIds = [];
   }
 
   // Candidate Taunt events are partitioned by their actual Engine caster.
-  // A single candidate for one caster can be modeled independently of a
-  // different caster's event: each hypothesis writes a disjoint complete
-  // three-field tuple, and the materializer combines those groups as a product.
-  // Multiple events for the same caster remain unmodeled because they may be
-  // refreshes or consumed owner actions whose order is not authenticated by
-  // response-array position. One ambiguous caster must not suppress another
-  // caster's independent state alternatives.
+  // The R246 effect and attack projections are filtered separately. Preserve
+  // order in each stream and merge them by source log ID, not array position.
   const tauntEventsByCaster = [];
-  for (let eventIndex = 0; eventIndex < tauntCandidateEvents.length; eventIndex += 1) {
-    const event = tauntCandidateEvents[eventIndex];
-    let casterGroup = null;
-    for (let groupIndex = 0; groupIndex < tauntEventsByCaster.length; groupIndex += 1) {
-      if (tauntEventsByCaster[groupIndex].sourceActorId === event.sourceActorId) {
-        casterGroup = tauntEventsByCaster[groupIndex];
-        break;
+  function insertTauntEventByLogId(events, event) {
+    const output = [];
+    let inserted = false;
+    for (let i = 0; i < events.length; i += 1) {
+      const prior = events[i];
+      if (prior.logId === event.logId) return false;
+      if (!inserted && event.logId < prior.logId) {
+        liveMechanicsArrayAppend(output, event);
+        inserted = true;
       }
+      liveMechanicsArrayAppend(output, prior);
     }
-    if (casterGroup === null) {
-      casterGroup = { sourceActorId: event.sourceActorId, events: [] };
-      liveMechanicsArrayAppend(tauntEventsByCaster, casterGroup);
+    if (!inserted) liveMechanicsArrayAppend(output, event);
+    events.length = 0;
+    for (let i = 0; i < output.length; i += 1) liveMechanicsArrayAppend(events, output[i]);
+    return true;
+  }
+  for (let i = 0; i < tauntCandidateEvents.length; i += 1) {
+    const event = tauntCandidateEvents[i];
+    let caster = null;
+    for (let j = 0; j < tauntEventsByCaster.length; j += 1) {
+      if (tauntEventsByCaster[j].sourceActorId === event.sourceActorId) { caster = tauntEventsByCaster[j]; break; }
     }
-    liveMechanicsArrayAppend(casterGroup.events, event);
+    if (caster === null) {
+      caster = { sourceActorId: event.sourceActorId, events: [] };
+      liveMechanicsArrayAppend(tauntEventsByCaster, caster);
+    }
+    if (!insertTauntEventByLogId(caster.events, event)) return null;
   }
 
   const tauntHypothesisGroups = [];
   for (let casterIndex = 0; casterIndex < tauntEventsByCaster.length; casterIndex += 1) {
-    const casterGroup = tauntEventsByCaster[casterIndex];
-    if (casterGroup.events.length !== 1) {
-      for (let eventIndex = 0; eventIndex < casterGroup.events.length; eventIndex += 1) {
-        const event = casterGroup.events[eventIndex];
-        recordUnmodeledMechanic(
-          'Taunt',
-          event.recipientId,
-          event.logId,
-          'Multiple same-response Taunt candidates from this caster may represent refreshes or consumed owner actions. Their response-array positions do not establish chronology or one current caster tuple, so this caster remains unmodeled.',
-          event.sourceActorId,
-          'application_and_taunt_lifecycle_unresolved'
-        );
-      }
-      continue;
-    }
-
-    const event = casterGroup.events[0];
-    const sourceActor = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.sourceActorId));
-    const recipient = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.recipientId));
-    if (!sourceActor || !recipient
+    const caster = tauntEventsByCaster[casterIndex];
+    const events = caster.events;
+    const sourceActor = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(caster.sourceActorId));
+    if (!events.length || !sourceActor
         || !casterLifeIsKnown(sourceActor) || !casterTauntTupleIsUnobserved(sourceActor)) continue;
 
-    const evidenceRefs = [liveRef(matchId, event.logId)];
-    const rampageHowl = event.skillName === 'Rampage Howl';
-    const inactive = {
-      tauntTurnsRemaining: 0,
-      tauntSkipNextOwnerEnd: false,
-      tauntSource: null
-    };
+    let hasTaunt = false;
+    let hasRampageHowl = false;
+    let recipientsKnown = true;
+    const evidenceRefs = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = events[i];
+      if (!liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.recipientId))) {
+        recipientsKnown = false;
+        break;
+      }
+      liveMechanicsArrayAppend(evidenceRefs, liveRef(matchId, event.logId));
+      if (event.skillName === 'Taunt') hasTaunt = true;
+      else if (event.skillName === 'Rampage Howl') hasRampageHowl = true;
+      else return null;
+    }
+    if (!recipientsKnown) continue;
+
+    const multi = events.length > 1;
+    const first = events[0], last = events[events.length - 1];
     const options = [{
       id: 'not-applied-or-expired-before-decision',
-      assumption: rampageHowl
-        ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
-        : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+      assumption: multi
+        ? 'Simulator alternative: none of the ' + events.length + ' ordered same-caster candidates produced a Taunt tuple that remains active at this decision cursor.'
+        : first.skillName === 'Rampage Howl'
+          ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
+          : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
       evidenceRefs,
       patches: [{
-        unitId: event.sourceActorId,
+        unitId: caster.sourceActorId,
         path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
         op: 'set',
-        value: inactive
+        value: { tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null }
       }]
     }];
-    if (rampageHowl) {
-      options[options.length] = {
-        id: 'active-caster-owned-base-rampage-howl',
-        assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
-        patches: [{
-          unitId: event.sourceActorId,
-          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-          op: 'set',
-          value: {
-            tauntTurnsRemaining: 1,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Rampage Howl'
-          }
-        }]
-      };
-      options[options.length] = {
-        id: 'active-caster-owned-empowered-rampage-howl',
-        assumption: 'Simulator alternative: Rampage Howl consumed full Rage before its resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
-        patches: [{
-          unitId: event.sourceActorId,
-          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-          op: 'set',
-          value: {
-            tauntTurnsRemaining: 2,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Rampage Howl'
-          }
-        }]
-      };
+
+    if (!multi) {
+      if (hasRampageHowl) {
+        options[options.length] = {
+          id: 'active-caster-owned-base-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
+          evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+        options[options.length] = {
+          id: 'active-caster-owned-empowered-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl consumed full Rage before resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
+          evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+      } else {
+        options[options.length] = {
+          id: 'active-caster-owned-one-action-taunt',
+          assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+          evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+          }]
+        };
+      }
     } else {
-      options[options.length] = {
-        id: 'active-caster-owned-one-action-taunt',
-        assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
+      // Event order does not prove which candidate applied or how many caster
+      // owner-ends followed. applyTaunt replaces the tuple; owner-end decrements.
+      // Retain the union of current tuples admitted by every source type.
+      if (hasTaunt) options[options.length] = {
+        id: 'active-caster-owned-one-action-taunt-from-event-set',
+        assumption: 'Simulator alternative: one ordered Taunt candidate applied and its caster-owned one-action aura remains active. The event rows do not identify which candidate landed.',
+        evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
         patches: [{
-          unitId: event.sourceActorId,
+          unitId: caster.sourceActorId,
           path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
           op: 'set',
-          value: {
-            tauntTurnsRemaining: 1,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Taunt'
-          }
+          value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
         }]
       };
+      if (hasRampageHowl) {
+        options[options.length] = {
+          id: 'active-caster-owned-base-rampage-howl-from-event-set',
+          assumption: 'Simulator alternative: one ordered Rampage Howl candidate applied its base one-action caster-owned tuple. The event sequence does not establish a connected cast or full Rage consumption.',
+          evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+        options[options.length] = {
+          id: 'active-caster-owned-empowered-rampage-howl-from-event-set',
+          assumption: 'Simulator alternative: one ordered Rampage Howl candidate consumed full Rage before resource gain and its two-action caster-owned tuple remains active. Intervening caster owner-end transitions are not observable.',
+          evidenceClass: 'simulator_assumption', confidenceBand: 'unrated', evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+      }
     }
+
+    const rationale = multi
+      ? events.length + ' same-caster Taunt candidates are joined in strictly increasing R246 log-ID order (' + first.logId + ' through ' + last.logId + '). The IDs order candidates but do not prove application or the number of caster owner-end transitions. The Engine replaces the caster-owned tuple on application and decrements it at owner-end. Preserve the inactive world and union of valid current tuples admitted by event source types; logged targets never own the aura. All options remain unweighted simulator assumptions.'
+      : hasRampageHowl
+        ? 'A same-response Rampage Howl candidate binds this caster and its logged target but does not prove a non-evaded action or Taunt application. The Engine applies this aura to its caster for one action normally or two after full Rage consumption before resource gain. Compare inactive/expired, base and empowered caster tuples; all are unweighted assumptions. The logged target is never the aura holder.'
+        : 'A same-response Taunt candidate binds this caster and its logged target, but does not prove application. The Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch consumed. Compare inactive/expired with an Engine-shaped active tuple; both are unweighted simulator assumptions. The logged target is never the aura holder.';
+
     liveMechanicsArrayAppend(tauntHypothesisGroups, {
-      id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
-      rationale: rampageHowl
-        ? 'A same-response Rampage Howl attack/skill candidate binds this caster and its logged target but does not prove a non-evaded action or Taunt application. The maintained Engine applies this aura to its caster for one owner action normally or two after full Rage is consumed before resource gain. Compare inactive/expired, base one-action and empowered two-action caster tuples; all are unweighted simulator assumptions. The logged target is never treated as the aura holder.'
-        : 'A same-response Taunt candidate binds this caster and its logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+      id: 'taunt-caster-' + caster.sourceActorId + (multi ? '-logs-' + first.logId + '-' + last.logId : '-log-' + first.logId),
+      rationale,
       evidenceRefs,
       options
     });
