@@ -1518,12 +1518,25 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
   }
   return frozenPlan;
 }
-function getR557V4SelectionTrainingAuthorization(plan) {
+function verifyR557V4SelectionPlanIntegrity(plan, runtime = loadModules()) {
+  const core = Object.assign({}, plan);
+  delete core.planSha256;
+  if (runtime.Learning.digest(core) !== requireSha(plan.planSha256, 'planSha256')) {
+    fail('source-authorized model-selection plan changed after it was frozen',
+      'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
+  }
+  return true;
+}
+
+function getR557V4SelectionTrainingAuthorization(plan, runtime = loadModules()) {
   const authorization = plan && R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan);
   if (!authorization) {
     fail('selection plan has no verified protected-main training authorization',
       'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
   }
+  // Object.freeze(plan) is shallow; verify nested plan values before the
+  // private capability can disclose the model-selection seed inventory.
+  verifyR557V4SelectionPlanIntegrity(plan, runtime);
   return authorization;
 }
 function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
@@ -1549,7 +1562,20 @@ function validateSelectionPlan(plan, training, lock, runtime = loadModules(), tr
   }
   return rebuilt;
 }
+function requireR557V4SelectionPlanCapability(plan, operation, runtime = loadModules()) {
+  if (!IS_R557_V4) return null;
+  const authorization = isRecord(plan)
+    ? getR557V4SelectionTrainingAuthorization(plan, runtime)
+    : null;
+  if (!authorization) {
+    fail(operation + ' requires the exact source-authorized frozen R557.4 selection plan',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
+  return authorization;
+}
+
 function reserveSelectionAttempt(plan, markerPath, runtime = loadModules()) {
+  requireR557V4SelectionPlanCapability(plan, 'model-selection attempt reservation', runtime);
   const markerCore = {
     schema: ATTEMPT_SCHEMA,
     planSha256: requireSha(plan.planSha256, 'planSha256'),
@@ -1566,6 +1592,7 @@ function reserveSelectionAttempt(plan, markerPath, runtime = loadModules()) {
   return marker;
 }
 function validateAttemptMarker(marker, plan, runtime = loadModules()) {
+  requireR557V4SelectionPlanCapability(plan, 'model-selection attempt validation', runtime);
   if (!isRecord(marker) || marker.schema !== ATTEMPT_SCHEMA
       || marker.disposition !== 'reserved_before_model_selection_root_generation'
       || marker.selectionRootsGenerated !== false
@@ -2122,8 +2149,8 @@ function reserveAndWriteMarker(args) {
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
-  validateSelectionPlan(plan, training, lock, runtime, args.training);
-  return reserveSelectionAttempt(plan, args.attemptMarker, runtime);
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);
+  return reserveSelectionAttempt(frozenPlan, args.attemptMarker, runtime);
 }
 function reserveAndExecute(args) {
   const runtime = loadModules();
@@ -2131,10 +2158,10 @@ function reserveAndExecute(args) {
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
   const marker = readJson(args.attemptMarker, 'model-selection attempt marker');
-  validateSelectionPlan(plan, training, lock, runtime, args.training);
-  validateAttemptMarker(marker, plan, runtime);
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);
+  validateAttemptMarker(marker, frozenPlan, runtime);
   const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
-  return executeSelection(training, lock, plan, marker, args.output, api, runtime, args.training);
+  return executeSelection(training, lock, frozenPlan, marker, args.output, api, runtime, args.training);
 }
 function parseArgs(argv) {
   const options = { preparePlan: false, reserve: false, execute: false };
@@ -2238,7 +2265,7 @@ module.exports = Object.freeze({
   validateModelPolicyKey,
   buildCandidateShortlist,
   buildSelectionPlan,
-  getR557V4SelectionTrainingAuthorization,
+  getR557V4SelectionTrainingAuthorization, verifyR557V4SelectionPlanIntegrity,
   validateSelectionPlan,
   validateCurrentMainSourceAgainstTrainingLock,
   reserveSelectionAttempt,
