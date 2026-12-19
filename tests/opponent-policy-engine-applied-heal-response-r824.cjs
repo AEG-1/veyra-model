@@ -414,4 +414,50 @@ for (const scenario of [
     'an invalid pre-selector snapshot must not advance rotation or target policy state');
 }
 
+
+ 
+// A late parent descriptor trap can mutate a descendant after that descendant
+// has already passed the depth-first read-set recheck. R391 must reject any
+// Proxy graph rather than rely on another finite ordering of mutable callbacks.
+{
+  const fixture = makeFixture();
+  const policy = descriptor.createPolicy();
+  const before = policy.snapshotState();
+  const targetInput = fixture.input;
+  const candidate = targetInput.candidates[0];
+  const originalHandle = candidate.handle;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let candidatesDescriptorReads = 0;
+  let descendantMutatedAfterRead = false;
+  let failure = null;
+  const rootProxy = new Proxy(targetInput, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(target, key);
+      if (key === 'candidates') {
+        candidatesDescriptorReads += 1;
+        // The first read captures the root descriptor. The second is the
+        // final root read-set entry, after candidate rows were revalidated.
+        if (candidatesDescriptorReads === 2) {
+          candidate.handle = 'candidate:forged-after-child-check';
+          descendantMutatedAfterRead = true;
+        }
+      }
+      return descriptor;
+    }
+  });
+  try {
+    policy.selectAction(rootProxy);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(descendantMutatedAfterRead, true,
+    'the root Proxy must mutate a nested candidate after its read-set check');
+  assert.equal(candidate.handle, 'candidate:forged-after-child-check');
+  assert.equal(originalHandle, 'candidate:0');
+  assert.equal(failure?.code, 'R391_SELECTOR_INPUT_INVALID',
+    'R391 must reject a Proxy graph even when the parent descriptor itself is unchanged');
+  assert.deepEqual(policy.snapshotState(), before,
+    'rejecting a late-mutating root Proxy must not advance rotation or target policy state');
+}
+
 console.log('R824 R391 applied-Heal response passed: shared Engine scoring, robust unknown-state enumeration, exact own-data modifier binding, fail-closed evidence handling, and policy-state rollback.');

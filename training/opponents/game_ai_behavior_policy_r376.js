@@ -65,6 +65,7 @@ const R391_INPUT_INTRINSICS = (() => {
   const TypeErrorConstructor = TypeError;
   const objectPrototype = Object.prototype;
   const arrayPrototype = Array.prototype;
+  const structuredClone = globalThis.structuredClone;
 
   const arrayIteratorPrototype = objectGetPrototypeOf(
     reflectApply(Array.prototype[Symbol.iterator], [], [])
@@ -134,6 +135,7 @@ const R391_INPUT_INTRINSICS = (() => {
     objectCreate, objectIs, reflectOwnKeys, reflectApply, hasOwnProperty,
     arrayIsArray, ArrayConstructor, NumberConstructor, numberIsSafeInteger,
     ErrorConstructor, TypeErrorConstructor, objectPrototype, arrayPrototype,
+    structuredClone,
     prototypeSnapshots, constructorSnapshots, globalNames, globalDescriptors
   };
 })();
@@ -384,6 +386,17 @@ function r391ReadSetStillCurrent(readSet) {
   return true;
 }
 
+function r391SelectorInputInvalid() {
+  const error = new R391_INPUT_INTRINSICS.TypeErrorConstructor(
+    'R391 selector input must be a stable bounded plain own-data snapshot without Proxy objects'
+  );
+  R391_INPUT_INTRINSICS.objectDefineProperty(error, 'code', {
+    value: 'R391_SELECTOR_INPUT_INVALID',
+    enumerable: true, configurable: true, writable: true
+  });
+  return error;
+}
+
 function r391SnapshotSelectorInput(input) {
   const readSet = new R391_INPUT_INTRINSICS.ArrayConstructor();
   const snapshot = r391SnapshotOwnDataTree(input, readSet, [], { nodes: 0 }, 0);
@@ -392,15 +405,28 @@ function r391SnapshotSelectorInput(input) {
       || !r391InputIntrinsicsIntact()
       || snapshot === null || typeof snapshot !== 'object'
       || R391_INPUT_INTRINSICS.arrayIsArray(snapshot)) {
-    const error = new R391_INPUT_INTRINSICS.TypeErrorConstructor(
-      'R391 selector input must be a stable bounded plain own-data snapshot'
-    );
-    R391_INPUT_INTRINSICS.objectDefineProperty(error, 'code', {
-      value: 'R391_SELECTOR_INPUT_INVALID',
-      enumerable: true, configurable: true, writable: true
-    });
-    throw error;
+    throw r391SelectorInputInvalid();
   }
+
+  // A Proxy can mutate an already-visited descendant from a later parent
+  // descriptor callback during read-set verification. No finite ordering of
+  // descriptor rechecks can prove stability while arbitrary Proxy callbacks
+  // remain in the graph. The bounded own-data walk above rejects accessors,
+  // symbols, exotic prototypes, cycles and oversized input before this probe,
+  // so structuredClone cannot invoke caller getters here. The structured-clone
+  // algorithm rejects Proxy objects (including nested Proxies); run the
+  // captured intrinsic only after the descriptor walk has completed and fail
+  // closed when any Proxy is present. A successful probe makes the validated
+  // synchronous source graph callback-free for all subsequent reads.
+  try {
+    if (typeof R391_INPUT_INTRINSICS.structuredClone !== 'function') {
+      throw new R391_INPUT_INTRINSICS.TypeErrorConstructor('structuredClone unavailable');
+    }
+    R391_INPUT_INTRINSICS.structuredClone(input);
+  } catch (_proxyOrCloneError) {
+    throw r391SelectorInputInvalid();
+  }
+  if (!r391InputIntrinsicsIntact()) throw r391SelectorInputInvalid();
   return snapshot;
 }
 
