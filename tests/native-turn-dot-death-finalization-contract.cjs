@@ -180,6 +180,47 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
     ['target_owned_dots', 'owner_turn_end']);
 }
 
+// Bleed is the final target-owned DoT in the maintained owner-start order.
+// A lethal final tick still has to finalize its paired stack/duration clock at
+// owner-turn end; there are no later DoT ticks to hide an incomplete cleanup.
+{
+  const actor = effects.makeCombatant({
+    id: 'r580-bleed-killed-owner',
+    side: 'ally',
+    class: 'Warrior',
+    hp: 30,
+    maxHP: 1000,
+    shield: 0
+  });
+  effects.addBleed(actor, 3, 1);
+
+  const killed = lifecycle.prepareActorTurn([actor], actor.id);
+  assert.equal(killed.skip, true);
+  assert.equal(killed.skipReason, 'killed_by_owner_turn_dot');
+  const ownerStartDotEvents = killed.events.filter(event =>
+    ['frostfire_tick', 'poison_tick', 'burn_tick', 'bleed_tick'].includes(event.tag));
+  assert.deepEqual(ownerStartDotEvents.map(event => event.tag), ['bleed_tick'],
+    'the final Bleed tick is the sole target-owned DoT and is lethal');
+  assert.deepEqual(ownerStartDotEvents.map(event => [
+    event.hpBefore, event.hpAfter, event.dealt, event.killed
+  ]), [[30, 0, 30, true]]);
+  assert.equal(actor.alive, false);
+  assert.equal(actor.hp, 0);
+  assert.equal(killed.ownerTurnFinalized, true);
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationBefore, {
+    poisonTurns: 0, burnTurns: 0, bleedTurns: 1, bleedStacks: 3
+  });
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationAfter, {
+    poisonTurns: 0, burnTurns: 0, bleedTurns: 0, bleedStacks: 0
+  });
+  assert.equal(actor.bleedTurns, 0);
+  assert.equal(actor.bleedStacks, 0,
+    'the final lethal Bleed tick must not leave a stale stack count after the skipped turn');
+  assert.equal(actor.dotOwnerStartTicksApplied, false);
+  assert.deepEqual(killed.statusPhaseOrder.slice(-2),
+    ['target_owned_dots', 'owner_turn_end']);
+}
+
 // Exercise the same lifecycle through the maintained cycle-frozen scheduler.
 // The dead actor is skipped at its earlier slot, then an explicit same-cycle
 // Revive from a later ally must grant the past-slot recipient one immediate
