@@ -5196,7 +5196,7 @@ function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntries = []) {
       try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
       catch (_reflectionError) { matches = false; continue; }
       if (!sameDotOwnerStartDescriptor(
-        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntries)
       )) matches = false;
     }
     for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
@@ -5205,7 +5205,7 @@ function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntries = []) {
       try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
       catch (_reflectionError) { matches = false; continue; }
       if (!sameDotOwnerStartDescriptor(
-        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntries)
       )) matches = false;
     }
   }
