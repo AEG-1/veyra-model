@@ -291,7 +291,8 @@ expectInheritedStatRejected(true);
   assert.equal(failure.role, 'attacker');
   assert.equal(failure.field, 'attackCore');
   assert.equal(failure.reason, 'inherited_value');
-  assert.equal(descriptorCallbacks, 1);
+  assert.equal(descriptorCallbacks, 2,
+    'the legacy attack probe and the damage-stat own-data snapshot each inspect attackEquipment');
   assert.deepEqual(unchangedState(attacker, defender), before,
     'inherited read-set drift must be rejected before participant mutation');
 }
