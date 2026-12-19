@@ -400,8 +400,9 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.throws(()=>{row.slotDescriptor.value={};},TypeError);
  assert.throws(()=>{row.descriptors.damage.value=999;},TypeError);
  assert.throws(()=>{row.values.damage=999;},TypeError);
- const prepared=api.effects.preflightBlackSkyRainTick(owner,[target],snapshot);
- const events=api.effects.tickBlackSkyRainWhenDue(owner,[target],prepared);
+ const combatants=[target];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants,snapshot);
+ const events=api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
  assert.equal(events.length,1);
  assert.equal(events[0].input,8,
   'the one-use plan must retain the original immutable row snapshot value');
