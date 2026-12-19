@@ -948,7 +948,7 @@ const aegisObservedLogIds = [];
         evidenceRefs: [evidenceRef],
         options
       };
-    }), Boolean);
+    }), value => !!value);
 
   // R423 requires a whole-roster own-data Aegis ledger, but the maintained
   // R244 adapter currently does not project that field. A logged Aegis event
