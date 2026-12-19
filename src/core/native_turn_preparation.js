@@ -303,7 +303,10 @@ function validateOwnerEndState(actor, actorId) {
       }
     }
   }
-  return shieldSnapshot;
+  return {
+    snapshot: shieldSnapshot,
+    sourceReadSet: shieldValidation.sourceReadSet
+  };
 }
 
 
