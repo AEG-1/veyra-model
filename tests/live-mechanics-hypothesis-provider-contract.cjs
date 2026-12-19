@@ -1425,12 +1425,13 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
     const savedDefineProperty = Object.defineProperty;
     const originalMapClear = savedGetOwnPropertyDescriptor(Map.prototype, 'clear');
+    const originalMapDelete = savedGetOwnPropertyDescriptor(Map.prototype, 'delete');
     const originalMapSize = savedGetOwnPropertyDescriptor(Map.prototype, 'size');
     const originalWeakSetAdd = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add');
     const originalWeakSetHas = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has');
     const originalTrim = savedGetOwnPropertyDescriptor(String.prototype, 'trim');
     const originalFreeze = savedGetOwnPropertyDescriptor(Object, 'freeze');
-    const poisonCalls = { mapClear: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 };
+    const poisonCalls = { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 };
     let poisonInstalled = false;
     let firstFailure = null;
     let changedOwnerResult = 'not-run';
@@ -1442,6 +1443,13 @@ assert.equal(buildLiveMechanicsHypothesisSet({
         value() {
           poisonCalls.mapClear += 1;
           return undefined;
+        }
+      });
+      savedDefineProperty(Map.prototype, 'delete', {
+        ...originalMapDelete,
+        value() {
+          poisonCalls.mapDelete += 1;
+          throw new Error('page-owned Map#delete must not run after source callbacks');
         }
       });
       savedDefineProperty(Map.prototype, 'size', {
@@ -1501,6 +1509,24 @@ assert.equal(buildLiveMechanicsHypothesisSet({
         'the descriptor-backed Aegis row still creates the original session relation');
       assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 1,
         'the captured Map size getter reports the retained recipient accurately');
+      const observedRoster = structuredClone(roster);
+      observedRoster[1].aegisProtections = [];
+      const supersededResult = ownerChangeSession({
+        ...input,
+        turnNo: 5,
+        currentRoster: observedRoster,
+        eventEvidence: {
+          ...eventEvidence,
+          turnNo: 5,
+          cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+          attackObservations: [],
+          supportObservations: []
+        }
+      });
+      assert.equal(supersededResult, null,
+        'an exact source-owned Aegis ledger retires the retained hypothesis relation');
+      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0,
+        'source-ledger supersession removes the relation through captured Map#delete');
       const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
       invalidNewOwnerEvidence.matchId = '7002';
       invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
@@ -1521,6 +1547,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     } finally {
       if (poisonInstalled) {
         savedDefineProperty(Map.prototype, 'clear', originalMapClear);
+        savedDefineProperty(Map.prototype, 'delete', originalMapDelete);
         savedDefineProperty(Map.prototype, 'size', originalMapSize);
         savedDefineProperty(WeakSet.prototype, 'add', originalWeakSetAdd);
         savedDefineProperty(WeakSet.prototype, 'has', originalWeakSetHas);
@@ -1533,9 +1560,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.equal(firstFailure, null,
       'session classification and match-boundary cleanup must complete under hostile collection methods');
     assert.deepEqual(poisonCalls,
-      { mapClear: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 },
+      { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 },
       'all Aegis session operations after the caller Proxy trap use their captured implementations');
     assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'clear'), originalMapClear);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'delete'), originalMapDelete);
     assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'size'), originalMapSize);
     assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add'), originalWeakSetAdd);
     assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has'), originalWeakSetHas);
