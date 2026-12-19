@@ -2274,6 +2274,19 @@ function cloneActorObservableLegalAction(action) {
   CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
     action, safe
   );
+  // Preserve the separate same-response token-descriptor sidecar across this
+  // structural clone. It contains only typed observations; the source identity
+  // stays inside this module and is rechecked against the actor observation
+  // when policy features read the candidate.
+  const tokenDescriptorBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION, [action]
+  );
+  if (tokenDescriptorBinding) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION,
+      [safe, tokenDescriptorBinding]
+    );
+  }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
