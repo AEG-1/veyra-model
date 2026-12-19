@@ -5826,28 +5826,62 @@ function resolveMeteorAtTurnStart(owner, units) {
   // Queue truncation is callback-capable for a Proxy-backed meteorQueue.
   // Re-read target liveness after the drain boundary so a queue trap cannot
   // make a previously-live target dead and still receive the delayed hit.
+  // If post-drain inspection fails, the queue is already consumed. Return an
+  // explicit unresolved result for the staged batch instead of throwing and
+  // silently losing the queued work without either damage or a receipt.
+  let postDrainFailureReason = null;
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
-    if (item.target) {
+    if (!item.target) continue;
+    try {
       item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    } catch (_postDrainError) {
+      postDrainFailureReason = 'post_drain_liveness_unverified';
+      break;
     }
   }
   // The descriptor reads above can themselves invoke Proxy callbacks. Use
-  // bounded confirmation sweeps before any target damage is committed.
-  for (let pass = 0; pass < 3; pass += 1) {
-    for (let offset = 0; offset < pending.length; offset += 1) {
-      const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
-      const item = pending[index];
-      if (!item.target) continue;
-      const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
-      if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
-        meteorTargetStateFailure(item.targetId, 'read_set_changed_after_queue_drain');
+  // bounded confirmation sweeps before any target damage is committed. Since
+  // the queue has drained, uninspectable or unstable state becomes an explicit
+  // unresolved outcome for the whole staged batch, with no partial damage.
+  if (postDrainFailureReason === null) {
+    outer: for (let pass = 0; pass < 3; pass += 1) {
+      for (let offset = 0; offset < pending.length; offset += 1) {
+        const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
+        const item = pending[index];
+        if (!item.target) continue;
+        let current;
+        try {
+          current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+        } catch (_postDrainError) {
+          postDrainFailureReason = 'post_drain_liveness_unverified';
+          break outer;
+        }
+        if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+          postDrainFailureReason = 'read_set_changed_after_queue_drain';
+          break outer;
+        }
+        item.aliveSnapshot = current;
       }
-      item.aliveSnapshot = current;
     }
   }
 
   const events = [];
+  if (postDrainFailureReason !== null) {
+    for (let index = 0; index < pending.length; index += 1) {
+      const item = pending[index];
+      effectsArrayPush(events, {
+        source: 'Meteor Sigil',
+        tag: 'delayed_explosion',
+        status: 'unresolved_target_liveness',
+        targetId: item.targetId,
+        errorCode: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+        field: 'alive',
+        reason: postDrainFailureReason
+      });
+    }
+    return events;
+  }
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
     const target = item.target;

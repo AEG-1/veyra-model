@@ -394,4 +394,44 @@ assertMeteorTargetShieldAccessor({nested:true});
  assert.equal(proxyQueue.length,0,'the already-resolved queue is drained once');
 }
 
+
+/*
+ * If target liveness becomes uninspectable only after the queue-drain callback,
+ * the consumed row must be represented by an explicit unresolved result rather
+ * than disappearing or applying damage from a stale pre-drain snapshot.
+ */
+{
+ const queued=cast({seed:53534,resource:0});
+ const originalHp=queued.target.hp;
+ let queueDrainCallback=false, aliveGetCalls=0;
+ const originalQueue=queued.owner.meteorQueue;
+ queued.owner.meteorQueue=new Proxy(originalQueue,{
+  set(target,key,value,receiver){
+   if(key==='length'&&value===0) queueDrainCallback=true;
+   return Reflect.set(target,key,value,receiver);
+  }
+ });
+ const targetProxy=new Proxy(queued.target,{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='alive'&&queueDrainCallback) throw new Error('post-drain target liveness unavailable');
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  },
+  get(target,key,receiver){
+   if(key==='alive') aliveGetCalls+=1;
+   return Reflect.get(target,key,receiver);
+  }
+ });
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[targetProxy]);
+ assert.equal(queueDrainCallback,true,'the post-drain inspection failure must occur after queue consumption');
+ assert.equal(events.length,1,'the consumed queued row must have an explicit unresolved receipt');
+ assert.equal(events[0].status,'unresolved_target_liveness');
+ assert.equal(events[0].errorCode,'STRATEGY_METEOR_TARGET_STATE_INVALID');
+ assert.equal(events[0].field,'alive');
+ assert.equal(events[0].reason,'post_drain_liveness_unverified');
+ assert.equal(events[0].targetId,queued.target.id);
+ assert.equal(queued.target.hp,originalHp,'unverified liveness must not apply delayed damage');
+ assert.equal(aliveGetCalls,0,'post-drain resolution never falls back to ordinary alive reads');
+ assert.equal(queued.owner.meteorQueue.length,0,'the consumed queue is drained exactly once');
+}
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
