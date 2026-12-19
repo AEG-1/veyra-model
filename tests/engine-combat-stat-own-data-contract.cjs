@@ -151,7 +151,7 @@ for (const testCase of [
     "assert.equal(failure.field, 'attackCore');",
     "assert.equal(failure.reason, 'invalid_value');",
     "assert.deepEqual([attacker, defender], before, 'invalid damage-stat input must not mutate either participant');"
-  ].join("\\n");
+  ].join('\n');
   const child = spawnSync(process.execPath, ['-e', childScript], {
     cwd: process.cwd(), encoding: 'utf8'
   });
