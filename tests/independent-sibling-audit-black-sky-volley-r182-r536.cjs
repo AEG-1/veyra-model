@@ -502,6 +502,91 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  ],beforeTurns,'the queue rows and both clocks remain unchanged on reverse sibling drift');
 }
 
+// A nested Shield-layer descriptor is also a caller-owned conflict.
+// The rollback path must restore VEYRA's earlier shield aggregate write while
+// retaining the exact nested layer descriptor published by the later callback.
+{
+ const owner=fighter({id:'black-sky-sibling-layer-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-sibling-layer-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-sibling-layer-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(firstTarget,{connectedHit:true});
+ api.effects.applyRadiantGuardShield(secondTarget,{connectedHit:true});
+ const firstLayer=firstTarget.radiantGuardShieldLayer;
+ const secondRawLayer=secondTarget.radiantGuardShieldLayer;
+ const firstParent=Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer');
+ const secondParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(firstTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(firstTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(firstTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(firstLayer,'remaining')
+ };
+ const secondBefore={
+  hp:Object.getOwnPropertyDescriptor(secondTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(secondTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(secondTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(secondRawLayer,'remaining')
+ };
+ const queueBefore=owner.blackSkyRainQueue;
+ const firstRow=queueBefore[0],secondRow=queueBefore[1];
+ const beforeTurns=[
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ];
+ let injected=false;
+ let publishedRemaining=null;
+ const proxyLayer=new Proxy(secondRawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedRemaining={
+     ...firstBefore.remaining,
+     value:firstBefore.remaining.value-7
+    };
+    Reflect.defineProperty(firstLayer,'remaining',publishedRemaining);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{...secondParent,value:proxyLayer});
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,firstParent.value);
+ const combatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'a nested sibling Shield-layer write must abort the full tick');
+ assert.equal(injected,true);
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'radiantGuardShieldLayer.remaining');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'shield'),firstBefore.shield,
+  'the earlier target shield aggregate returns to its pre-tick value');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstLayer,'remaining'),publishedRemaining,
+  'the caller-published nested descriptor survives exact rollback verification');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,firstParent.value);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),secondBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondRawLayer,'remaining'),secondBefore.remaining);
+ assert.strictEqual(Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.strictEqual(owner.blackSkyRainQueue[0],firstRow);
+ assert.strictEqual(owner.blackSkyRainQueue[1],secondRow);
+ assert.deepEqual([
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ],beforeTurns);
+}
+
 // Queue-row accessors are rejected from own descriptors before any target
 // damage. Neither direct helper callers nor Native owner-start preflight may
 // invoke a caller-controlled damage/turn getter.
