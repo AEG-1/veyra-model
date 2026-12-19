@@ -231,6 +231,71 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied').value, false);
 }
 
+// Owner-end receipts use the already-validated snapshots and Party AP
+// commit result. A caller Proxy must not get a second chance to throw after
+// the owner-end DoT/phase/Party AP state has advanced.
+{
+  const target = makeTarget('poison-owner-end-no-postcommit-receipt-reads', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 2,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-receipt-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  const preflightFields = new Set([
+    'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer'
+  ]);
+  const receiptOnlyFields = new Set([
+    'oathShieldCooldown', 'burnActionPending',
+    'partyArmorPenTurns', 'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId'
+  ]);
+  const getCalls = Object.create(null);
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      const field = String(key);
+      if (preflightFields.has(field)) {
+        getCalls[field] = (getCalls[field] || 0) + 1;
+        if (getCalls[field] > 1) {
+          throw new Error('owner-end receipt must reuse the preflight snapshot for ' + field);
+        }
+      }
+      if (receiptOnlyFields.has(field)) {
+        getCalls[field] = (getCalls[field] || 0) + 1;
+        throw new Error('owner-end receipt must not reread caller state for ' + field);
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+
+  const result = api.effects.advanceOwnerTurn(proxy);
+  for (const field of preflightFields) {
+    assert.equal(getCalls[field], 1,
+      field + ' may be read only by its existing preflight validator');
+  }
+  for (const field of receiptOnlyFields) {
+    assert.equal(getCalls[field] || 0, 0,
+      field + ' must come from a preflight snapshot or committed plan result');
+  }
+  assert.equal(result.oathShieldCooldown, 1);
+  assert.equal(result.manaShieldTurns, 0);
+  assert.equal(result.manaShieldLayer, null);
+  assert.equal(result.oathShieldLayer, null);
+  assert.equal(result.burnActionPending, false);
+  assert.equal(result.partyArmorPenTurns, 1);
+  assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(result.partyArmorPenApplierId, 'owner-turn-receipt-caster');
+  assert.equal(result.dotDurationAfter.poisonTurns, 0);
+  assert.equal(result.dotOwnerStartTicksApplied, false);
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.dotOwnerStartTicksApplied, false);
+  assert.equal(target.oathShieldCooldown, 1);
+  assert.equal(target.partyArmorPenTurns, 1);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
