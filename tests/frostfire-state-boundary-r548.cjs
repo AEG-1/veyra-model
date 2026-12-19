@@ -2296,4 +2296,39 @@ for (const mutation of [
     'the fresh pre-Frostfire liveness decision must use own descriptors, not Proxy [[Get]]');
 }
 
+// Standalone Frostfire must bind its tick/no-tick decision to the
+// transaction snapshot, not carry the pre-snapshot alive Boolean across a
+// caller-controlled descriptor callback on an earlier root field.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-standalone-snapshot-alive',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  let hpDescriptorCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'hp' && hpDescriptorCalls++ === 0) {
+        const alive = Reflect.getOwnPropertyDescriptor(target, 'alive');
+        Object.defineProperty(target, 'alive', { ...alive, value: false });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'alive') throw new Error('standalone Frostfire must not use Proxy [[Get]] for liveness');
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = tickFrostfireWhenDue(proxy);
+  assert.deepEqual(events, [],
+    'a target made dead during transaction snapshot must not receive a standalone Frostfire tick');
+  assert.equal(unit.alive, false, 'the caller-published liveness change is preserved');
+  assert.equal(unit.hp, hpBefore);
+  assert.strictEqual(unit.frostfireEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+}
+
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
