@@ -1318,6 +1318,21 @@ function cloneAttackAegisEngineOwnedCombatants(value, unitId = null) {
   return snapshot;
 }
 
+function applyAttackAegisInterventionRedirect(recipient, protector, incomingDamage, options, unitId = null) {
+  let result;
+  let redirectError = null;
+  try {
+    result = applyAegisInterventionRedirect(recipient, protector, incomingDamage, options);
+  } catch (error) {
+    redirectError = error;
+  }
+  // The Effects redirect validates caller-owned ledgers while splitting both
+  // participants. Check the captured realm before later Engine projections.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (redirectError) throw redirectError;
+  return result;
+}
+
 function snapshotAttackCombatantFields(unit, fields) {
   let isArray;
   try { isArray = ENGINE_ARRAY_IS_ARRAY(unit); }
@@ -2522,10 +2537,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         const previewProtector = cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(protector, protector.id), protector.id);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
-        incomingAegisPreview = applyAegisInterventionRedirect(
+        incomingAegisPreview = applyAttackAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
           { source: attackerRead.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
-            overkillPolicy: aegisOverkillPolicy });
+            overkillPolicy: aegisOverkillPolicy }, defender.id);
       }
     }
   }
@@ -3140,9 +3155,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let aegisRedirect = null;
   let targetEvent;
   if (incomingAegis && !evaded && targetCritDamage > 0) {
-    aegisRedirect = applyAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
+    aegisRedirect = applyAttackAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
       { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
-            overkillPolicy: aegisOverkillPolicy });
+            overkillPolicy: aegisOverkillPolicy }, defender.id);
     targetEvent = { ...aegisRedirect.recipientResult,
       input: aegisRedirect.incomingDamage, blocked: aegisRedirect.blockedTotal, dealt: aegisRedirect.dealtTotal,
       aegisRecipientDealt: aegisRedirect.recipientResult.dealt,
