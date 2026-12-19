@@ -4256,6 +4256,20 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 }
 
 
+function createPolicyRuntimeR455ActorFeatureRecord(id) {
+  return {
+    id,
+    hp: 100,
+    maxHP: 100,
+    shield: 0,
+    resource: 0,
+    resourceMax: 100,
+    tokens: 40,
+    tokensMax: 40,
+    class: 'Warrior'
+  };
+}
+
 /*
  * PolicyRuntime must retain the module-captured reflection/publication
  * intrinsics across caller-controlled state Proxy callbacks. The incomplete
@@ -4267,7 +4281,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   const originalHasOwnProperty = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
   const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
-  const actor = r455ActorFeatureRecord('policy-runtime-intrinsic-actor');
+  const actor = createPolicyRuntimeR455ActorFeatureRecord('policy-runtime-intrinsic-actor');
   let poisonTriggered = false;
   let poisonedHasOwnPropertyCalls = 0;
   let poisonedDefinePropertyCalls = 0;
@@ -4314,7 +4328,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       state: {
         combatants: [
           hostileActor,
-          r455ActorFeatureRecord('policy-runtime-intrinsic-enemy')
+          createPolicyRuntimeR455ActorFeatureRecord('policy-runtime-intrinsic-enemy')
         ]
       },
       actorId: 'policy-runtime-intrinsic-actor',
