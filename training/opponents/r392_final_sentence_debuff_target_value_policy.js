@@ -372,7 +372,6 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
         'when_any_current_legal_target_count_is_missing_inherited_accessor_malformed_or_unreadable_preserve_the_upstream_R376_choice',
       finalSentenceDebuffScore:
         'max(0,min(maxDebuffStacks,debuffCount)-ownCondemnMark);ranks_only_this_skill_rider_component_not_total_expected_damage',
-      finalSentenceMaximumUnknownRecipients: R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS,
       probabilitiesAssigned: false,
       liveSubmissionAuthorized: false
     };
