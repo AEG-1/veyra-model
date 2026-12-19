@@ -68,6 +68,16 @@ const NATIVE_COMBAT_PROFILE_FIELDS = Object.freeze([
 ]);
 const NATIVE_TAUNT_SOURCES = clientStateSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
+// Resource values exposed both under the current viewer and in the same
+// response's turn-owner roster row must agree when both sources are explicit
+// JSON numbers. The viewer copy is a consistency check, never a fallback that
+// fills a missing roster input used by the Native Engine.
+const CURRENT_VIEWER_DUPLICATE_RESOURCE_FIELDS = Object.freeze([
+  Object.freeze({ meField: 'tokens', rosterField: 'tokens', normalizedField: 'tokens' }),
+  Object.freeze({ meField: 'advanced_resource', rosterField: 'advanced_resource', normalizedField: 'advancedResource' }),
+  Object.freeze({ meField: 'advanced_resource_max', rosterField: 'advanced_resource_max', normalizedField: 'advancedResourceMax' })
+]);
+
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
 // adapter that later supplies a separate Engine roster.
@@ -1304,6 +1314,30 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       meAlive: meSource.alive, unitAlive: currentTurnUnit.alive, turnKey
     });
   }
+  if (isViewerTurn && currentTurnUnit) {
+    for (let resourceIndex = 0;
+      resourceIndex < CURRENT_VIEWER_DUPLICATE_RESOURCE_FIELDS.length;
+      resourceIndex += 1) {
+      const spec = CURRENT_VIEWER_DUPLICATE_RESOURCE_FIELDS[resourceIndex];
+      const meState = classifySourceFieldState(meSource, spec.meField);
+      const rosterState = readNormalizedR244NativeEngineSourceFieldState(
+        currentTurnUnit, spec.rosterField
+      );
+      const meIsExplicitNumber = meState === 'number_zero' || meState === 'number_positive';
+      const rosterIsExplicitNumber = rosterState === 'number_zero' || rosterState === 'number_positive';
+      if (!meIsExplicitNumber || !rosterIsExplicitNumber) continue;
+      if (meSource[spec.meField] !== currentTurnUnit[spec.normalizedField]) {
+        fail('GAME_CLIENT_ACTOR_RESOURCE_MISMATCH',
+          'same-response current-viewer and turn-owner roster resource values disagree', {
+            field: spec.meField,
+            meSourcePath: 'me.' + spec.meField,
+            rosterSourcePath: 'teams.' + myBattleSide + '.players_by_num.'
+              + currentTurnUnit.slot + '.' + spec.rosterField,
+            valueType: 'numeric_mismatch'
+          });
+      }
+    }
+  }
   const targetPools = skillInventory.map(skill => {
     let ruleKeys = [];
     let visibleKeys = [];
@@ -1423,6 +1457,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       advancedResource: meSource.advanced_resource == null ? null : clientStateNumber(meSource.advanced_resource, 'me.advanced_resource', { min: 0 }),
       advancedResourceMax: meSource.advanced_resource_max == null ? null : clientStateNumber(meSource.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
       advancedResourceName: clientStateText(meSource.advanced_resource_name, 'me.advanced_resource_name'),
+      // Keep the wire states alongside nullable normalized values: the page's
+      // `value || 0` affordance checks must not turn absence/null into evidence
+      // of an observed zero resource balance.
+      sourceFieldStates: Object.freeze({
+        tokens: classifySourceFieldState(meSource, 'tokens'),
+        advanced_resource: classifySourceFieldState(meSource, 'advanced_resource'),
+        advanced_resource_max: classifySourceFieldState(meSource, 'advanced_resource_max'),
+        advanced_resource_name: classifySourceFieldState(meSource, 'advanced_resource_name')
+      }),
       skills: skillInventory
     },
     turn: { userId: turnUserId, side: turnSide, key: turnKey },
@@ -1466,7 +1509,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       clientActionChecks: {
         turnPermission: canUseTurn,
         autoPlayDisabled: autoPlayEnabled === false,
-        tokenBalance: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 })
+        tokenBalance: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 }),
+        // These flags describe the frontend's optimistic || defaults only.
+        // Explicit zero can therefore be both a known source value and a
+        // fallback-applied UI value; sourceFieldStates above disambiguates it.
+        uiFallbackApplied: {
+          tokenBalance: !meSource.tokens,
+          advancedResource: !meSource.advanced_resource,
+          advancedResourceMax: !meSource.advanced_resource_max
+        }
       }
     },
     ruleDerivedTargetPools: targetPools,
