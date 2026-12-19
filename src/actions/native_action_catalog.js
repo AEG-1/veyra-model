@@ -4040,9 +4040,9 @@ function createNativeLegalActionProvider({
         // This switch is private to the maintained Native provider. Caller
         // supplied context can never opt an action envelope into lifecycle
         // hypothesis mode or bypass the ordinary unresolved boundary.
-        if (tokenBoundaryHasOwn(envelopeDecisionContext, 'tokenLifecycleHypothesisMode')) {
-          TOKEN_BOUNDARY_DELETE_PROPERTY(envelopeDecisionContext, 'tokenLifecycleHypothesisMode');
-        }
+        TOKEN_BOUNDARY_DEFINE_PROPERTY(envelopeDecisionContext, 'tokenLifecycleHypothesisMode', {
+          value: false, enumerable: true, configurable: true, writable: true
+        });
         if (collectHypothesisOnlyTokenCandidates && requireDecisionBindingEcho) {
           TOKEN_BOUNDARY_DEFINE_PROPERTY(envelopeDecisionContext, 'tokenLifecycleHypothesisMode', {
             value: true, enumerable: true, configurable: true, writable: true
