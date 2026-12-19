@@ -1477,10 +1477,10 @@ for (const kind of ['mana', 'oath']) {
     getOwnPropertyDescriptor(inner, key) {
       if (partyApWriteStarted && key === 'poisonTurns') {
         poisonDescriptorReads += 1;
-        // Three Party AP writes each receive two mixed-set inspections, then
-        // the transaction executes its two complete final sweeps: 8 callbacks.
-        // The removed outer post-commit validation used to produce read 9.
-        if (poisonDescriptorReads === 9) {
+        // Four descriptor callbacks belong to the Party AP transaction's
+        // mixed before/after verification. A fifth read would come only from
+        // the removed post-commit status sweep.
+        if (poisonDescriptorReads === 5) {
           republishedAfterCommit = true;
           const descriptor = Reflect.getOwnPropertyDescriptor(inner, 'partyArmorPenTurns');
           Reflect.defineProperty(inner, 'partyArmorPenTurns', {
@@ -1496,8 +1496,8 @@ for (const kind of ['mana', 'oath']) {
   assert.equal(result.partyArmorPenTurns, 1);
   assert.equal(target.partyArmorPenTurns, 1,
     'the Party AP ledger remains at its transaction-verified postcondition');
-  assert.equal(poisonDescriptorReads, 8,
-    'there must be no ninth callback-capable owner-status sweep after Party AP commit returns');
+  assert.equal(poisonDescriptorReads, 4,
+    'the four transaction-owned checks finish without a fifth post-commit status sweep');
   assert.equal(republishedAfterCommit, false,
     'a Proxy descriptor trap cannot republish Party AP after its rollback boundary');
   assert.strictEqual(target.effects[0], row);
