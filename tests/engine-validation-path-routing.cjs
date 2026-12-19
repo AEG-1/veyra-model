@@ -28,8 +28,6 @@ const maintainedInputs = [
   'scripts/run-test-groups.js',
   'scripts/test-groups.js',
   'scripts/engine-validation-paths.js',
-  'PLAN.md',
-  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/candidate_coverage_bridge.js',
   'scripts/run_stage_d_training.js',
   'dist/veyra-headless-runtime-r508.cjs',
@@ -49,6 +47,8 @@ for (const filePath of maintainedInputs) {
 const lightOrScopedInputs = [
   'README.md',
   'AGENTS.md',
+  'PLAN.md',
+  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'docs/CI_AND_TESTS.md',
   'build/README.md',
   'training/README.md',
@@ -98,7 +98,7 @@ assert.ok(engineWorkflow.includes('fail-fast: false'));
 assert.ok(engineWorkflow.includes('group: [mechanics, action-runtime, browser-userscript, historical-data]'));
 assert.ok(engineWorkflow.includes('modular_source_repository_integrity:'));
 assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js repository-build-integrity'));
-assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
+assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js training-evaluation --fast'));
 assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_repository_integrity.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
