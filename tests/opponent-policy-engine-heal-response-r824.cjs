@@ -1141,7 +1141,8 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     completedCellCount: 4,
     missingCellKeys: [],
     gridComplete: true
-  }, 'R391 R824 ensemble fixture must complete both worlds for both response policies');
+  }, 'R391 R824 ensemble fixture must complete both worlds for both response policies; cell diagnostics: '
+    + JSON.stringify(r391Evaluation.diagnostics.cells));
   assert.equal(r391Evaluation.evaluation.worldCells.length, 4);
   assert.equal(r391CapturedRuns.length, 4);
   for (const cell of r391Evaluation.evaluation.worldCells) {
