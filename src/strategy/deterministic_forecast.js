@@ -5,6 +5,42 @@
 // strategic_policy.js; this module remains the single-action mechanics primitive.
 const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
+// Capture own-data reflection and the downstream clone-graph intrinsics before
+// caller-owned source callbacks. A Proxy callback during optional defender
+// input inspection must not poison the subsequent roster clone and preview.
+const FORECAST_GLOBAL_OBJECT = Object;
+const FORECAST_GLOBAL_ARRAY = Array;
+const FORECAST_GLOBAL_MAP = Map;
+const FORECAST_GLOBAL_SET = Set;
+const FORECAST_GLOBAL_NUMBER = Number;
+const FORECAST_GLOBAL_REFLECT = Reflect;
+const FORECAST_GLOBAL_SYMBOL = Symbol;
+const FORECAST_GLOBAL_TYPE_ERROR = TypeError;
+const FORECAST_OBJECT_PROTOTYPE = Object.prototype;
+const FORECAST_ARRAY_PROTOTYPE = Array.prototype;
+const FORECAST_MAP_PROTOTYPE = Map.prototype;
+const FORECAST_SET_PROTOTYPE = Set.prototype;
+const FORECAST_SYMBOL_ITERATOR = Symbol.iterator;
+const FORECAST_ARRAY_IS_ARRAY = Array.isArray;
+const FORECAST_ARRAY_INCLUDES = Array.prototype.includes;
+const FORECAST_ARRAY_PUSH = Array.prototype.push;
+const FORECAST_OBJECT_KEYS = Object.keys;
+const FORECAST_OBJECT_HAS_OWN = Object.hasOwn;
+const FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const FORECAST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const FORECAST_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const FORECAST_REFLECT_APPLY = Reflect.apply;
+const FORECAST_ARRAY_MAP = Array.prototype.map;
+const FORECAST_ARRAY_FILTER = Array.prototype.filter;
+const FORECAST_ARRAY_FOR_EACH = Array.prototype.forEach;
+const FORECAST_ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
+const FORECAST_MAP_GET = Map.prototype.get;
+const FORECAST_MAP_HAS = Map.prototype.has;
+const FORECAST_MAP_SET = Map.prototype.set;
+const FORECAST_MAP_ITERATOR = Map.prototype[Symbol.iterator];
+const FORECAST_SET_ADD = Set.prototype.add;
+const FORECAST_SET_HAS = Set.prototype.has;
+const FORECAST_NUMBER_IS_FINITE = Number.isFinite;
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
 
@@ -42,8 +78,132 @@ const MECHANIC_STATE_TYPES = Object.freeze({
   burnActionPending: 'boolean'
 });
 
+function assertForecastIntrinsicIntegrity() {
+  if (Object !== FORECAST_GLOBAL_OBJECT
+      || Array !== FORECAST_GLOBAL_ARRAY
+      || Map !== FORECAST_GLOBAL_MAP
+      || Set !== FORECAST_GLOBAL_SET
+      || Number !== FORECAST_GLOBAL_NUMBER
+      || Reflect !== FORECAST_GLOBAL_REFLECT
+      || Symbol !== FORECAST_GLOBAL_SYMBOL
+      || TypeError !== FORECAST_GLOBAL_TYPE_ERROR
+      || FORECAST_GLOBAL_OBJECT.prototype !== FORECAST_OBJECT_PROTOTYPE
+      || FORECAST_GLOBAL_ARRAY.prototype !== FORECAST_ARRAY_PROTOTYPE
+      || FORECAST_GLOBAL_MAP.prototype !== FORECAST_MAP_PROTOTYPE
+      || FORECAST_GLOBAL_SET.prototype !== FORECAST_SET_PROTOTYPE
+      || FORECAST_GLOBAL_SYMBOL.iterator !== FORECAST_SYMBOL_ITERATOR
+      || FORECAST_GLOBAL_OBJECT.getOwnPropertyDescriptor !== FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+      || FORECAST_GLOBAL_OBJECT.getPrototypeOf !== FORECAST_OBJECT_GET_PROTOTYPE_OF
+      || FORECAST_OBJECT_PROTOTYPE.hasOwnProperty !== FORECAST_OBJECT_HAS_OWN_PROPERTY
+      || FORECAST_GLOBAL_OBJECT.keys !== FORECAST_OBJECT_KEYS
+      || FORECAST_GLOBAL_OBJECT.hasOwn !== FORECAST_OBJECT_HAS_OWN
+      || FORECAST_GLOBAL_REFLECT.apply !== FORECAST_REFLECT_APPLY
+      || FORECAST_GLOBAL_ARRAY.isArray !== FORECAST_ARRAY_IS_ARRAY
+      || FORECAST_ARRAY_PROTOTYPE.includes !== FORECAST_ARRAY_INCLUDES
+      || FORECAST_ARRAY_PROTOTYPE.push !== FORECAST_ARRAY_PUSH
+      || FORECAST_ARRAY_PROTOTYPE.map !== FORECAST_ARRAY_MAP
+      || Array.prototype.filter !== FORECAST_ARRAY_FILTER
+      || Array.prototype.forEach !== FORECAST_ARRAY_FOR_EACH
+      || Array.prototype[Symbol.iterator] !== FORECAST_ARRAY_ITERATOR
+      || Map.prototype.get !== FORECAST_MAP_GET
+      || Map.prototype.has !== FORECAST_MAP_HAS
+      || Map.prototype.set !== FORECAST_MAP_SET
+      || Map.prototype[Symbol.iterator] !== FORECAST_MAP_ITERATOR
+      || Set.prototype.add !== FORECAST_SET_ADD
+      || Set.prototype.has !== FORECAST_SET_HAS
+      || FORECAST_GLOBAL_NUMBER.isFinite !== FORECAST_NUMBER_IS_FINITE) {
+    const error = new FORECAST_GLOBAL_TYPE_ERROR(
+      'Deterministic forecast caller mutated captured runtime intrinsics'
+    );
+    error.code = 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED';
+    throw error;
+  }
+}
+
 function isFiniteNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === 'number' && FORECAST_REFLECT_APPLY(
+    FORECAST_NUMBER_IS_FINITE, Number, [value]
+  );
+}
+
+function defenderOptionalInputFailure(field, reason) {
+  const error = new TypeError(`defender.${field} is not a valid own-data formula input`);
+  error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
+  error.field = field;
+  error.reason = reason;
+  error.missingFields = [field];
+  throw error;
+}
+
+// Evasion inputs are optional, but when present they must be source-owned
+// primitive numbers. Do not invoke getters or consume inherited profile data.
+function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
+  let descriptor;
+  assertForecastIntrinsicIntegrity();
+  try {
+    descriptor = FORECAST_REFLECT_APPLY(
+      FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [defender, field]
+    );
+  } catch (reflectionError) {
+    assertForecastIntrinsicIntegrity();
+    if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
+    defenderOptionalInputFailure(field, 'reflection_failure');
+  }
+  // The receiver can be a Proxy. Check global intrinsic identity immediately
+  // after its descriptor trap and before subsequent forecast/Engine work.
+  assertForecastIntrinsicIntegrity();
+  if (descriptor === undefined) {
+    let prototype;
+    try {
+      prototype = FORECAST_REFLECT_APPLY(
+        FORECAST_OBJECT_GET_PROTOTYPE_OF, FORECAST_GLOBAL_OBJECT, [defender]
+      );
+    } catch (reflectionError) {
+      assertForecastIntrinsicIntegrity();
+      if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
+      defenderOptionalInputFailure(field, 'reflection_failure');
+    }
+    assertForecastIntrinsicIntegrity();
+    let depth = 0;
+    while (prototype !== null) {
+      if (depth >= 32) defenderOptionalInputFailure(field, 'prototype_chain_unbounded');
+      let inherited;
+      try {
+        inherited = FORECAST_REFLECT_APPLY(
+          FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [prototype, field]
+        );
+      } catch (reflectionError) {
+        assertForecastIntrinsicIntegrity();
+        if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
+        defenderOptionalInputFailure(field, 'reflection_failure');
+      }
+      assertForecastIntrinsicIntegrity();
+      if (inherited !== undefined) defenderOptionalInputFailure(field, 'inherited_value');
+      try {
+        prototype = FORECAST_REFLECT_APPLY(
+          FORECAST_OBJECT_GET_PROTOTYPE_OF, FORECAST_GLOBAL_OBJECT, [prototype]
+        );
+      } catch (reflectionError) {
+        assertForecastIntrinsicIntegrity();
+        if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
+        defenderOptionalInputFailure(field, 'reflection_failure');
+      }
+      assertForecastIntrinsicIntegrity();
+      depth += 1;
+    }
+    return { present: false, value: undefined };
+  }
+  if (!FORECAST_REFLECT_APPLY(
+    FORECAST_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+  )) defenderOptionalInputFailure(field, 'own_accessor');
+  if (descriptor.enumerable !== true) defenderOptionalInputFailure(field, 'non_enumerable');
+  const value = descriptor.value;
+  if (value === null || value === undefined) return { present: true, value };
+  if (!isFiniteNumber(value)) defenderOptionalInputFailure(field, 'invalid_value');
+  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+    defenderOptionalInputFailure(field, 'out_of_range');
+  }
+  return { present: true, value };
 }
 
 function deterministicMechanicStateFailure(unit, label, field, reason) {
@@ -198,7 +358,8 @@ function validateUnit(unit, label, requiredFields = REQUIRED_OTHER_COMBATANT_UNI
     error.missingFields = ['alive'];
     throw error;
   }
-  if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0 || unit.resource < 0) {
+  const invalidResource = requiredFields !== REQUIRED_DEFENDER_UNIT_FIELDS && unit.resource < 0;
+  if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0 || invalidResource) {
     throw new RangeError(`${label} has an invalid HP, shield, resource, or maxHP value`);
   }
   if (unit.alive !== (unit.hp > 0)) {
@@ -232,7 +393,7 @@ function validateProbability(value, label) {
   }
 }
 
-function effectiveLuckInputs(attacker, defender, skill) {
+function effectiveLuckInputs(attacker, defender, skill, defenderEvadeChance, defenderResource) {
   const riders = skill.riders || {};
   let effectiveCritChance = probabilityInput(attacker.critChance);
   if (effectiveCritChance != null) {
@@ -250,10 +411,10 @@ function effectiveLuckInputs(attacker, defender, skill) {
       + activeAdditiveModifier(defender, 'crit_chance_add')));
   const defenderClass = resolveCombatClass(defender);
   const effectiveEvadeChance = defenderClass === 'Assassin'
-    ? (defender.evadeChance == null
-      ? 0.05 + 0.002 * Math.max(0, Math.min(100, Number(defender.resource || 0)))
-      : Number(defender.evadeChance))
-    : (defenderClass ? 0 : probabilityInput(defender.evadeChance));
+    ? (defenderEvadeChance == null
+      ? 0.05 + 0.002 * Math.max(0, Math.min(100, Number(defenderResource || 0)))
+      : defenderEvadeChance)
+    : (defenderClass ? 0 : probabilityInput(defenderEvadeChance));
 
   const poisoned = Number(defender.poisonTurns || 0) > 0 || defender.poisoned === true;
   const conditionalCritDamage = Number(riders.critDamageBonus || 0)
@@ -273,7 +434,7 @@ function effectiveLuckInputs(attacker, defender, skill) {
     defenderRetaliationCritChanceRaw: rawRetaliationCritChance,
     defenderRetaliationCritChanceEffective: effectiveRetaliationCritChance,
     defenderRetaliationCritMultiplierEffective: effectiveRetaliationCritMultiplier,
-    defenderEvadeChanceRaw: probabilityInput(defender.evadeChance),
+    defenderEvadeChanceRaw: probabilityInput(defenderEvadeChance),
     defenderEvadeChanceEffective: effectiveEvadeChance
   };
 }
@@ -329,18 +490,19 @@ function resolveDeterministicAttackPreview({
 
   validateProbability(attacker.critChance, 'attacker.critChance');
   validateProbability(defender.retaliationCritChance, 'defender.retaliationCritChance');
-  validateProbability(defender.evadeChance, 'defender.evadeChance');
+  const defenderEvadeSnapshot = readOptionalDefenderNumber(defender, 'evadeChance', { min: 0, max: 1 });
+  const defenderResourceSnapshot = readOptionalDefenderNumber(defender, 'resource', { min: 0 });
+  const defenderEvadeChance = defenderEvadeSnapshot.value;
+  const defenderResource = defenderResourceSnapshot.value;
+  assertForecastIntrinsicIntegrity();
   const sk = getSkill(skill.name, skill);
   // Defender resource is consumed only by the Assassin default-evade formula.
-  // Other classes, and Assassins with a source-backed explicit evadeChance,
+  // Other classes, and Assassins with an own-data explicit evadeChance,
   // remain forecastable without opponent-private resource state.
   if (resolveCombatClass(defender) === 'Assassin'
-      && defender.evadeChance == null
-      && !isFiniteNumber(defender.resource)) {
-    const error = new TypeError('defender is missing exact deterministic inputs: resource');
-    error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
-    error.missingFields = ['resource'];
-    throw error;
+      && defenderEvadeChance == null
+      && !isFiniteNumber(defenderResource)) {
+    defenderOptionalInputFailure('resource', 'required_for_assassin_default_evade');
   }
   if (sk.riders?.forceCrit && !isFiniteNumber(attacker.critMultiplier)) {
     const error = new TypeError('A forced-critical skill requires the exact attacker.critMultiplier');
@@ -348,7 +510,9 @@ function resolveDeterministicAttackPreview({
     error.missingFields = ['attacker.critMultiplier'];
     throw error;
   }
-  const effectiveLuck = effectiveLuckInputs(attacker, defender, sk);
+  const effectiveLuck = effectiveLuckInputs(
+    attacker, defender, sk, defenderEvadeChance, defenderResource
+  );
   validateProbability(effectiveLuck.defenderEvadeChanceEffective, 'effective defender evade chance');
   let graph;
 
