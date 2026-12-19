@@ -46,6 +46,17 @@ function resolve(attacker, defender) {
   });
 }
 
+// Inherited-state probes must not touch the Engine-branded Aegis participant
+// boundary. These ordinary plain combatants retain normal combat fields but
+// carry no Aegis ledger or private ownership brand.
+function plainNoAegisFighter(id, side) {
+  const unit = { ...fighter(id, side) };
+  for (const key of Object.keys(unit)) {
+    if (key.startsWith('aegis')) delete unit[key];
+  }
+  return unit;
+}
+
 function unchangedState(attacker, defender) {
   return {
     attacker: {
@@ -179,8 +190,8 @@ function expectInheritedStatRejected(useAccessor) {
         writable: true,
         configurable: true
       });
-    const attacker = fighter('combat-stat-inherited-attacker', 'ally');
-    const defender = fighter('combat-stat-inherited-defender', 'enemy');
+    const attacker = plainNoAegisFighter('combat-stat-inherited-attacker', 'ally');
+    const defender = plainNoAegisFighter('combat-stat-inherited-defender', 'enemy');
     delete attacker.attackCore;
     const before = unchangedState(attacker, defender);
     let failure;
@@ -213,8 +224,8 @@ expectInheritedStatRejected(true);
 // was already checked earlier in that sweep. A final forward confirmation
 // must catch the drift before the captured values are published.
 {
-  const attacker = fighter('combat-stat-reverse-sweep-drift-attacker', 'ally');
-  const defender = fighter('combat-stat-reverse-sweep-drift-defender', 'enemy');
+  const attacker = plainNoAegisFighter('combat-stat-reverse-sweep-drift-attacker', 'ally');
+  const defender = plainNoAegisFighter('combat-stat-reverse-sweep-drift-defender', 'enemy');
   const before = unchangedState(attacker, defender);
   let attackCoreDescriptorReads = 0;
   const attackerProxy = new Proxy(attacker, {
