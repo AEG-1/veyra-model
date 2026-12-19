@@ -120,8 +120,8 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.perDebuffMultiplier, 0
 assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
 
 // The R376 control is low-HP target selection. With debuff counts 1 versus 3,
-// the high-count recipient is uniquely best whether either recipient does or
-// does not have an unknown Inquisitor-owned Condemn mark.
+// the high-count recipient is uniquely best when the only possible active
+// Condemn mark is absent or belongs to either one recipient.
 {
   const input = makeSelectorInput({
     targetRows: [
@@ -152,7 +152,8 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
     'a Condemn alternative that creates a tie must withhold a policy override');
 }
 
-// Candidate variants for one structural recipient share one hidden Condemn bit.
+// Candidate variants for one structural recipient remain correlated with the
+// same single Inquisitor-owned Condemn mark alternative.
 {
   const input = makeSelectorInput({
     targetRows: [
