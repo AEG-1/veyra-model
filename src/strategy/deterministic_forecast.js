@@ -88,7 +88,7 @@ const FORECAST_SHARED_READ_SET_FIELDS = Object.freeze([
   'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
   'runeboundSlashLayer', 'radiantGuardShieldLayer', 'sacredOathShieldLayer',
   'radiantGuardSacredOathBundle', 'coGrantShieldBundle', 'manaShieldTurns',
-  'reviveShieldAmount', 'reviveShieldTurns'
+  'reviveShieldAmount', 'reviveShieldTurns', 'evadeChance', 'resource'
 ]);
 const MECHANIC_STATE_TYPES = Object.freeze({
   chaosMarks: 'nonnegative_safe_integer',
@@ -432,9 +432,13 @@ function captureForecastUnitReadSet(unit, label, requiredFields) {
         throw error;
       }
       assertForecastIntrinsicIntegrity();
-      if (descriptor && !FORECAST_REFLECT_APPLY(
+      const accessorDescriptor = descriptor !== undefined && !FORECAST_REFLECT_APPLY(
         FORECAST_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
-      )) {
+      );
+      const mechanicStateField = FORECAST_REFLECT_APPLY(
+        FORECAST_ARRAY_INCLUDES, REQUIRED_MECHANIC_STATE_FIELDS, [field]
+      );
+      if (accessorDescriptor && !mechanicStateField) {
         const error = new FORECAST_GLOBAL_TYPE_ERROR(label + '.' + field + ' must be own data');
         error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
         error.field = field;
@@ -442,7 +446,17 @@ function captureForecastUnitReadSet(unit, label, requiredFields) {
         error.missingFields = [field];
         throw error;
       }
-      const captured = descriptor === undefined ? { present: false } : {
+      // Mechanic-state accessors are recorded without invocation, then left
+      // for validateDeterministicMechanicState() to reject with its stable
+      // STRATEGY_*_STATE_INVALID public error code.
+      const captured = descriptor === undefined ? { present: false } : accessorDescriptor ? {
+        present: true,
+        accessor: true,
+        get: descriptor.get,
+        set: descriptor.set,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable
+      } : {
         present: true,
         value: descriptor.value,
         enumerable: descriptor.enumerable,
@@ -480,6 +494,16 @@ function captureForecastUnitReadSet(unit, label, requiredFields) {
             assertForecastIntrinsicIntegrity();
             if (!expected.present) {
               if (current !== undefined) forecastReadSetFailure(label, field, 'source_changed_during_snapshot');
+              continue;
+            }
+            if (expected.accessor) {
+              if (!current || FORECAST_REFLECT_APPLY(
+                FORECAST_OBJECT_HAS_OWN_PROPERTY, current, ['value']
+              ) || current.get !== expected.get || current.set !== expected.set
+                || current.enumerable !== expected.enumerable
+                || current.configurable !== expected.configurable) {
+                forecastReadSetFailure(label, field, 'source_changed_during_snapshot');
+              }
               continue;
             }
             if (!current || !FORECAST_REFLECT_APPLY(
