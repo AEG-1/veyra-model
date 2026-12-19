@@ -6,6 +6,8 @@
 // ledger shape and affordability arithmetic only; it does not assert that
 // source-observed cost timing, gains, refunds or free-token procs are proven.
 const SCHEMA = 'veyra.native_token_transition_contract.v1';
+const CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
+const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
 const FIELDS = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
@@ -451,6 +453,163 @@ function ownEnumerableDataValue(record, field, label) {
   return descriptor.value;
 }
 
+function ownStringArray(record, field, label) {
+  const value = ownEnumerableDataValue(record, field, label);
+  if (!ARRAY_IS_ARRAY(value)) tokenReadinessFailure(label, 'not_array');
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  } catch (_reflectionError) {
+    tokenReadinessFailure(label + '.length', 'descriptor_reflection_failed');
+  }
+  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
+      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 1 || lengthDescriptor.value > 256) {
+    tokenReadinessFailure(label + '.length', 'invalid_bounded_length');
+  }
+  const result = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const indexLabel = label + '[' + index + ']';
+    let descriptor;
+    try {
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    } catch (_reflectionError) {
+      tokenReadinessFailure(indexLabel, 'descriptor_reflection_failed');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')
+        || typeof descriptor.value !== 'string' || !descriptor.value.trim()) {
+      tokenReadinessFailure(indexLabel, 'not_own_nonempty_string');
+    }
+    for (let prior = 0; prior < result.length; prior += 1) {
+      if (result[prior] === descriptor.value) {
+        tokenReadinessFailure(indexLabel, 'duplicate_source_field');
+      }
+    }
+    DEFINE_PROPERTY(result, String(index), {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+  }
+  return result;
+}
+
+function sameStringArray(left, right) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function stringArrayIncludes(values, expected) {
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === expected) return true;
+  }
+  return false;
+}
+
+// Revalidate the lossless same-response skill descriptor at the transaction
+// boundary. Candidate admission already checks me.skills.cost against the
+// canonical skill book; execution must not rely solely on a mutable "satisfied"
+// gate receipt when the descriptor graph is still part of the candidate.
+// cost_base/cost_scaled/multiplier/free-proc fields remain observations only:
+// no formula or proc semantics are inferred here.
+function validateCurrentViewerSkillDescriptorCost({
+  action,
+  actionViewerDescriptor,
+  evidenceDescriptor,
+  transition
+} = {}) {
+  const label = 'currentViewerSkillDescriptor';
+  if (!actionViewerDescriptor || typeof actionViewerDescriptor !== 'object'
+      || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
+    tokenReadinessFailure(label, 'full_descriptor_snapshot_missing');
+  }
+  if (ownEnumerableDataValue(actionViewerDescriptor, 'schema', label + '.schema')
+      !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA) {
+    tokenReadinessFailure(label + '.schema', 'schema_mismatch');
+  }
+  const fullSource = ownEnumerableDataValue(actionViewerDescriptor, 'source', label + '.source');
+  const evidenceSource = ownEnumerableDataValue(evidenceDescriptor, 'source', 'legalityEvidence.currentViewerSkillDescriptor.source');
+  if (!isNonEmptyString(fullSource) || fullSource !== evidenceSource) {
+    tokenReadinessFailure(label + '.source', 'source_binding_mismatch');
+  }
+
+  const skillDescriptor = ownEnumerableDataValue(actionViewerDescriptor, 'descriptor', label + '.descriptor');
+  if (!skillDescriptor || typeof skillDescriptor !== 'object' || ARRAY_IS_ARRAY(skillDescriptor)) {
+    tokenReadinessFailure(label + '.descriptor', 'missing_or_invalid');
+  }
+  const metadata = ownEnumerableDataValue(
+    skillDescriptor, 'descriptorMetadata', label + '.descriptor.descriptorMetadata'
+  );
+  if (!metadata || typeof metadata !== 'object' || ARRAY_IS_ARRAY(metadata)) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata', 'missing_or_invalid');
+  }
+  if (ownEnumerableDataValue(metadata, 'schema', label + '.descriptor.descriptorMetadata.schema')
+      !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.schema', 'schema_mismatch');
+  }
+  const descriptorSchema = ownEnumerableDataValue(
+    metadata, 'descriptorSchema', label + '.descriptor.descriptorMetadata.descriptorSchema'
+  );
+  if (!isNonEmptyString(descriptorSchema)
+      || ownEnumerableDataValue(evidenceDescriptor, 'descriptorSchema',
+        'legalityEvidence.currentViewerSkillDescriptor.descriptorSchema') !== descriptorSchema) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.descriptorSchema',
+      'descriptor_schema_binding_mismatch');
+  }
+
+  const metadataFields = ownStringArray(
+    metadata, 'sourceFieldsPresent', label + '.descriptor.descriptorMetadata.sourceFieldsPresent'
+  );
+  const evidenceFields = ownStringArray(
+    evidenceDescriptor, 'sourceFieldsPresent',
+    'legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent'
+  );
+  if (!sameStringArray(metadataFields, evidenceFields)
+      || !stringArrayIncludes(metadataFields, 'cost')
+      || !stringArrayIncludes(metadataFields, 'name')) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.sourceFieldsPresent',
+      'source_field_presence_mismatch');
+  }
+
+  const rawDescriptor = ownEnumerableDataValue(
+    metadata, 'rawDescriptor', label + '.descriptor.descriptorMetadata.rawDescriptor'
+  );
+  if (!rawDescriptor || typeof rawDescriptor !== 'object' || ARRAY_IS_ARRAY(rawDescriptor)) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor', 'missing_or_invalid');
+  }
+  const rawName = ownEnumerableDataValue(
+    rawDescriptor, 'name', label + '.descriptor.descriptorMetadata.rawDescriptor.name'
+  );
+  const rowName = ownEnumerableDataValue(skillDescriptor, 'name', label + '.descriptor.name');
+  const skill = ownEnumerableDataValue(action, 'skill', 'action.skill');
+  if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
+    tokenReadinessFailure('action.skill', 'missing_or_invalid');
+  }
+  const actionSkillName = ownEnumerableDataValue(skill, 'name', 'action.skill.name');
+  if (!isNonEmptyString(rawName) || rawName !== rowName || rowName !== actionSkillName) {
+    tokenReadinessFailure(label + '.descriptor.name', 'skill_name_binding_mismatch');
+  }
+
+  const rawCost = ownEnumerableDataValue(
+    rawDescriptor, 'cost', label + '.descriptor.descriptorMetadata.rawDescriptor.cost'
+  );
+  if (!NUMBER_IS_SAFE_INTEGER(rawCost) || rawCost < 0) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'not_nonnegative_safe_integer');
+  }
+  const normalizedCost = ownEnumerableDataValue(skillDescriptor, 'tokenCost', label + '.descriptor.tokenCost');
+  if (!NUMBER_IS_SAFE_INTEGER(normalizedCost) || normalizedCost < 0 || normalizedCost !== rawCost) {
+    tokenReadinessFailure(label + '.descriptor.tokenCost', 'normalized_cost_mismatch');
+  }
+  const ledgerCost = ownEnumerableDataValue(transition, 'cost', 'transition.cost');
+  if (!NUMBER_IS_SAFE_INTEGER(ledgerCost) || ledgerCost < 0 || ledgerCost !== rawCost) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'source_cost_mismatch');
+  }
+  return true;
+}
+
 /**
  * Bind Native and deterministic-policy token settlement to the exact
  * decision-time readiness receipt issued by the strict R244 current-viewer
@@ -465,6 +624,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   // independent current-viewer signal: stripping the entire nested evidence
   // record must not downgrade an R244 action into an unbound simulator action.
   let actionViewerDescriptorDescriptor;
+  let actionViewerDescriptor = null;
   let actionViewerIdentityDescriptor = null;
   try {
     actionViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
@@ -477,7 +637,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
         || !hasOwn(actionViewerDescriptorDescriptor, 'value')) {
       tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
     }
-    const actionViewerDescriptor = actionViewerDescriptorDescriptor.value;
+    actionViewerDescriptor = actionViewerDescriptorDescriptor.value;
     if (actionViewerDescriptor != null) {
       if (typeof actionViewerDescriptor !== 'object' || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
         tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
@@ -668,6 +828,12 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
     tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
   }
+  validateCurrentViewerSkillDescriptorCost({
+    action,
+    actionViewerDescriptor,
+    evidenceDescriptor: currentViewerDescriptor,
+    transition
+  });
   const before = transition.before;
   const cost = transition.cost;
   const afterCost = transition.afterCost;
