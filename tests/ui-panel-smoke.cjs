@@ -476,6 +476,13 @@ status = {
 };
 panel.refresh();
 assert.doesNotMatch(decisionPreviewText.textContent, /Turn-cycle observations \(R439/);
+status = {
+  ...status,
+  turnCycleObservation: { ...turnCycleSummary, accepted: false }
+};
+panel.refresh();
+assert.doesNotMatch(decisionPreviewText.textContent, /Turn-cycle observations \\(R439/,
+  'an internally rejected batch cannot be displayed as accepted observations');
 status = { ...status, turnCycleObservation: turnCycleSummary };
 panel.refresh();
 for (const expected of [
