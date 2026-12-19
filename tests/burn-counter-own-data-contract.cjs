@@ -1299,8 +1299,8 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   });
 
   const event = effects.tickBurnWhenDue(proxy, { outgoingPenaltyForAction: false });
-  assert.equal(aliveGetCalls, 1,
-    'standalone Burn captures liveness once and does not reread a caller getter');
+  assert.equal(aliveGetCalls, 0,
+    'standalone Burn captures own-data liveness without invoking the Proxy [[Get]] trap');
   assert.equal(event.dealt, 10,
     'the first captured alive value remains authoritative for the standalone tick');
   assert.equal(target.hp, 990);
