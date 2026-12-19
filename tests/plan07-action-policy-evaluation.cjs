@@ -3674,7 +3674,8 @@ try {
     r244EngineObservation, r244AttackCandidate
   );
   assert.equal(r244EngineActor.actorPrivateProfile.provenance, 'engine_state_projection');
-  assert.equal(r244EngineFeatures.actorPrivateProfile, undefined);
+  assert.equal(r244EngineActor.actorPrivateProfile.maxHpScale.provenance, 'engine_state_projection');
+  assert.equal(r244EngineActor.actorPrivateProfile.maxHpScale.stateCategory, 'known');
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 1);
