@@ -54,9 +54,9 @@ function modelInferenceUniqueArray(array) {
 const ACTION_VALUE_RANKING_OBJECTIVE = 'within_state_pairwise_logistic';
 
 function validateActionValueTrainerOptions(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).join('|') !== 'lambda'
-      || !Number.isFinite(value.lambda) || value.lambda < 0) {
+  if (!value || typeof value !== 'object' || modelInferenceIsArray(value)
+      || !modelInferenceExactOwnKeys(value, ['lambda'])
+      || !MODEL_INFERENCE_NUMBER_IS_FINITE(value.lambda) || value.lambda < 0) {
     fail('Action-value trainer options must contain exactly one nonnegative finite lambda',
       'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID');
   }
@@ -65,17 +65,17 @@ function validateActionValueTrainerOptions(value) {
 
 function validateActionValueRankingTrainerOptions(value) {
   const keys = ['epochs', 'lambda', 'learningRate', 'maxPairComparisons', 'maxPairEpochOperations'];
-  const declaredPairEpochOperations = value && Number.isSafeInteger(value.epochs)
-    && Number.isSafeInteger(value.maxPairComparisons)
+  const declaredPairEpochOperations = value && MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(value.epochs)
+    && MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(value.maxPairComparisons)
     ? value.epochs * value.maxPairComparisons : NaN;
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).sort().join('|') !== keys.join('|')
-      || !Number.isSafeInteger(value.epochs) || value.epochs < 1
-      || !Number.isFinite(value.learningRate) || value.learningRate <= 0
-      || !Number.isFinite(value.lambda) || value.lambda < 0
-      || !Number.isSafeInteger(value.maxPairComparisons) || value.maxPairComparisons < 1
-      || !Number.isSafeInteger(value.maxPairEpochOperations) || value.maxPairEpochOperations < 1
-      || !Number.isSafeInteger(declaredPairEpochOperations)
+  if (!value || typeof value !== 'object' || modelInferenceIsArray(value)
+      || !modelInferenceExactOwnKeys(value, keys)
+      || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(value.epochs) || value.epochs < 1
+      || !MODEL_INFERENCE_NUMBER_IS_FINITE(value.learningRate) || value.learningRate <= 0
+      || !MODEL_INFERENCE_NUMBER_IS_FINITE(value.lambda) || value.lambda < 0
+      || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(value.maxPairComparisons) || value.maxPairComparisons < 1
+      || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(value.maxPairEpochOperations) || value.maxPairEpochOperations < 1
+      || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(declaredPairEpochOperations)
       || declaredPairEpochOperations > value.maxPairEpochOperations) {
     fail('Action-value ranking trainer options must declare valid optimizer values and safe aggregate pair/epoch ceilings',
       'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID');
