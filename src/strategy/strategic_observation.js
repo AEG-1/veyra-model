@@ -1579,7 +1579,7 @@ function getActorObservableR244ProfileBindingTransferDiagnostics(observation) {
   }) : null;
 }
 
-function getActorObservableR244ProfileBinding(observation) {
+function resolveActorObservableR244ProfileBinding(observation) {
   const perspectiveField = actorObservationReadOwnDataField(observation, 'perspective');
   const actorRefField = perspectiveField.status === 'data'
     ? actorObservationReadOwnDataField(perspectiveField.value, 'actorRef')
@@ -1636,6 +1636,14 @@ function getActorObservableR244ProfileBinding(observation) {
       || typeof binding.viewerUserId !== 'string' || binding.viewerUserId.length === 0
       || typeof binding.pageUserId !== 'string' || binding.pageUserId.length === 0
       || typeof binding.pageUserIdType !== 'string' || binding.pageUserIdType.length === 0) return null;
+  return binding;
+}
+
+function getActorObservableR244ProfileBinding(observation) {
+  const binding = resolveActorObservableR244ProfileBinding(observation);
+  if (!binding) return null;
+  // Keep the opaque SourceResponseIdentity token inside this module's
+  // WeakMap boundary. Diagnostics expose only non-identifying watermarks.
   return Object.freeze({
     source: 'r244_same_response_current_viewer_actor_profile',
     matchId: binding.matchId,
@@ -1645,8 +1653,7 @@ function getActorObservableR244ProfileBinding(observation) {
     actorSide: binding.actorSide,
     viewerUserId: binding.viewerUserId,
     pageUserId: binding.pageUserId,
-    pageUserIdType: binding.pageUserIdType,
-    sourceResponseIdentity: binding.sourceResponseIdentity
+    pageUserIdType: binding.pageUserIdType
   });
 }
 
@@ -1998,14 +2005,15 @@ function projectVeyraDecisionObservation({
   };
 }
 
-function readCurrentViewerSkillReadiness(action, expectedSourceResponseIdentity = null) {
+function readCurrentViewerSkillReadiness(action, observation) {
   if (!action || typeof action !== 'object') return null;
+  const ownerProfileBinding = resolveActorObservableR244ProfileBinding(observation);
+  if (!ownerProfileBinding) return null;
   const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION, [action]
   );
   if (!binding || !binding.sourceResponseIdentity
-      || (expectedSourceResponseIdentity !== null
-        && binding.sourceResponseIdentity !== expectedSourceResponseIdentity)) return null;
+      || binding.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity) return null;
   return binding.readiness;
 }
 
