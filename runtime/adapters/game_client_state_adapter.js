@@ -84,6 +84,8 @@ const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES = new WeakMap();
 const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
+// Exact response/actor capability attached only to the Native row minted from its normalized current-viewer response.
+const R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS = new WeakMap();
 
 function freezeNormalizedSnapshot(value) {
   if (Array.isArray(value)) {
@@ -164,6 +166,14 @@ function readNormalizedR244EffectMemberObservations(normalizedState) {
 function readNormalizedR244CurrentViewerBinding(normalizedState) {
   if (normalizedState === null || typeof normalizedState !== 'object') return null;
   return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
+}
+
+function readNativeR244CurrentViewerProfileBinding(unit, profile) {
+  if (unit === null || typeof unit !== 'object'
+      || profile === null || typeof profile !== 'object') return null;
+  const binding = R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.get(unit);
+  if (!binding || binding.profile !== profile || !binding.sourceResponseIdentity) return null;
+  return binding;
 }
 
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
@@ -1862,6 +1872,23 @@ function buildGameClientNativeEngineInput({
       pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
     });
   }
+  const currentViewerBinding = normalizedViewerBinding
+    || readNormalizedR244CurrentViewerBinding(normalized);
+  const sourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  const nativeProfileResponseBindingReady = Boolean(
+    sourceResponseIdentity
+      && currentViewerBinding
+      && currentViewerBinding.currentViewerTurnVerified === true
+      && currentViewerBinding.matchId === normalized.match.matchId
+      && currentViewerBinding.turnNo === normalized.match.turnNo
+      && currentViewerBinding.lastLogId === normalized.stream.lastLogId
+      && currentViewerBinding.unitKey === normalized.turn.key
+      && currentViewerBinding.side === normalized.turn.side
+      && currentViewerBinding.actorId === 'game-client:' + normalized.turn.side + ':'
+        + encodeURIComponent(normalized.teams[normalized.turn.side]
+          .find(row => row.key === normalized.turn.key)?.slot ?? '')
+  );
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
       'native Engine roster bridge requires the same-response living current viewer actor');
@@ -2095,6 +2122,25 @@ function buildGameClientNativeEngineInput({
           combatStatChannelsComplete: combatProfileComplete,
           fields: combatProfileFieldEvidence
         };
+        if (nativeProfileResponseBindingReady
+            && currentViewerBinding.unitKey === battleKey
+            && currentViewerBinding.side === side
+            && currentViewerBinding.actorId === nativeId
+            && currentViewerBinding.matchId === nativeUnit.currentCombatProfile.matchId
+            && currentViewerBinding.turnNo === nativeUnit.currentCombatProfile.turnNo
+            && currentViewerBinding.lastLogId === nativeUnit.currentCombatProfile.lastLogId) {
+          R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(nativeUnit, Object.freeze({
+            sourceResponseIdentity,
+            profile: nativeUnit.currentCombatProfile,
+            actorId: nativeId,
+            actorUnitKey: battleKey,
+            actorSide: side,
+            position: numericSlot,
+            matchId: normalized.match.matchId,
+            turnNo: normalized.match.turnNo,
+            lastLogId: normalized.stream.lastLogId
+          }));
+        }
       }
 
       // Match R245's established page-class comparison exactly. Do not use
@@ -2159,6 +2205,7 @@ module.exports = {
   readNormalizedR244SkillInventoryObservation,
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
+  readNativeR244CurrentViewerProfileBinding,
   readNormalizedR244CombatProfileFieldSnapshot,
   freezeNormalizedR244State
 };
