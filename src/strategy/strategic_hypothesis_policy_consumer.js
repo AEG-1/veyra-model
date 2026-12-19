@@ -1159,9 +1159,12 @@ const READINESS_SELECTION_PROFILE_IDS = [
 ];
 
 function readinessSelectionProfileIdList() {
-  const ids = [];
+  const ids = new SAFE_ARRAY_CONSTRUCTOR(READINESS_SELECTION_PROFILE_IDS.length);
   for (let index = 0; index < READINESS_SELECTION_PROFILE_IDS.length; index += 1) {
-    safeArrayPush(ids, READINESS_SELECTION_PROFILE_IDS[index]);
+    SAFE_OBJECT_DEFINE_PROPERTY(ids, SAFE_STRING_CONSTRUCTOR(index), {
+      value: READINESS_SELECTION_PROFILE_IDS[index],
+      enumerable: true, configurable: true, writable: true
+    });
   }
   return ids;
 }
@@ -1236,8 +1239,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
 
   // Candidate handles and execution keys are the stable join to the existing
   // Native provider result. Never construct a new action from descriptor data.
-  const commonCandidate = [];
-  for (let index = 0; index < candidateRows.length; index += 1) safeArrayPush(commonCandidate, true);
+  const commonCandidateByHandle = SAFE_OBJECT_CREATE(null);
   for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
     const candidate = candidateRows[candidateIndex];
     if (!candidate || typeof candidate !== 'object'
@@ -1260,6 +1262,9 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
           'duplicate_native_candidate_identity', candidateRows.length);
       }
     }
+    SAFE_OBJECT_DEFINE_PROPERTY(commonCandidateByHandle, candidate.candidateHandle, {
+      value: true, enumerable: true, configurable: true, writable: true
+    });
   }
 
   const readinessHypotheses = readinessAnalysis.readinessHypotheses;
@@ -1293,7 +1298,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
           break;
         }
       }
-      if (candidateIndex < 0) {
+      if (candidateIndex < 0 || !safeObjectHasOwn(commonCandidateByHandle, handle)) {
         return withheld('withheld_invalid_readiness_analysis',
           'readiness_profile_references_unknown_candidate', candidateRows.length);
       }
@@ -1303,18 +1308,20 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
             'readiness_profile_duplicate_block_disposition', candidateRows.length);
         }
       }
-      commonCandidate[candidateIndex] = false;
+      SAFE_OBJECT_DEFINE_PROPERTY(commonCandidateByHandle, handle, {
+        value: false, enumerable: true, configurable: true, writable: true
+      });
     }
   }
 
-  const commonRows = [];
+  let commonCandidateCount = 0;
   let bestScore = null;
   let bestCandidate = null;
   let tiedBest = false;
   for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
-    if (!commonCandidate[candidateIndex]) continue;
     const candidate = candidateRows[candidateIndex];
-    safeArrayPush(commonRows, candidate);
+    if (commonCandidateByHandle[candidate.candidateHandle] !== true) continue;
+    commonCandidateCount += 1;
     if (bestScore === null || candidate.worstCaseScore > bestScore) {
       bestScore = candidate.worstCaseScore;
       bestCandidate = candidate;
@@ -1324,7 +1331,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     }
   }
 
-  if (commonRows.length === 0) {
+  if (commonCandidateCount === 0) {
     return withheld('withheld_no_candidate_common_to_all_interpretations',
       'every_native_candidate_is_blocked_in_at_least_one_readiness_interpretation',
       candidateRows.length, 0);
@@ -1332,7 +1339,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
   if (tiedBest) {
     return withheld('withheld_robust_candidate_tie',
       'multiple_common_candidates_share_the_highest_mechanics_worst_case_score',
-      candidateRows.length, commonRows.length);
+      candidateRows.length, commonCandidateCount);
   }
 
   return {
@@ -1347,7 +1354,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     executionKey: bestCandidate.executionKey,
     worstCaseScore: bestScore,
     candidateCount: candidateRows.length,
-    commonCandidateCount: commonRows.length,
+    commonCandidateCount,
     excludedCandidateCount: candidateRows.length - commonCandidateCount,
     hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
