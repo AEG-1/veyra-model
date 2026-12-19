@@ -1550,14 +1550,34 @@ export function createVeyraBrowserShadowHost({
     const candidateRows = ownDataValue(rawHypothesis, 'rankedCandidates');
     const candidateLength = boundedDiagnosticArrayLength(candidateRows, 1000000);
     const rawCandidateIndexMap = HOST_OBJECT_CREATE(null);
+    const rawCandidateIndexCounts = HOST_OBJECT_CREATE(null);
     if (candidateLength !== null) {
       for (let index = 0; index < candidateLength; index += 1) {
         const candidate = ownDataValue(candidateRows, HOST_STRING(index));
         const handle = ownDataValue(candidate, 'candidateHandle');
+        const candidateIndex = boundedDiagnosticInteger(
+          ownDataValue(candidate, 'inputOrder'), 0, 999999);
         if (typeof handle !== 'string'
-            || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)) continue;
+            || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
+            || candidateIndex === null) continue;
+
+        // Hypothesis rows are score-sorted, whereas inputOrder is the stable
+        // ordinal of this candidate in the source current-response union.
+        // Never substitute the sorted row's array position for that identity.
+        const priorHandle = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
         HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexMap, handle, {
-          value: index, enumerable: true, configurable: false, writable: false
+          value: priorHandle ? null : candidateIndex,
+          enumerable: true, configurable: true, writable: true
+        });
+
+        const ordinalKey = HOST_STRING(candidateIndex);
+        const priorCount = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexCounts, ordinalKey);
+        const previousCount = priorCount
+          && HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, priorCount, ['value'])
+          && hostNumberIsSafeInteger(priorCount.value) ? priorCount.value : 0;
+        HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexCounts, ordinalKey, {
+          value: previousCount + 1,
+          enumerable: true, configurable: true, writable: true
         });
       }
     }
@@ -1567,6 +1587,10 @@ export function createVeyraBrowserShadowHost({
       const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
       if (!descriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
           || !hostNumberIsSafeInteger(descriptor.value)) return null;
+      const countDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        rawCandidateIndexCounts, HOST_STRING(descriptor.value));
+      if (!countDescriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, countDescriptor, ['value'])
+          || countDescriptor.value !== 1) return null;
       return descriptor.value;
     };
 
