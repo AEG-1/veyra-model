@@ -513,12 +513,14 @@ for (const [name, overrides, expectedCode] of [
   const owner = fighter('oathshield-success-owner', 'ally');
   const rawRecipient = fighter('oathshield-success-recipient', 'ally');
   let layerCommitted = false;
-  let postCommitIdReads = 0;
+  let recipientIdGetCalls = 0;
   const recipient = new Proxy(rawRecipient, {
     get(target, key, receiver) {
-      if (key === 'id' && layerCommitted) {
-        postCommitIdReads += 1;
-        throw new Error('Oathshield receipt must not reread recipient id after commit');
+      if (key === 'id') {
+        recipientIdGetCalls += 1;
+        if (layerCommitted) {
+          throw new Error('Oathshield receipt must not reread recipient id after commit');
+        }
       }
       return Reflect.get(target, key, receiver);
     },
@@ -531,11 +533,46 @@ for (const [name, overrides, expectedCode] of [
   const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
   assert.equal(applied.activated, true);
   assert.equal(applied.recipientId, rawRecipient.id);
-  assert.equal(postCommitIdReads, 0);
+  assert.equal(recipientIdGetCalls, 0,
+    'recipient identity is captured from an own-data descriptor without invoking Proxy [[Get]]');
   assert.equal(layerCommitted, true);
   assert.equal(rawRecipient.shield, 12000);
   assert.equal(rawRecipient.oathShieldLayer.remaining, 12000);
   assert.equal(owner.oathShieldCooldown, 3);
+}
+
+// Accessor-backed recipient identity is not a valid receipt binding. Do
+// not invoke it, and leave both the shield recipient and cooldown owner intact.
+{
+  const owner = fighter('oathshield-accessor-id-owner', 'ally');
+  const recipient = fighter('oathshield-accessor-id-recipient', 'ally');
+  const idBefore = Object.getOwnPropertyDescriptor(recipient, 'id');
+  const shieldBefore = Object.getOwnPropertyDescriptor(recipient, 'shield');
+  const layerBefore = Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer');
+  const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
+  let idGetterCalls = 0;
+  Object.defineProperty(recipient, 'id', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      idGetterCalls += 1;
+      throw new Error('Oathshield must not invoke an accessor-backed recipient identity');
+    }
+  });
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.deepEqual(applied, { activated: false, reason: 'recipient_required' });
+  assert.equal(idGetterCalls, 0,
+    'Oathshield identity binding must inspect the descriptor rather than call the getter');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'shield'), shieldBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer'), layerBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'id'), {
+    get: Object.getOwnPropertyDescriptor(recipient, 'id').get,
+    set: undefined,
+    enumerable: true,
+    configurable: true
+  });
+  assert.ok(idBefore && idBefore.value === 'oathshield-accessor-id-recipient');
 }
 
 {
