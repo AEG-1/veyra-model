@@ -78,6 +78,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
     'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
     'tests/judgment-seal-source-action-clock-r551.cjs',
+    'tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs',
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
@@ -142,7 +143,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-heal-response-r824.cjs',
     'tests/opponent-policy-engine-r381-token-conservation-r824.cjs',
     'tests/opponent-policy-engine-poison-synergy-r824.cjs',
-    'tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs',
     'tests/opponent-policy-engine-shield-synergy-r824.cjs',
     'tests/opponent-policy-engine-sanctified-breach-response-r824.cjs',
     'tests/opponent-policy-engine-target-reselection-r824.cjs',
