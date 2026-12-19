@@ -1456,10 +1456,7 @@ function createRolloutContextProvider({
         initiativeOrder: baseScenario.initiativeOrder.slice(),
         initialStateCluster: 'r824-synthetic-mechanics-state-cluster',
         syntheticOnly: true,
-        initialState: worldState,
-        ...(scenario.manaShieldResidualExpiryPolicy !== undefined ? {
-          manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy
-        } : {})
+        initialState: worldState
       };
       stateWorlds.push({
         worldId: 'r824-mechanics-' + worldIndex + '-state-world-' + stateIndex,
@@ -1504,35 +1501,13 @@ function createRolloutContextProvider({
   };
 }
 // A residual-expiry Engine assumption must survive the complete
-// LiveHypothesis -> R824 callback -> synthetic Engine-scenario handoff.
+// LiveHypothesis -> R824 immutable context -> synthetic Engine scenario path.
+// The caller builds ordinary synthetic Engine worlds without knowing how to
+// interpret the assumption; the maintained R824 consumer binds it centrally.
 {
   const makeExpiryHypothesisSet = firstPolicy => {
-    const options = [
-      {
-        id: 'mana-residual-' + firstPolicy,
-        assumption: firstPolicy === 'discard_residual'
-          ? 'Discard the Mana Shield residual when its recipient-owned duration expires.'
-          : 'Retain the Mana Shield residual as generic shield when Mana ownership expires.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs: ['fixture://r824/mana-residual-expiry/' + firstPolicy],
-        patches: [],
-        engineAssumptions: { manaShieldResidualExpiryPolicy: firstPolicy }
-      },
-      {
-        id: 'mana-residual-' + (firstPolicy === 'discard_residual'
-          ? 'retain_as_generic_shield' : 'discard_residual'),
-        assumption: 'The paired alternate Mana Shield residual-expiry lifecycle hypothesis.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs: ['fixture://r824/mana-residual-expiry/paired-alternative'],
-        patches: [],
-        engineAssumptions: {
-          manaShieldResidualExpiryPolicy: firstPolicy === 'discard_residual'
-            ? 'retain_as_generic_shield' : 'discard_residual'
-        }
-      }
-    ];
+    const alternatePolicy = firstPolicy === 'discard_residual'
+      ? 'retain_as_generic_shield' : 'discard_residual';
     return LiveHypothesis.buildLiveHypothesisSet({
       matchId: 824,
       turnNo: 19,
@@ -1547,7 +1522,17 @@ function createRolloutContextProvider({
         id: 'mana-shield-residual-expiry',
         rationale: 'The source root does not establish Mana Shield residual expiry, so bounded alternatives remain simulator-only.',
         evidenceRefs: ['fixture://r824/mana-residual-expiry'],
-        options
+        options: [firstPolicy, alternatePolicy].map(policy => ({
+          id: 'mana-residual-' + policy,
+          assumption: policy === 'discard_residual'
+            ? 'Discard the Mana Shield residual when its recipient-owned duration expires.'
+            : 'Retain the Mana Shield residual as generic shield when Mana ownership expires.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs: ['fixture://r824/mana-residual-expiry/' + policy],
+          patches: [],
+          engineAssumptions: { manaShieldResidualExpiryPolicy: policy }
+        }))
       }]
     });
   };
@@ -1556,16 +1541,20 @@ function createRolloutContextProvider({
     const expirySet = makeExpiryHypothesisSet(policy);
     assert.equal(expirySet.scenarios[0].manaShieldResidualExpiryPolicy, policy,
       'the trusted trace parser must materialize the exact policy on its immutable scenario');
-
+    const originalPrepare = Runner.prepareCounterfactualRootDecision;
     let capturedPolicy = null;
-    let callbackError = null;
+    let capturedSynthetic = false;
     try {
-      MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      Runner.prepareCounterfactualRootDecision = function captureBoundManaPolicy(args) {
+        capturedPolicy = args.scenario.manaShieldResidualExpiryPolicy;
+        capturedSynthetic = args.scenario.syntheticOnly === true;
+        throw new Error('stop after verifying the bound Engine scenario');
+      };
+      assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
         hypothesisSet: expirySet,
         actorId,
         baselineLegalActions,
         rolloutContextProvider(args) {
-          capturedPolicy = args.scenario.manaShieldResidualExpiryPolicy;
           const mapped = createRolloutContextProvider({
             stateWorldCount: 1,
             opponentPolicies: [lowTargetPolicy]
@@ -1574,22 +1563,18 @@ function createRolloutContextProvider({
             scenario: args.scenario,
             worldIndex: args.worldIndex
           });
-          assert.equal(
-            mapped.worlds[0].scenario.manaShieldResidualExpiryPolicy,
-            policy,
-            'R824 rollout adapters must carry each per-world assumption into the validated Engine scenario'
-          );
-          assert.doesNotThrow(() => Runner.validateScenario(mapped.worlds[0].scenario, 0),
-            'the derived simulator world must accept the explicitly labelled lifecycle alternative');
-          throw new Error('stop after verifying the R824 scenario handoff boundary');
+          assert.equal(Object.hasOwn(mapped.worlds[0].scenario, 'manaShieldResidualExpiryPolicy'), false,
+            'the generic rollout adapter must not silently invent or source a policy');
+          return mapped;
         }
-      });
-    } catch (error) {
-      callbackError = error;
+      }), /stop after verifying the bound Engine scenario/);
+    } finally {
+      Runner.prepareCounterfactualRootDecision = originalPrepare;
     }
-    assert.ok(callbackError, 'the test stops after the R824 scenario callback without running continuations');
     assert.equal(capturedPolicy, policy,
-      'the R824 consumer must forward each immutable hypothesis policy to its rollout context provider');
+      'R824 must bind the exact hypothesis policy after context normalization and before Engine root preflight');
+    assert.equal(capturedSynthetic, true,
+      'the per-world policy is carried only by a simulator-owned synthetic Engine scenario');
   }
 
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
@@ -1624,7 +1609,7 @@ function createRolloutContextProvider({
       ]
     }]
   }), /Mana Shield residual-expiry Engine assumption is duplicated or unsupported/,
-  'unsupported scenario policies must reject at the trusted trace boundary');
+  'unsupported policy values must reject at the trusted trace boundary');
 }
 
 const rolloutContextProvider = createRolloutContextProvider();
