@@ -2378,7 +2378,17 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     ...tauntInput, currentRoster: nullPrototypeRoster, eventEvidence: tauntEvidence
   });
   assert.equal(result.coverage.hypothesisGroupCount, 1);
-  assert.equal(result.coverage.generatedScenarioCount, 2);
+  assert.equal(result.coverage.generatedScenarioCount, 3);
+  assert.deepEqual(result.scenarios.map(scenario => [
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]), [
+    ['not-applied-or-expired-before-decision', 0, false, null],
+    ['active-caster-owned-one-action-taunt-fresh-latch', 1, true, 'Taunt'],
+    ['active-caster-owned-one-action-taunt-after-first-owner-end', 1, false, 'Taunt']
+  ], 'null-prototype own-data sidecars preserve all inactive/fresh/consumed Taunt tuple worlds');
 }
 
 // Inherited or accessor-backed source-sidecar tags never prove absence.
