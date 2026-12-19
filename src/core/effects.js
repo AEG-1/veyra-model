@@ -9957,9 +9957,14 @@ function captureOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
   return captured;
 }
 
-function assertOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
+function assertOwnerTurnStatusDescriptorEntries(unit, expectedEntries, { allowPendingPartyApFields = false } = {}) {
   for (let index = 0; index < expectedEntries.length; index += 1) {
     const [field, expected] = expectedEntries[index];
+    // Party AP commits Oath cooldown and Miracle Thread as part of one
+    // transaction. Its own read set verifies partial write progress; during
+    // that commit, this cross-state check covers every other owner status.
+    if (allowPendingPartyApFields
+        && (field === 'oathShieldCooldown' || field === 'miracleThreadHealCut')) continue;
     let actual;
     try {
       actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
@@ -10585,6 +10590,14 @@ function advanceOwnerTurn(unit) {
     }
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterDescriptors);
   };
+  const validateOwnerTurnStatusAfterPartyApPartial = () => {
+    if (!ownerTurnStatusAfterDescriptors) {
+      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_after_snapshot');
+    }
+    assertOwnerTurnStatusDescriptorEntries(
+      unit, ownerTurnStatusAfterDescriptors, { allowPendingPartyApFields: true }
+    );
+  };
   const validateOwnerTurnStatusAfterPartyAp = () => {
     if (!ownerTurnStatusAfterPartyApDescriptors) {
       ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_party_ap_snapshot');
@@ -10599,9 +10612,9 @@ function advanceOwnerTurn(unit) {
     validateOwnerTurnShieldAfter();
     validateOwnerTurnStatusAfter();
   };
-  const validateOwnerTurnShieldAndStatusAfterPartyAp = () => {
+  const validateOwnerTurnShieldAndStatusAfterPartyApPartial = () => {
     validateOwnerTurnShieldAfter();
-    validateOwnerTurnStatusAfterPartyAp();
+    validateOwnerTurnStatusAfterPartyApPartial();
   };
 
   let partyArmorPenTurnAfter = null;
@@ -10616,7 +10629,7 @@ function advanceOwnerTurn(unit) {
         () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
         miracleThreadHealCutAfter],
       ['ownerTurnShieldTransition', { descriptor: null, value: undefined }, null,
-        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAndStatusAfterPartyAp]
+        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAndStatusAfterPartyApPartial]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10679,6 +10692,10 @@ function advanceOwnerTurn(unit) {
       );
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
+    // The Party AP transaction's own mixed read set validated its two
+    // additional counters during partial writes. Now require their final
+    // committed descriptors together with the rest of the owner state.
+    validateOwnerTurnShieldAndStatusAfterPartyAp();
   } catch (ownerTurnCommitError) {
     let statusRollbackError = null;
     try {
