@@ -152,17 +152,83 @@ function hasOwnTokenLifecycleField(value, key) {
     || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['set']);
 }
 
-function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
-  const keys = [
-    'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
-    'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
-    'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
-  ];
+const TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS = Object.freeze([
+  'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+  'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
+  'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
+]);
+
+function tokenLifecycleValueState(value) {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'number_nonfinite';
+    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+  }
+  if (typeof value === 'string') return value.length === 0 ? 'string_empty' : 'string_nonempty';
+  if (ACTION_ENVELOPE_ARRAY_IS_ARRAY(value)) return 'array';
+  if (typeof value === 'object') return 'object';
+  return 'other';
+}
+
+/**
+ * Preserve lifecycle-field presence/type as an unweighted observation only
+ * when the Native catalog explicitly opens its simulator-only lane. The
+ * returned record deliberately omits values: it identifies which rule family
+ * was present, not a proc rate, gain amount, refund amount or execution order.
+ */
+function readTokenLifecycleObservation(
+  skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}
+) {
+  if (context?.tokenLifecycleHypothesisMode !== true) return null;
+  const liveDecisionBinding = context?.runtimeDecisionBinding;
+  if (liveDecisionBinding?.providerId !== CURRENT_VIEWER_SKILL_PROVIDER_ID) return null;
+  const rawDescriptor = currentViewerSkillDescriptor?.descriptor?.descriptorMetadata?.rawDescriptor;
+  if (!rawDescriptor || typeof rawDescriptor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(rawDescriptor)) {
+    return null;
+  }
+
+  const fields = [];
+  for (let index = 0; index < TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS.length; index += 1) {
+    const key = TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS[index];
+    // A lifecycle declaration in static rules is not the same-response
+    // observation needed to bind this Native-only candidate.
+    if (hasOwnTokenLifecycleField(skillRow, key) || hasOwnTokenLifecycleField(riderRow, key)) return null;
+    let descriptor;
+    try {
+      descriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptor, key);
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (!descriptor) continue;
+    const valueState = ACTION_ENVELOPE_REFLECT_APPLY(
+      ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['value']
+    ) ? tokenLifecycleValueState(descriptor.value) : 'accessor';
+    ACTION_ENVELOPE_DEFINE_PROPERTY(fields, String(fields.length), {
+      value: { name: key, valueState },
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  if (fields.length === 0) return null;
+  return {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields
+  };
+}
+
+function hasTokenGainRule(
+  skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}, tokenLifecycleObservation = null
+) {
   // R420 binds the exact current-viewer row and preserves every source field in
-  // descriptorMetadata.rawDescriptor. Until proc/refund semantics are modeled,
-  // any such live field must quarantine the action instead of silently using
-  // the canonical book's zero-gain default. A missing/malformed bound raw row
-  // cannot prove that the lifecycle fields were absent.
+  // descriptorMetadata.rawDescriptor. A missing/malformed bound row cannot
+  // prove the canonical zero-gain default is safe.
   const rawDescriptor = currentViewerSkillDescriptor?.descriptor?.descriptorMetadata?.rawDescriptor;
   const liveDecisionBinding = context?.runtimeDecisionBinding;
   const requiresLiveDescriptor = liveDecisionBinding?.providerId === CURRENT_VIEWER_SKILL_PROVIDER_ID;
@@ -170,11 +236,10 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
     || (currentViewerSkillDescriptor != null
       && (!rawDescriptor || typeof rawDescriptor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(rawDescriptor)));
   if (boundDescriptorUnknown) return true;
-  for (let index = 0; index < keys.length; index += 1) {
-    const key = keys[index];
-    if (hasOwnTokenLifecycleField(skillRow, key)
-        || hasOwnTokenLifecycleField(riderRow, key)
-        || hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
+  for (let index = 0; index < TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS.length; index += 1) {
+    const key = TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS[index];
+    if (hasOwnTokenLifecycleField(skillRow, key) || hasOwnTokenLifecycleField(riderRow, key)) return true;
+    if (tokenLifecycleObservation === null && hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
   }
   return false;
 }
@@ -276,7 +341,10 @@ function createReviveOnlyActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.Revive || null;
     const riderRow = canonical.riders || {};
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+      skillRow, riderRow, currentViewerSkillDescriptor, context);
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context,
+      tokenLifecycleObservation)) {
       return Shared.unresolved(binding, ['ReviveTokenGainRule'],
         `${REVIVE_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
     }
@@ -303,6 +371,7 @@ function createReviveOnlyActionEnvelopeProvider() {
       turnBonus: 1,
       resourceTransition: null,
       tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
+      ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
       expiryClock: 'recipient_owner_turn',
       hpRate: 0.10,
       shieldRate: 0.10,
@@ -406,7 +475,10 @@ function createSupportActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.['Sanctified Breach'] || null;
     const riderRow = canonical.riders || {};
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+      skillRow, riderRow, currentViewerSkillDescriptor, context);
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context,
+      tokenLifecycleObservation)) {
       return Shared.unresolved(binding, ['SanctifiedBreachTokenGainRule'],
         `${BREACH_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
     }
@@ -459,6 +531,7 @@ function createSupportActionEnvelopeProvider() {
         gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
       },
       tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
+      ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
       buffRate: 0.10,
       durationFullTurns: 1,
       expiryClock: 'recipient_owner_turn',
@@ -653,8 +726,10 @@ function ownHealInput(source, field) {
 
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, currentViewerSkillDescriptor, context = {} } = args;
+  const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+    skillBook().skills?.Heal || null, canonical.riders || {}, currentViewerSkillDescriptor, context);
   if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
-    currentViewerSkillDescriptor, context)) {
+    currentViewerSkillDescriptor, context, tokenLifecycleObservation)) {
     return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
       `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
   }
@@ -700,6 +775,7 @@ function buildHealEnvelope(args, binding, canonical) {
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
+    ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
     evidence: {
       turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
       resourceTransition: 'R189 Heal rule: no advanced-resource transition',
@@ -817,7 +893,10 @@ function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
   const riderRow = canonical.riders || {};
   const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+  const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+    skillRow, riderRow, currentViewerSkillDescriptor, context);
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context,
+    tokenLifecycleObservation)) {
     return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
       `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
   }
@@ -910,6 +989,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   const resourceEvidence = resource.evidence;
   const envelope = {
     decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
+    ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
     turnBonus: 1,
     resourceTransition: resource.transition,
     tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
@@ -988,5 +1068,6 @@ module.exports = Object.freeze({
   createSupportActionEnvelopeProvider,
   createCurrentViewerActionEnvelopeProvider,
   inspectActionEnvelopeCoverage,
-  hasTokenGainRule: Shared.hasTokenGainRule
+  hasTokenGainRule: Shared.hasTokenGainRule,
+  readTokenLifecycleObservation: Shared.readTokenLifecycleObservation
 });
