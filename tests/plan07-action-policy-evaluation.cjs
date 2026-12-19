@@ -3524,7 +3524,10 @@ try {
     }).observation;
   }
   const R420_SOURCE_SKILLS_BY_OBSERVATION = new WeakMap();
-  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null, engineMaxHpOverride = undefined) {
+  const R420_SOURCE_CONTEXT_BY_OBSERVATION = new WeakMap();
+  function makeSourceBoundR244TrainingObservation(
+    attackCore, mutateProfile = null, engineMaxHpOverride = undefined, readinessOverrides = null
+  ) {
     const payload = {
       ok: true,
       match_id: 7001,
@@ -3557,6 +3560,23 @@ try {
       last_log_id: 12,
       new_logs: []
     };
+    if (readinessOverrides && typeof readinessOverrides === 'object') {
+      const skillRow = payload.me.skills[0];
+      if (readinessOverrides.omitReadiness === true) {
+        delete skillRow.cooldown_remaining;
+        delete skillRow.charges_remaining;
+        delete skillRow.available;
+      }
+      const readinessValues = readinessOverrides.values || null;
+      if (readinessValues) Object.assign(skillRow, readinessValues);
+      for (const field of readinessOverrides.nonEnumerableFields || []) {
+        const value = skillRow[field];
+        delete skillRow[field];
+        Object.defineProperty(skillRow, field, {
+          configurable: true, enumerable: false, writable: true, value
+        });
+      }
+    }
     const engineInput = GameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
@@ -3592,78 +3612,89 @@ try {
     // Retain the original current-response skill row for R420 test binding;
     // readiness is not fabricated from the candidate or from another actor.
     R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
+    R420_SOURCE_CONTEXT_BY_OBSERVATION.set(observation, { payload, engineInput });
     const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
     assert.equal(actorRow.public.shield, 0,
       'same-response actor observation retains the explicit aggregate shield input');
     return observation;
   }
   function makeR420ReadinessCandidate(observation, baseCandidate, {
-    readinessValues = null, omitReadiness = false, nonEnumerableFields = [], descriptorSkillName = null
+    skillNameOverride = null
   } = {}) {
     const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
-    assert.ok(responseBinding, 'R420 fixture requires the opaque same-response R244 actor capability');
-    const sourceSkill = R420_SOURCE_SKILLS_BY_OBSERVATION.get(observation);
-    assert.ok(sourceSkill, 'R420 metadata must originate from the same-response me.skills row');
-    const rawDescriptor = { ...sourceSkill };
-    if (omitReadiness) {
-      delete rawDescriptor.cooldown_remaining;
-      delete rawDescriptor.charges_remaining;
-      delete rawDescriptor.available;
-    }
-    if (readinessValues) Object.assign(rawDescriptor, readinessValues);
-    if (descriptorSkillName) rawDescriptor.name = descriptorSkillName;
-    for (const field of nonEnumerableFields) {
-      const value = rawDescriptor[field];
-      delete rawDescriptor[field];
-      Object.defineProperty(rawDescriptor, field, {
-        configurable: true, enumerable: false, writable: true, value
-      });
-    }
-    const skillName = rawDescriptor.name;
-    const metadata = CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0);
-    const descriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
-      matchId: String(responseBinding.matchId),
-      lastLogId: responseBinding.lastLogId,
-      turnNo: responseBinding.turnNo,
-      actorBattleKey: responseBinding.actorUnitKey,
-      viewerUserId: responseBinding.viewerUserId,
-      viewerSide: responseBinding.actorSide,
-      pageUserId: responseBinding.pageUserId,
-      pageUserIdType: responseBinding.pageUserIdType,
-      skills: [{
-        id: rawDescriptor.id,
-        name: skillName,
-        targetType: rawDescriptor.target,
-        tokenCost: rawDescriptor.cost,
-        resourceCost: rawDescriptor.resource_cost,
-        requiresFullResource: rawDescriptor.requires_full_resource === true
-          || rawDescriptor.requires_full_resource === 1,
-        descriptorMetadata: metadata
-      }]
+    assert.ok(responseBinding && responseBinding.sourceResponseIdentity,
+      'R420 fixture requires the opaque same-response R244 actor capability');
+    const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(observation);
+    assert.ok(sourceContext, 'R420 candidate must retain the Native response context');
+    const normalizedState = GameClientState.normalizeGameClientBattleState(sourceContext.payload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
     });
-    const skill = descriptorBinding.skills[0];
-    return {
+    const rootConstruction = {
+      matchId: String(normalizedState.match.matchId),
+      lastLogId: normalizedState.stream.lastLogId,
+      turnNo: normalizedState.match.turnNo,
+      actorBattleKey: normalizedState.turn.key,
+      viewerUserId: normalizedState.me.userId,
+      viewerSide: normalizedState.turn.side
+    };
+    const descriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      pageUserId: 'u-1',
+      pageUserIdType: 'string',
+      skills: normalizedState.me.skills
+    });
+    const decisionContext = {
+      rootConstruction,
+      gameClientNormalizedState: normalizedState,
+      gameClientActorId: sourceContext.engineInput.actorId,
+      gameClientActorBattleKey: sourceContext.engineInput.actorBattleKey,
+      gameClientActorUserId: 'u-1',
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1',
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    };
+    const resolvedBinding =
+      CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+        decisionContext, sourceContext.engineInput.actorId, 'Slash'
+      );
+    const sourceSkill = sourceContext.payload.me.skills[0];
+    const candidate = {
       ...baseCandidate,
-      currentViewerSkillDescriptor: {
-        schema: descriptorBinding.schema,
-        source: descriptorBinding.source,
-        identity: descriptorBinding.identity,
-        descriptor: {
-          id: skill.id,
-          name: skill.name,
-          descriptorMetadata: skill.descriptorMetadata
-        }
-      },
+      actorId: sourceContext.engineInput.actorId,
+      skill: skillNameOverride || baseCandidate.skill,
+      currentViewerSkillDescriptor: resolvedBinding,
       legalityEvidence: {
         ...(baseCandidate.legalityEvidence || {}),
         currentViewerSkillDescriptor: {
-          source: descriptorBinding.source,
-          identity: { ...descriptorBinding.identity },
-          descriptorSchema: metadata.descriptorSchema,
-          sourceFieldsPresent: metadata.sourceFieldsPresent
+          source: resolvedBinding.source,
+          identity: { ...resolvedBinding.identity },
+          descriptorSchema: resolvedBinding.descriptor.descriptorMetadata.descriptorSchema,
+          sourceFieldsPresent: resolvedBinding.descriptor.descriptorMetadata.sourceFieldsPresent
         }
       }
     };
+    // This mirrors the NativeActionCatalog handoff after it clones the
+    // resolver-owned descriptor into the immutable action candidate.
+    assert.equal(
+      CurrentViewerSkillDescriptorMetadata.copyCurrentViewerSkillReadinessCapability(
+        resolvedBinding, candidate
+      ),
+      true,
+      'the Native action candidate receives the resolver-owned response capability'
+    );
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: sourceContext.engineInput.roster,
+      actorId: sourceContext.engineInput.actorId,
+      legalActions: [candidate],
+      perspectiveSide: 'ally',
+      ply: 1
+    });
+    const projectedCandidate = selectorInput.candidates[0];
+    assert.equal(Object.prototype.hasOwnProperty.call(projectedCandidate, 'currentViewerSkillDescriptor'), false,
+      'raw current-viewer descriptor metadata is stripped before model feature callbacks');
+    assert.equal(Object.prototype.hasOwnProperty.call(projectedCandidate, 'legalityEvidence'), false,
+      'raw legality descriptor evidence is stripped before model feature callbacks');
+    return projectedCandidate;
   }
 
   let r244AccessorCalls = 0;
