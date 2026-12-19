@@ -645,7 +645,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
       finalSentenceOwnCondemnHandling:
         'targetMarks_and_applier_identity_are_not_in_the_current_public_projection;enumerate_no_applicable_mark_or_one_Condemn_mark_on_one_candidate_recipient_without_probabilities;override_only_for_a_unique_winner_in_every_state',
       finalSentenceDebuffUnknownHandling:
-        'when_any_current_legal_target_count_is_missing_inherited_accessor_malformed_or_unreadable_preserve_the_upstream_R376_choice',
+        'missing_or_malformed_own_data_debuffCount_preserves_upstream_R376_choice;inherited_accessor_non_enumerable_Proxy_or_uncloneable_selector_input_throws_R392_SELECTOR_INPUT_INVALID_before_R376',
       finalSentenceDebuffScore:
         'max(0,min(maxDebuffStacks,debuffCount)-ownCondemnMark);ranks_only_this_skill_rider_component_not_total_expected_damage',
       probabilitiesAssigned: false,
