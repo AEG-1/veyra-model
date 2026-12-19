@@ -3889,7 +3889,7 @@ try {
   });
   assert.deepEqual(privateResearchTestModel.featureNames.slice().sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
-  const privateResearchChooser = PolicyRuntime.createOwnerPrivateActionValueResearchChooser({
+  const privateResearchModelArtifact = {
     schema: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
     featureSchema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     providerId: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
@@ -3902,9 +3902,63 @@ try {
       implementationSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256
     },
     model: privateResearchTestModel
-  });
+  };
+  const privateResearchChooser =
+    PolicyRuntime.createOwnerPrivateActionValueResearchChooser(privateResearchModelArtifact);
   assert.equal(typeof privateResearchChooser, 'function',
     'a schema-bound private model can construct its separate opt-in chooser');
+
+  const expectedProviderImplementationSha256 = Learning.digest({
+    schema: 'veyra.callback_implementation_binding_r370.v1',
+    id: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    configSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+    implementationSource: Function.prototype.toString.call(
+      PolicyRuntime.buildOwnerPrivateActionValueFeatures
+    )
+  });
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
+    expectedProviderImplementationSha256,
+    'private runtime and R369 callback binding must use the exact same provider implementation digest');
+
+  const syntheticResearchResult = {
+    schema: 'veyra.engine_learning_pipeline_r369.v1',
+    providerBindings: {
+      actionFeatures: privateResearchModelArtifact.providerBinding
+    },
+    artifacts: { actionValue: { model: privateResearchTestModel } },
+    evaluation: { oracleRows: 2 },
+    qualification: { sourceBackedTraining: false, productionSubmission: false }
+  };
+  const pairedR455Summary = {
+    policy: {
+      id: OwnerPrivateActionValueResearch.R455_BASELINE_ID,
+      version: PolicyRuntime.MODEL_ID,
+      configSha256: PolicyRuntime.MODEL_SHA256
+    },
+    rootCount: 2,
+    selection: { attemptCount: 2 }
+  };
+  const syntheticResearchRun = {
+    schema: OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
+    featureSchema: OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
+    providerId: OwnerPrivateActionValueResearch.PROVIDER_ID,
+    providerVersion: OwnerPrivateActionValueResearch.PROVIDER_VERSION,
+    providerConfigSha256: OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
+    modelArtifact: privateResearchModelArtifact,
+    pairedPublicR455Baseline: pairedR455Summary,
+    result: syntheticResearchResult
+  };
+  const explicitPrivateRuntime =
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(
+      syntheticResearchRun
+    );
+  assert.equal(explicitPrivateRuntime.activation, 'explicit_opt_in_research_only');
+  assert.equal(explicitPrivateRuntime.defaultR455RuntimeChanged, false);
+  assert.equal(explicitPrivateRuntime.productionSubmissionEligible, false);
+  assert.equal(explicitPrivateRuntime.policySelectorOptions.chooseMove, explicitPrivateRuntime.chooseMove);
+  assert.equal(explicitPrivateRuntime.policy.id, 'veyra.r244.owner_private_action_value');
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
+    'the opt-in research runtime cannot replace the frozen public R455 model');
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
     'constructing a private chooser does not replace or widen the public R455 model');
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
