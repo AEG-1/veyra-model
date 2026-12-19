@@ -2775,7 +2775,8 @@ const tokenTransitionHypothesisGroups = [];
         if (!candidateIssuerBinding
             || typeof candidateIssuerBinding.decisionKey !== 'string'
             || !candidateIssuerBinding.decisionKey.trim()
-            || !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(candidateIssuerBinding.candidateKind)
+            || (candidateIssuerBinding.candidateKind !== 'token_affordability_blocked'
+              && candidateIssuerBinding.candidateKind !== 'token_lifecycle_unresolved')
             || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
               action, actorId, actorTokens.value, actorTokensMax.value, cost.value,
               candidateIssuerBinding.decisionKey, candidateIssuerBinding.candidateKind)) {
@@ -2832,7 +2833,7 @@ const tokenTransitionHypothesisGroups = [];
             throw new TypeError('lifecycle-only token candidate must retain its exact unweighted source observation');
           }
           for (let fieldIndex = 0; fieldIndex < observedFields.value.length; fieldIndex += 1) {
-            const field = readOwnDataValue(observedFields.value, String(fieldIndex));
+            const field = readOwnDataValue(observedFields.value, LIVE_MECHANICS_STRING(fieldIndex));
             if (!field.valid || !field.value || typeof field.value !== 'object') {
               throw new TypeError('lifecycle-only token observation fields must be dense own-data records');
             }
