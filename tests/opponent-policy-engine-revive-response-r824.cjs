@@ -510,9 +510,28 @@ for (const [label, mutate] of [
     delete resourceState.resource;
     return () => {};
   }],
+  ['accessor-backed public resource maximum', resourceState => {
+    let getterCalls = 0;
+    Object.defineProperty(resourceState, 'resourceMax', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 100; }
+    });
+    return () => assert.equal(getterCalls, 0,
+      'R394 must not invoke an accessor-backed resource maximum');
+  }],
+  ['missing public resource maximum', resourceState => {
+    delete resourceState.resourceMax;
+    return () => {};
+  }],
   ['inherited public resource', resourceState => {
     delete resourceState.resource;
     Object.setPrototypeOf(resourceState, { resource: 75 });
+    return () => {};
+  }],
+  ['inherited public resource maximum', resourceState => {
+    delete resourceState.resourceMax;
+    Object.setPrototypeOf(resourceState, { resourceMax: 100 });
     return () => {};
   }],
   ['negative public resource', resourceState => {
@@ -521,6 +540,14 @@ for (const [label, mutate] of [
   }],
   ['nonfinite public resource', resourceState => {
     resourceState.resource = Infinity;
+    return () => {};
+  }],
+  ['negative public resource maximum', resourceState => {
+    resourceState.resourceMax = -1;
+    return () => {};
+  }],
+  ['nonfinite public resource maximum', resourceState => {
+    resourceState.resourceMax = Infinity;
     return () => {};
   }],
   ['zero public resource maximum', resourceState => {
@@ -577,6 +604,39 @@ for (const [label, mutate] of [
     'the caller-published conflicting resource value remains visible after rejection');
   assert.equal(originalResource.value, 75,
     'the fixture began with the intended own-data resource value');
+}
+
+// The maximum participates in the same descriptor-confirmed snapshot; a
+// callback may not change it after the initial own-data observation.
+{
+  const input = makeR394ReviveSelectorInput();
+  const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
+  const originalResourceMax = Object.getOwnPropertyDescriptor(publicState, 'resourceMax');
+  let descriptorReads = 0;
+  const proxy = new Proxy(publicState, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resourceMax') {
+        descriptorReads += 1;
+        if (descriptorReads === 2) {
+          Reflect.defineProperty(target, 'resourceMax', {
+            ...originalResourceMax,
+            value: 1
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  input.observation.units.find(unit => unit.ref === 'self:2').public = proxy;
+  const policy = resourceFractionRevivePolicy.createPolicy();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'the Revive target read-set must reject resourceMax drift during descriptor confirmation');
+  assert.equal(descriptorReads >= 2, true);
+  assert.equal(publicState.resourceMax, 1,
+    'the caller-published conflicting resource maximum remains visible after rejection');
+  assert.equal(originalResourceMax.value, 100,
+    'the fixture began with the intended own-data resource maximum');
 }
 
 const capturedRuns = [];
