@@ -6058,7 +6058,8 @@ function snapshotMeteorQueueRowOwnData(row) {
     meteorQueueRowStateFailure('row', 'invalid_row');
   }
   const targetIdDescriptor = readMeteorQueueRowOwnDataField(row, 'targetId');
-  if (typeof targetIdDescriptor.value !== 'string' || !targetIdDescriptor.value.trim()) {
+  if (typeof targetIdDescriptor.value !== 'string'
+      || EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, targetIdDescriptor.value, []).length === 0) {
     meteorQueueRowStateFailure('targetId', 'invalid_value');
   }
   const multiplierDescriptor = readMeteorQueueRowOwnDataField(row, 'multiplier');
