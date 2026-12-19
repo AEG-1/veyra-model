@@ -70,7 +70,7 @@ function makeCombatant({
   return unit;
 }
 
-function makeScenario(scenarioId, reviverAttackEquipment) {
+function makeScenario(scenarioId, resourceLeaderPosition) {
   const initialState = [];
   const initiativeOrder = [];
   for (let position = 1; position <= 5; position += 1) {
@@ -101,8 +101,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       maxHP: position === 5 ? 1000000 : position === 4 ? 250000
         : position === 1 ? 140000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
-      attackEquipment: position === 1 ? reviverAttackEquipment : 0,
-      resource: position === 4 ? 75 : position === 5 ? 25 : 0,
+      attackEquipment: 0,
+      resource: position === 4 ? (resourceLeaderPosition === 4 ? 75 : 25)
+        : position === 5 ? (resourceLeaderPosition === 5 ? 75 : 25) : 0,
       resourceMax: 100
     });
     if (position >= 4) {
@@ -122,7 +123,7 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
     sourceMatchStartedAtMs: 100,
     sourceMatchFinalAtMs: 3000,
     scenarioStartedAtMs: 110,
-    randomSeed: 82470 + reviverAttackEquipment,
+    randomSeed: 82470 + resourceLeaderPosition,
     initialActorId: ROOT_ID,
     initiativeOrder,
     initialStateCluster: 'r824-opponent-native-revive-response',
@@ -132,8 +133,8 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
 }
 
 const scenarios = [
-  makeScenario('r824-revive-response-standard', 0),
-  makeScenario('r824-revive-response-higher-resource-world', 200)
+  makeScenario('r824-revive-response-standard', 4),
+  makeScenario('r824-revive-response-alternate-resource-world', 5)
 ];
 const declaredSkillsByClass = new Map();
 const declaredNativeSkillsByClass = new Map();
@@ -434,9 +435,9 @@ assert.ok(
   'the lower-maxHP fallen candidate must have a strictly greater public resource fraction');
 
 
-// Direct selector regression: the R394 alternative must prefer the strongest
-// public resource field even when that recipient has lower maxHP.
-// This is a simulator proxy only, not predicted post-Revive damage.
+// Direct selector regression: R394 prefers the recipient with the higher
+// current resource fraction. This is a readiness hypothesis, not a forecast
+// of class-specific action value after Revive.
 function makeR394ReviveSelectorInput() {
   return {
     ply: 1,
@@ -482,6 +483,10 @@ function makeR394ReviveSelectorInput() {
     'R394 chooses the lower-maxHP target with the higher own-data resource fraction');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
+  const tiedResourceInput = makeR394ReviveSelectorInput();
+  tiedResourceInput.observation.units.find(unit => unit.ref === 'self:3').public.resource = 75;
+  assert.equal(resourceFractionRevivePolicy.createPolicy().selectAction(tiedResourceInput), 'candidate:1',
+    'equal resource fractions use maxHP as the deterministic tie-break');
   const maxHpOnlyInput = makeR394ReviveSelectorInput();
   for (const unit of maxHpOnlyInput.observation.units.filter(row => row.ref !== 'self:1')) {
     delete unit.public.resource;
@@ -601,7 +606,7 @@ try {
     worlds: scenarios.map((scenario, index) => ({
       worldId: index === 0
         ? 'r824-revive-response-world-standard'
-        : 'r824-revive-response-world-higher-attack',
+        : 'r824-revive-response-world-alternate-resource',
       scenario,
       evidenceClass: 'simulator_assumption',
       evidenceRef: 'fixture://r824-revive-response-world-' + String(index + 1),
@@ -646,10 +651,9 @@ const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
 ));
 for (const cell of evaluation.evaluation.worldCells) {
+  const scenario = cell.worldId.endsWith('standard') ? scenarios[0] : scenarios[1];
   const run = runsByCell.get(
-    (cell.worldId.endsWith('standard')
-      ? scenarios[0].scenarioId
-      : scenarios[1].scenarioId) + '|' + cell.opponentPolicyIdentity.id
+    scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
   );
   assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
   const comparison = run.comparison;
@@ -684,13 +688,20 @@ for (const cell of evaluation.evaluation.worldCells) {
     if (cell.opponentPolicyIdentity.id === revivePolicy.id
         || cell.opponentPolicyIdentity.id === resourceFractionRevivePolicy.id) {
       const usesR394 = cell.opponentPolicyIdentity.id === resourceFractionRevivePolicy.id;
-      const expectedReviveTargetId = usesR394 ? LOWER_VALUE_FALLEN_ID : FALLEN_ID;
-      const otherFallenTargetId = usesR394 ? FALLEN_ID : LOWER_VALUE_FALLEN_ID;
+      const lowerResourceFraction = scenario.initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resource
+        / scenario.initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resourceMax;
+      const higherResourceFraction = scenario.initialState.find(unit => unit.id === FALLEN_ID).resource
+        / scenario.initialState.find(unit => unit.id === FALLEN_ID).resourceMax;
+      const resourceLeaderId = lowerResourceFraction > higherResourceFraction
+        ? LOWER_VALUE_FALLEN_ID : FALLEN_ID;
+      const expectedReviveTargetId = usesR394 ? resourceLeaderId : FALLEN_ID;
+      const otherFallenTargetId = expectedReviveTargetId === LOWER_VALUE_FALLEN_ID
+        ? FALLEN_ID : LOWER_VALUE_FALLEN_ID;
       assert.ok(reviveEvent,
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the higher public resource fraction'
+          ? 'R394 must choose the fallen target with the higher current resource fraction'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
