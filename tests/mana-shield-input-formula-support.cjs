@@ -653,6 +653,51 @@ function freshManaResidualExpiryOwner(id) {
     'rejected Stun skip must not tick Poison against the Mana shield, set the owner-start marker, or consume Stun');
 }
 
+// The default-policy Stun preflight must use the descriptor-only shield
+// ledger snapshot. Neither the root shield fields nor the nested Mana layer may
+// be read through caller-owned Proxy getters before the residual rejection.
+{
+  const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-proxy');
+  api.effects.addPoison(actor, 1);
+  actor.stunTurns = 1;
+  const before = structuredClone(actor);
+  const originalLayer = Object.getOwnPropertyDescriptor(actor, 'manaShieldLayer');
+  let shieldGetCalls = 0;
+  const hostileLayer = new Proxy(originalLayer.value, {
+    get(target, key, receiver) {
+      if (key === 'remaining' || key === 'grantedTotal' || key === 'turnsRemaining') {
+        shieldGetCalls += 1;
+        throw new Error('Mana Shield nested values must be read through own descriptors');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  Object.defineProperty(actor, 'manaShieldLayer', { ...originalLayer, value: hostileLayer });
+  const hostileActor = new Proxy(actor, {
+    get(target, key, receiver) {
+      if (key === 'manaShieldLayer' || key === 'manaShieldTurns') {
+        shieldGetCalls += 1;
+        throw new Error('Native Mana Shield preflight must not use caller-owned [[Get]]');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  let failure = null;
+  try {
+    createNativeTurnLifecycle().prepareActorTurn([hostileActor], actor.id);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(actor, 'manaShieldLayer', originalLayer);
+  }
+  assert.equal(shieldGetCalls, 0,
+    'descriptor-only Native Stun preflight must not dispatch root or nested Mana Shield getters');
+  assert.ok(failure && failure.code === 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED');
+  assert.equal(failure.manaShieldRemaining, 31);
+  assert.deepEqual(actor, before,
+    'Proxy-backed unresolved residual rejection must leave Poison, Stun, shield and phase state unchanged');
+}
+
 // The Native Stun-skip path finalizes the owner turn inside prepareActorTurn.
 // Exercise discard semantics there, not only through the ordinary public
 // finalizeActorTurn() callback.
