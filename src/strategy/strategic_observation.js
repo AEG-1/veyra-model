@@ -1213,23 +1213,22 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   const expectedScalePath = 'teams.' + actorSide.value + '.players_by_num.'
     + position.value + '.hp_max';
   const capturedScaleState = actorObservationReadOwnDataField(sourceStates, 'hp_max');
-  const unitScaleValue = actorObservationReadOwnDataField(unit, 'maxHP');
   if (scaleSourceField.status !== 'data' || scaleSourceField.value !== 'hp_max'
       || scaleSourcePath.status !== 'data' || scaleSourcePath.value !== expectedScalePath
       || scaleState.status !== 'data' || typeof scaleState.value !== 'string'
       || capturedScaleState.status !== 'data' || capturedScaleState.value !== scaleState.value) return null;
   let maxHpScaleProof;
   if (scaleState.value === 'number_positive') {
+    // This value belongs to the adapter-minted source hp_max snapshot. It is
+    // deliberately independent from the Native/Engine row's public maxHP.
     if (scaleValue.status !== 'data' || typeof scaleValue.value !== 'number'
-        || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0
-        || unitScaleValue.status !== 'data' || unitScaleValue.value !== scaleValue.value) return null;
+        || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0) return null;
     maxHpScaleProof = Object.freeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'known', provenance: 'r244_same_response_declared', value: scaleValue.value
     });
   } else if (scaleState.value === 'number_zero') {
-    if (scaleValue.status !== 'data' || scaleValue.value !== 0
-        || unitScaleValue.status !== 'data' || unitScaleValue.value !== 0) return null;
+    if (scaleValue.status !== 'data' || scaleValue.value !== 0) return null;
     maxHpScaleProof = Object.freeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'malformed', provenance: 'r244_same_response_declared'
