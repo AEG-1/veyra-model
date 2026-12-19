@@ -197,18 +197,20 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
   const oracleRows = capturedRun.result.evaluation?.oracleRows;
   const resultBaselines = capturedRun.result.evaluation?.decisionBaselines;
   let resultBaseline = null;
+  let resultBaselineMatchCount = 0;
   if (SAFE_ARRAY_IS_ARRAY(resultBaselines)) {
     for (let index = 0; index < resultBaselines.length; index += 1) {
       const row = resultBaselines[index];
       if (row && row.policy?.id === R455_BASELINE_ID
           && row.policy.version === R455_BASELINE_VERSION
           && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256) {
-        resultBaseline = row;
-        break;
+        resultBaselineMatchCount += 1;
+        if (resultBaselineMatchCount === 1) resultBaseline = row;
       }
     }
   }
-  const baselineIsComplete = capturedRun.baselineDisposition?.status === 'paired_complete'
+  const baselineIsComplete = resultBaselineMatchCount === 1
+    && capturedRun.baselineDisposition?.status === 'paired_complete'
     && capturedRun.baselineDisposition.reason === null
     && capturedRun.publicR455BaselineDiagnostic == null
     && hasCompletePairedR455Baseline(pairedBaseline, oracleRows)
