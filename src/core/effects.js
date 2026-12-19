@@ -5421,10 +5421,15 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
 function tickBurnWhenDueWithSnapshot(unit, {
   outgoingPenaltyForAction = false,
   statusSnapshot,
-  damageAmount
+  damageAmount,
+  aliveSnapshot,
+  hasAliveSnapshot = false
 } = {}) {
   const burnStatus = statusSnapshot;
-  if (!unit.alive || burnStatus.turns <= 0) return null;
+  // The standalone helper supplies its one captured alive decision. The
+  // private owner-start caller keeps its existing local read behavior.
+  const isAlive = hasAliveSnapshot ? aliveSnapshot : unit.alive;
+  if (!isAlive || burnStatus.turns <= 0) return null;
   const turnsRemainingAtTick = burnStatus.turns;
   // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
   // trap cannot change Burn damage after the descriptor read-set was checked.
@@ -5447,7 +5452,10 @@ function tickBurnWhenDueWithSnapshot(unit, {
 // tuple; the public helper always inspects the actual target descriptors.
 function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const statusSnapshot = inspectBurnStatus(unit);
-  if (!unit.alive || statusSnapshot.turns <= 0) return null;
+  // Capture the caller-facing liveness decision once. The private helper must
+  // not re-read a Proxy/getter after the rollback snapshot has been captured.
+  const aliveSnapshot = unit.alive;
+  if (!aliveSnapshot || statusSnapshot.turns <= 0) return null;
 
   // The standalone helper has the same damage-before-final-action-latch order
   // as the private owner-start path, but it is not called inside that outer
@@ -5456,7 +5464,7 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
     return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot
+      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot, hasAliveSnapshot: true
     });
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);

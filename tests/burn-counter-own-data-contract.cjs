@@ -1210,6 +1210,35 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.dotOwnerStartTicksApplied, false);
 }
 
+// The public standalone Burn consumer uses exactly one caller-facing
+// alive decision. A Proxy that changes its answer on a second [[Get]] must
+// not cause the same tick to be skipped after its rollback snapshot.
+{
+  const target = makeTarget('burn-direct-tick-single-alive-snapshot', {
+    hp: 1000,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'alive') {
+        aliveGetCalls += 1;
+        return aliveGetCalls === 1;
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+
+  const event = effects.tickBurnWhenDue(proxy, { outgoingPenaltyForAction: false });
+  assert.equal(aliveGetCalls, 1,
+    'standalone Burn captures liveness once and does not reread a caller getter');
+  assert.equal(event.dealt, 10,
+    'the first captured alive value remains authoritative for the standalone tick');
+  assert.equal(target.hp, 990);
+}
+
 // The public standalone Burn consumer must roll back its prior damage
 // when the final-action latch setter acknowledges a no-op. The latch write is
 // intentionally after applyDamage, so the failure below proves HP and shield
