@@ -2076,4 +2076,70 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   }
 }
 
+
+// Target-mark formula reads and own-action cleanup must share the detached
+// attacker/defender snapshots. A Proxy can otherwise replace filter/some
+// results after the nested rows have already passed descriptor validation.
+{
+  const makePair = prefix => {
+    const attacker = fighter(prefix + '-attacker', 'ally');
+    const defender = fighter(prefix + '-defender', 'enemy');
+    attacker.class = 'Inquisitor';
+    attacker.resource = 0;
+    attacker.resourceMax = 100;
+    defender.debuffCount = 2;
+    defender.targetMarks = [{
+      applierId: attacker.id,
+      source: 'Condemn',
+      turns: 2,
+      multiplier: 1.15
+    }];
+    return { attacker, defender };
+  };
+  const plain = makePair('target-marks-snapshot-plain');
+  const expected = api.engine.resolveAttack({
+    attacker: plain.attacker,
+    defender: plain.defender,
+    skill: { name: 'Final Sentence' },
+    eventKey: 'target-marks-snapshot-control',
+    rng: new api.triggers.RandomStream(55497),
+    procConfig: [],
+    combatants: [plain.attacker, plain.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  const source = makePair('target-marks-snapshot-proxy');
+  const originalRows = source.defender.targetMarks;
+  let liveFilterReads = 0;
+  let liveSomeReads = 0;
+  source.defender.targetMarks = new Proxy(originalRows, {
+    get(target, field, receiver) {
+      if (field === 'filter') liveFilterReads += 1;
+      if (field === 'some') liveSomeReads += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const actual = api.engine.resolveAttack({
+    attacker: source.attacker,
+    defender: source.defender,
+    skill: { name: 'Final Sentence' },
+    eventKey: 'target-marks-snapshot-proxy',
+    rng: new api.triggers.RandomStream(55497),
+    procConfig: [],
+    combatants: [source.attacker, source.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  assert.equal(liveSomeReads, 0,
+    'the Final Sentence own-Condemn discount must consume detached target-mark rows');
+  assert.equal(liveFilterReads, 0,
+    'the target-mark damage multiplier and own-action cleanup must consume detached rows');
+  assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
+    'Proxy-backed target marks must preserve the ordinary Formula target damage');
+  assert.deepEqual(source.defender.targetMarks, plain.defender.targetMarks,
+    'target-mark cleanup must preserve the same semantic result as the plain control');
+}
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
