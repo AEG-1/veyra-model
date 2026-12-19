@@ -1935,7 +1935,25 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // The established attacker probe owns armor-penetration inputs and
   // preserves their shield-ledger typed error contract. The separate numeric
   // snapshot owns only raw attack/defense/pet channels before formula math.
-  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  let attackerProbe;
+  let attackerProbeResourceIdentityUnstable = false;
+  let attackerProbeResourceIdentityFailure = null;
+  try {
+    attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  } catch (error) {
+    const optionalResourceIdentityDrift = error?.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error?.reason === 'read_set_changed'
+      && (error?.field === 'advancedResourceName' || error?.field === 'advanced_resource_name');
+    if (!optionalResourceIdentityDrift) throw error;
+    // A resource-name alias selects optional identity-dependent riders, but it
+    // is not itself a base Power Slash damage operand. If its descriptor moves
+    // during the first probe, discard that entire probe and retry the complete
+    // own-data read set once. The retry publishes only a coherent post-change
+    // state; repeated drift or a resource-dependent action still fails closed.
+    attackerProbeResourceIdentityFailure = error;
+    attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+    attackerProbeResourceIdentityUnstable = true;
+  }
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
@@ -2135,7 +2153,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let runicResourceName = null;
   let runicIdentityUnknown = false;
   const attackerClass = resolveCombatClass(attackerProbe);
-  if (riders.focusScaling === true) {
+  if (attackerProbeResourceIdentityUnstable
+      && (resourceTransition != null || riders.focusScaling === true)) {
+    throw attackerProbeResourceIdentityFailure;
+  }
+  if (attackerProbeResourceIdentityUnstable) {
+    runicIdentityUnknown = true;
+    attackerResourceState = readAdvancedResource(attackerProbe);
+  } else if (riders.focusScaling === true) {
     const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
     if (resourceSnapshot.name !== 'Focus') {
       const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
