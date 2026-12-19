@@ -24,6 +24,7 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
@@ -822,6 +823,42 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
+// The Native bridge validates all combat-stat channels, but resolveAttack is
+// also a direct Engine consumer. Capture the formula channels here as own-data
+// snapshots and reject coercion-capable values before clash scoring or damage
+// derivation can multiply them. Missing/null channels retain the existing
+// zero-default compatibility behavior; present values must be primitive,
+// finite numbers.
+const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
+  'id', 'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+]);
+const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
+  'id', 'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+]);
+
+function validateAttackDamageStatSnapshot(snapshot, fields, unitRole) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
+    if (field === 'id') continue;
+    const value = snapshot[field];
+    if (value == null) continue;
+    if (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value)) {
+      const error = new TypeError(
+        unitRole + '.' + field + ' must be a primitive finite number when present'
+      );
+      error.code = 'STRATEGY_COMBAT_STAT_INPUT_INVALID';
+      error.unitRole = unitRole;
+      error.field = field;
+      error.reason = typeof value !== 'number' ? 'invalid_type' : 'non_finite';
+      const unitId = snapshot.id;
+      error.unitId = unitId == null ? null : unitId;
+      throw error;
+    }
+  }
+  return snapshot;
+}
+
 function engineAppendArrayValues(target, values) {
   for (let index = 0; index < values.length; index += 1) target[target.length] = values[index];
   return target;
@@ -1040,6 +1077,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  const attackerStatProbe = validateAttackDamageStatSnapshot(
+    snapshotAttackCombatantFields(attacker, ATTACKER_DAMAGE_STAT_FIELDS),
+    ATTACKER_DAMAGE_STAT_FIELDS,
+    'attacker'
+  );
+  const defenderStatProbe = validateAttackDamageStatSnapshot(
+    snapshotAttackCombatantFields(defender, DEFENDER_DAMAGE_STAT_FIELDS),
+    DEFENDER_DAMAGE_STAT_FIELDS,
+    'defender'
+  );
   const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
   if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
     attackCombatantSnapshotFailure('armorPenBuff', 'invalid_value', attackerProbe.id);
@@ -1639,19 +1686,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   inspectShieldLedger(defender);
 
   const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
-    attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
-    attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
-    petAttackContribution: (attackerRead.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
-    defenseCore: (attackerRead.defenseCore || 0) * activeModifier(attackerRead, 'defense_core'),
-    defenseEquipment: (attackerRead.defenseEquipment || 0) * activeModifier(attackerRead, 'defense_equipment'),
-    petDefenseContribution: (attackerRead.petDefenseContribution || 0) * activeModifier(attackerRead, 'pet_defense') };
+    attackCore: (attackerStatProbe.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
+    attackEquipment: (attackerStatProbe.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
+    petAttackContribution: (attackerStatProbe.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
+    defenseCore: (attackerStatProbe.defenseCore || 0) * activeModifier(attackerRead, 'defense_core'),
+    defenseEquipment: (attackerStatProbe.defenseEquipment || 0) * activeModifier(attackerRead, 'defense_equipment'),
+    petDefenseContribution: (attackerStatProbe.petDefenseContribution || 0) * activeModifier(attackerRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
   const defenderCurrent = { ...cloneCombatantSnapshot(defender),
-    defenseCore: (defender.defenseCore || 0) * activeModifier(defender, 'defense_core'),
-    defenseEquipment: (defender.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
-    petDefenseContribution: (defender.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
+    defenseCore: (defenderStatProbe.defenseCore || 0) * activeModifier(defender, 'defense_core'),
+    defenseEquipment: (defenderStatProbe.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
+    petDefenseContribution: (defenderStatProbe.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   // Caller-supplied damage modifiers are event-time formula inputs. Capture
@@ -1665,9 +1712,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attackerRead, 'armor_penetration')
   });
-  const defenderPetRaw = (defender.petDefenseRaw != null
-    ? defender.petDefenseRaw
-    : (defender.petDefenseContribution || 0) / 0.2) * activeModifier(defender, 'pet_defense');
+  const defenderPetRaw = (defenderStatProbe.petDefenseRaw != null
+    ? defenderStatProbe.petDefenseRaw
+    : (defenderStatProbe.petDefenseContribution || 0) / 0.2) * activeModifier(defender, 'pet_defense');
   const defenseUsed = armorChannels({ core: defenderCurrent.defenseCore,
     equipment: defenderCurrent.defenseEquipment, pet: defenderPetRaw }, pen);
   const attackerWithCurrentPet = { ...attackerCurrent };
