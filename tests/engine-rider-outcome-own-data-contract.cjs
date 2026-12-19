@@ -2152,6 +2152,77 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     'bystander target-mark cleanup must also use the detached roster snapshot');
 }
 
+// Runebound Slash evaluates from a detached Runic attacker projection, while
+// the original attacker remains in the supplied combatant roster. Its own
+// target marks must still be snapshotted and cleaned without live Array methods.
+{
+  const makePair = prefix => {
+    const attacker = fighter(prefix + '-attacker', 'ally');
+    const defender = fighter(prefix + '-defender', 'enemy');
+    Object.assign(attacker, {
+      class: 'Magic Knight',
+      advancedResourceName: 'Runic Energy',
+      resource: 100,
+      resourceMax: 100
+    });
+    attacker.targetMarks = [
+      { applierId: attacker.id, source: 'prior-own-mark', turns: 1, multiplier: 1.15 },
+      { applierId: 'other-applier', source: 'unrelated-mark', turns: 2, multiplier: 1.1 }
+    ];
+    defender.targetMarks = [{
+      applierId: attacker.id, source: 'Runebound Slash', turns: 1, multiplier: 1.2
+    }];
+    return { attacker, defender };
+  };
+  const plain = makePair('runebound-attacker-mark-plain');
+  const expected = api.engine.resolveAttack({
+    attacker: plain.attacker,
+    defender: plain.defender,
+    skill: { name: 'Runebound Slash' },
+    eventKey: 'runebound-attacker-mark-control',
+    rng: new api.triggers.RandomStream(55499),
+    procConfig: [],
+    combatants: [plain.attacker, plain.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  const source = makePair('runebound-attacker-mark-proxy');
+  let liveFilterReads = 0;
+  let liveSomeReads = 0;
+  source.attacker.targetMarks = new Proxy(source.attacker.targetMarks, {
+    get(target, field, receiver) {
+      if (field === 'filter') liveFilterReads += 1;
+      if (field === 'some') liveSomeReads += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const actual = api.engine.resolveAttack({
+    attacker: source.attacker,
+    defender: source.defender,
+    skill: { name: 'Runebound Slash' },
+    eventKey: 'runebound-attacker-mark-proxy',
+    rng: new api.triggers.RandomStream(55499),
+    procConfig: [],
+    // Keep the original attacker in the roster: cleanup must update its
+    // targetMarks projection even though Runebound uses detached attackerRead.
+    combatants: [source.attacker, source.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  assert.equal(liveFilterReads, 0,
+    'Runebound own-attacker target-mark cleanup must not call the original Proxy filter');
+  assert.equal(liveSomeReads, 0,
+    'Runebound attacker target-mark evaluation must not call the original Proxy some');
+  assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
+    'detached Runic attacker projection preserves the ordinary target damage');
+  assert.deepEqual(source.attacker.targetMarks, plain.attacker.targetMarks,
+    'original attacker target-mark cleanup must match the unproxied Runebound control');
+  assert.deepEqual(source.defender.targetMarks, plain.defender.targetMarks,
+    'Runebound defender cleanup remains semantically equivalent to the control');
+}
+
 // Skills that create a target mark must append to a fresh Engine-owned array,
 // preserving other participants' detached marks without reading the live
 // Proxy's push method.
