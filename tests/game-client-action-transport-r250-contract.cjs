@@ -10466,6 +10466,9 @@ async function main() {
     });
     assert.equal(result.status, 'shadow_only');
     assert.equal(hypothesisCalls, 1);
+    assert.ok(capturedSealHypothesisSet,
+      'Judgment Seal provider must produce a hypothesis set; analysis='
+        + JSON.stringify(result.decision?.liveHypothesisAnalysis ?? result.decision ?? null));
     const statusEvent = capturedSealEventEvidence?.effectObservations?.find(row => row.logId === 13);
     assert.ok(statusEvent,
       'the R246 Judgment Seal status event must survive the R245 sanitized projection');
