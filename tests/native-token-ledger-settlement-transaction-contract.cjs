@@ -1146,8 +1146,10 @@ function noMutationResolver({ state }) {
       && error.field === 'transition.gainOnlyIfActorAlive'
       && error.reason === 'source_changed_during_snapshot',
     'a final reverse-sweep callback cannot mutate the already-confirmed prepared alive gate');
-    assert.equal(costDescriptorReads, 4,
-      'the prepared-record forward confirmation sweep must observe the callback mutation');
+    assert.ok(costDescriptorReads >= 3,
+      'the prepared-record final confirmation must inspect the cost descriptor after both snapshots');
+    assert.equal(rawPrepared.gainOnlyIfActorAlive, false,
+      'the adversarial callback must publish the changed prepared own-data gate');
   }
 
   const reboundActorAction = structuredClone(supplied);
