@@ -108,7 +108,7 @@ const publicEffectSkillProjection = StrategicObservation.projectVeyraDecisionObs
   publicHistory: [{
     kind: 'status',
     skillName: 'source-backed-public-skill',
-    skill: { name: 'PRIVATE_TAUNT_SKILL' }
+    skill: { name: 'Taunt' }
   }]
 });
 assert.equal(publicEffectSkillProjection.publicHistory[0].skillName, 'source-backed-public-skill',
