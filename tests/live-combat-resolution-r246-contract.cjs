@@ -299,4 +299,47 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
   'Stun alone is not counted as an Astral splash debuff');
 }
 
-console.log('R246 resolution-stage projection and Astral splash contract passed; 31 source fields, absent/null/zero/false, non-attack exclusion, crit helper boundaries and per-recipient splash formula verified');
+// Astral secondary splash must not bypass an active Aegis recipient.
+{
+  const attacker = fighter({ id: 'astral-aegis-attacker', side: 'ally' });
+  const primary = fighter({ id: 'astral-aegis-primary', side: 'enemy' });
+  const protectedSecondary = fighter({ id: 'astral-aegis-secondary', side: 'enemy' });
+  const protector = fighter({ id: 'astral-aegis-protector', side: 'enemy' });
+  api.effects.applyAegisProtectionToRecipients([protectedSecondary], protector);
+  assert.equal(protectedSecondary.aegisProtections.length, 1);
+  assert.equal(protectedSecondary.aegisProtections[0].protectorId, protector.id);
+  assert.equal(protectedSecondary.aegisProtections[0].actionsRemaining, 1);
+
+  const participants = [attacker, primary, protectedSecondary, protector];
+  const before = participants.map(unit => ({
+    id: unit.id,
+    hp: unit.hp,
+    shield: unit.shield,
+    resource: unit.resource,
+    aegisProtections: structuredClone(unit.aegisProtections)
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender: primary,
+    skill: { name: 'Astral Cataclysm' },
+    eventKey: 'astral-secondary-aegis-fail-closed',
+    rng: new api.triggers.RandomStream(60403),
+    combatants: participants,
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_AEGIS_SECONDARY_DAMAGE_INTERACTION_UNRESOLVED'
+    && error.skill === 'Astral Cataclysm'
+    && error.recipientIds.includes(protectedSecondary.id),
+  'Astral splash must fail closed while any living secondary recipient has an active Aegis link');
+  assert.deepEqual(participants.map(unit => ({
+    id: unit.id,
+    hp: unit.hp,
+    shield: unit.shield,
+    resource: unit.resource,
+    aegisProtections: structuredClone(unit.aegisProtections)
+  })), before,
+  'the unresolved secondary Aegis interaction must reject before primary damage, shield, resource or link mutation');
+}
+
+console.log('R246 resolution-stage projection and Astral splash contract passed; 31 source fields, absent/null/zero/false, non-attack exclusion, crit helper boundaries and per-recipient splash and Aegis fail-closed formulas verified');
