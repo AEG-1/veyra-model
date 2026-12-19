@@ -966,6 +966,58 @@ assertBlackSkyTargetShieldAccessor({nested:true});
   'queue clocks do not advance after slot removal');
 }
 
+// The array's length descriptor is an independent part of the roster
+// read-set. Truncating the roster from a target shield callback must reject
+// before a later detached target can be damaged or the queue can advance.
+{
+ const owner=fighter({id:'black-sky-roster-length-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-length-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-length-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const lengthBefore=Object.getOwnPropertyDescriptor(combatants,'length');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let truncated=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!truncated){
+    truncated=true;
+    combatants.length=2;
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants.length');
+ assert.equal(truncated,true,'roster truncation must occur from the first target shield commit callback');
+ assert.equal(combatants.length,2,
+  'the caller-published roster length remains visible after the rejected transaction');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(combatants,'length'),{
+  ...lengthBefore,value:2
+ });
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'a later target is not damaged after the roster length changes');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'queue clocks do not advance after roster truncation');
+}
+
 // Participant IDs are part of the roster read-set independently of slot
 // identity. A same-object ID rewrite from the shield callback must reject
 // before HP or the Rain queue can commit.
