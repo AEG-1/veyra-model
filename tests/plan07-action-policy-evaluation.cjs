@@ -4070,7 +4070,9 @@ try {
   assert.equal(nullReadinessFeatures.actorPrivateR420_chargesRemainingNull, 1);
   assert.equal(nullReadinessFeatures.actorPrivateR420_availableNull, 1);
 
-  const missingReadinessCandidate = makeR420ReadinessCandidate(\n    boundObservation, r244AttackCandidate, { omitReadiness: true }\n  );
+  const missingReadinessCandidate = makeR420ReadinessCandidate(
+    boundObservation, r244AttackCandidate, { omitReadiness: true }
+  );
   const missingReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, missingReadinessCandidate
   );
