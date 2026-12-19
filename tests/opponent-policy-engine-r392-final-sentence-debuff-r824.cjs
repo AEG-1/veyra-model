@@ -12,9 +12,9 @@ const runner = global.__require('src/strategy/strategic_counterfactual_runner.js
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const SkillRules = global.__require('src/core/skill_rules.js');
 const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
-const R392 = global.__require('training/opponents/r392_final_sentence_debuff_target_value_policy.js');
 
-const R392_VERSION = 'r392-final-sentence-debuff-target-value-v1';
+
+const R392_VERSION = Ensemble.R392_POLICY_VERSION;
 const R392_BASE_VERSION = 'r376-r392-final-sentence-control-v1';
 const DIGEST = value => String(value).repeat(64);
 const POLICY_SEED = 38701;
@@ -103,7 +103,7 @@ function makeR376Control(actorClass = 'Inquisitor', id = 'r392-final-sentence-po
 }
 
 function makeR392Policy() {
-  const descriptor = R392.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
+  const descriptor = Ensemble.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
     id: 'r392-final-sentence-policy',
     seed: POLICY_SEED,
     defaultProfile: {
@@ -443,7 +443,7 @@ for (const [label, malformed] of [
     'rejecting a mismatched state snapshot must not alter the policy state');
 }
 
-assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
+assert.throws(() => Ensemble.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
   id: 'r392-version-mismatch',
   version: 'r391-not-r392'
 }), error => error?.code === 'R392_POLICY_VERSION_MISMATCH');
