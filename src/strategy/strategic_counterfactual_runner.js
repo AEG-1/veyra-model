@@ -17,6 +17,11 @@
  * provider.
  */
 const crypto = __nativeRequire("crypto");
+const R824_GLOBAL_THIS = globalThis;
+const R824_OBJECT_CONSTRUCTOR = Object;
+const R824_ARRAY_CONSTRUCTOR = Array;
+const R824_NUMBER_CONSTRUCTOR = Number;
+const R824_REFLECT_CONSTRUCTOR = Reflect;
 const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const R824_OBJECT_KEYS = Object.keys;
 const R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
@@ -31,6 +36,7 @@ const R824_REFLECT_APPLY = Reflect.apply;
 const R824_TYPE_ERROR = TypeError;
 const R824_NUMBER_IS_FINITE = Number.isFinite;
 const R824_NUMBER_IS_INTEGER = Number.isInteger;
+const R824_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -1204,6 +1210,34 @@ function validateFrostfireSourceFieldState(unit, index) {
   return descriptor.value;
 }
 
+function r824ValidationIntrinsicsIntact() {
+  return R824_GLOBAL_THIS.Object === R824_OBJECT_CONSTRUCTOR
+    && R824_GLOBAL_THIS.Array === R824_ARRAY_CONSTRUCTOR
+    && R824_GLOBAL_THIS.Number === R824_NUMBER_CONSTRUCTOR
+    && R824_GLOBAL_THIS.Reflect === R824_REFLECT_CONSTRUCTOR
+    && R824_GLOBAL_THIS.Set === R824_SET_CONSTRUCTOR
+    && R824_GLOBAL_THIS.TypeError === R824_TYPE_ERROR
+    && R824_OBJECT_CONSTRUCTOR.defineProperty === R824_OBJECT_DEFINE_PROPERTY
+    && R824_OBJECT_CONSTRUCTOR.keys === R824_OBJECT_KEYS
+    && R824_OBJECT_CONSTRUCTOR.getOwnPropertyDescriptor === R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+    && R824_OBJECT_CONSTRUCTOR.getPrototypeOf === R824_OBJECT_GET_PROTOTYPE_OF
+    && R824_OBJECT_CONSTRUCTOR.hasOwn === R824_OBJECT_HAS_OWN
+    && R824_ARRAY_CONSTRUCTOR.isArray === R824_ARRAY_IS_ARRAY
+    && R824_ARRAY_CONSTRUCTOR.prototype.sort === R824_ARRAY_SORT
+    && R824_SET_CONSTRUCTOR.prototype.has === R824_SET_HAS
+    && R824_SET_CONSTRUCTOR.prototype.add === R824_SET_ADD
+    && R824_REFLECT_CONSTRUCTOR.apply === R824_REFLECT_APPLY
+    && R824_NUMBER_CONSTRUCTOR.isFinite === R824_NUMBER_IS_FINITE
+    && R824_NUMBER_CONSTRUCTOR.isInteger === R824_NUMBER_IS_INTEGER
+    && R824_NUMBER_CONSTRUCTOR.isSafeInteger === R824_NUMBER_IS_SAFE_INTEGER;
+}
+
+function assertR824ValidationIntrinsicsIntact(index, field) {
+  if (!r824ValidationIntrinsicsIntact()) {
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} changed validation intrinsics`);
+  }
+}
+
 function validateOptionalOwnBooleanField(unit, index, field) {
   let descriptor;
   try {
@@ -1242,12 +1276,14 @@ function validateOptionalOwnBooleanField(unit, index, field) {
         throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype chain is not inspectable`);
       }
     }
+    assertR824ValidationIntrinsicsIntact(index, field);
     return;
   }
   if (!R824_OBJECT_HAS_OWN(descriptor, 'value')
       || descriptor.enumerable !== true || typeof descriptor.value !== 'boolean') {
     throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an own enumerable boolean data property`);
   }
+  assertR824ValidationIntrinsicsIntact(index, field);
 }
 
 function validateCombatant(unit, index) {
@@ -1331,10 +1367,10 @@ function validateCombatant(unit, index) {
   validateFrostfireSourceFieldState(unit, index);
   for (const [effectIndex, effect] of unit.frostfireEffects.entries()) {
     if (!effect || typeof effect !== 'object' || R824_ARRAY_IS_ARRAY(effect)
-        || !Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 0
-        || !Number.isSafeInteger(effect.turnsRemaining) || effect.turnsRemaining < 0
-        || !Number.isSafeInteger(effect.totalDamage) || effect.totalDamage < effect.remainingDamage
-        || !Number.isSafeInteger(effect.turns) || effect.turns < 1 || effect.turns > 20
+        || !R824_NUMBER_IS_SAFE_INTEGER(effect.remainingDamage) || effect.remainingDamage < 0
+        || !R824_NUMBER_IS_SAFE_INTEGER(effect.turnsRemaining) || effect.turnsRemaining < 0
+        || !R824_NUMBER_IS_SAFE_INTEGER(effect.totalDamage) || effect.totalDamage < effect.remainingDamage
+        || !R824_NUMBER_IS_SAFE_INTEGER(effect.turns) || effect.turns < 1 || effect.turns > 20
         || effect.turnsRemaining > effect.turns) {
       throw new R824_TYPE_ERROR(`combatants[${index}].frostfireEffects[${effectIndex}] is not a complete deterministic status ledger`);
     }
@@ -1368,7 +1404,7 @@ function validateCombatant(unit, index) {
   const hasTokens = R824_OBJECT_HAS_OWN(unit, 'tokens');
   const hasTokensMax = R824_OBJECT_HAS_OWN(unit, 'tokensMax');
   if (hasTokens !== hasTokensMax) throw new R824_TYPE_ERROR(`combatants[${index}] must provide tokens and tokensMax together`);
-  if (hasTokens && (!Number.isSafeInteger(unit.tokens) || !Number.isSafeInteger(unit.tokensMax)
+  if (hasTokens && (!R824_NUMBER_IS_SAFE_INTEGER(unit.tokens) || !R824_NUMBER_IS_SAFE_INTEGER(unit.tokensMax)
       || unit.tokensMax <= 0 || unit.tokens < 0 || unit.tokens > unit.tokensMax)) {
     throw new R824_TYPE_ERROR(`combatants[${index}] has invalid token state`);
   }
