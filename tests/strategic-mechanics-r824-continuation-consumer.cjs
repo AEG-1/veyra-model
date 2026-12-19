@@ -1256,6 +1256,7 @@ function createRolloutContextProvider({
   maxTotalBranches = 1024,
   scaleFixture = false,
   reusePrevalidatedRootActionSet = false,
+  reusePrevalidatedRootDecision = false,
   emptyRootCandidateWorldIndex = null,
   omitNativeEmptyMetadata = false,
   forgeNativeEmptyMetadata = false,
@@ -1360,7 +1361,8 @@ function createRolloutContextProvider({
         // The largest 16×8 policy/state grid with 10 root candidates reserves
         // 1,280 branches, below the maintained 2,048 branch-page ceiling.
         maxTotalBranches,
-        reusePrevalidatedRootActionSet
+        reusePrevalidatedRootActionSet,
+        reusePrevalidatedRootDecision
       }
     };
   };
@@ -1597,7 +1599,8 @@ function mechanicsWorldSemanticFingerprint(worlds) {
 }
 
 assert.ok(result.worldPolicyEvaluations.every(world =>
-  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false
+    && world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === false),
 'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
 
 // Opting in reaches the maintained R824 producer. The same synthetic mechanics,
@@ -1628,6 +1631,34 @@ assert.deepEqual(
   result.ranking,
   'prepared-root reuse must preserve the integrated conditional candidate ranking'
 );
+
+// The stronger root-state reuse path skips the repeated owner-start transaction
+// as well as repeated root candidate enumeration. It is eligible only when
+// there are no branch-sensitive Chaos providers, and it must preserve every
+// terminal trace, continuation receipt and candidate ranking.
+const reusedPreparedRootResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: true,
+    reusePrevalidatedRootDecision: true
+  })
+});
+assert.ok(reusedPreparedRootResult.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === true),
+'prepared root-state reuse opt-in must reach every mechanics-world R824 producer cell');
+assert.deepEqual(
+  mechanicsWorldSemanticFingerprint(reusedPreparedRootResult.worldPolicyEvaluations),
+  mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+  'prepared root-state reuse must preserve exact trajectories, owner-start trace semantics, terminal outcomes and continuation receipts'
+);
+assert.deepEqual(
+  reusedPreparedRootResult.ranking,
+  result.ranking,
+  'prepared root-state reuse must preserve the integrated conditional ranking'
+);
+
 assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
   actorId,
@@ -1637,7 +1668,17 @@ assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOppone
   })
 }), error => error instanceof TypeError
   && error.message === 'rolloutOptions.reusePrevalidatedRootActionSet must be Boolean',
-'prepared-root reuse must reject non-Boolean caller configuration before simulation');
+'prepared-root action reuse must reject non-Boolean caller configuration before simulation');
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootDecision: 'true'
+  })
+}), error => error instanceof TypeError
+  && error.message === 'rolloutOptions.reusePrevalidatedRootDecision must be Boolean',
+'prepared root-state reuse must reject non-Boolean caller configuration before simulation');
 
 assert.equal(result.schema, MechanicsR824.RESULT_SCHEMA);
 assert.equal(result.probabilitiesAssigned, false);
@@ -1911,7 +1952,9 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       opponentPolicies: policies,
       horizonPlies: 32,
       maxTotalBranches: 2048,
-      scaleFixture: true
+      scaleFixture: true,
+      reusePrevalidatedRootActionSet: true,
+      reusePrevalidatedRootDecision: true
     })
   });
   const wallClockMs = performance.now() - startedAt;
