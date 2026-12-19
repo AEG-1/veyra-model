@@ -61,6 +61,12 @@ const EFFECTS_DOT_OWNER_START_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 // boundary. Reject a Proxy callback that re-enters the same boundary before
 // the first descriptor read can publish any phase marker.
 const EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
+// An arbitrary Proxy wrapper cannot be safely unwrapped to its raw target.
+// These synchronous public lifecycle transitions therefore also share a
+// module-scoped execution-context guard, installed before any descriptor trap.
+// This closes Proxy/raw-target alias re-entry while the identity WeakSets retain
+// their per-object diagnostics and the guard is always released in finally.
+let EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
 function effectsSetHas(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_SET_HAS, value, [item]);
 }
@@ -5289,7 +5295,8 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // The durable phase marker rejects sequential duplicate calls. This private
   // identity guard also rejects a Proxy callback that re-enters this public
   // entrypoint before the first invocation can publish that marker.
-  if (effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)
+  if (EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS
+      || effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)
       || effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)) {
     dotOwnerStartStateFailure(
       'dotOwnerStartTicksApplied',
@@ -5297,6 +5304,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
       'Owner-turn lifecycle is already executing for this combatant'
     );
   }
+  EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = true;
   effectsWeakSetAdd(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
   try {
   const events = [];
@@ -5407,6 +5415,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   }
   } finally {
     effectsWeakSetDelete(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
+    EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
   }
 }
 function tickBurnWhenDueWithSnapshot(unit, {
@@ -9809,10 +9818,14 @@ function advanceOwnerTurn(unit) {
   const canTrackOwnerTurnAdvance = unit !== null
     && (typeof unit === 'object' || typeof unit === 'function');
   if (canTrackOwnerTurnAdvance) {
-    if (effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)
+    if (EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS
+        || effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)
         || effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
       ownerTurnAdvanceReentryFailure();
     }
+    // A Proxy trap receives its raw target, not this wrapper. Install the
+    // synchronous context guard before the first reflection-capable preflight.
+    EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = true;
     effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
   }
   try {
@@ -10016,6 +10029,7 @@ function advanceOwnerTurn(unit) {
   } finally {
     if (canTrackOwnerTurnAdvance) {
       effectsWeakSetDelete(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
+      EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
     }
   }
 }
