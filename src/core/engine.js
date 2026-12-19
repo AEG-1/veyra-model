@@ -1133,7 +1133,14 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
   let isArray;
   try { isArray = ENGINE_ARRAY_IS_ARRAY(value); }
   catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
-  if (!isArray) return value;
+  if (!isArray) {
+    // Effects modifier and target-mark consumers require array semantics.
+    // Keep legacy falsy sentinels (null/undefined/false/zero/empty string),
+    // but never forward a truthy caller object with custom .filter/.some
+    // behavior into a formula or clone consumer.
+    if (value) attackCombatantSnapshotFailure(field, 'invalid_array_type', unitId);
+    return value;
+  }
   let lengthDescriptor;
   try { lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length'); }
   catch (_reflectionError) { attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId); }
