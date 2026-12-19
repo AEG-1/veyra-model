@@ -4600,6 +4600,54 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(evidenceRefs.every(ref => expiredWorld.hypothesisTrace[0].evidenceRefs.includes(ref)), true);
 }
 
+// The replacement denominator must be the latest event even when it is
+// lower than the replaced application. This distinguishes chronological
+// replacement from an incorrect max-over-history envelope.
+{
+  const first = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1200 }
+  };
+  const second = {
+    ...first,
+    logId: 48,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    formula: { target_damage_dealt: 1000 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [47, 48].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    supportObservations: [],
+    effectObservations: [first, second]
+  };
+  const result = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: frostfireEvidence
+  });
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 11);
+  const evidenceRefs = ['live-response:7001:log:47', 'live-response:7001:log:48'];
+  const activeWorlds = result.scenarios.filter(scenario => {
+    const target = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return Array.isArray(target.frostfireEffects) && target.frostfireEffects.length === 1;
+  });
+  assert.equal(activeWorlds.length, 10);
+  assert.deepEqual(
+    [...new Set(activeWorlds.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
+    ))].sort((a, b) => a - b),
+    [60, 80, 100, 120, 150],
+    'the latest 1,000 HP denominator replaces the earlier 1,200 HP denominator instead of taking the historical maximum'
+  );
+  assert.equal(activeWorlds.every(scenario => evidenceRefs.every(ref =>
+    scenario.hypothesisTrace[0].evidenceRefs.includes(ref))), true);
+}
+
 // An out-of-order Frostfire projection is never repaired by sorting log IDs.
 // The provider keeps the source rows visible as unmodeled and emits no active
 // ledger because replacement order would otherwise be ambiguous.
