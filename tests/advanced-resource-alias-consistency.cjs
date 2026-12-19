@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {
   readAdvancedResource,
+  readAdvancedResourceName,
   snapshotResourceTransition,
   applyAdvancedResourceAction,
   previewResourceTransition
@@ -1236,6 +1237,83 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 
 
 {
+  const { previewInquisitorZealOwnerTurnGain } = require('../src/core/advanced_resource.js');
+  const valid = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: 'Zeal'
+  };
+  const validBefore = structuredClone(valid);
+  const preview = previewInquisitorZealOwnerTurnGain(valid);
+  assert.equal(preview.resource, 'Zeal');
+  assert.equal(preview.before, 25);
+  assert.equal(preview.after, 50);
+  assert.deepEqual(valid, validBefore,
+    'the shared identity reader preserves the non-mutating owner-turn preview');
+
+  const nullAlias = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: null
+  };
+  const nullAliasBefore = structuredClone(nullAlias);
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(nullAlias), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advanced_resource_name'),
+  'a null own alias cannot be discarded in favour of the other Zeal alias');
+  assert.deepEqual(nullAlias, nullAliasBefore,
+    'a rejected null resource identity leaves the owner-turn actor unchanged');
+
+  const conflictingAliases = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal',
+    advanced_resource_name: 'Rage'
+  };
+  const conflictingBefore = structuredClone(conflictingAliases);
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(conflictingAliases), error =>
+    error.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+      && error.resourceNameFields.advancedResourceName === 'Zeal'
+      && error.resourceNameFields.advanced_resource_name === 'Rage',
+  'owner-turn identity cannot select one conflicting resource alias by precedence');
+  assert.deepEqual(conflictingAliases, conflictingBefore,
+    'a rejected resource identity conflict leaves the owner-turn actor unchanged');
+
+  // The resource identity and numeric meter are one logical input. A later
+  // resource descriptor callback must not change the name after the identity
+  // helper returns but before the owner-turn preview finishes its read.
+  const backing = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal'
+  };
+  let changedIdentity = false;
+  const aliased = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'resource' && !changedIdentity) {
+        changedIdentity = true;
+        Reflect.defineProperty(target, 'advancedResourceName', {
+          ...Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName'),
+          value: 'Rage'
+        });
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(aliased), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'),
+  'a resource meter callback cannot change the Zeal identity after its first read');
+  assert.equal(changedIdentity, true,
+    'the numeric resource descriptor callback must run in the regression');
+  assert.equal(backing.resource, 25,
+    'a changed resource identity prevents an owner-turn transition');
+}
+
+{
   let getterReads = 0;
   const unit = { resource: 25, resourceMax: 100 };
   Object.defineProperty(unit, 'advancedResourceName', {
@@ -1645,4 +1723,91 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the exact original global String descriptor is restored');
 }
 
-console.log('advanced-resource alias and source-wire-type consistency guard passed');
+// Resource identity is an own-data contract just like the numeric meter.
+// Aliases may be present singly or agree together, but they cannot be guessed
+// from inherited, null, accessor-backed or conflicting state.
+assert.equal(readAdvancedResourceName({ advancedResourceName: 'Focus' }), 'Focus');
+assert.equal(readAdvancedResourceName({ advanced_resource_name: 'Focus' }), 'Focus');
+assert.equal(readAdvancedResourceName({
+  advancedResourceName: 'Focus',
+  advanced_resource_name: 'Focus'
+}), 'Focus');
+
+assert.throws(
+  () => readAdvancedResourceName({}),
+  error => error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownFields.includes('advancedResourceName')
+);
+assert.throws(
+  () => readAdvancedResourceName({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: null
+  }),
+  error => error.code === 'RESOURCE_STATE_UNKNOWN'
+    && error.unknownFields.includes('advanced_resource_name')
+);
+assert.throws(
+  () => readAdvancedResourceName({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: 'Rage'
+  }),
+  error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+    && error.resourceNameFields.advancedResourceName === 'Focus'
+    && error.resourceNameFields.advanced_resource_name === 'Rage'
+);
+assert.throws(
+  () => readAdvancedResourceName({ advancedResourceName: '   ' }),
+  error => error.code === 'RESOURCE_STATE_INVALID'
+    && error.invalidFields.includes('advancedResourceName')
+);
+{
+  let getterReads = 0;
+  const unit = {};
+  Object.defineProperty(unit, 'advancedResourceName', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      return 'Focus';
+    }
+  });
+  assert.throws(() => readAdvancedResourceName(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'));
+  assert.equal(getterReads, 0, 'resource identity accessors are never invoked');
+}
+{
+  const inherited = Object.create({ advancedResourceName: 'Focus' });
+  assert.throws(() => readAdvancedResourceName(inherited), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'));
+}
+
+{
+  const field = 'advancedResourceName';
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, field);
+  let inheritedSetterCalls = 0;
+  Object.defineProperty(Object.prototype, field, {
+    configurable: true,
+    set() {
+      inheritedSetterCalls += 1;
+      throw new Error('resource identity diagnostics must not use Object.prototype setters');
+    }
+  });
+  try {
+    assert.throws(
+      () => readAdvancedResourceName({
+        advancedResourceName: 'Focus',
+        advanced_resource_name: 'Rage'
+      }),
+      error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT',
+      'conflicting alias diagnostics remain available with a poisoned prototype setter'
+    );
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, field, original);
+    else delete Object.prototype[field];
+  }
+  assert.equal(inheritedSetterCalls, 0,
+    'resource identity diagnostic maps must have null prototypes');
+}
+
+console.log('advanced-resource alias, identity and source-wire-type consistency guard passed');

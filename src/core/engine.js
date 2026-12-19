@@ -15,7 +15,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   cleanseBurnDamagePenalty, mirrorAegisCounter, clericPassive, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
-const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceName, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
 // Status-proc configuration is inspected during browser Engine setup, which
 // may occur after same-realm page code has poisoned Array iteration. Capture
@@ -30,6 +30,8 @@ const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
+const ENGINE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const ENGINE_TYPE_ERROR = TypeError;
 const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
@@ -1456,7 +1458,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }, resourceTransition)
     : null;
   const fullResource = attackerResourceState.value >= attackerResourceState.max;
-  const runicResourceName = attackerProbe.advanced_resource_name ?? attackerProbe.advancedResourceName ?? null;
+  let runicResourceName = null;
+  if (resolveCombatClass(attackerProbe) === 'Magic Knight' && fullResource) {
+    try {
+      runicResourceName = readAdvancedResourceName(attackerProbe);
+    } catch (error) {
+      // A completely absent name historically did not activate Runic
+      // Momentum. Preserve that neutral path, but never select one populated
+      // alias when the other is null; conflicting/invalid names remain typed
+      // input errors instead of receiving the shield rider by precedence.
+      if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
+    }
+  }
   const isRunicMomentumAction = resolveCombatClass(attackerProbe) === 'Magic Knight'
     && runicResourceName === 'Runic Energy' && fullResource;
   const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
@@ -1473,6 +1486,30 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const skillOverrides = snapshotSkillOverrides(skill);
   const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
+  if (riders.focusScaling === true) {
+    // The R182 Deadeye Release contract maps this rider to Focus. The numeric
+    // meter alone is insufficient: using another resource's balance would
+    // silently create a false crit-chance and crit-damage bonus.
+    const resourceName = readAdvancedResourceName(attackerProbe);
+    if (resourceName !== 'Focus') {
+      const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
+      // Caller-owned skill/rider descriptor callbacks have already run by
+      // this point and may have installed inherited Error metadata setters.
+      // Publish the typed identity and diagnostics as own data properties so
+      // the Focus mismatch boundary remains trustworthy after those callbacks.
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+        writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'skill', {
+        value: skillName, writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'resourceName', {
+        value: resourceName, writable: true, enumerable: true, configurable: true
+      });
+      throw error;
+    }
+  }
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.

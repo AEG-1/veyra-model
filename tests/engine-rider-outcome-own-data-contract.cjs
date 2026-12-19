@@ -1104,4 +1104,170 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
   }
 }
 
-console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
+// Focus scaling consumes the numeric resource value in two separate crit
+// channels. Bind that value to the explicit Focus identity before the Engine
+// uses it; a different or unknown resource must not be treated as Focus.
+function runFocusScalingAttack(resourceNameFields) {
+  const attacker = fighter('deadeye-focus-attacker', 'ally');
+  const defender = fighter('deadeye-focus-defender', 'enemy');
+  Object.assign(attacker, {
+    class: 'Archer',
+    resource: 50,
+    resourceMax: 100,
+    critChance: 0,
+    critMultiplier: 1
+  }, resourceNameFields);
+  const before = structuredClone([attacker, defender]);
+  try {
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Deadeye Release' },
+      eventKey: 'deadeye-focus-resource-identity',
+      rng: new api.triggers.RandomStream(87534),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+    return { attacker, defender, before, result, error: null };
+  } catch (error) {
+    return { attacker, defender, before, result: null, error };
+  }
+}
+
+{
+  const focus = runFocusScalingAttack({ advancedResourceName: 'Focus' });
+  assert.equal(focus.error, null,
+    'the documented Deadeye Release/Focus pair remains resolvable');
+  assert.ok(focus.result, 'the Focus-scaled attack returns a deterministic Engine result');
+}
+for (const resourceName of ['Rage', 'Grace', 'Zeal']) {
+  const wrongResource = runFocusScalingAttack({ advancedResourceName: resourceName });
+  assert.equal(wrongResource.error?.code, 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+    resourceName + ' must not drive the Focus-scaled crit formula');
+  assert.deepEqual([wrongResource.attacker, wrongResource.defender], wrongResource.before,
+    'a resource identity mismatch rejects before any exchange mutation');
+}
+{
+  const unknownResource = runFocusScalingAttack({});
+  assert.equal(unknownResource.error?.code, 'RESOURCE_STATE_UNKNOWN',
+    'a numeric balance without an explicit resource name is not Focus evidence');
+  assert.deepEqual([unknownResource.attacker, unknownResource.defender], unknownResource.before,
+    'missing resource identity rejects before any exchange mutation');
+}
+{
+  const conflictingAliases = runFocusScalingAttack({
+    advancedResourceName: 'Focus',
+    advanced_resource_name: 'Rage'
+  });
+  assert.equal(conflictingAliases.error?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'conflicting resource-name aliases cannot be resolved by precedence');
+  assert.deepEqual([conflictingAliases.attacker, conflictingAliases.defender], conflictingAliases.before,
+    'conflicting aliases reject before any exchange mutation');
+}
+
+// A caller-controlled skill descriptor callback can poison inherited Error
+// metadata setters before the later Focus identity rejection. Both known-wrong
+// and unavailable resource names must keep their typed diagnostics as own data.
+function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
+  const attacker = fighter('deadeye-focus-poisoned-error-attacker', 'ally');
+  const defender = fighter('deadeye-focus-poisoned-error-defender', 'enemy');
+  Object.assign(attacker, {
+    class: 'Archer',
+    resource: 50,
+    resourceMax: 100,
+    critChance: 0,
+    critMultiplier: 1
+  }, resourceNameFields);
+  const before = structuredClone([attacker, defender]);
+  const fields = ['code', 'skill', 'resourceName', 'unknownFields'];
+  const originalDescriptors = Object.create(null);
+  const setterCalls = { code: 0, skill: 0, resourceName: 0, unknownFields: 0 };
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  let poisoned = false;
+  let failure = null;
+  const skillTarget = { name: 'Deadeye Release' };
+  const poisonErrorPrototype = () => {
+    if (poisoned) return;
+    poisoned = true;
+    for (const field of fields) {
+      originalDescriptors[field] = nativeGetOwn(Error.prototype, field);
+      testObjectDefineProperty(Error.prototype, field, {
+        configurable: true,
+        set() { setterCalls[field] += 1; }
+      });
+    }
+  };
+  const hostileSkill = new Proxy(skillTarget, {
+    ownKeys(target) {
+      poisonErrorPrototype();
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      poisonErrorPrototype();
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: hostileSkill,
+      eventKey: 'deadeye-focus-poisoned-error-metadata',
+      rng: new api.triggers.RandomStream(87535),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      const descriptor = originalDescriptors[field];
+      if (descriptor) testObjectDefineProperty(Error.prototype, field, descriptor);
+      else delete Error.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the skill own-descriptor snapshot must poison inherited Error metadata before Focus validation');
+  assert.deepEqual(setterCalls, {
+    code: 0, skill: 0, resourceName: 0, unknownFields: 0
+  }, 'Focus validation must not assign diagnostics through caller-installed inherited setters');
+  assert.deepEqual([attacker, defender], before,
+    'the resource-identity rejection must occur before any exchange participant mutates');
+  return failure;
+}
+
+{
+  const wrong = runFocusScalingAttackAfterPoisonedErrorPrototype({
+    advancedResourceName: 'Rage'
+  });
+  assert.ok(wrong instanceof TypeError);
+  assert.equal(wrong.code, 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH');
+  assert.equal(wrong.skill, 'Deadeye Release');
+  assert.equal(wrong.resourceName, 'Rage');
+  for (const field of ['code', 'skill', 'resourceName']) {
+    const descriptor = Object.getOwnPropertyDescriptor(wrong, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Focus mismatch ' + field + ' must be own data');
+    assert.equal(descriptor.value, wrong[field]);
+  }
+}
+
+{
+  const unknown = runFocusScalingAttackAfterPoisonedErrorPrototype({});
+  assert.ok(unknown instanceof RangeError);
+  assert.equal(unknown.code, 'RESOURCE_STATE_UNKNOWN');
+  const codeDescriptor = Object.getOwnPropertyDescriptor(unknown, 'code');
+  const fieldsDescriptor = Object.getOwnPropertyDescriptor(unknown, 'unknownFields');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'),
+    'unknown resource code must remain own data after skill descriptor callbacks');
+  assert.ok(fieldsDescriptor && Object.prototype.hasOwnProperty.call(fieldsDescriptor, 'value'),
+    'unknown resource fields must remain own data after skill descriptor callbacks');
+  assert.deepEqual(unknown.unknownFields, ['advancedResourceName'],
+    'an entirely absent identity reports the canonical resource-name input as unknown');
+}
+
+console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');

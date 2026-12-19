@@ -252,7 +252,7 @@ const { sha256Hex } = __require("src/core/sha256.js");
 
 const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
-const { readAdvancedResource } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceName } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
 const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { composeCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
@@ -308,10 +308,6 @@ for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length
   }
 }
 
-const ADVANCED_RESOURCE_NAME_KEYS = TOKEN_BOUNDARY_OBJECT_FREEZE(['advancedResourceName', 'advanced_resource_name']);
-
-
-
 const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = TOKEN_BOUNDARY_OBJECT_FREEZE({
   'Spellbreaker Cut': TOKEN_BOUNDARY_OBJECT_FREEZE({
     hypothesisId: 'spellbreaker_cut_buff_removal',
@@ -357,21 +353,15 @@ function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
 function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context = {}, roster = []) {
   const rule = tokenBoundaryMapGet(NON_ULTIMATE_RESOURCE_SKILLS, skillName);
   if (!rule) return null;
-  const declaredNames = [];
-  for (let keyIndex = 0; keyIndex < ADVANCED_RESOURCE_NAME_KEYS.length; keyIndex += 1) {
-    const key = ADVANCED_RESOURCE_NAME_KEYS[keyIndex];
-    if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
-      tokenBoundaryArrayPush(declaredNames, actor[key]);
-    }
+  // Use the Engine's canonical own-data identity contract. A null or
+  // conflicting secondary alias is unknown rather than silently discarded
+  // while a populated alias grants an R182/R187 readiness exception.
+  let resourceName;
+  try {
+    resourceName = readAdvancedResourceName(actor);
+  } catch (_unknownOrConflictingResourceIdentity) {
+    return null;
   }
-  if (!declaredNames.length) return null;
-  for (let nameIndex = 0; nameIndex < declaredNames.length; nameIndex += 1) {
-    const name = declaredNames[nameIndex];
-    if (typeof name !== 'string'
-        || !TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, name, [])) return null;
-    if (name !== declaredNames[0]) return null;
-  }
-  const resourceName = declaredNames[0];
   const scopes = tokenBoundaryMapGet(rule.scopesByResource, resourceName) || [];
   for (let scopeIndex = 0; scopeIndex < scopes.length; scopeIndex += 1) {
     const scope = scopes[scopeIndex];
