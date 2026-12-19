@@ -3747,6 +3747,65 @@ assert.deepEqual(roster[1].effects, [],
   });
   assert.equal(competingStatus.coverage.hypothesisGroupCount, 0,
     'a same-response Elemental Dominion status row must block a guessed patch over unknown paired-rider state');
+
+  // Exercise the downstream patch contract directly: the effects validator
+  // accepts the exact pair, but rejects a one-sided or cross-applier pair.
+  const elementalDominionDecisionGroup = {
+    id: 'elemental-dominion-validator-contract',
+    rationale: 'The paired Engine rows are an unweighted simulator alternative.',
+    evidenceRefs: ['live-response:7001:log:44'],
+    options: [
+      {
+        id: 'inactive',
+        assumption: 'No active paired riders.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['live-response:7001:log:44'],
+        patches: [{ unitId: 'rogue-1', path: ['effects'], op: 'set', value: [] }]
+      },
+      {
+        id: 'active-pair',
+        assumption: 'Both Elemental Dominion riders are active.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['live-response:7001:log:44'],
+        patches: [{
+          unitId: 'rogue-1',
+          path: ['effects'],
+          op: 'set',
+          value: [
+            {
+              key: 'outgoing_damage', multiplier: 0.85, turns: 2,
+              source: 'Elemental Dominion', applierId: 'paladin-1'
+            },
+            {
+              key: 'source_damage_taken', multiplier: 1.20, turns: 2,
+              source: 'Elemental Dominion', applierId: 'paladin-1'
+            }
+          ]
+        }]
+      }
+    ]
+  };
+  const buildElementalDominionDecision = group => LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'paladin-1',
+    baselineState: elementalDominionRoster,
+    sourceCursor: elementalDominionEvidence.cursor,
+    hypothesisGroups: [group],
+    unmodeledMechanics: []
+  });
+  assert.doesNotThrow(() => buildElementalDominionDecision(elementalDominionDecisionGroup),
+    'the shared decision consumer must accept the exact atomic Elemental Dominion pair');
+  const oneSidedElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  oneSidedElementalDominion.options[1].patches[0].value[1].multiplier = 1.19;
+  assert.throws(() => buildElementalDominionDecision(oneSidedElementalDominion),
+    /exact atomic 0\.85\/1\.20 two-applier-action pair/,
+    'the decision consumer must not materialize a changed/one-sided rider pair');
+  const crossApplierElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  crossApplierElementalDominion.options[1].patches[0].value[1].applierId = 'other-applier';
+  assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
+    /exact atomic 0\.85\/1\.20 two-applier-action pair/,
+    'both riders must share one applier-owned action clock');
 }
 
 // A candidate can be forecast after the applier is defeated only when the
