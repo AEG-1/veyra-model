@@ -189,6 +189,70 @@ assert.deepEqual(expandedSet.hiddenStateSet.evidenceRefs, [
   assert.deepEqual(poisonedExpandedResult, expandedSet,
     'the multi-group, multi-patch, unmodeled-evidence materializer remains identical under iterator poisoning');
 }
+// A caller-owned source-row Proxy cannot replace the descriptor membership
+// check after reflection, nor make an accessor-backed log identity disappear
+// from the contiguous source batch.
+{
+  const savedHasOwnDescriptor = Object.getOwnPropertyDescriptor(
+    Object.prototype, 'hasOwnProperty'
+  );
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const savedDefineProperty = Object.defineProperty;
+  let accessorCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  const sourceRow = {};
+  savedDefineProperty(sourceRow, 'logId', {
+    get() {
+      accessorCalls += 1;
+      return 41;
+    },
+    enumerable: true,
+    configurable: true
+  });
+  const hostileRow = new Proxy(sourceRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'logId') {
+        savedDefineProperty(Object.prototype, 'hasOwnProperty', {
+          ...savedHasOwnDescriptor,
+          value() {
+            poisonedHasOwnCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result = 'not-run';
+  let thrown = null;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...input.eventEvidence,
+        logRows: [hostileRow]
+      }
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    savedDefineProperty(Object.prototype, 'hasOwnProperty', savedHasOwnDescriptor);
+  }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    savedHasOwnDescriptor,
+    'the poisoned hasOwnProperty descriptor is restored exactly'
+  );
+  assert.equal(thrown, null,
+    'an unreadable source row is withheld rather than leaking an implementation error');
+  assert.equal(result, null,
+    'an accessor-backed source log identity invalidates the batch instead of being silently dropped');
+  assert.equal(accessorCalls, 0,
+    'the accessor-backed log identity is never invoked');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'the provider never dispatches through the Proxy-poisoned hasOwnProperty replacement');
+}
+
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);
