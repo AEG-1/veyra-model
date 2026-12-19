@@ -2463,13 +2463,14 @@ function createNativeTurnLifecycle({
         skip: true,
         afterState: roster,
         events: preDotOwnerStartEvents,
-        skipReason: 'meteor_target_liveness_unresolved',
+        skipReason: firstUnresolved.status === 'unresolved_queue_row'
+          ? 'meteor_queue_row_unresolved' : 'meteor_target_liveness_unresolved',
         status: 'unresolved',
         actionReady: false,
         ownerTurnFinalized: false,
         ownerTurnEndRequired: false,
         errorCode: 'NATIVE_TURN_METEOR_RESOLUTION_UNRESOLVED',
-        field: 'alive',
+        field: firstUnresolved.field || 'alive',
         reason: firstUnresolved.reason,
         unresolvedMeteorEvents,
         statusPhaseOrder: preDotPhaseOrder
