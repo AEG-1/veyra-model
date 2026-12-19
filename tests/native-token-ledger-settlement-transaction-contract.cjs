@@ -6538,4 +6538,62 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'a rejected unknown source-field tag leaves the caller-owned roster unchanged');
 }
 
+// Native resolver composition can run after a caller-owned Proxy callback in
+// the current-viewer request path. Its final frozen resolver table must not
+// dispatch through ambient Object.freeze after that callback poisons the page
+// realm; preserve the captured defaults and caller override without weakening
+// the resolver own-data boundary.
+{
+  const NativeObject = Object;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeReflectOwnKeys = Reflect.ownKeys;
+  const originalFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  let poisonTriggered = false;
+  let poisonedFreezeCalls = 0;
+  let composed = null;
+  let failure = null;
+  const override = function nativeFreezePoisonProbeResolver({ state }) {
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  const resolverOverrides = new Proxy({ Heal: override }, {
+    ownKeys(target) {
+      if (!poisonTriggered) {
+        poisonTriggered = true;
+        nativeDefineProperty(NativeObject, 'freeze', {
+          ...originalFreezeDescriptor,
+          value() {
+            poisonedFreezeCalls += 1;
+            throw new Error('ambient Object.freeze must not control post-Proxy resolver composition');
+          }
+        });
+      }
+      return nativeReflectOwnKeys(target);
+    }
+  });
+  try {
+    composed = NativeTransition.composeCaptureBackedActionResolvers(resolverOverrides);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(NativeObject, 'freeze', originalFreezeDescriptor);
+  }
+  assert.equal(poisonTriggered, true,
+    'caller-owned resolver ownKeys callback must poison ambient Object.freeze during composition');
+  assert.equal(poisonedFreezeCalls, 0,
+    'Native resolver composition must use the captured freeze intrinsic after Proxy callbacks');
+  assert.equal(failure, null,
+    'the captured freeze intrinsic must preserve a valid resolver override after hostile reflection');
+  assert.ok(composed);
+  assert.equal(Object.getPrototypeOf(composed), null,
+    'the resolver table must retain its null-prototype boundary');
+  assert.equal(Object.isFrozen(composed), true,
+    'the composed resolver table must remain frozen');
+  assert.equal(composed.Heal, override,
+    'a valid own-data resolver override must survive the hostile reflection callback');
+  assert.equal(typeof composed.Revive, 'function',
+    'the captured Revive resolver must remain installed');
+  assert.equal(typeof composed['Sanctified Breach'], 'function',
+    'the captured Sanctified Breach resolver must remain installed');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
