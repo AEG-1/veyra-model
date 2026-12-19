@@ -15,7 +15,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   cleanseBurnDamagePenalty, mirrorAegisCounter, clericPassive, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
-const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceNameAndState, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
 // Status-proc configuration is inspected during browser Engine setup, which
 // may occur after same-realm page code has poisoned Array iteration. Capture
@@ -30,8 +30,11 @@ const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
+const ENGINE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const ENGINE_TYPE_ERROR = TypeError;
 const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
+const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
 
 function engineSetHas(set, value) {
@@ -1073,13 +1076,19 @@ engineAppendArrayValues(attackerFormulaFields, [
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
   'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
-  'effects', 'targetMarks',
+  'effects', 'targetMarks', 'aegisProtections',
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
   'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
   'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
 ]);
 const ATTACKER_FORMULA_FIELDS = Object.freeze(attackerFormulaFields);
+const ATTACKER_EFFECT_ROW_FIELDS = Object.freeze([
+  'key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind', 'source'
+]);
+const ATTACKER_AEGIS_ROW_FIELDS = Object.freeze([
+  'protectorId', 'actionsRemaining', 'sacredOathExtended', 'source'
+]);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
@@ -1091,7 +1100,7 @@ function attackCombatantSnapshotFailure(field, reason, unitId = null) {
 }
 
 function snapshotAttackEffectRows(value, field, unitId = null) {
-  if (!Array.isArray(value)) return value;
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
   let lengthDescriptor;
   try {
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
@@ -1104,7 +1113,7 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
   const rows = new Array(lengthDescriptor.value);
-  const effectFields = ['key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind'];
+  const effectFields = ATTACKER_EFFECT_ROW_FIELDS;
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let slot;
     try {
@@ -1141,6 +1150,54 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
     rows[index] = Object.freeze(detached);
   }
   return Object.freeze(rows);
+}
+
+function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
+  if (value == null) return value;
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) {
+    attackCombatantSnapshotFailure(field, 'invalid_array_type', unitId);
+  }
+  const lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  if (!lengthDescriptor
+      || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !ENGINE_NUMBER_IS_FINITE(lengthDescriptor.value)
+      || lengthDescriptor.value % 1 !== 0
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
+    attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
+  }
+  const rows = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    if (!slot || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_data_element_required', unitId);
+    }
+    const sourceRow = slot.value;
+    if (!sourceRow || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'record_required', unitId);
+    }
+    const row = ENGINE_OBJECT_CREATE(null);
+    for (let fieldIndex = 0; fieldIndex < ATTACKER_AEGIS_ROW_FIELDS.length; fieldIndex += 1) {
+      const key = ATTACKER_AEGIS_ROW_FIELDS[fieldIndex];
+      const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      if (!descriptor) {
+        if (key === 'source') {
+          ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+            value: null, enumerable: true, writable: false, configurable: false
+          });
+          continue;
+        }
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'missing_required_field', unitId);
+      }
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+        value: descriptor.value, enumerable: true, writable: false, configurable: false
+      });
+    }
+    rows[index] = ENGINE_OBJECT_FREEZE(row);
+  }
+  return ENGINE_OBJECT_FREEZE(rows);
 }
 
 function snapshotAttackResourceSourceStates(value, unitId = null) {
@@ -1195,13 +1252,85 @@ function snapshotAttackCombatantFields(unit, fields) {
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
     }
-    if (field === 'effects') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'aegisProtections') {
+      // Use the exact ledger identity returned by canonical validation; do not
+      // validate a later read and then snapshot the earlier descriptor value.
+      const validatedLedger = validateAegisProtectionState(unit);
+      value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
+      // Revalidate the detached rows. This catches a Proxy that changes a
+      // member while its own descriptors are being copied, and the explicit
+      // null source keeps a formerly Engine-owned row valid after detachment.
+      const detachedLedgerOwner = ENGINE_OBJECT_CREATE(null);
+      ENGINE_OBJECT_DEFINE_PROPERTY(detachedLedgerOwner, 'aegisProtections', {
+        value, enumerable: true, writable: false, configurable: false
+      });
+      validateAegisProtectionState(detachedLedgerOwner);
+    }
     if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
   }
   return Object.freeze(snapshot);
+}
+
+// Build a writable Engine working graph from an immutable own-data source
+// snapshot. Only effect and target-mark rows are mutable during the ordinary
+// continuation; source descriptors and formula reads remain detached.
+function mutableAttackContinuationRows(value, field, unitId = null) {
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
+  const rows = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    if (!slot) continue;
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
+    }
+    const sourceRow = slot.value;
+    if (sourceRow == null || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
+      rows[index] = sourceRow;
+      continue;
+    }
+    const row = ENGINE_OBJECT_CREATE(null);
+    const rowFields = field === 'aegisProtections'
+      ? ATTACKER_AEGIS_ROW_FIELDS : ATTACKER_EFFECT_ROW_FIELDS;
+    for (let fieldIndex = 0; fieldIndex < rowFields.length; fieldIndex += 1) {
+      const key = rowFields[fieldIndex];
+      const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      if (!descriptor) continue;
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    rows[index] = row;
+  }
+  return rows;
+}
+
+function mutableAttackContinuationProjection(snapshot) {
+  const projection = ENGINE_OBJECT_CREATE(null);
+  let unitId = null;
+  for (let fieldIndex = 0; fieldIndex < ATTACKER_FORMULA_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACKER_FORMULA_FIELDS[fieldIndex];
+    const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, field);
+    if (!descriptor) continue;
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      attackCombatantSnapshotFailure(field, 'snapshot_accessor');
+    }
+    if (field === 'id') unitId = descriptor.value;
+    let value = descriptor.value;
+    if (field === 'effects' || field === 'targetMarks') {
+      value = mutableAttackContinuationRows(value, field, unitId);
+    }
+    ENGINE_OBJECT_DEFINE_PROPERTY(projection, field, {
+      value, enumerable: true, writable: true, configurable: true
+    });
+  }
+  return projection;
 }
 
 function cloneCombatantSnapshot(value) {
@@ -1440,14 +1569,85 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'ACTION_ACTOR_NOT_ALIVE';
     throw error;
   }
+  // Snapshot the skill/rider contract before deciding whether this action
+  // consumes a resource-specific formula. Caller-owned descriptors may run
+  // Proxy callbacks, so any later resource rejection publishes diagnostics
+  // through the Engine-captured TypeError/defineProperty intrinsics.
+  const skillOverrides = snapshotSkillOverrides(skill);
+  const sk = getSkill(skillName, skillOverrides);
+  const riders = snapshotSkillRiders(sk.riders ?? {});
+
   // Snapshot event-time resource operands once so preview and the late live
   // commit cannot observe different caller-owned values.
   if (resourceTransition != null) {
     resourceTransition = snapshotResourceTransition(resourceTransition);
   }
-  // Validate the optional action-level resource ledger before mutating HP, shields,
-  // or effects. A bad captured row must not leave a half-applied action behind.
-  const attackerResourceState = readAdvancedResource(attackerProbe);
+
+  // A Focus-scaled rider binds both its identity and numeric meter to one
+  // atomic own-data observation of the original attacker. The initial
+  // attackerProbe is a detached combatant snapshot; reading identity and meter
+  // from that copy would preserve a stale name if a caller Proxy changed the
+  // original actor while the probe was being assembled.
+  let attackerResourceState;
+  let runicResourceName = null;
+  let runicIdentityUnknown = false;
+  const attackerClass = resolveCombatClass(attackerProbe);
+  if (riders.focusScaling === true) {
+    const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
+    if (resourceSnapshot.name !== 'Focus') {
+      const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
+      // Caller-owned skill/rider descriptor callbacks have already run by
+      // this point and may have installed inherited Error metadata setters.
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+        writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'skill', {
+        value: skillName, writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'resourceName', {
+        value: resourceSnapshot.name, writable: true, enumerable: true, configurable: true
+      });
+      throw error;
+    }
+    attackerResourceState = {
+      value: resourceSnapshot.value,
+      max: resourceSnapshot.max
+    };
+  } else {
+    attackerResourceState = readAdvancedResource(attackerProbe);
+    const probeIsFull = attackerResourceState.value >= attackerResourceState.max;
+    if (attackerClass === 'Magic Knight' && probeIsFull) {
+      try {
+        // Runic Momentum is also an identity-dependent full-meter rider. Read
+        // the name and meter from the original actor as one validated tuple;
+        // the copied probe may otherwise combine a stale Runic name with a
+        // newer Rage/Grace meter after a Proxy descriptor callback.
+        const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
+        attackerResourceState = {
+          value: resourceSnapshot.value,
+          max: resourceSnapshot.max
+        };
+        if (resourceSnapshot.name === 'Runic Energy'
+            && resourceSnapshot.value >= resourceSnapshot.max) {
+          runicResourceName = resourceSnapshot.name;
+        }
+      } catch (error) {
+        // Missing/unknown identity historically did not activate Runic
+        // Momentum. Keep that neutral behavior, but read the numeric meter
+        // directly from the original actor rather than retaining a potentially
+        // mixed attackerProbe snapshot. Conflicting/invalid identity remains
+        // an input error and must not be hidden.
+        if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
+        runicIdentityUnknown = true;
+        attackerResourceState = readAdvancedResource(attacker);
+      }
+    }
+  }
+
+  // Validate the optional action-level resource ledger before mutating HP,
+  // shields, or effects. The identity-dependent paths above have replaced the
+  // probe value with their exact atomic name+meter snapshot.
   const resourcePreview = resourceTransition != null
     ? applyResourceTransition({
       resource: attackerResourceState.value,
@@ -1456,23 +1656,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }, resourceTransition)
     : null;
   const fullResource = attackerResourceState.value >= attackerResourceState.max;
-  const runicResourceName = attackerProbe.advanced_resource_name ?? attackerProbe.advancedResourceName ?? null;
-  const isRunicMomentumAction = resolveCombatClass(attackerProbe) === 'Magic Knight'
+  const isRunicMomentumAction = attackerClass === 'Magic Knight'
     && runicResourceName === 'Runic Energy' && fullResource;
   const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
-  const attackerFormulaSnapshot = requiresShieldFormulaSnapshot
+  const attackerFormulaSnapshot = requiresShieldFormulaSnapshot || runicIdentityUnknown
     ? snapshotAttackCombatantFields(attacker, ATTACKER_FORMULA_FIELDS)
     : null;
   const completeShieldPreflight = requiresShieldFormulaSnapshot
     ? validateCompleteShieldLedgerState(attackerFormulaSnapshot, { deferReviveOverlap: true })
     : null;
+  // If the original actor's Runic identity is unavailable or changes during
+  // the combined read, withhold only the Runic rider. Continue the ordinary
+  // action from a fresh own-data attacker projection instead of leaving the
+  // caller Proxy in the structuredClone preview graph.
   const attackerRead = requiresShieldFormulaSnapshot
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
-    : attacker;
+    : runicIdentityUnknown ? mutableAttackContinuationProjection(attackerFormulaSnapshot) : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
-  const skillOverrides = snapshotSkillOverrides(skill);
-  const sk = getSkill(skillName, skillOverrides);
-  const riders = snapshotSkillRiders(sk.riders ?? {});
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
@@ -1504,7 +1704,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
-  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  const combatantInputs = Array.isArray(combatants) ? [...combatants] : [];
+  if (runicIdentityUnknown) {
+    // Replace this exact caller-owned attacker reference in the preview graph
+    // with the detached projection used by the ordinary no-Runic continuation.
+    for (let index = 0; index < combatantInputs.length; index += 1) {
+      if (combatantInputs[index] === attacker) combatantInputs[index] = attackerRead;
+    }
+  }
+  const allCombatants = [...new Set([...combatantInputs, attackerRead, defender])];
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;

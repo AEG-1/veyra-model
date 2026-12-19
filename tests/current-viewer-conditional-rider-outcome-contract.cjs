@@ -206,6 +206,102 @@ async function main() {
       'the same-response R423 party target partition is complete and remains separate from the AP-state blocker');
   }
 
+  // Native envelope identity checks use the shared resource-name alias
+  // reader. Wrong names and conflicting camel/snake aliases remain unresolved
+  // without falling back to whichever property the old consumer read first.
+  {
+    const wrongResource = currentViewerFixture({
+      skillName: 'Sanctified Breach',
+      className: 'Cleric',
+      role: 'Cleric',
+      resourceName: 'Rage',
+      resource: 0,
+      skillCost: 3,
+      skillType: 'support',
+      targetType: 'party'
+    });
+    const actions = wrongResource.legalProvider(
+      wrongResource.bridge.roster, wrongResource.bridge.actorId, wrongResource.providerContext
+    );
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === 'Sanctified Breach');
+    assert.equal(disposition.status, 'unresolved');
+    assert.ok(disposition.envelopeRejections.some(row =>
+      row.unresolvedInputs.includes('R187AdvancedResourceName')),
+    'Rage cannot satisfy the R187 Sanctified Breach Grace/Zeal resource identity');
+  }
+  {
+    const conflictingResource = currentViewerFixture({
+      skillName: 'Sanctified Breach',
+      className: 'Cleric',
+      role: 'Cleric',
+      resourceName: 'Grace',
+      resource: 0,
+      skillCost: 3,
+      skillType: 'support',
+      targetType: 'party'
+    });
+    const actor = conflictingResource.bridge.roster.find(unit =>
+      unit.id === conflictingResource.bridge.actorId);
+    actor.advanced_resource_name = 'Zeal';
+    const actions = conflictingResource.legalProvider(
+      conflictingResource.bridge.roster,
+      conflictingResource.bridge.actorId,
+      conflictingResource.providerContext
+    );
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === 'Sanctified Breach');
+    assert.equal(disposition.status, 'unresolved');
+    assert.ok(disposition.envelopeRejections.some(row =>
+      row.unresolvedInputs.includes('R187AdvancedResourceName')),
+    'conflicting Grace/Zeal aliases cannot be resolved by precedence');
+  }
+
+  // The current-viewer envelope must bind an R182 resource-pair decision to
+  // the same numeric meter read. A descriptor callback that changes Focus to
+  // Rage during that read cannot leave the cached Focus pair resolved.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Deadeye Release',
+      className: 'Archer',
+      role: 'Mage',
+      resourceName: 'Focus',
+      resource: 0,
+      skillCost: 8
+    });
+    const actorIndex = fixture.bridge.roster.findIndex(unit =>
+      unit.id === fixture.bridge.actorId);
+    assert.ok(actorIndex >= 0);
+    const backing = fixture.bridge.roster[actorIndex];
+    let changedIdentity = false;
+    fixture.bridge.roster[actorIndex] = new Proxy(backing, {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        if (key === 'resource' && !changedIdentity) {
+          changedIdentity = true;
+          Reflect.defineProperty(target, 'advancedResourceName', {
+            ...Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName'),
+            value: 'Rage'
+          });
+        }
+        return descriptor;
+      }
+    });
+    const actions = fixture.legalProvider(
+      fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
+    );
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === 'Deadeye Release');
+    assert.equal(changedIdentity, true,
+      'the resource meter descriptor trap must run during Native candidate qualification');
+    assert.ok(disposition,
+      'the captured current-viewer action remains represented in the disposition report');
+    assert.notEqual(disposition.status, 'legal_candidates',
+      'the envelope must not resolve a Focus action after its identity changes to Rage');
+    assert.ok(disposition.status === 'unresolved' || disposition.status === 'excluded',
+      'the mismatched snapshot is kept unresolved or excluded, never ranked as legal');
+  }
+
   const cases = [
     {
       skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',
