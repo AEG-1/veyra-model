@@ -1671,7 +1671,7 @@ const aegisObservedLogIds = [];
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns, false, false)]
+            patches: [burnPatch(durationFullTurns, false, false)]
           }
         ];
       } else {
