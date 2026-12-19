@@ -3686,6 +3686,25 @@ try {
   assert.equal(r244EngineFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 1,
     'Engine-only projections cannot read or inherit the source profile scale');
   assert.equal(r244EngineFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  let engineOnlySourceScaleGetterCalls = 0;
+  const engineOnlyWithSourceScaleAccessor = structuredClone(r244EngineObservation);
+  const engineOnlyActorWithAccessor = engineOnlyWithSourceScaleAccessor.units.find(row =>
+    row.ref === engineOnlyWithSourceScaleAccessor.perspective.actorRef);
+  Object.defineProperty(engineOnlyActorWithAccessor.actorPrivateProfile, 'maxHpScale', {
+    configurable: true, enumerable: true,
+    get() {
+      engineOnlySourceScaleGetterCalls += 1;
+      return { stateCategory: 'known', provenance: 'engine_state_projection', value: 100 };
+    }
+  });
+  const engineOnlyAccessorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    engineOnlyWithSourceScaleAccessor, r244AttackCandidate
+  );
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 1);
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
+  assert.equal(engineOnlySourceScaleGetterCalls, 0,
+    'Engine-only projections do not even read the source maxHP scale property');
 
   // The R244/source denominator is independent from the strictly required
   // Engine/R455 public.maxHP denominator. Invalid source-scale evidence is
@@ -3738,7 +3757,7 @@ try {
       };
     }, 'Malformed']
   ];
-  for (const [label, mutate] of invalidScaleCases) {
+  for (const [label, mutate, expectedSourceScaleState] of invalidScaleCases) {
     const observation = structuredClone(r244HighObservation);
     mutate(observation);
     const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
@@ -3757,6 +3776,8 @@ try {
       + scaleFeatures.actorPrivateR244_sourceMaxHpScaleMalformed
       + scaleFeatures.actorPrivateR244_sourceMaxHpScaleUninspectable, 1,
     label + ': exactly one invalid source scale state is emitted');
+    assert.equal(scaleFeatures['actorPrivateR244_sourceMaxHpScale' + expectedSourceScaleState], 1,
+      label + ': the exact source scale knownness state is emitted');
     assert.equal(scaleFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1,
       label + ': valid Engine denominator remains independently known');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
@@ -3795,7 +3816,7 @@ try {
     ['negative', actor => { actor.public.maxHP = -100; }, 'Malformed']
   ];
   const validBoundScaleObservation = makeSourceBoundR244TrainingObservation(200);
-  for (const [label, mutate] of invalidEngineScaleCases) {
+  for (const [label, mutate, expectedEngineScaleState] of invalidEngineScaleCases) {
     const observation = structuredClone(validBoundScaleObservation);
     const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
     mutate(actor);
@@ -3818,6 +3839,8 @@ try {
       + features.actorPrivateR244_engineMaxHpScaleUninspectable;
     assert.equal(engineScaleStates, 1,
       label + ': exactly one Engine maxHP scale state is emitted');
+    assert.equal(features['actorPrivateR244_engineMaxHpScale' + expectedEngineScaleState], 1,
+      label + ': the exact Engine scale knownness state is emitted');
     assert.equal(features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2,
       label + ': the source feature still divides by the bound R244 hp_max');
     assert.equal(features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
