@@ -3533,7 +3533,7 @@ try {
       turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
       teams: {
         ally: { players_by_num: { '1': {
-          key: 'ally:1', user_id: 'u-1', alive: true, hp: 80, hp_max: 100,
+          key: 'ally:1', user_id: 'u-1', alive: true, hp: 80, hp_max: 100, shield: 0,
           tokens: 30, tokens_max: 40, advanced_resource: 20,
           advanced_resource_max: 100, advanced_class_name: 'Warrior',
           advanced_resource_name: 'Rage', effects: [],
@@ -3543,7 +3543,7 @@ try {
           pet_defense_raw_total: 2
         } } },
         enemy: { players_by_num: { '1': {
-          key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100,
+          key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100, shield: 0,
           tokens: 20, tokens_max: 40, advanced_resource: 0,
           advanced_resource_max: 100, advanced_class_name: 'Mage',
           advanced_resource_name: 'Mana', effects: []
