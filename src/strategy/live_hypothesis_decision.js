@@ -3567,6 +3567,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   let candidateSetsComplete = true;
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
+  const providerUnexpandedSpellbreakerExecutionKeys = new LIVE_PROVIDER_SET();
+  const providerUnexpandedSpellbreakerWorldIndexes = new LIVE_PROVIDER_SET();
 
   for (let worldIndex = 0; worldIndex < hypothesisSet.scenarios.length; worldIndex += 1) {
     const scenario = hypothesisSet.scenarios[worldIndex];
@@ -3661,6 +3663,27 @@ function scoreLiveCandidatesAcrossHypotheses({
 
     for (let actionIndex = 0; actionIndex < worldActions.length; actionIndex += 1) {
       const action = worldActions[actionIndex];
+      if (candidateSetProvider
+          && action?.skill?.name === 'Spellbreaker Cut'
+          && action.outcomeStatus === 'unresolved'
+          && action.outcomeReasonCode === R445_SPELLBREAKER_HYPOTHESIS_REASON) {
+        const providerExecutionKey = candidateExecutionIdentity(action);
+        const hasScenarioOutcomePolicy = (() => {
+          const policies = resolveTrustedScenarioActionRiderOutcomes(scenarioForConsumer);
+          for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
+            if (policies[policyIndex].candidateExecutionIdentity === providerExecutionKey) return true;
+          }
+          return false;
+        })();
+        // Baseline candidates are eligible for the pre-scorer expansion. A
+        // provider-only target is not: no branch group was materialized for
+        // it, so keep it unresolved and expose an explicit coverage blocker.
+        if (!hasScenarioOutcomePolicy
+            && !liveProviderSetHas(baselineExecutionKeySet, providerExecutionKey)) {
+          liveProviderSetAdd(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey);
+          liveProviderSetAdd(providerUnexpandedSpellbreakerWorldIndexes, worldIndex);
+        }
+      }
       record(action, 'world candidate ' + actionIndex);
       if (LIVE_EMPTY_STRING(action.actorId ?? '') !== LIVE_EMPTY_STRING(actorId)) {
         fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
@@ -4055,7 +4078,27 @@ function scoreLiveCandidatesAcrossHypotheses({
     uniquelyBestInEveryAvailableWorld: true,
     absentWorldsHaveNoAlternatives: true
   });
-  const recommendation = !completeWorldPolicyGrid ? {
+  const providerOutcomeExpansionBlocked = providerUnexpandedSpellbreakerExecutionKeys.size > 0;
+  const providerOutcomeExpansionWorldIndexes = [];
+  for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
+    if (liveProviderSetHas(providerUnexpandedSpellbreakerWorldIndexes, worldIndex)) {
+      liveProviderArrayPush(providerOutcomeExpansionWorldIndexes, worldIndex);
+    }
+  }
+  const providerOutcomeExpansion = {
+    status: providerOutcomeExpansionBlocked
+      ? 'provider_produced_spellbreaker_candidate_not_expanded'
+      : 'no_unexpanded_provider_spellbreaker_candidates',
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerExecutionKeys.size,
+    affectedWorldIndexes: providerOutcomeExpansionWorldIndexes
+  };
+  const recommendation = providerOutcomeExpansionBlocked ? {
+    status: 'withheld_provider_produced_spellbreaker_outcome_not_expanded',
+    candidateHandle: null,
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerExecutionKeys.size,
+    affectedWorldIndexes: providerOutcomeExpansionWorldIndexes,
+    liveSubmissionAuthorized: false
+  } : !completeWorldPolicyGrid ? {
     status: 'withheld_incomplete_world_candidate_coverage',
     candidateHandle: null,
     liveSubmissionAuthorized: false
@@ -4144,6 +4187,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       : 'caller_verified_current_viewer_legal_action_set',
     candidateSetUnchangedAcrossWorlds: !candidateSetsVary,
     candidateSetCoverage,
+    providerOutcomeExpansion,
     hypothesisSet: {
       complete: false,
       probabilitiesAssigned: false,
