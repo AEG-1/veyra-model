@@ -4,11 +4,17 @@
 // Veyra v4 deterministic arithmetic. No RNG, noise, class residual, or learned
 // damage jitter belongs in this module. All transient multipliers are explicit inputs.
 const EPS = 1e-9;
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-const jsRound = x => Math.floor(x + 0.5);
+// Capture page-realm arithmetic intrinsics before the live decision path runs.
+// Finite but poisoned replacements can silently change rankings/damage while
+// still passing every NaN/Infinity check.
+const MATH_MIN = Math.min;
+const MATH_MAX = Math.max;
+const MATH_FLOOR = Math.floor;
+const FINITE_MATH_IS_FINITE = Number.isFinite;
+const clamp = (x, lo, hi) => MATH_MAX(lo, MATH_MIN(hi, x));
+const jsRound = x => MATH_FLOOR(x + 0.5);
 const n0 = x => x == null ? 0 : x;
 const n1 = x => x == null ? 1 : x;
-const FINITE_MATH_IS_FINITE = Number.isFinite;
 
 function requireFiniteMathNumber(value, label) {
   if (typeof value !== 'number' || !FINITE_MATH_IS_FINITE(value)) {
@@ -56,9 +62,9 @@ function effectivePenetration({ skillName, backStabBase = 0, poisoned = false, a
 
 function armorChannels(raw, penetration) {
   const p = clamp(penetration, 0, 0.95);
-  const core = Math.max(0, n0(raw.core));
-  const equipment = Math.max(0, n0(raw.equipment));
-  const pet = Math.max(0, n0(raw.pet));
+  const core = MATH_MAX(0, n0(raw.core));
+  const equipment = MATH_MAX(0, n0(raw.equipment));
+  const pet = MATH_MAX(0, n0(raw.pet));
   return {
     raw: { core, equipment, pet },
     used: { core: core * (1 - p), equipment: equipment * (1 - p), pet: pet * (1 - p) },
@@ -100,7 +106,7 @@ function barFactor({ unit, skill, fullResource }) {
     if ((skill.family === 'def' || skill.family === 'defense') && book.barBonusDef[unit.class]) factor *= book.barBonusDef[unit.class];
     if (skill.fullBarMultiplier) factor *= skill.fullBarMultiplier;
   }
-  if (unit.class === 'Berserker') factor *= 2 - clamp(n0(unit.hp) / Math.max(1, n0(unit.maxHP)), 0, 1);
+  if (unit.class === 'Berserker') factor *= 2 - clamp(n0(unit.hp) / MATH_MAX(1, n0(unit.maxHP)), 0, 1);
   return factor;
 }
 
@@ -174,10 +180,10 @@ function deterministicDamage({
   const retaliationAfterGlobal = retaliationAfterTurnBonus * globalDamageMultiplier;
   const preCritRetaliation = jsRound(retaliationAfterGlobal
     * attackerTakenMultiplier * retaliationPostGlobalMultiplier);
-  const targetBlocked = targetShieldPierce ? 0 : Math.min(Math.max(0, targetShield), preCritTarget);
-  const retaliationBlocked = attackerShieldPierce ? 0 : Math.min(Math.max(0, attackerShield), preCritRetaliation);
-  const targetDealt = Math.max(0, preCritTarget - targetBlocked);
-  const retaliationDealt = Math.max(0, preCritRetaliation - retaliationBlocked);
+  const targetBlocked = targetShieldPierce ? 0 : MATH_MIN(MATH_MAX(0, targetShield), preCritTarget);
+  const retaliationBlocked = attackerShieldPierce ? 0 : MATH_MIN(MATH_MAX(0, attackerShield), preCritRetaliation);
+  const targetDealt = MATH_MAX(0, preCritTarget - targetBlocked);
+  const retaliationDealt = MATH_MAX(0, preCritRetaliation - retaliationBlocked);
   // Validate the known result shape directly. The generic assertFiniteTree()
   // helper uses Object.entries; this security boundary must not depend on a
   // mutable same-realm enumerator to decide which damage stages were checked.
