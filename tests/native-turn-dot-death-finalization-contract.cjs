@@ -19,6 +19,11 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
     shield: 0
   });
   effects.addPoison(actor, 1);
+  // Poison is first in the maintained target-owned DoT order and kills this
+  // actor before Burn or Bleed can tick. Their owner-turn clocks still end
+  // with the skipped turn and must not survive into a same-cycle Revive.
+  effects.addBurn(actor, 1);
+  effects.addBleed(actor, 1, 1);
   const roster = [actor];
 
   const killed = lifecycle.prepareActorTurn(roster, actor.id);
@@ -28,10 +33,19 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
   assert.equal(actor.hp, 0);
   assert.equal(killed.ownerTurnFinalized, true);
   assert.equal(killed.ownerTurnEnd.dotDurationClock, 'recipient_owner_turn_end');
-  assert.equal(killed.ownerTurnEnd.dotDurationBefore.poisonTurns, 1);
-  assert.equal(killed.ownerTurnEnd.dotDurationAfter.poisonTurns, 0);
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationBefore, {
+    poisonTurns: 1, burnTurns: 1, bleedTurns: 1, bleedStacks: 1
+  });
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationAfter, {
+    poisonTurns: 0, burnTurns: 0, bleedTurns: 0, bleedStacks: 0
+  });
   assert.equal(actor.poisonTurns, 0);
   assert.equal(actor.poisoned, false);
+  assert.equal(actor.burnTurns, 0);
+  assert.equal(actor.burnDamagePenaltyActive, false);
+  assert.equal(actor.burnActionPending, false);
+  assert.equal(actor.bleedTurns, 0);
+  assert.equal(actor.bleedStacks, 0);
   assert.equal(actor.dotOwnerStartTicksApplied, false,
     'a skipped owner turn must not retain its one-shot owner-start marker');
   assert.deepEqual(killed.statusPhaseOrder.slice(-2),
