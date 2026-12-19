@@ -1219,8 +1219,9 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
       const value = safeScalar(descriptor.value);
       if (value !== undefined) output.actorPrivate[field] = value;
     }
-  }
+    // This sidecar exists only on the active actor's own observation row.
     output.actorPrivateProfile = projectActorPrivateCombatProfile(unit);
+  }
   return output;
 }
 
