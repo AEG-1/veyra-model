@@ -372,6 +372,34 @@ for (const cell of evaluation.evaluation.worldCells) {
     ? 'Sanctified Verdict' : 'Power Slash';
   assert.equal(responseEvents[0].skill, expectedSkill,
     'R389 must rank only the full-meter supported ultimate; all other paths retain the first candidate or control policy');
+  if (expectedSkill === 'Sanctified Verdict') {
+    const event = responseEvents[0];
+    assert.equal(event.resourceBefore.value, 100,
+      'the Engine response event must snapshot the actor at exact full Oath before the ultimate');
+    assert.equal(event.resourceBefore.max, 100);
+    assert.equal(event.resourceTransition?.status, 'applied');
+    assert.equal(event.resourceTransition.beforeAction, 100);
+    assert.equal(event.resourceTransition.beforeGain, 0,
+      'the Engine must consume the full meter before applying the captured post-action gain');
+    assert.equal(event.resourceTransition.max, 100);
+    assert.equal(event.resourceTransition.consumedBeforeGain, true);
+    assert.equal(event.resourceTransition.requestedGain, 25);
+    assert.equal(event.resourceTransition.gainAllowed, true);
+    assert.equal(event.resourceTransition.appliedGain, 25);
+    assert.equal(event.resourceTransition.after, 25);
+    assert.equal(event.resourceAfter.value, 25,
+      'the exact Engine state must retain the canonical 25/100 post-ultimate meter');
+    assert.equal(event.resourceAfter.max, 100);
+  } else {
+    const expectedResource = scenario.initialState.find(unit => String(unit.id) === RESPONDER_ID).resource;
+    assert.equal(responseEvents[0].resourceTransition, null,
+      'a non-ultimate response must not invent an advanced-resource transition');
+    assert.equal(responseEvents[0].resourceBefore.value, expectedResource);
+    assert.equal(responseEvents[0].resourceAfter.value, expectedResource,
+      'Power Slash/control paths must leave the actor resource untouched');
+    assert.equal(responseEvents[0].resourceBefore.max, 100);
+    assert.equal(responseEvents[0].resourceAfter.max, 100);
+  }
 }
 console.log(
   'R824 R389 integration passed: public ensemble descriptor selects a supported ultimate only at exact 100/100 actor resource, against a separate Engine policy baseline; synthetic-only.'
