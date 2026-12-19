@@ -247,6 +247,7 @@ jobs:
             build/
             dist/
             SHA256SUMS_SOURCE.txt
+            data/r173_simulator_identity.json
             work/CURRENT_ENGINE.json
           if-no-files-found: error
           retention-days: 7
