@@ -443,7 +443,11 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   };
   const preMintIntrinsicDescriptors = {
     arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
-    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)
+    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    includes: Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    some: Object.getOwnPropertyDescriptor(Array.prototype, 'some')
   };
   let preMintPoisonedCalls = 0;
   let descriptorResolvedUnderPoisonedIntrinsics = null;
@@ -460,6 +464,42 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
       ...preMintIntrinsicDescriptors.arrayIterator,
       value: poisonPreMintIntrinsic('Array.prototype[Symbol.iterator]')
     });
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...preMintIntrinsicDescriptors.includes,
+      value: poisonPreMintIntrinsic('Array.prototype.includes')
+    });
+    Object.defineProperty(Array.prototype, 'map', {
+      ...preMintIntrinsicDescriptors.map,
+      value: poisonPreMintIntrinsic('Array.prototype.map')
+    });
+    Object.defineProperty(Array.prototype, 'filter', {
+      ...preMintIntrinsicDescriptors.filter,
+      value: poisonPreMintIntrinsic('Array.prototype.filter')
+    });
+    Object.defineProperty(Array.prototype, 'some', {
+      ...preMintIntrinsicDescriptors.some,
+      value: poisonPreMintIntrinsic('Array.prototype.some')
+    });
+    const descriptorIdentity = currentViewerSkillDescriptorBinding.identity;
+    const rebuiltBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      matchId: descriptorIdentity.matchId,
+      lastLogId: descriptorIdentity.lastLogId,
+      turnNo: descriptorIdentity.turnNo,
+      actorBattleKey: descriptorIdentity.actorBattleKey,
+      viewerUserId: descriptorIdentity.viewerUserId,
+      viewerSide: descriptorIdentity.viewerSide,
+      pageUserId: descriptorIdentity.pageUserId,
+      pageUserIdType: descriptorIdentity.pageUserIdType,
+      skills: currentViewerSkillDescriptorBinding.skills
+    });
+    context.currentViewerSkillDescriptorBinding = rebuiltBinding;
+    assert.equal(
+      CurrentViewerSkillDescriptorMetadata.assertCurrentViewerSkillInventoryBinding(
+        context, bridge.actorId, ['Heal']
+      ),
+      true,
+      'descriptor/inventory reconciliation must avoid page-replaced Array methods'
+    );
     descriptorResolvedUnderPoisonedIntrinsics =
       CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
         context, bridge.actorId, 'Heal'
@@ -467,9 +507,13 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   } finally {
     Object.defineProperty(Array, 'isArray', preMintIntrinsicDescriptors.arrayIsArray);
     Object.defineProperty(Array.prototype, Symbol.iterator, preMintIntrinsicDescriptors.arrayIterator);
+    Object.defineProperty(Array.prototype, 'includes', preMintIntrinsicDescriptors.includes);
+    Object.defineProperty(Array.prototype, 'map', preMintIntrinsicDescriptors.map);
+    Object.defineProperty(Array.prototype, 'filter', preMintIntrinsicDescriptors.filter);
+    Object.defineProperty(Array.prototype, 'some', preMintIntrinsicDescriptors.some);
   }
   assert.equal(preMintPoisonedCalls, 0,
-    'capability minting must use captured Array intrinsics and indexed loops');
+    'descriptor creation, inventory validation and capability minting must not dispatch through page-replaced Array methods');
   assert.ok(descriptorResolvedUnderPoisonedIntrinsics,
     'the exact transport-registered descriptor still resolves under poisoned page intrinsics');
   assert.deepEqual(
@@ -491,6 +535,14 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     preMintIntrinsicDescriptors.arrayIsArray, 'pre-mint Array.isArray descriptor is restored exactly');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
     preMintIntrinsicDescriptors.arrayIterator, 'pre-mint array iterator descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    preMintIntrinsicDescriptors.includes, 'pre-mint includes descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    preMintIntrinsicDescriptors.map, 'pre-mint map descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    preMintIntrinsicDescriptors.filter, 'pre-mint filter descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'some'),
+    preMintIntrinsicDescriptors.some, 'pre-mint some descriptor is restored exactly');
 
   const actions = provider(bridge.roster, bridge.actorId, context);
   const healDisposition = actions._nativeDecisionMetadata.skillDispositionReport
