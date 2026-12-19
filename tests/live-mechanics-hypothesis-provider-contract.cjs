@@ -1741,6 +1741,71 @@ tauntCaster.sourceFieldStates = {
   tauntSource: 'absent'
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+
+// R246 can project a passive/status Taunt effect without an identifiable
+// skill. The effect label alone must never fabricate ordinary one-action Taunt
+// when skill identity is absent, null, malformed, accessor-backed or unrelated.
+function assertUnidentifiedTauntSkillRemainsUnmodeled(label, mutateObservation) {
+  const observation = { ...tauntObservation };
+  mutateObservation(observation);
+  const result = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [observation]
+    }
+  });
+  assert.ok(result, label + ' remains retained as unmodeled event evidence');
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    label + ' cannot contribute a Taunt lifecycle hypothesis group');
+  assert.equal(result.coverage.generatedScenarioCount, 1,
+    label + ' contributes no Taunt state patch');
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt'
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'taunt_skill_identity_unestablished'
+      && row.eventLogIds.includes(47)
+      && row.evidenceRefs.includes('live-response:7001:log:47')),
+  label + ' retains the original actor/target/log evidence reference');
+  const caster = result.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  const recipient = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(caster, field), false,
+      label + ' does not fabricate caster-owned state: ' + field);
+    assert.equal(Object.hasOwn(recipient, field), false,
+      label + ' does not transfer state to the logged target: ' + field);
+  }
+}
+
+assertUnidentifiedTauntSkillRemainsUnmodeled('missing skill', observation => {
+  delete observation.skill;
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('null skill', observation => {
+  observation.skill = null;
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('non-record skill', observation => {
+  observation.skill = 'Taunt';
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observation => {
+  observation.skill = { id: 'curse', name: 'Curse', cost: 0 };
+});
+{
+  let nameGetterCalls = 0;
+  const malformedSkill = {};
+  Object.defineProperty(malformedSkill, 'name', {
+    enumerable: true,
+    get() {
+      nameGetterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  assertUnidentifiedTauntSkillRemainsUnmodeled('accessor-backed skill name', observation => {
+    observation.skill = malformedSkill;
+  });
+  assert.equal(nameGetterCalls, 0,
+    'an accessor-backed nested skill name remains unmodeled without invoking the getter');
+}
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
 });
