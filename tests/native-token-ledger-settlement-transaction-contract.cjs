@@ -209,7 +209,7 @@ function noMutationResolver({ state }) {
       }
     }
   });
-  const settledRosterBeforeNextDecision = structuredClone(healResult.afterState);
+  const settledRosterBeforeNextDecision = effects.cloneNativeSnapshotCombatants(healResult.afterState);
   assert.throws(() => reviveTransition(healResult.afterState, nextAction, {
     rng: new RandomStream(761), eventKey: 'native-token-sequential-revive-shortfall'
   }), error => error?.code === 'STRATEGY_TOKEN_COST_UNAFFORDABLE',
