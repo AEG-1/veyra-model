@@ -544,6 +544,73 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the failed Meteor preflight must not consume the owner-start phase marker');
 }
 
+// If a target changes liveness during the support-shield transaction's
+// final descriptor callbacks, the shield transaction must reject before its
+// recipient clock commits. The exact Native preflight snapshot is reconfirmed
+// at the transaction's own pre-write boundary.
+{
+  const applier = makeActor('r570-meteor-precommit-applier', 'Saint');
+  const actor = makeActor('r570-meteor-precommit-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const barrierLayer = actor.divineBarrierLayer;
+  const barrierBefore = structuredClone(barrierLayer);
+  const shieldBefore = actor.shield;
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2);
+  const rawTarget = effects.makeCombatant({
+    id: 'r570-meteor-precommit-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, rawTarget, false);
+  const queueBefore = structuredClone(actor.meteorQueue);
+  const aliveDescriptor = Object.getOwnPropertyDescriptor(rawTarget, 'alive');
+  let aliveDescriptorCalls = 0;
+  const target = new Proxy(rawTarget, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'alive') {
+        aliveDescriptorCalls += 1;
+        // Native's initial snapshot + three preflight confirmations occupy
+        // calls 1-4. The first support-transaction precommit confirmation is
+        // call 5, after the shield snapshot/simulation but before any writes.
+        if (aliveDescriptorCalls === 5) {
+          Object.defineProperty(inner, 'alive', { ...aliveDescriptor, value: false });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    },
+    get(inner, key, receiver) {
+      if (key === 'alive') throw new Error('Native Meteor liveness must not use [[Get]]');
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  assert.throws(() => prepare(actor, [applier, actor, target]), error =>
+    error?.code === 'STRATEGY_METEOR_TARGET_STATE_INVALID'
+      && error.field === 'alive'
+      && error.reason === 'read_set_changed',
+    'a target mutation during the support-shield transaction must reject before shield writes');
+  assert.equal(aliveDescriptorCalls, 5);
+  assert.equal(rawTarget.alive, false,
+    'the callback-published liveness mutation is preserved');
+  assert.strictEqual(actor.divineBarrierLayer, barrierLayer);
+  assert.deepEqual(actor.divineBarrierLayer, barrierBefore);
+  assert.equal(actor.divineBarrierLayer.recipientOwnerTurnsRemaining, 2,
+    'the teammate Divine Barrier clock remains at two');
+  assert.equal(actor.shield, shieldBefore,
+    'the aggregate Divine Barrier shield remains unchanged');
+  assert.deepEqual(actor.meteorQueue, queueBefore,
+    'Native preflight conflict leaves the Meteor queue untouched');
+  assert.equal(actor.dotOwnerStartTicksApplied, false);
+}
+
 // A Proxy [[Get]] lie cannot hide a descriptor-confirmed live Meteor target.
 // Invalid live-target HP must still be rejected during Native preflight.
 {

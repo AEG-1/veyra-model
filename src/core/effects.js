@@ -5899,14 +5899,38 @@ function confirmMeteorTargetAliveOwnData(target, targetId, expectedSnapshot) {
   return current.alive;
 }
 
+function createMeteorUnresolvedTargetEvents(owner, pending, reason) {
+  const events = [];
+  const actorId = EFFECTS_STRING_CONSTRUCTOR(owner.id);
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    effectsArrayPush(events, {
+      source: 'Meteor Sigil',
+      tag: 'delayed_explosion',
+      status: 'unresolved_target_liveness',
+      actorId,
+      targetId: item.targetId,
+      input: 0,
+      blocked: 0,
+      dealt: 0,
+      ignored: true,
+      errorCode: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+      field: 'alive',
+      reason
+    });
+  }
+  return events;
+}
+
 function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = null) {
   const queue = owner.meteorQueue;
   const queueLength = queue.length;
   const pending = [];
+  let preDrainFailureReason = null;
   if (preparedTargetAliveReadSet !== null
       && (!EFFECTS_ARRAY_IS_ARRAY(preparedTargetAliveReadSet)
         || preparedTargetAliveReadSet.length !== queueLength)) {
-    meteorTargetStateFailure(null, 'prepared_read_set_mismatch');
+    preDrainFailureReason = 'prepared_read_set_mismatch';
   }
 
   // Resolve the complete target/liveness read set before consuming any queued
@@ -5927,23 +5951,31 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     const preparedEntry = preparedTargetAliveReadSet === null
       ? null : preparedTargetAliveReadSet[index];
     if (preparedTargetAliveReadSet !== null
-        && (!preparedEntry || preparedEntry.target !== target
-          || preparedEntry.targetId !== targetId)) {
-      meteorTargetStateFailure(targetId, 'prepared_read_set_mismatch');
+        && (!preparedEntry || preparedEntry.meteor !== meteor
+          || preparedEntry.target !== target || preparedEntry.targetId !== targetId)) {
+      preDrainFailureReason = preDrainFailureReason || 'prepared_read_set_mismatch';
     }
-    let aliveSnapshot;
+    let aliveSnapshot = { alive: false, descriptor: null };
     const preparedSnapshot = preparedEntry ? preparedEntry.snapshot : null;
-    if (!target) {
-      aliveSnapshot = { alive: false, descriptor: null };
-    } else if (preparedSnapshot) {
-      // Reconfirm the exact descriptor captured by Native preflight. A changed
-      // but now-stable descriptor is still a different decision-time input.
-      const alive = confirmMeteorTargetAliveOwnData(
-        target, targetId, preparedSnapshot
-      );
-      aliveSnapshot = { alive, descriptor: preparedSnapshot.descriptor };
-    } else {
-      aliveSnapshot = readMeteorTargetAliveSnapshot(target, targetId);
+    if (target) {
+      try {
+        if (preparedSnapshot && preparedTargetAliveReadSet !== null) {
+          const alive = confirmMeteorTargetAliveOwnData(target, targetId, preparedSnapshot);
+          aliveSnapshot = { alive, descriptor: preparedSnapshot.descriptor };
+        } else {
+          aliveSnapshot = readMeteorTargetAliveSnapshot(target, targetId);
+        }
+      } catch (readError) {
+        if (preparedTargetAliveReadSet === null) throw readError;
+        preDrainFailureReason = preDrainFailureReason
+          || (readError?.reason || 'prepared_liveness_unverified');
+        if (preparedSnapshot) {
+          aliveSnapshot = {
+            alive: preparedSnapshot.alive,
+            descriptor: preparedSnapshot.descriptor
+          };
+        }
+      }
     }
     effectsArrayPush(pending, {
       meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot
@@ -5957,28 +5989,54 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     const item = pending[index];
     if (!item.target) continue;
     if (item.preparedSnapshot) {
-      confirmMeteorTargetAliveOwnData(
-        item.target, item.targetId, item.preparedSnapshot
-      );
+      try {
+        confirmMeteorTargetAliveOwnData(
+          item.target, item.targetId, item.preparedSnapshot
+        );
+      } catch (readError) {
+        if (preparedTargetAliveReadSet === null) throw readError;
+        preDrainFailureReason = preDrainFailureReason
+          || (readError?.reason || 'prepared_liveness_unverified');
+      }
       continue;
     }
-    const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    let current;
+    try {
+      current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    } catch (readError) {
+      if (preparedTargetAliveReadSet === null) throw readError;
+      preDrainFailureReason = preDrainFailureReason
+        || (readError?.reason || 'prepared_liveness_unverified');
+      continue;
+    }
     if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
-      meteorTargetStateFailure(item.targetId, 'read_set_changed');
+      if (preparedTargetAliveReadSet === null) {
+        meteorTargetStateFailure(item.targetId, 'read_set_changed');
+      }
+      preDrainFailureReason = preDrainFailureReason || 'read_set_changed';
     }
   }
 
   // The queue itself must still be the exact sequence that was preflighted.
   if (owner.meteorQueue !== queue || queue.length !== queueLength) {
-    meteorTargetStateFailure(null, 'queue_changed');
+    if (preparedTargetAliveReadSet === null) {
+      meteorTargetStateFailure(null, 'queue_changed');
+    }
+    preDrainFailureReason = preDrainFailureReason || 'queue_changed';
   }
   for (let index = 0; index < queueLength; index += 1) {
     const item = pending[index];
     if (queue[index] !== item.meteor
         || !EFFECTS_OBJECT_IS(queue[index].targetId, item.targetId)
         || !EFFECTS_OBJECT_IS(queue[index].multiplier, item.multiplier)) {
-      meteorTargetStateFailure(item.targetId, 'queue_changed');
+      if (preparedTargetAliveReadSet === null) {
+        meteorTargetStateFailure(item.targetId, 'queue_changed');
+      }
+      preDrainFailureReason = preDrainFailureReason || 'queue_changed';
     }
+  }
+  if (preDrainFailureReason !== null) {
+    return createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason);
   }
 
   EFFECTS_REFLECT_APPLY(EFFECTS_ARRAY_SPLICE, queue, [0, queueLength]);
@@ -6050,27 +6108,10 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     }
   }
 
-  const events = [];
   if (postDrainFailureReason !== null) {
-    for (let index = 0; index < pending.length; index += 1) {
-      const item = pending[index];
-      effectsArrayPush(events, {
-        source: 'Meteor Sigil',
-        tag: 'delayed_explosion',
-        status: 'unresolved_target_liveness',
-        actorId: EFFECTS_STRING_CONSTRUCTOR(owner.id),
-        targetId: item.targetId,
-        input: 0,
-        blocked: 0,
-        dealt: 0,
-        ignored: true,
-        errorCode: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
-        field: 'alive',
-        reason: postDrainFailureReason
-      });
-    }
-    return events;
+    return createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason);
   }
+  const events = [];
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
     const target = item.target;

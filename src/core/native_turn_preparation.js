@@ -1025,6 +1025,7 @@ function validateMeteorResolutionInput(actor, roster) {
       target, String(meteor.targetId)
     );
     targetAliveReadSet.push({
+      meteor,
       target,
       targetId: String(meteor.targetId),
       snapshot: aliveSnapshot
@@ -1413,9 +1414,11 @@ function createNativeTurnLifecycle({
     radiantGuard = null,
     supportBundle = null,
     sacredOath = null,
-    divineBarrier = null
+    divineBarrier = null,
+    beforeCommitValidator = null
   } = {}) {
     const snapshotsByTarget = new WeakMap();
+    const allReadSnapshots = [];
     const shapesByTarget = new WeakMap();
     const clonedValues = new WeakMap();
     const activeCloneValues = new WeakSet();
@@ -1588,6 +1591,7 @@ function createNativeTurnLifecycle({
           requireWritable
         };
         fields.set(field, missing);
+        allReadSnapshots.push(missing);
         if (required || requireWritable) {
           snapshotFailure('Support-shield owner-start destination must be an own data property', {
             field: label, reason: 'missing_own_data'
@@ -1614,6 +1618,7 @@ function createNativeTurnLifecycle({
         requireWritable
       };
       fields.set(field, snapshot);
+      allReadSnapshots.push(snapshot);
       return snapshot;
     }
 
@@ -1859,10 +1864,41 @@ function createNativeTurnLifecycle({
       }
     }
 
-    // The helpers above touched only the detached copy. The live actor and all
-    // nested ledger values were proven plain data before any transaction
-    // snapshot was taken, so neither descriptor reads nor these commit writes
-    // can invoke caller Proxy traps or re-enter the transaction.
+    // The helpers above touched only the detached copy. Before any source
+    // write, run the caller's independent Meteor target read-set validator.
+    // Those target descriptor traps may close over the actor and mutate one of
+    // its captured shield destinations, so reconfirm every actor-side read
+    // afterwards as part of this same pre-commit boundary.
+    if (typeof beforeCommitValidator === 'function') {
+      beforeCommitValidator();
+      for (const snapshot of allReadSnapshots) {
+        let current;
+        try {
+          current = Object.getOwnPropertyDescriptor(snapshot.target, snapshot.field);
+        } catch (_reflectionError) {
+          snapshotFailure('Support-shield owner-start read set became uninspectable before commit', {
+            field: snapshot.label, reason: 'read_set_reflection_failure'
+          });
+        }
+        if (!snapshot.present) {
+          if (current !== undefined) {
+            snapshotFailure('Support-shield owner-start read set changed before commit', {
+              field: snapshot.label, reason: 'source_changed_before_commit'
+            });
+          }
+          continue;
+        }
+        if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+            || !Object.is(current.value, snapshot.value)
+            || current.enumerable !== snapshot.enumerable
+            || current.configurable !== snapshot.configurable
+            || current.writable !== snapshot.writable) {
+          snapshotFailure('Support-shield owner-start read set changed before commit', {
+            field: snapshot.label, reason: 'source_changed_before_commit'
+          });
+        }
+      }
+    }
     const committed = [];
     try {
       for (const write of writes) {
@@ -2263,7 +2299,19 @@ function createNativeTurnLifecycle({
       radiantGuard: radiantGuardAtStart,
       supportBundle: supportBundleAtStart,
       sacredOath: sacredOathAtStart,
-      divineBarrier: divineBarrierAtStart
+      divineBarrier: divineBarrierAtStart,
+      beforeCommitValidator: meteorTargetAliveReadSet.length > 0 ? () => {
+        for (let pass = 0; pass < 3; pass += 1) {
+          for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
+            const index = pass % 2 === 0
+              ? offset : meteorTargetAliveReadSet.length - 1 - offset;
+            const entry = meteorTargetAliveReadSet[index];
+            effects.confirmMeteorTargetAliveOwnData(
+              entry.target, entry.targetId, entry.snapshot
+            );
+          }
+        }
+      } : null
     });
     const radiantGuardEvents = radiantGuardExpiry.expired ? [{
       type: 'shield_expiry', phase: 'radiant_guard_shield_owner_turn_start_expiry',
