@@ -1448,13 +1448,15 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     const sourceRosterSide = ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
     );
-    // The selector has already redacted canonical ally/enemy to self/opponent.
-    // Carry the canonical source side privately and compare the R244 binding
-    // against it rather than the redacted row label.
+    // The adapter validates the original profile object before this
+    // snapshot. The actor-observable row intentionally contains a detached
+    // own-data clone, which projectActorPrivateCombatProfile revalidates
+    // field-by-field against that opaque response capability. Do not compare
+    // the cloned profile reference to the adapter's pre-clone object.
+    // Carry canonical source side privately; the public row is redacted.
     if (output.actorPrivateProfile.provenance === 'r244_same_response_declared'
         && currentCombatProfile.status === 'data'
-        && responseBinding && responseBinding.profile === currentCombatProfile.value
-        && responseBinding.sourceResponseIdentity
+        && responseBinding && responseBinding.sourceResponseIdentity
         && responseBinding.actorSide === sourceRosterSide) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET,
