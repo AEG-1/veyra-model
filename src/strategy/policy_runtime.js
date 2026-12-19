@@ -169,7 +169,8 @@ function runtimeUniqueStrings(values) {
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const StrategicObservation = __require("src/strategy/strategic_observation.js");
-const ActionValueLearning = __require("training/pipeline/engine_selfplay_learning.js");
+const ModelInference = __require("src/strategy/model_inference.js");
+const CanonicalHash = __require("src/core/sha256.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -358,7 +359,7 @@ const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID =
   'veyra.owner_private_action_value_features.r244';
 const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION = 'r244-owner-private-v1';
 const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256 =
-  ActionValueLearning.digest({
+  CanonicalHash.sha256Hex(CanonicalHash.stable({
     schema: 'veyra.owner_private_action_value_provider_config.r244.v1',
     providerVersion: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
     featureSchema: OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
@@ -366,14 +367,14 @@ const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256 =
     publicModelSha256: MODEL_SHA256,
     actorProfileSchema: 'veyra.actor_observation.r244.v1',
     selectorInputSchema: 'r266_actor_observable_selector_input_v1'
-  });
+  }));
 const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256 =
-  ActionValueLearning.digest({
+  CanonicalHash.sha256Hex(CanonicalHash.stable({
     schema: 'veyra.callback_implementation_binding_r370.v1',
     id: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
     configSha256: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
     implementationSource: Function.prototype.toString.call(buildOwnerPrivateActionValueFeatures)
-  });
+  }));
 
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
@@ -1705,7 +1706,7 @@ function validateOwnerPrivateActionValueResearchModel(artifact) {
     error.code = 'OWNER_PRIVATE_ACTION_MODEL_PROVIDER_MISMATCH';
     throw error;
   }
-  ActionValueLearning.validateActionValueModel(artifact.model);
+  ModelInference.validateActionValueModel(artifact.model);
   return artifact.model;
 }
 
