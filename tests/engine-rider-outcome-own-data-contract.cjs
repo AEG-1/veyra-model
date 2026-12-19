@@ -1557,13 +1557,15 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
     else delete Array.prototype[0];
   }
   assert.ok(thrown, 'an Aegis row Proxy that mutates Array.prototype must be rejected');
-  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
-  assert.equal(thrown.field, 'aegisProtections');
-  assert.equal(thrown.reason, 'intrinsic_mutation');
-  assert.equal(sourceDescriptorReads, 2,
-    'the Aegis row mutation must occur during detached own-data row capture');
   assert.equal(inheritedSetterCalls, 0,
     'Aegis row snapshot publication must bypass a poisoned inherited array-index setter');
+  assert.equal(sourceDescriptorReads, 2,
+    'the Aegis row mutation must occur during detached own-data row capture');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.field, 'aegisProtections',
+    'Aegis intrinsic mutation must reject at the row boundary before the wider combatant snapshot; stack: '
+      + String(thrown.stack));
+  assert.equal(thrown.reason, 'intrinsic_mutation');
   assert.deepEqual({
     hp: attacker.hp, shield: attacker.shield,
     resource: attacker.resource, tokens: attacker.tokens,
