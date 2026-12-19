@@ -74,12 +74,17 @@ function historicalAegisEventRateCandidates() {
   const matchedApplicationCount = provenance && provenance.aegisApplicationsMatchingCandidateRates;
   const missingOrMultipleRedirectCount = provenance && provenance.aegisApplicationsMissingOrMultipleRedirects;
   const invalidRecipientDenominatorCount = provenance && provenance.aegisApplicationsWithInvalidRecipientDenominator;
+  const expectedApplicationFormula = 'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis';
+  const expectedRecipientDamageFormula = 'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector';
 
   const unavailable = () => FROSTFIRE_OBJECT_FREEZE({
     schema: 'veyra.frostfire.historical_aegis_event_rate_candidates.v1',
     status: 'not_available',
     rates: FROSTFIRE_OBJECT_FREEZE([]),
     matchedApplicationCount: 0,
+    rateBasis: null,
+    applicationFormula: null,
+    recipientDamageFormula: null,
     historical: true,
     currentLoadoutConfirmed: false,
     probabilitiesAssigned: false,
@@ -92,6 +97,8 @@ function historicalAegisEventRateCandidates() {
       || matchedApplicationCount !== singleRedirectCount
       || missingOrMultipleRedirectCount !== 0
       || invalidRecipientDenominatorCount !== 0
+      || provenance.applicationFormula !== expectedApplicationFormula
+      || provenance.aegisRecipientDamageFormula !== expectedRecipientDamageFormula
       || countKeys.length === 0) return unavailable();
 
   const rates = [];
@@ -124,6 +131,9 @@ function historicalAegisEventRateCandidates() {
     status: 'resolved_historical_candidates',
     rates: FROSTFIRE_OBJECT_FREEZE(rates),
     matchedApplicationCount: countedApplications,
+    rateBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    applicationFormula: expectedApplicationFormula,
+    recipientDamageFormula: expectedRecipientDamageFormula,
     historical: true,
     currentLoadoutConfirmed: false,
     probabilitiesAssigned: false,

@@ -60,6 +60,16 @@ const historicalAegisCandidates = historicalAegisEventRateCandidates();
 assert.equal(historicalAegisCandidates.status, 'resolved_historical_candidates');
 assert.deepEqual(historicalAegisCandidates.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
 assert.equal(historicalAegisCandidates.matchedApplicationCount, 138);
+assert.equal(historicalAegisCandidates.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
+assert.equal(historicalAegisCandidates.applicationFormula,
+  'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
+assert.equal(historicalAegisCandidates.recipientDamageFormula,
+  'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector');
+assert.equal(historicalAegisCandidates.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
+assert.equal(historicalAegisCandidates.applicationFormula,
+  'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
+assert.equal(historicalAegisCandidates.recipientDamageFormula,
+  'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector');
 assert.equal(historicalAegisCandidates.historical, true);
 assert.equal(historicalAegisCandidates.currentLoadoutConfirmed, false);
 assert.equal(historicalAegisCandidates.probabilitiesAssigned, false);
@@ -120,6 +130,8 @@ assert.equal(historicalAegisCandidates.formulaStageConfirmed, false);
   }, 'historical rate materialization must not dispatch through page-replaced profile intrinsics');
   assert.deepEqual(aegisResult.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
   assert.equal(aegisResult.matchedApplicationCount, 138);
+  assert.equal(aegisResult.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
+  assert.equal(aegisResult.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
   assert.equal(aegisResult.probabilitiesAssigned, false);
   assert.deepEqual(result.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
   assert.equal(result.resolvedUnitCount, 361);

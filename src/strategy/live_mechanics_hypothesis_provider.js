@@ -619,7 +619,8 @@ function buildLiveMechanicsHypothesisSet({
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   if (sourceLogById === null) return null;
   const historicalFrostfireRates = FrostfireProfiles.historicalFrostfireRateCandidates().rates;
-  const historicalAegisFrostfireRates = FrostfireProfiles.historicalAegisEventRateCandidates().rates;
+  const historicalAegisFrostfireProfile = FrostfireProfiles.historicalAegisEventRateCandidates();
+  const historicalAegisFrostfireRates = historicalAegisFrostfireProfile.rates;
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = [];
   const statusSensitivityByMechanicRecipient = new Map();
@@ -1443,7 +1444,10 @@ const aegisObservedLogIds = [];
             id: 'aegis-target-damage-recipient-local',
             damageBasisAmount: targetDamage.value,
             formulaStageAlternative: true,
-            assumption: 'Treat target_damage_dealt as recipient-local post-shield HP damage; do not subtract the separately observed protector value.'
+            assumption: 'Treat target_damage_dealt as recipient-local post-shield HP damage; do not subtract the separately observed protector value.',
+            rateEvidenceDisposition: 'borrowed_unmatched_sensitivity',
+            rateEvidenceBasis: historicalAegisFrostfireProfile.rateBasis,
+            matchedApplicationCount: null
           });
           const subtractiveRecipientDamage = targetDamage.value - aegisRedirect.value;
           if (subtractiveRecipientDamage > 0 && subtractiveRecipientDamage < targetDamage.value) {
@@ -1451,7 +1455,10 @@ const aegisObservedLogIds = [];
               id: 'aegis-target-damage-includes-protector-share',
               damageBasisAmount: subtractiveRecipientDamage,
               formulaStageAlternative: true,
-              assumption: 'Treat target_damage_dealt as including the protector post-shield HP share; subtract aegis_redirected_protector_post_shield_hp_damage to derive recipient-local damage.'
+              assumption: 'Treat target_damage_dealt as including the protector post-shield HP share; subtract aegis_redirected_protector_post_shield_hp_damage to derive recipient-local damage.',
+              rateEvidenceDisposition: 'matched_historical_sensitivity',
+              rateEvidenceBasis: historicalAegisFrostfireProfile.rateBasis,
+              matchedApplicationCount: historicalAegisFrostfireProfile.matchedApplicationCount
             });
           }
         }
@@ -1872,7 +1879,15 @@ const aegisObservedLogIds = [];
             || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(basis.damageBasisAmount)
             || basis.damageBasisAmount < 1
             || (basis.formulaStageAlternative === true
-              && (typeof basis.assumption !== 'string' || !liveMechanicsStringTrim(basis.assumption)))) {
+              && (typeof basis.assumption !== 'string' || !liveMechanicsStringTrim(basis.assumption)))
+            || (isAegisFormulaStageGroup && basis.id === 'aegis-target-damage-recipient-local'
+              && (basis.rateEvidenceDisposition !== 'borrowed_unmatched_sensitivity'
+                || basis.rateEvidenceBasis !== historicalAegisFrostfireProfile.rateBasis
+                || basis.matchedApplicationCount !== null))
+            || (isAegisFormulaStageGroup && basis.id === 'aegis-target-damage-includes-protector-share'
+              && (basis.rateEvidenceDisposition !== 'matched_historical_sensitivity'
+                || basis.rateEvidenceBasis !== historicalAegisFrostfireProfile.rateBasis
+                || basis.matchedApplicationCount !== historicalAegisFrostfireProfile.matchedApplicationCount))) {
           completeOrderedEventSet = false;
           break;
         }
@@ -1890,6 +1905,10 @@ const aegisObservedLogIds = [];
     if (isAegisFormulaStageGroup) {
       liveMechanicsArrayAppend(evidenceRefs,
         'data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts');
+      liveMechanicsArrayAppend(evidenceRefs,
+        'data/unit_frostfire_profiles.json#applicationFormula');
+      liveMechanicsArrayAppend(evidenceRefs,
+        'data/unit_frostfire_profiles.json#aegisRecipientDamageFormula');
     }
     liveMechanicsArrayAppend(evidenceRefs, 'src/core/effects.js#addFrostfire');
     const isMultiEvent = sensitivity.events.length > 1;
@@ -1897,10 +1916,15 @@ const aegisObservedLogIds = [];
       id: 'expired-before-decision-cursor',
       assumption: isMultiEvent
         ? 'Simulator alternative: the latest of ' + sensitivity.events.length
-          + ' strictly ordered same-recipient Frostfire applications has expired before this decision cursor; no current remaining ledger is assumed.'
-        : 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed.',
+          + ' strictly ordered same-recipient Frostfire applications has expired before this decision cursor; no current remaining ledger is assumed. The Aegis rate-match count applies only to the subtractive recipient-damage basis; this expired baseline selects neither rate nor denominator.'
+        : 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed. The Aegis rate-match count applies only to the subtractive recipient-damage basis; this expired baseline selects neither rate nor denominator.',
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
+      rateEvidence: isAegisFormulaStageGroup ? {
+        disposition: 'not_applicable_expired_baseline',
+        profileMatchBasis: historicalAegisFrostfireProfile.rateBasis,
+        matchedApplicationCount: null
+      } : { disposition: 'not_applicable_expired_baseline', matchedApplicationCount: null },
       evidenceRefs,
       patches: []
     }];
@@ -1910,6 +1934,26 @@ const aegisObservedLogIds = [];
       const basisSuffix = isAegisFormulaStageGroup ? '-' + basis.id : '';
       const formulaBasisAssumption = basis.formulaStageAlternative === true
         ? 'Formula-stage assumption: ' + basis.assumption + ' ' : '';
+      const rateEvidenceText = !isAegisFormulaStageGroup
+        ? 'Historical non-Aegis per-unit rates are unweighted sensitivity candidates, not this actor current-loadout facts. '
+        : basis.rateEvidenceDisposition === 'matched_historical_sensitivity'
+          ? LIVE_MECHANICS_STRING(basis.matchedApplicationCount) + ' of '
+            + LIVE_MECHANICS_STRING(basis.matchedApplicationCount)
+            + ' Aegis event-rate matches use the profile-pinned subtractive recipient-damage denominator; these are matched historical sensitivity candidates, not weights or probabilities. '
+          : 'The Aegis candidate rates were matched only under the profile-pinned subtractive recipient-damage denominator. They are borrowed, unmatched sensitivity candidates for this direct-recipient denominator; the 138 subtractive matches do not apply to this reading. ';
+      const rateEvidence = isAegisFormulaStageGroup ? {
+        disposition: basis.rateEvidenceDisposition,
+        profileMatchBasis: basis.rateEvidenceBasis,
+        matchedApplicationCount: basis.matchedApplicationCount
+      } : {
+        disposition: 'unweighted_historical_per_unit_sensitivity',
+        profileMatchBasis: 'per_unit_profiles',
+        matchedApplicationCount: null
+      };
+      const optionEvidenceRefs = [];
+      for (let evidenceIndex = 0; evidenceIndex < evidenceRefs.length; evidenceIndex += 1) {
+        liveMechanicsArrayAppend(optionEvidenceRefs, evidenceRefs[evidenceIndex]);
+      }
       for (let rateIndex = 0; rateIndex < rateCandidates.length; rateIndex += 1) {
         const rate = rateCandidates[rateIndex];
         const totalDamage = LIVE_MECHANICS_MATH_FLOOR(basis.damageBasisAmount * rate);
@@ -1923,13 +1967,14 @@ const aegisObservedLogIds = [];
           : 'the same-response Frostfire application ';
         liveMechanicsArrayAppend(options, {
           id: activeOptionId,
-          assumption: 'Simulator alternative: ' + formulaBasisAssumption + clockDescription
+          assumption: 'Simulator alternative: ' + formulaBasisAssumption + rateEvidenceText + clockDescription
             + 'has not yet been consumed by a recipient owner-start tick at historical corpus candidate rate '
             + LIVE_MECHANICS_STRING(rate) + ' over the latest captured ' + LIVE_MECHANICS_STRING(basis.damageBasisAmount)
             + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
-          evidenceRefs,
+          rateEvidence,
+          evidenceRefs: optionEvidenceRefs,
           patches: [{
             unitId: sensitivity.recipientId,
             path: ['frostfireEffects'],
@@ -1945,13 +1990,14 @@ const aegisObservedLogIds = [];
         if (remainingAfterFirstTick > 0) {
           liveMechanicsArrayAppend(options, {
             id: activeOptionId + '-one-turn-remaining',
-            assumption: 'Simulator alternative: ' + formulaBasisAssumption
+            assumption: 'Simulator alternative: ' + formulaBasisAssumption + rateEvidenceText
               + 'after ' + clockDescription
               + 'exactly one recipient owner-start tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
               + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
-            evidenceRefs,
+            rateEvidence,
+            evidenceRefs: optionEvidenceRefs,
             patches: [{
               unitId: sensitivity.recipientId,
               path: ['frostfireEffects'],
@@ -1970,7 +2016,7 @@ const aegisObservedLogIds = [];
 
     if (options.length > 1) {
       const formulaStageRationale = isAegisFormulaStageGroup
-        ? ' The Aegis event-level profile has 138 applications with one redirect denominator and 138 candidate-rate matches; these counts are aggregate evidence, not weights or probabilities. The event exposes target_damage_dealt and protector post-shield HP damage, but their stage relationship is unresolved. The model carries direct-recipient and subtract-protector readings as separate simulator alternatives; when both produce distinct positive denominators they are both preserved. Neither is promoted to a source formula.'
+        ? ' The Aegis profile pins its 138 event-rate matches to the subtractive recipient-damage denominator in applicationFormula and aegisRecipientDamageFormula. The subtractive alternative uses those matched historical candidates; the direct-recipient alternative borrows the same unique rates only as an unmatched sensitivity, and the 138 match count does not apply to it. These counts are not weights or probabilities. The same-response event exposes target_damage_dealt and protector post-shield HP damage, but their stage relationship remains unresolved, so both denominator readings remain separate simulator alternatives and neither is promoted to a source formula.'
         : '';
       liveMechanicsArrayAppend(frostfireHypothesisGroups, {
         id: 'frostfire-recipient-' + LIVE_MECHANICS_STRING(sensitivity.recipientId)

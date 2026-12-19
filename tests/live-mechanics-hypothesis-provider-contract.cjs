@@ -4993,7 +4993,8 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 
   const group = result.hypothesisGroups[0];
   assert.equal(group.options.length, 21);
-  assert.match(group.rationale, /138 applications with one redirect denominator and 138 candidate-rate matches/);
+  assert.match(group.rationale, /138 event-rate matches to the subtractive recipient-damage denominator/);
+  assert.match(group.rationale, /138 match count does not apply to it/);
   assert.match(group.rationale, /neither is promoted to a source formula/);
   const direct = group.options.find(option =>
     option.id === 'active-historical-rate-600-aegis-target-damage-recipient-local');
@@ -5002,6 +5003,21 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.ok(direct && subtract);
   assert.equal(direct.evidenceClass, 'simulator_assumption');
   assert.equal(subtract.evidenceClass, 'simulator_assumption');
+  assert.deepEqual(direct.rateEvidence, {
+    disposition: 'borrowed_unmatched_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: null
+  });
+  assert.deepEqual(subtract.rateEvidence, {
+    disposition: 'matched_historical_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: 138
+  });
+  assert.match(direct.assumption, /borrowed, unmatched sensitivity candidates/);
+  assert.match(direct.assumption, /138 subtractive matches do not apply/);
+  assert.match(subtract.assumption, /138 of 138 Aegis event-rate matches/);
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#applicationFormula'));
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisRecipientDamageFormula'));
   assert.equal(direct.patches[0].value[0].totalDamage, 60);
   assert.equal(subtract.patches[0].value[0].totalDamage, 45);
   assert.match(direct.assumption, /target_damage_dealt as recipient-local/);
@@ -5022,6 +5038,14 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share'));
   assert.equal(directWorlds.length, 10);
   assert.equal(subtractWorlds.length, 10);
+  assert.ok(group.options
+    .filter(option => option.id.includes('aegis-target-damage-recipient-local'))
+    .every(option => option.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && option.rateEvidence.matchedApplicationCount === null));
+  assert.ok(group.options
+    .filter(option => option.id.includes('aegis-target-damage-includes-protector-share'))
+    .every(option => option.rateEvidence.disposition === 'matched_historical_sensitivity'
+      && option.rateEvidence.matchedApplicationCount === 138));
   assert.deepEqual([...new Set(activeWorlds.map(scenario =>
     scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
   ))].sort((a, b) => a - b), [45, 60, 75, 80, 90, 100, 112, 120, 150]);
