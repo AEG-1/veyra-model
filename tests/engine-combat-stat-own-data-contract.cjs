@@ -123,6 +123,10 @@ for (const testCase of [
   expectInvalidStat(testCase);
 }
 
+
+// Finite-value rejection is exercised in the invalid-stat vector above.
+// A later same-realm Number.isFinite replacement is covered below by the
+// earlier eager rider-intrinsic integrity guard; it must not reach stat parsing.
 {
   let coercionCalls = 0;
   const coercible = {
@@ -152,8 +156,9 @@ expectInvalidStat({
   accessor: true
 });
 
-// The same-realm Number.isFinite method is mutable. The Engine must use its
-// captured intrinsic when validating the raw damage-stat snapshot.
+// The same-realm Number.isFinite method is mutable. The attack snapshot
+// integrity guard rejects this changed intrinsic before formula/stat work;
+// it must not continue with an untrusted realm or mutate either combatant.
 {
   const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   let failure;
@@ -171,12 +176,14 @@ expectInvalidStat({
     } catch (error) {
       failure = error;
     }
-    assert.ok(failure, 'poisoned Number.isFinite must not admit an infinite attackCore');
-    assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
-    assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'attackCore');
-    assert.equal(failure.reason, 'invalid_value');
-    assert.deepEqual(unchangedState(attacker, defender), before);
+    assert.ok(failure, 'an altered same-realm intrinsic must reject the attack snapshot');
+    assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(failure.field, 'combatant');
+    assert.equal(failure.reason, 'intrinsic_mutation');
+    assert.equal(Object.hasOwn(failure, 'code'), true);
+    assert.equal(Object.hasOwn(failure, 'field'), true);
+    assert.deepEqual(unchangedState(attacker, defender), before,
+      'intrinsic mutation must be detected before combatant mutation');
   } finally {
     Object.defineProperty(Number, 'isFinite', originalIsFinite);
   }
@@ -200,51 +207,45 @@ expectInvalidStat({
 }
 
 function expectInheritedStatRejected(useAccessor) {
-  const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
-  assert.equal(originalPrototypeDescriptor, undefined,
-    'the test requires an unmodified Object.prototype.attackCore slot');
+  const attacker = plainNoAegisFighter('combat-stat-inherited-attacker', 'ally');
+  const defender = plainNoAegisFighter('combat-stat-inherited-defender', 'enemy');
+  const originalPrototype = Object.getPrototypeOf(attacker);
+  const inheritedPrototype = Object.create(originalPrototype);
   let inheritedGetterCalls = 0;
+  Object.defineProperty(inheritedPrototype, 'attackCore', useAccessor
+    ? {
+      get() {
+        inheritedGetterCalls += 1;
+        return 100;
+      },
+      enumerable: false,
+      configurable: true
+    }
+    : {
+      value: 100,
+      enumerable: false,
+      writable: true,
+      configurable: true
+    });
+  delete attacker.attackCore;
+  Object.setPrototypeOf(attacker, inheritedPrototype);
+  const before = unchangedState(attacker, defender);
+  let failure;
   try {
-    Object.defineProperty(Object.prototype, 'attackCore', useAccessor
-      ? {
-        get() {
-          inheritedGetterCalls += 1;
-          return 100;
-        },
-        enumerable: false,
-        configurable: true
-      }
-      : {
-        value: 100,
-        enumerable: false,
-        writable: true,
-        configurable: true
-      });
-    const attacker = plainNoAegisFighter('combat-stat-inherited-attacker', 'ally');
-    const defender = plainNoAegisFighter('combat-stat-inherited-defender', 'enemy');
-    delete attacker.attackCore;
-    const before = unchangedState(attacker, defender);
-    let failure;
-    try {
-      resolve(attacker, defender);
-    } catch (error) {
-      failure = error;
-    }
-    assert.ok(failure, 'inherited attackCore must not be used as observed combatant state');
-    assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
-    assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'attackCore');
-    assert.equal(failure.reason, 'inherited_value');
-    assert.equal(inheritedGetterCalls, 0, 'inherited stat getter must never execute');
-    assert.deepEqual(unchangedState(attacker, defender), before,
-      'inherited stat rejection must precede participant mutation');
+    resolve(attacker, defender);
+  } catch (error) {
+    failure = error;
   } finally {
-    if (originalPrototypeDescriptor) {
-      Object.defineProperty(Object.prototype, 'attackCore', originalPrototypeDescriptor);
-    } else {
-      delete Object.prototype.attackCore;
-    }
+    Object.setPrototypeOf(attacker, originalPrototype);
   }
+  assert.ok(failure, 'inherited attackCore must not be used as observed combatant state');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'attacker');
+  assert.equal(failure.field, 'attackCore');
+  assert.equal(failure.reason, 'inherited_value');
+  assert.equal(inheritedGetterCalls, 0, 'inherited stat getter must never execute');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'inherited stat rejection must precede participant mutation');
 }
 
 expectInheritedStatRejected(false);
