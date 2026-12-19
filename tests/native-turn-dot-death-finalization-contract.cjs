@@ -29,6 +29,13 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
   const killed = lifecycle.prepareActorTurn(roster, actor.id);
   assert.equal(killed.skip, true);
   assert.equal(killed.skipReason, 'killed_by_owner_turn_dot');
+  const ownerStartDotEvents = killed.events.filter(event =>
+    ['poison_tick', 'burn_tick', 'bleed_tick'].includes(event.tag)
+  );
+  assert.deepEqual(ownerStartDotEvents.map(event => event.tag), ['poison_tick'],
+    'a lethal Poison tick stops later Burn and Bleed ticks in the same owner-start sequence');
+  assert.equal(ownerStartDotEvents[0].dealt, 5);
+  assert.equal(ownerStartDotEvents[0].killed, true);
   assert.equal(actor.alive, false);
   assert.equal(actor.hp, 0);
   assert.equal(killed.ownerTurnFinalized, true);
@@ -80,6 +87,49 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
   assert.equal(actor.shield, 0);
 }
 
+
+
+
+// Poison may leave the actor alive for Burn, but a lethal Burn must stop
+// the later Bleed tick. All three durations still expire at the skipped
+// owner-turn end; no second death tick is emitted after liveness becomes false.
+{
+  const actor = effects.makeCombatant({
+    id: 'r560-burn-killed-owner-before-bleed',
+    side: 'ally',
+    class: 'Warrior',
+    hp: 20,
+    maxHP: 1000,
+    shield: 0
+  });
+  effects.addPoison(actor, 1);
+  effects.addBurn(actor, 1);
+  effects.addBleed(actor, 1, 1);
+
+  const killed = lifecycle.prepareActorTurn([actor], actor.id);
+  assert.equal(killed.skip, true);
+  assert.equal(killed.skipReason, 'killed_by_owner_turn_dot');
+  assert.equal(actor.alive, false);
+  assert.equal(actor.hp, 0);
+  const ownerStartDotEvents = killed.events.filter(event =>
+    ['poison_tick', 'burn_tick', 'bleed_tick'].includes(event.tag)
+  );
+  assert.deepEqual(ownerStartDotEvents.map(event => event.tag),
+    ['poison_tick', 'burn_tick'],
+    'the Poison tick leaves 10 HP for Burn; lethal Burn suppresses the final Bleed tick');
+  assert.deepEqual(ownerStartDotEvents.map(event => [
+    event.hpBefore, event.hpAfter, event.dealt, event.killed
+  ]), [
+    [20, 10, 10, false],
+    [10, 0, 10, true]
+  ]);
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationBefore, {
+    poisonTurns: 1, burnTurns: 1, bleedTurns: 1, bleedStacks: 1
+  });
+  assert.deepEqual(killed.ownerTurnEnd.dotDurationAfter, {
+    poisonTurns: 0, burnTurns: 0, bleedTurns: 0, bleedStacks: 0
+  });
+}
 
 // Exercise the same lifecycle through the maintained cycle-frozen scheduler.
 // The dead actor is skipped at its earlier slot, then an explicit same-cycle
