@@ -4437,8 +4437,8 @@ function createPolicyRuntimeR455ActorFeatureRecord(id) {
     'the public decision-kernel wrapper must use a captured own-property check');
   assert.equal(typeof selector.start, 'function');
   assert.equal(typeof selector.stop, 'function');
-  assert.equal(selector.start(), false,
-    'the returned player is only constructed for the regression and is never started');
+  assert.equal(selector.running, undefined,
+    'the returned auto-player is constructed but its polling lifecycle is not started');
   assert.ok(info.featureCount > 0);
   assert.equal(Object.isFrozen(info), true,
     'compact policy metadata remains frozen after the hostile callback');
