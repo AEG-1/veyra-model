@@ -504,7 +504,7 @@ for (const [label, mutate, expectedField] of [
     return () => {};
   }, 'attackEquipment'],
   ['inherited attack channel', attackState => {
-    delete public.attackEquipment;
+    delete attackState.attackEquipment;
     Object.setPrototypeOf(attackState, { attackEquipment: 500 });
     return () => {};
   }, 'attackEquipment'],
