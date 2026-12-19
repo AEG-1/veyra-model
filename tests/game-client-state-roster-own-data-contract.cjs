@@ -512,6 +512,17 @@ function coercionSentinel(counter, label) {
   });
   const affordance = normalized.clientActionCandidates[0];
   assert.deepEqual(affordance.clientInputEvidence, {
+    schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
+    responseBinding: {
+      sourceEndpoint: 'pvp_battle_state.php',
+      responseScope: 'same_normalized_response_object',
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      actorBindingStatus: 'verified_current_viewer_turn',
+      actorUnitKey: 'ally:1',
+      actorSide: 'ally'
+    },
     tokenBalance: {
       sourcePath: 'me.tokens',
       sourceState: 'number_positive',
@@ -568,6 +579,17 @@ function coercionSentinel(counter, label) {
   const candidate = normalized.clientActionCandidates[0];
   assert.equal(candidate.skillName, 'Heal');
   assert.deepEqual(candidate.clientInputEvidence, {
+    schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
+    responseBinding: {
+      sourceEndpoint: 'pvp_battle_state.php',
+      responseScope: 'same_normalized_response_object',
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      actorBindingStatus: 'verified_current_viewer_turn',
+      actorUnitKey: 'ally:1',
+      actorSide: 'ally'
+    },
     tokenBalance: {
       sourcePath: 'me.tokens',
       sourceState: 'number_positive',
