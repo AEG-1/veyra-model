@@ -758,7 +758,11 @@ function validateCurrentViewerSkillDescriptorCost({
  * provider. Historical/offline evidence remains a separate, weaker source and
  * is intentionally not upgraded into this live decision proof.
  */
-function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
+function validateNativeTokenReadinessEvidence({
+  action,
+  transition,
+  currentViewerSkillDescriptor: sidecarDescriptor
+} = {}) {
   if (!action || typeof action !== 'object' || ARRAY_IS_ARRAY(action)) return false;
 
   const descriptorReadSets = [];
@@ -767,46 +771,74 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   // as the decision-bound summary inside legalityEvidence. Preserve that
   // independent current-viewer signal: stripping the entire nested evidence
   // record must not downgrade an R244 action into an unbound simulator action.
-  let actionViewerDescriptorDescriptor;
-  let actionViewerDescriptor = null;
+  const sidecarProvided = sidecarDescriptor !== undefined;
+  let actionViewerDescriptorDescriptor = null;
+  let actionViewerDescriptor = sidecarProvided ? sidecarDescriptor : null;
   let actionViewerIdentityDescriptor = null;
-  try {
-    actionViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
-      action, 'currentViewerSkillDescriptor');
-  } catch (_reflectionError) {
-    tokenReadinessFailure('currentViewerSkillDescriptor', 'descriptor_reflection_failed');
-  }
-  if (actionViewerDescriptorDescriptor) {
-    if (actionViewerDescriptorDescriptor.enumerable !== true
-        || !hasOwn(actionViewerDescriptorDescriptor, 'value')) {
-      tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
+  if (sidecarProvided) {
+    if (!actionViewerDescriptor || typeof actionViewerDescriptor !== 'object'
+        || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
     }
-    actionViewerDescriptor = actionViewerDescriptorDescriptor.value;
-    if (actionViewerDescriptor != null) {
-      if (typeof actionViewerDescriptor !== 'object' || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
-        tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
+    try {
+      actionViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+        actionViewerDescriptor, 'identity');
+    } catch (_reflectionError) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
+    }
+    if (!actionViewerIdentityDescriptor || actionViewerIdentityDescriptor.enumerable !== true
+        || !hasOwn(actionViewerIdentityDescriptor, 'value')) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
+    }
+    const sidecarReadSet = captureOwnDataReadSet(
+      actionViewerDescriptor, ['schema', 'identity', 'source', 'descriptor'],
+      'currentViewerSkillDescriptor'
+    );
+    descriptorReadSets.push(sidecarReadSet);
+    if (sidecarReadSet.values.identity !== actionViewerIdentityDescriptor.value) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'source_changed_during_snapshot');
+    }
+  } else {
+    try {
+      actionViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+        action, 'currentViewerSkillDescriptor');
+    } catch (_reflectionError) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'descriptor_reflection_failed');
+    }
+    if (actionViewerDescriptorDescriptor) {
+      if (actionViewerDescriptorDescriptor.enumerable !== true
+          || !hasOwn(actionViewerDescriptorDescriptor, 'value')) {
+        tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
       }
-      try {
-        actionViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
-          actionViewerDescriptor, 'identity');
-      } catch (_reflectionError) {
-        tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
-      }
-      if (actionViewerIdentityDescriptor
-          && (actionViewerIdentityDescriptor.enumerable !== true
-            || !hasOwn(actionViewerIdentityDescriptor, 'value'))) {
-        tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
+      actionViewerDescriptor = actionViewerDescriptorDescriptor.value;
+      if (actionViewerDescriptor != null) {
+        if (typeof actionViewerDescriptor !== 'object' || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
+          tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
+        }
+        try {
+          actionViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+            actionViewerDescriptor, 'identity');
+        } catch (_reflectionError) {
+          tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
+        }
+        if (actionViewerIdentityDescriptor
+            && (actionViewerIdentityDescriptor.enumerable !== true
+              || !hasOwn(actionViewerIdentityDescriptor, 'value'))) {
+          tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
+        }
       }
     }
   }
   const hasTopLevelCurrentViewerIdentity = actionViewerIdentityDescriptor != null;
 
-  if (actionViewerDescriptorDescriptor) {
-    const actionReadSet = captureOwnDataReadSet(action, [
-      'currentViewerSkillDescriptor', 'legalityEvidence', 'actorId', 'skill', 'tokenTransition'
-    ], 'action');
+  if (actionViewerDescriptorDescriptor || sidecarProvided) {
+    const actionFields = sidecarProvided
+      ? ['legalityEvidence', 'actorId', 'skill', 'tokenTransition']
+      : ['currentViewerSkillDescriptor', 'legalityEvidence', 'actorId', 'skill', 'tokenTransition'];
+    const actionReadSet = captureOwnDataReadSet(action, actionFields, 'action');
     descriptorReadSets.push(actionReadSet);
-    if (actionReadSet.values.currentViewerSkillDescriptor !== actionViewerDescriptor) {
+    if (!sidecarProvided
+        && actionReadSet.values.currentViewerSkillDescriptor !== actionViewerDescriptor) {
       tokenReadinessFailure('currentViewerSkillDescriptor', 'source_changed_during_snapshot');
     }
   }
