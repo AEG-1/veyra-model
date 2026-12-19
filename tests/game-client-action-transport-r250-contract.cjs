@@ -10880,7 +10880,7 @@ async function main() {
     assert.equal(result.decision.selectionBlockers[0].reasonCode,
       'withheld_no_candidate_common_to_all_mechanics_worlds');
     assert.equal(result.decision.chosenDecisionBasis,
-      'current_viewer_readiness_interpretation_intersection_withheld');
+      'current_viewer_readiness_interpretation_withheld');
     assert.equal(result.submission.status, 'disabled');
     assert.equal(result.submission.requestSent, false);
     assert.equal(submitCalls, 0);
