@@ -1841,6 +1841,80 @@ function noMutationResolver({ state }) {
       'an accessor-backed token maximum must reject before action resolver dispatch');
   }
 
+  // A caller-owned row can poison ambient Object.freeze while the bounded
+  // descriptor snapshot reads its token fields. The later cap-descriptor
+  // record must use the intrinsic captured before that hostile callback.
+  {
+    const candidate = action();
+    candidate.skill = skillRules.getSkill('Heal');
+    candidate.tokenTransition.cost = healCost;
+    candidate.tokenTransition.gain = 0;
+    const suppliedRoster = makeRoster();
+    const sourceActor = suppliedRoster[0];
+    const before = structuredClone(sourceActor);
+    const nativeGetOwn = Object.getOwnPropertyDescriptor;
+    const originalFreeze = Object.freeze;
+    let poisoned = false;
+    let poisonedFreezeCalls = 0;
+    suppliedRoster[0] = new Proxy(sourceActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'tokensMax' && !poisoned) {
+          poisoned = true;
+          Object.freeze = function () {
+            poisonedFreezeCalls += 1;
+            throw new Error('poisoned ambient Object.freeze during token descriptor snapshot');
+          };
+        }
+        return nativeGetOwn(target, key);
+      }
+    });
+    let resolverCalls = 0;
+    const evaluatedStates = [];
+    let decision = null;
+    let failure = null;
+    try {
+      decision = StrategicPolicy.chooseStrategicMove({
+        state: { combatants: suppliedRoster },
+        actorId: 'token-ledger-owner',
+        legalActions: [candidate],
+        actionResolvers: {
+          Heal({ state }) {
+            resolverCalls += 1;
+            return { afterState: state.slice(), events: [], uncertainty: [] };
+          }
+        },
+        stateEvaluator(evaluatedState) {
+          evaluatedStates.push(evaluatedState);
+          return 0;
+        },
+        luckSamples: 0,
+        nodeBudget: 16
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.freeze = originalFreeze;
+    }
+    assert.equal(poisoned, true,
+      'the source-row descriptor callback must poison the ambient freeze intrinsic');
+    assert.equal(poisonedFreezeCalls, 0,
+      'StrategicPolicy must not dispatch through the poisoned page-global freeze');
+    assert.equal(failure, null,
+      'the captured freeze intrinsic must preserve the supported token settlement');
+    assert.ok(decision);
+    assert.equal(resolverCalls, 1,
+      'the supported token action remains executable after the hostile snapshot callback');
+    const afterState = evaluatedStates.find(units => {
+      const actor = units.find(unit => unit.id === 'token-ledger-owner');
+      return actor && actor.tokens === 10 - healCost;
+    });
+    assert.ok(afterState,
+      'the state evaluator must observe the settled detached counterfactual');
+    assert.equal(afterState.find(unit => unit.id === 'token-ledger-owner').tokensMax, 40);
+    assert.deepEqual(sourceActor, before,
+      'the hostile snapshot and detached settlement must leave caller-owned input unchanged');
+  }
+
   // The deterministic consumer uses the same shared settlement projection as
   // NativeTransition for both debit phases and the post-action life gate.
   for (const costPhase of ['before_action', 'after_action']) {
