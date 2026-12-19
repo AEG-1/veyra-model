@@ -256,6 +256,7 @@ function r392SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
       return R392_SNAPSHOT_FAILURE;
     }
     const length = lengthDescriptor.value;
+    r392ArrayAppend(readSet, { object: value, prototype, keys });
     r392ArrayAppend(readSet, {
       object: value, key: 'length', prototype, descriptor: lengthDescriptor
     });
@@ -302,6 +303,7 @@ function r392SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
       ancestors.length -= 1;
       return R392_SNAPSHOT_FAILURE;
     }
+    r392ArrayAppend(readSet, { object: value, prototype, keys });
     output = R392_INTRINSICS.objectCreate(null);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
@@ -343,11 +345,26 @@ function r392ReadSetStillCurrent(readSet) {
   for (let index = 0; index < readSet.length; index += 1) {
     const entry = readSet[index];
     try {
-      if (R392_INTRINSICS.objectGetPrototypeOf(entry.object) !== entry.prototype
-          || !r392SameDescriptor(
-            R392_INTRINSICS.objectGetOwnPropertyDescriptor(entry.object, entry.key),
-            entry.descriptor
-          )) return false;
+      if (R392_INTRINSICS.objectGetPrototypeOf(entry.object) !== entry.prototype) return false;
+      if (entry.keys) {
+        const currentKeys = R392_INTRINSICS.reflectOwnKeys(entry.object);
+        if (currentKeys.length !== entry.keys.length) return false;
+        for (let keyIndex = 0; keyIndex < entry.keys.length; keyIndex += 1) {
+          let found = false;
+          for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+            if (R392_INTRINSICS.objectIs(currentKeys[currentIndex], entry.keys[keyIndex])) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) return false;
+        }
+      } else if (!r392SameDescriptor(
+        R392_INTRINSICS.objectGetOwnPropertyDescriptor(entry.object, entry.key),
+        entry.descriptor
+      )) {
+        return false;
+      }
     } catch (_error) {
       return false;
     }
