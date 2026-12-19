@@ -5695,6 +5695,22 @@ async function main() {
       myBattleSide: 'ally',
       normalizedState
     });
+    // The Heal evidence fixture is GET-only and deliberately omits several
+    // unrelated actor fields required by the complete R455 value-feature
+    // contract. Add minimal synthetic own-data scaffolding to this test-only
+    // Native actor row; these values are not source evidence and do not enter
+    // the allowed_modes observation or any legality gate.
+    const featureActor = bridge.roster.find(unit => unit.id === bridge.actorId);
+    assert.ok(featureActor, 'the current-viewer actor must remain bound before feature fixture completion');
+    for (const [field, value] of [
+      ['shield', 0], ['resource', 0], ['resourceMax', 100]
+    ]) {
+      if (!Object.prototype.hasOwnProperty.call(featureActor, field)) {
+        Object.defineProperty(featureActor, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    }
     const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
       ...rootConstruction,
       pageUserId: 'u-1',
@@ -5727,9 +5743,10 @@ async function main() {
     const allowedModes = StrategicObservation.readCurrentViewerSkillAllowedModes(
       candidate, observation
     );
-    const features = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
-      observation, candidate
-    );
+    // The direct projection preserves the exact descriptor sidecar, but the
+    // complete feature builder consumes the R266 selector contract so unit
+    // sides are structural self/opponent values and all required public actor
+    // feature fields are present.
     // The normal selector clones both the owner actor row and the candidate.
     // The private descriptor observation must survive those clones without
     // becoming an enumerable candidate field.
@@ -5748,8 +5765,9 @@ async function main() {
       selectorInput.observation, selectorCandidate
     );
     return {
-      payload, bridge, legalActions, observation, candidate, allowedModes, features,
-      selectorInput, selectorCandidate, selectorAllowedModes, selectorFeatures
+      payload, bridge, legalActions, observation, candidate, allowedModes,
+      features: selectorFeatures, selectorInput, selectorCandidate,
+      selectorAllowedModes, selectorFeatures
     };
   }
 
@@ -5845,18 +5863,14 @@ async function main() {
   );
   assert.equal(staleModeObservation.bindingStatus, 'stale',
     'a descriptor sidecar from an earlier GET response must not cross into the next actor observation');
-  const staleModeFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    missingPageModes.observation, teamOnlyPageMode.candidate
-  );
-  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesBindingStale, 1);
-  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesUninspectable, 1);
-  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
-    'stale mode hints must not be compared with current roster mode');
   const staleSelectorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
     missingPageModes.selectorInput.observation, teamOnlyPageMode.selectorCandidate
   );
   assert.equal(staleSelectorFeatures.actorPrivateR422_pageAllowedModesBindingStale, 1,
     'selector-cloned mode evidence must also fail closed across response identities');
+  assert.equal(staleSelectorFeatures.actorPrivateR422_pageAllowedModesUninspectable, 1);
+  assert.equal(staleSelectorFeatures.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'stale mode hints must not be compared with current roster mode');
 
   assert.equal(StrategicPolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v7');
