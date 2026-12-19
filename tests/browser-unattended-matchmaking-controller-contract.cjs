@@ -293,6 +293,73 @@ for (const acknowledgementStatus of ['started', 'in_match']) {
   h.controller.stop();
 }
 
+// A malformed own match ID is not the same as an omitted echo. Reject
+// non-string IDs and accessor-backed echoes without invoking their getters;
+// keep the original start pending until exact-match reconciliation.
+for (const acknowledgementKind of ['numeric-match-id', 'accessor-match-id']) {
+  const calls = [];
+  let getterCalls = 0;
+  const requestId = 'start-malformed-echo-' + acknowledgementKind;
+  const adapter = {
+    async readStatus() {
+      return { status: 'matched', matchId: 'match-bound' };
+    },
+    async joinQueue() { throw new Error('not expected'); },
+    async startMatch() {
+      const acknowledgement = { status: 'started' };
+      if (acknowledgementKind === 'numeric-match-id') {
+        acknowledgement.matchId = 17;
+      } else {
+        Object.defineProperty(acknowledgement, 'matchId', {
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            return 'match-other';
+          }
+        });
+      }
+      calls.push('startMatch');
+      return acknowledgement;
+    },
+    async reconcile(args) {
+      calls.push({
+        method: 'reconcile',
+        operation: args.operation,
+        requestId: args.requestId,
+        matchId: args.matchId
+      });
+      return { status: 'in_match', matchId: 'match-bound' };
+    }
+  };
+  const h = harness(adapter, [requestId]);
+
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required',
+    acknowledgementKind + ' cannot confirm the bound start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_ADAPTER_RESULT_INVALID');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
+  assert.equal(getterCalls, 0, 'an accessor-backed match ID is never invoked');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'in_match',
+    'exact-match reconciliation resolves the malformed acknowledgement');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(h.controller.getStatus().requestOutcome, 'reconciled');
+  assert.deepEqual(calls, [
+    'startMatch',
+    {
+      method: 'reconcile',
+      operation: 'start',
+      requestId,
+      matchId: 'match-bound'
+    }
+  ]);
+  assert.equal(getterCalls, 0);
+  h.controller.stop();
+}
+
 // Reconciliation may discover a match for an ambiguous join, but it may not
 // replace or silently release the identity of a pending start. A same-ID
 // "matched" observation, just like a different match or a queue observation,
