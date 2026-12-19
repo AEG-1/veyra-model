@@ -263,6 +263,7 @@ const CurrentViewerSkillDescriptorMetadata =
     currentViewerSkillDescriptorBinding,
     gameClientState: payload,
     gameClientNormalizedState: normalized,
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
     gameClientBattleSide: 'ally',
     gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorId: bridge.actorId,
