@@ -19,7 +19,8 @@ function fighter({
   attackCore = 1800,
   attackEquipment = 360,
   defenseCore = 500,
-  defenseEquipment = 100
+  defenseEquipment = 100,
+  aegisProtections = []
 }) {
   return api.effects.makeCombatant({
     id,
@@ -42,7 +43,7 @@ function fighter({
     evadeChance: 0,
     tokens: 100,
     tokensMax: 100,
-    aegisProtections: []
+    aegisProtections
   });
 }
 
@@ -129,16 +130,14 @@ function activeLink(protectorId) {
   const recipient = fighter({
     id: 'r560-multiply-protected',
     side: 'ally',
-    className: 'Warrior'
+    className: 'Warrior',
+    // The supported constructor validates, clones, brands and freezes the
+    // initial two-link Engine ledger. Do not mutate it after construction.
+    aegisProtections: [
+      activeLink(guardianOne.id),
+      activeLink(guardianTwo.id)
+    ]
   });
-  const firstProtection = api.effects.applyAegisProtection(recipient, guardianOne, {
-    sacredOathExtended: false
-  });
-  assert.equal(firstProtection.actionsRemaining, 1);
-  // Preserve the Engine-owned ledger identity while adding the second
-  // adversarial active row; assigning a caller-created array is not a valid
-  // Engine-owned Aegis ledger.
-  recipient.aegisProtections.push(activeLink(guardianTwo.id));
   const hostile = fighter({
     id: 'r560-multiple-protector-hostile',
     side: 'enemy',
