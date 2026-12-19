@@ -1222,8 +1222,8 @@ for (const kind of ['mana', 'oath']) {
   });
 
   assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
-    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
-      && error.field === 'ownerTurnShield'
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
       && error.reason === 'rollback_failure');
   assert.equal(poisonedFromShieldRollback, true,
     'the nested Mana layer rollback callback must mutate Poison after status rollback');
