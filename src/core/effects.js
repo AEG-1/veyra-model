@@ -10086,6 +10086,7 @@ function advanceOwnerTurn(unit) {
   const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
     ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
   let partyArmorPenTurnAfter = null;
+  let recipientTimedEffectCommit = null;
   try {
     const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
       ['oathShieldCooldown', oathShieldCooldownState, null,
@@ -10120,13 +10121,32 @@ function advanceOwnerTurn(unit) {
     if (dotOwnerTurnWasPrepared) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
+    if (recipientTimedEffectPlan) {
+      recipientTimedEffectCommit = commitTimedModifierPlans(
+        [recipientTimedEffectPlan], { retainRollback: true }
+      );
+    }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
   } catch (ownerTurnCommitError) {
-    restoreOwnerTurnStatusDescriptors(
-      unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-      dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
-      ownerTurnCommitError
-    );
+    let timedEffectRollbackError = null;
+    if (recipientTimedEffectCommit) {
+      try {
+        recipientTimedEffectCommit.rollback();
+      } catch (rollbackError) {
+        timedEffectRollbackError = rollbackError;
+      }
+    }
+    try {
+      restoreOwnerTurnStatusDescriptors(
+        unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
+        dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
+        timedEffectRollbackError || ownerTurnCommitError
+      );
+    } catch (statusRollbackError) {
+      if (timedEffectRollbackError) statusRollbackError.cause = timedEffectRollbackError;
+      throw statusRollbackError;
+    }
+    if (timedEffectRollbackError) throw timedEffectRollbackError;
     throw ownerTurnCommitError;
   }
   const dotDurationAfter = {
@@ -10184,16 +10204,6 @@ function advanceOwnerTurn(unit) {
       }
       unit.reviveShieldAmount = 0;
     }
-  }
-  if (recipientTimedEffectPlan) {
-    // Commit recipient-owned clocks at the previous phase point. Applier-owned
-    // rows remain live until their own action advances them.
-    const counterUpdates = recipientTimedEffectPlan.counterUpdates;
-    for (let updateIndex = 0; updateIndex < counterUpdates.length; updateIndex += 1) {
-      const update = counterUpdates[updateIndex];
-      update.effect.turns = update.nextTurns;
-    }
-    unit.effects = recipientTimedEffectPlan.nextEffects;
   }
   return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
     manaShieldLayer: manaShieldLayerAfter,
@@ -10442,7 +10452,7 @@ function inspectTimedModifierWriteDestinations(allWrites, expectedKey, mismatchR
   return null;
 }
 
-function commitTimedModifierPlans(plans) {
+function commitTimedModifierPlans(plans, { retainRollback = false } = {}) {
   const counterWrites = [];
   const parentWrites = [];
   for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
@@ -10568,7 +10578,79 @@ function commitTimedModifierPlans(plans) {
       if (commitFailure) break;
     }
   }
-  if (!commitFailure) return;
+  if (!commitFailure) {
+    if (!retainRollback) return undefined;
+    let rolledBack = false;
+    return {
+      rollback() {
+        if (rolledBack) return;
+
+        // The owner-turn prelude can still fail after timed rows have committed
+        // (for example, the coupled Party AP transaction can reject). Restore
+        // only while every destination still contains this transaction's exact
+        // postcondition and the original source arrays remain unchanged.
+        let preconditionFailure = null;
+        for (let pass = 0; pass < 4; pass += 1) {
+          preconditionFailure = inspectWritesAndSources(
+            'nextDescriptor',
+            'rollback_destination_changed',
+            'rollback_source_changed',
+            pass % 2 === 1
+          );
+          if (preconditionFailure) break;
+        }
+        if (preconditionFailure) {
+          throw timedModifierStateError(
+            preconditionFailure.write.unitIndex,
+            preconditionFailure.write.effectIndex,
+            preconditionFailure.write.field,
+            'rollback_failure'
+          );
+        }
+
+        for (let index = parentWrites.length - 1; index >= 0; index -= 1) {
+          const write = parentWrites[index];
+          try {
+            if (write.beforeDescriptor) {
+              EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+            } else {
+              EFFECTS_REFLECT_DELETE_PROPERTY(write.target, write.field);
+            }
+          } catch (_rollbackError) {
+            // The full post-rollback read set below is authoritative.
+          }
+        }
+        for (let index = counterWrites.length - 1; index >= 0; index -= 1) {
+          const write = counterWrites[index];
+          try {
+            EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+          } catch (_rollbackError) {
+            // The full post-rollback read set below is authoritative.
+          }
+        }
+
+        let rollbackFailure = null;
+        for (let pass = 0; pass < 4; pass += 1) {
+          rollbackFailure = inspectWritesAndSources(
+            'beforeDescriptor',
+            'rollback_failure',
+            'source_changed_during_rollback',
+            pass % 2 === 1
+          );
+          if (rollbackFailure) break;
+        }
+        if (rollbackFailure) {
+          throw timedModifierStateError(
+            rollbackFailure.write.unitIndex,
+            rollbackFailure.write.effectIndex,
+            rollbackFailure.write.field,
+            'rollback_failure'
+          );
+        }
+        rolledBack = true;
+      }
+    };
+  }
 
   // A later Proxy write can invalidate an earlier row or parent. Restore every
   // captured destination, not just the last attempted write, then verify the
@@ -10630,18 +10712,16 @@ function commitTimedModifierPlans(plans) {
 function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(record, field);
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
   } catch (_reflectionError) {
     throw timedModifierStateError(unitIndex, effectIndex, field, 'reflection_failure');
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = field in record;
-    } catch (_reflectionError) {
+    const inherited = effectsHasInheritedOwnDescriptor(record, field);
+    if (inherited.status === 'reflection_failure') {
       throw timedModifierStateError(unitIndex, effectIndex, field, 'reflection_failure');
     }
-    if (inherited) {
+    if (inherited.status === 'present') {
       throw timedModifierStateError(unitIndex, effectIndex, field, 'inherited');
     }
     return { present: false, descriptor: null, value: undefined };
@@ -10666,7 +10746,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   const effectRows = effectsField.value;
   let lengthDescriptor;
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(effectRows, 'length');
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(effectRows, 'length');
   } catch (_reflectionError) {
     throw timedModifierStateError(unitIndex, null, 'effects.length', 'reflection_failure');
   }
@@ -10677,11 +10757,17 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
 
   const nextEffects = [];
   const counterUpdates = [];
+  const sourceEffectsSlots = [];
   for (let effectIndex = 0; effectIndex < lengthDescriptor.value; effectIndex += 1) {
-    const slot = readTimedModifierOwnField(effectRows, String(effectIndex), unitIndex, effectIndex);
+    const slot = readTimedModifierOwnField(effectRows, EFFECTS_STRING_CONSTRUCTOR(effectIndex), unitIndex, effectIndex);
     if (!slot.present) {
       throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
     }
+    effectsAppendArrayValue(sourceEffectsSlots, {
+      field: EFFECTS_STRING_CONSTRUCTOR(effectIndex),
+      effectIndex,
+      descriptor: slot.descriptor
+    });
     const effect = slot.value;
     if (!effect || typeof effect !== 'object' || EFFECTS_ARRAY_IS_ARRAY(effect)) {
       throw timedModifierStateError(unitIndex, effectIndex, 'effect', 'invalid_value');
@@ -10704,7 +10790,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
       if (!isValidTimedModifierApplierId(applierField.value)) {
         throw timedModifierStateError(unitIndex, effectIndex, 'applierId', 'invalid_identity');
       }
-      nextEffects.push(effect);
+      effectsAppendArrayValue(nextEffects, effect);
       continue;
     }
     if (turnsField.descriptor.writable !== true) {
@@ -10712,11 +10798,30 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
     }
 
     const nextTurns = turns - 1;
-    counterUpdates.push({ effect, nextTurns });
-    if (nextTurns > 0) nextEffects.push(effect);
+    effectsAppendArrayValue(counterUpdates, {
+      effect,
+      nextTurns,
+      beforeDescriptor: turnsField.descriptor,
+      unitIndex,
+      effectIndex
+    });
+    if (nextTurns > 0) effectsAppendArrayValue(nextEffects, effect);
   }
 
-  return { nextEffects, counterUpdates };
+  // Retain the source container and every indexed slot in the same transaction
+  // as the row counters and replacement parent. A later owner-end callback
+  // must not append/replace a timed row after this snapshot and have the stale
+  // filtered array discard the caller-published change.
+  return {
+    unit,
+    unitIndex,
+    nextEffects,
+    counterUpdates,
+    effectsDescriptor: effectsField.descriptor,
+    sourceEffectsArray: effectRows,
+    sourceEffectsLengthDescriptor: lengthDescriptor,
+    sourceEffectsSlots
+  };
 }
 
 function advanceApplierAction(units, applierId, {
