@@ -4429,6 +4429,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         value: write.value
       });
     }
+    let enclosingReadSetRejected = false;
     const validateCommittedReadSet = () => {
       for (let index = 0; index < writes.length; index += 1) {
         const write = writes[index];
@@ -4436,19 +4437,29 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         try {
           current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, write.field) || null;
         } catch (_reflectionError) {
+          enclosingReadSetRejected = true;
           return false;
         }
         if (!sameDescriptor(current, expectedAfter[index])
             || !advanceReadExpectation(recipient, write.field, write.beforeDescriptor, current)) {
+          enclosingReadSetRejected = true;
           return false;
         }
       }
-      return validateReadSet();
+      if (!validateReadSet()) {
+        enclosingReadSetRejected = true;
+        return false;
+      }
+      return true;
     };
     try {
       commit(validateCommittedReadSet);
     } catch (error) {
-      if (error && error.reason === 'read_set_changed') {
+      // The low-level Poison writer owns exact rollback and may report its own
+      // status error after the enclosing validator declines the commit. Map
+      // that completed rollback back to the cleanse transaction's public
+      // identity/read-set contract, but never mask an actual rollback failure.
+      if (enclosingReadSetRejected && !(error && error.reason === 'rollback_failure')) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           'Blessed Recovery owner, recipient or Poison state changed during commit',
           { field: 'poisonTurns|poisoned', reason: 'read_set_changed' });
