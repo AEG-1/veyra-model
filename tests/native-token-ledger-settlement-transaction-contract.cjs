@@ -1586,6 +1586,848 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// A combatant-row Proxy can poison inherited TypeError metadata while the
+// Native snapshot is validating the token/resource own-data ledger. The ledger
+// boundary must preserve its typed failure without invoking the reported getter.
+{
+  const NativeTypeError = TypeError;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'field', 'reason'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, field: 0, reason: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeTypeError.prototype, field);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const sourceActor = roster[0];
+  roster[0] = new Proxy(sourceActor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokens' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeTypeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+        return {
+          get() { getterCalls += 1; return 10; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, action(), {
+      rng: new RandomStream(780),
+      eventKey: 'native-token-ledger-preflight-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) {
+        nativeDefine(NativeTypeError.prototype, field, originalDescriptors[field]);
+      } else {
+        delete NativeTypeError.prototype[field];
+      }
+    }
+  }
+  assert.equal(poisoned, true,
+    'the token descriptor callback must poison TypeError.prototype before ledger rejection');
+  assert.ok(failure instanceof NativeTypeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_LEDGER_STATE_INVALID');
+  assert.equal(failure.field, 'tokens');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'a token ledger accessor must not be invoked');
+  assert.equal(resolverCalls, 0, 'invalid token ledger state must reject before resolver dispatch');
+  assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+    'Native ledger errors must not dispatch through inherited TypeError metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Native ledger failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeTypeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(sourceActor.tokens, 10,
+    'rejected source token balance remains unchanged');
+  assert.equal(sourceActor.resource, 0,
+    'rejected source resource remains unchanged');
+}
+
+// An action Proxy can poison inherited Error metadata before the affordability
+// check. The Engine must still return the typed token failure as own data and
+// must not invoke the resolver or mutate the caller-owned roster.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalCodeDescriptor = nativeGetOwn(NativeError.prototype, 'code');
+  let poisoned = false;
+  let setterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  roster[0].tokens = 4;
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokenTransition' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, hostileAction, {
+      rng: new RandomStream(781),
+      eventKey: 'native-token-unaffordable-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) nativeDefine(NativeError.prototype, 'code', originalCodeDescriptor);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true,
+    'the caller action descriptor trap must poison Error.prototype before token validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+    'unaffordable token failures retain their typed code after caller reflection');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'),
+    'unaffordable token error code must be an own data property');
+  assert.equal(setterCalls, 0,
+    'unaffordable token errors must not dispatch through Error.prototype.code');
+  assert.equal(resolverCalls, 0,
+    'an unaffordable action must fail before the resolver runs');
+  assert.equal(roster[0].tokens, 4);
+  assert.equal(roster[0].resource, 0);
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalCodeDescriptor,
+    'the exact original inherited error descriptor is restored');
+}
+
+// The action snapshot's own-data validator is also reached after caller
+// Proxy descriptor callbacks. An accessor-backed tokenTransition must retain
+// its typed metadata even when that callback poisons inherited Error setters.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'field', 'reason'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, field: 0, reason: 0 };
+  for (let index = 0; index < fields.length; index += 1) {
+    originalDescriptors[fields[index]] = nativeGetOwn(NativeError.prototype, fields[index]);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokenTransition' && !poisoned) {
+        poisoned = true;
+        for (let index = 0; index < fields.length; index += 1) {
+          const field = fields[index];
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+        // The real property is configurable, so this Proxy may safely expose
+        // an accessor descriptor without mutating the caller's action record.
+        return {
+          get() { getterCalls += 1; return target.tokenTransition; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, hostileAction, {
+      rng: new RandomStream(783),
+      eventKey: 'native-token-action-input-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the tokenTransition descriptor callback must poison Error metadata before the snapshot rejects it');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure.field, 'tokenTransition');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'the reported tokenTransition accessor must never execute');
+  assert.equal(resolverCalls, 0, 'an invalid action snapshot must reject before resolver dispatch');
+  assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+    'typed action-input metadata must not dispatch through Error.prototype setters');
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'action-input failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+  assert.ok(nativeGetOwn(sourceAction, 'tokenTransition'),
+    'the source action remains an own data record after Proxy descriptor substitution');
+}
+
+// A resolver-owned Proxy can poison Error metadata during descriptor preflight
+// and then expose a conflicting final balance at settlement. The bridge must
+// preserve the conflict code and expected/actual values without inherited
+// setters, while leaving the caller-owned root untouched.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'expected', 'actual'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, expected: 0, actual: 0 };
+  for (let index = 0; index < fields.length; index += 1) {
+    originalDescriptors[fields[index]] = nativeGetOwn(NativeError.prototype, fields[index]);
+  }
+  let tokenDescriptorCalls = 0;
+  let poisoned = false;
+  let resolvedActor = null;
+  let failure = null;
+  const roster = makeRoster();
+  const resolver = ({ state }) => {
+    const afterState = state.slice();
+    const rawActor = { ...state[0] };
+    resolvedActor = new Proxy(rawActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'tokens') {
+          tokenDescriptorCalls += 1;
+          if (tokenDescriptorCalls === 3 && !poisoned) {
+            poisoned = true;
+            nativeDefine(NativeError.prototype, 'code', {
+              configurable: true,
+              set() { setterCalls.code += 1; }
+            });
+            nativeDefine(NativeError.prototype, 'expected', {
+              configurable: true,
+              set() { setterCalls.expected += 1; }
+            });
+            nativeDefine(NativeError.prototype, 'actual', {
+              configurable: true,
+              set() { setterCalls.actual += 1; }
+            });
+            const descriptor = nativeGetOwn(target, key);
+            return { ...descriptor, value: descriptor.value - 1 };
+          }
+        }
+        return nativeGetOwn(target, key);
+      }
+    });
+    afterState[0] = resolvedActor;
+    return { afterState, mutations: [], uncertainty: [] };
+  };
+  try {
+    transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(782),
+      eventKey: 'native-token-final-ledger-conflict-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the final actor token descriptor read must poison inherited Error metadata before settlement rejects');
+  assert.equal(tokenDescriptorCalls, 3,
+    'one token descriptor read occurs in preflight, one in the comparison snapshot, and one at final settlement');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_TOKEN_LEDGER_CONFLICT');
+  assert.equal(failure.expected, 10);
+  assert.equal(failure.actual, 9);
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'final token conflict ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(setterCalls, { code: 0, expected: 0, actual: 0 },
+    'the final token conflict must not dispatch through inherited Error metadata setters');
+  assert.equal(resolvedActor.tokens, 10,
+    'conflict detection must not mutate the resolver-owned token balance');
+  assert.equal(roster[0].tokens, 10,
+    'the failed settlement must preserve the original caller token balance');
+  assert.equal(roster[0].resource, 0);
+}
+
+// A caller action Proxy can poison inherited TypeError metadata before
+// the riderOutcomes own-data preflight rejects its accessor descriptor.
+{
+  const NativeTypeError = TypeError;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'reason'];
+  const originalDescriptors = Object.create(null);
+  const setterCalls = { code: 0, reason: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeTypeError.prototype, field);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'riderOutcomes' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeTypeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+        return {
+          get() { getterCalls += 1; return {}; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, hostileAction, {
+      rng: new RandomStream(784),
+      eventKey: 'native-rider-outcomes-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeTypeError.prototype, field, originalDescriptors[field]);
+      else delete NativeTypeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the action riderOutcomes descriptor trap must poison TypeError.prototype before rejection');
+  assert.ok(failure instanceof NativeTypeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(getterCalls, 0,
+    'the accessor-backed riderOutcomes value must never execute');
+  assert.equal(resolverCalls, 0,
+    'invalid riderOutcomes must reject before the registered resolver');
+  assert.deepEqual(setterCalls, { code: 0, reason: 0 },
+    'riderOutcomes typed errors must not dispatch through inherited TypeError setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'riderOutcomes failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeTypeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'an invalid riderOutcomes accessor must preserve the caller-owned token/resource/HP state');
+}
+
+// A combatant ownKeys Proxy can poison inherited TypeError metadata before
+// the Native Stun/Burn input validator rejects an accessor-backed mechanic.
+{
+  const NativeTypeError = TypeError;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'field', 'reason'];
+  const originalDescriptors = Object.create(null);
+  const setterCalls = { code: 0, field: 0, reason: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeTypeError.prototype, field);
+  }
+  let poisoned = false;
+  let getterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  const rawActor = roster[0];
+  const beforeTokens = rawActor.tokens;
+  const beforeResource = rawActor.resource;
+  const beforeHp = rawActor.hp;
+  Object.defineProperty(rawActor, 'stunTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 1; }
+  });
+  roster[0] = new Proxy(rawActor, {
+    ownKeys(target) {
+      if (!poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeTypeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, action(), {
+      rng: new RandomStream(785),
+      eventKey: 'native-mechanic-state-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeTypeError.prototype, field, originalDescriptors[field]);
+      else delete NativeTypeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the combatant ownKeys trap must poison TypeError.prototype before mechanic-state rejection');
+  assert.ok(failure instanceof NativeTypeError);
+  assert.equal(failure.code, 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID');
+  assert.equal(failure.field, 'stunTurns');
+  assert.equal(failure.reason, 'accessor_or_non_enumerable');
+  assert.equal(getterCalls, 0,
+    'the combatant Stun accessor must never execute');
+  assert.equal(resolverCalls, 0,
+    'invalid combatant mechanic state must reject before resolver execution');
+  assert.deepEqual(setterCalls, { code: 0, field: 0, reason: 0 },
+    'mechanic-state typed errors must not dispatch through inherited TypeError setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'mechanic-state failure ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeTypeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(rawActor.tokens, beforeTokens, 'failed mechanic preflight preserves tokens');
+  assert.equal(rawActor.resource, beforeResource, 'failed mechanic preflight preserves resource');
+  assert.equal(rawActor.hp, beforeHp, 'failed mechanic preflight preserves HP');
+}
+
+// A caller-owned action Proxy may poison Error.prototype while its own
+// descriptors are captured. A later built-in Heal resolver rejection must
+// still return the established typed error as own data rather than dispatching
+// through that inherited setter.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  // Heal is same-side only; use the second combatant as a living ally so the
+  // resolver reaches the intentionally incomplete multiplier validation.
+  roster[1].side = 'ally';
+  const before = structuredClone(roster);
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls.code += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(786),
+      eventKey: 'native-heal-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalDescriptors.code) nativeDefine(NativeError.prototype, 'code', originalDescriptors.code);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true,
+    'the caller action descriptor trap must poison Error.prototype before built-in Heal validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE',
+    'the default Native Heal resolver preserves its precise typed validation failure');
+  assert.equal(setterCalls.code, 0,
+    'built-in Native resolver errors must not invoke inherited Error.prototype.code setters');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'),
+    'the built-in Heal resolver error code must be an own data property');
+  assert.equal(codeDescriptor.value, 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalDescriptors.code);
+  assert.deepEqual(roster, before,
+    'a rejected built-in Heal resolver must preserve the caller-owned participant roster');
+}
+
+// The built-in Revive resolver also runs after caller action reflection.
+// Its typed same-side rejection must remain own data under the same hostile
+// inherited setter without entering the Revive mutation path.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalCodeDescriptor = nativeGetOwn(NativeError.prototype, 'code');
+  let setterCalls = 0;
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const reviveSkill = skillRules.getSkill('Revive');
+  const reviveAction = {
+    ...action(),
+    skill: reviveSkill,
+    tokenTransition: {
+      cost: reviveSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(reviveAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(788),
+      eventKey: 'native-revive-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) nativeDefine(NativeError.prototype, 'code', originalCodeDescriptor);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true);
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_REVIVE_TARGET_NOT_ALLY',
+    'the default Revive resolver must preserve its precise same-side validation failure');
+  assert.equal(setterCalls, 0,
+    'Revive resolver failures must not invoke inherited Error.prototype.code setters');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'));
+  assert.equal(codeDescriptor.value, 'STRATEGY_REVIVE_TARGET_NOT_ALLY');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalCodeDescriptor);
+  assert.deepEqual(roster, before,
+    'a rejected built-in Revive resolver must preserve caller-owned tokens, HP and shields');
+}
+
+// The built-in Sanctified Breach resolver also runs after caller action
+// reflection. A class-kit rejection must retain both typed code and the
+// allowed-class diagnostic as own data, without applying any party modifier.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'allowedClasses'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, allowedClasses: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  roster[0].class = 'UnlistedClass';
+  const before = structuredClone(roster);
+  const skill = skillRules.getSkill('Sanctified Breach');
+  const supportAction = {
+    ...action(),
+    skill,
+    tokenTransition: {
+      cost: skill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(supportAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(789),
+      eventKey: 'native-sanctified-breach-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true);
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_SKILL_NOT_IN_CLASS_KIT');
+  assert.ok(Array.isArray(failure.allowedClasses));
+  assert.ok(failure.allowedClasses.length > 0,
+    'the typed class-kit rejection preserves the canonical allowed-class diagnostic');
+  assert.deepEqual(setterCalls, { code: 0, allowedClasses: 0 },
+    'Sanctified Breach errors must not invoke inherited metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Sanctified Breach ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a rejected Sanitified Breach resolver must preserve caller tokens, resources, HP and effects');
+}
+
+// Sanctified Breach also reaches a typed failure after the same action
+// snapshot boundary. An under-declared party target count must preserve both
+// expected/actual diagnostics as own data when Error.prototype is poisoned.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'expected', 'actual'];
+  const originalDescriptors = Object.create(null);
+  const setterCalls = { code: 0, expected: 0, actual: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const breachSkill = skillRules.getSkill('Sanctified Breach');
+  const breachAction = {
+    ...action(),
+    skill: breachSkill,
+    tokenTransition: {
+      cost: breachSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    expiryClock: 'recipient_owner_turn',
+    buffRate: 0.10,
+    durationFullTurns: 1,
+    targetCount: 0
+  };
+  const hostileAction = new Proxy(breachAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(789),
+      eventKey: 'native-sanctified-breach-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the Sanctified Breach action descriptor trap must poison Error.prototype before resolver rejection');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH');
+  assert.equal(failure.expected, 1,
+    'Sanctified Breach must preserve the exact observed living-party recipient count');
+  assert.equal(failure.actual, 0,
+    'Sanctified Breach must preserve the exact declared target count');
+  assert.deepEqual(setterCalls, { code: 0, expected: 0, actual: 0 },
+    'Sanctified Breach typed diagnostics must not invoke inherited Error.prototype setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Sanctified Breach failure ' + field + ' must be an own data property');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a rejected Sanctified Breach must preserve caller-owned HP, tokens, resources and effect ledgers');
+}
+
+// A caller action Proxy can poison Error.prototype before the later
+// attacker validation checks a state-derived crit multiplier. The maintained
+// combatant validator must preserve its exact typed error and unit identity.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'unitId'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, unitId: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const attacker = roster[0];
+  Object.assign(attacker, {
+    attackCore: 100,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    critChance: 0.5
+  });
+  delete attacker.critMultiplier;
+  Object.assign(roster[1], {
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  const before = structuredClone(roster);
+  const attackSkill = skillRules.getSkill('Slash');
+  const attackAction = {
+    ...action(),
+    skill: attackSkill,
+    tokenTransition: {
+      cost: attackSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(attackAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(787),
+      eventKey: 'native-attacker-validator-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the action descriptor trap must poison Error.prototype before attacker validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_CRIT_MULTIPLIER_MISSING');
+  assert.equal(failure.unitId, attacker.id);
+  assert.deepEqual(setterCalls, { code: 0, unitId: 0 },
+    'combatant validation must not dispatch through inherited Error metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'combatant validation ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a failed combatant validation must preserve caller tokens, resources, HP and stats');
+}
+
 // The action snapshot must detach the entire nested caller-owned data
 // graph before structuredClone. Plain nested getters in skill, procConfig or
 // modifiers must fail before a resolver, token settlement or resource change.
