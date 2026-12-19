@@ -73,13 +73,14 @@ assert.ok(integrityStart >= 0 && integrityEnd > integrityStart);
 const integrityJob = engineWorkflow.slice(integrityStart, integrityEnd);
 assert.ok(integrityJob.includes('needs: [repository-preflight]'),
   'the clean source audit must run independently of the generated build job');
-assert.ok(integrityJob.includes('node scripts/refresh-source-manifests.js'),
-  'the clean source checkout must regenerate the registry and checksums before auditing current source');
+assert.ok(integrityJob.includes('npm run build:refresh'),
+  'the isolated checkout must refresh source registry, CURRENT_ENGINE and deterministic output hashes before release-integrity contracts run');
 assert.ok(integrityJob.includes('node scripts/run-test-groups.js repository-build-integrity'));
 assert.ok(!integrityJob.includes('uses: actions/download-artifact@v4'),
-  'repository/build-integrity audit must inspect the clean checkout, not a generated artifact overlay');
-assert.ok(!integrityJob.includes('npm run build:refresh'),
-  'repository/build-integrity audit must run without generated dist outputs');
+  'repository/build-integrity audit must regenerate its own exact-head outputs, not consume another job artifact');
+assert.ok(integrityJob.indexOf('npm run build:refresh')
+  < integrityJob.indexOf('node scripts/run-test-groups.js repository-build-integrity'),
+  'the clean-checkout release manifest and output hashes must be refreshed before integrity tests');
 const trainingStart = engineWorkflow.indexOf('  modular_source_training_evaluation:');
 const trainingEnd = engineWorkflow.indexOf('  modular-source-validation:', trainingStart);
 assert.ok(trainingStart >= 0 && trainingEnd > trainingStart);
