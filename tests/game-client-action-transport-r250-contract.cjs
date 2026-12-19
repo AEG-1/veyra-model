@@ -6375,6 +6375,7 @@ async function main() {
     // rejected wholesale at the shared 256-world bound, never prefix-truncated.
     let missingLedgerSubmitCalls = 0;
     let missingLedgerHypothesisProviderError = null;
+    let missingLedgerHypothesisProviderInput = null;
     const missingLedgerProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const missingLedgerResult = await actionTransport.runGameClientEngineTurn({
       payload: livePayload,
@@ -6391,6 +6392,30 @@ async function main() {
       legalActionsProvider: (roster, actorId, context) =>
         missingLedgerProvider(roster, actorId, context),
       hypothesisAnalysisProvider: options => {
+        const rosterRows = [];
+        if (Array.isArray(options?.currentRoster)) {
+          for (let index = 0; index < Math.min(options.currentRoster.length, 8); index += 1) {
+            const rowDescriptor = Object.getOwnPropertyDescriptor(options.currentRoster, String(index));
+            const row = rowDescriptor && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')
+              ? rowDescriptor.value : undefined;
+            const idDescriptor = row && typeof row === 'object' && !Array.isArray(row)
+              ? Object.getOwnPropertyDescriptor(row, 'id') : null;
+            rosterRows.push({
+              index,
+              hasOwnRow: !!rowDescriptor,
+              rowIsOwnData: !!rowDescriptor && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value'),
+              rowType: typeof row,
+              rowIsArray: Array.isArray(row),
+              rowIdType: idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+                ? typeof idDescriptor.value : 'missing_or_accessor'
+            });
+          }
+        }
+        missingLedgerHypothesisProviderInput = {
+          currentRosterIsArray: Array.isArray(options?.currentRoster),
+          currentRosterLength: Array.isArray(options?.currentRoster) ? options.currentRoster.length : null,
+          rows: rosterRows
+        };
         try {
           return LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
             ...options, decisionModule: LiveHypothesisDecision
@@ -6419,7 +6444,8 @@ async function main() {
       'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation: '
         + JSON.stringify({
           status: missingLedgerResult.decision.liveHypothesisAnalysisStatus,
-          providerError: missingLedgerHypothesisProviderError
+          providerError: missingLedgerHypothesisProviderError,
+          providerInput: missingLedgerHypothesisProviderInput
         }));
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
       'no partial prefix or misleading analysis may escape an over-budget envelope');
