@@ -86,7 +86,8 @@ function prepareNativeTokenTransition({
   actorTokensMaxPresent = false,
   actorTokensMaxValue = undefined,
   tokenLedgerStateErrorCode = null,
-  tokenTransitionErrorLabel = null
+  tokenTransitionErrorLabel = null,
+  tokenTransitionInputErrorCode = null
 } = {}) {
   if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
     fail(ERROR, 'STRATEGY_TOKEN_TRANSITION_MISSING',
@@ -101,6 +102,11 @@ function prepareNativeTokenTransition({
     try {
       descriptor = GET_OWN_PROPERTY_DESCRIPTOR(transition, field);
     } catch (_reflectionError) {
+      if (tokenTransitionInputErrorCode) {
+        tokenLedgerStateFailure(tokenTransitionInputErrorCode,
+          'tokenTransition.' + field, 'descriptor_reflection_failed',
+          'tokenTransition.' + field + ' descriptor could not be inspected');
+      }
       fail(TYPE_ERROR, null, 'tokenTransition.' + field + ' descriptor could not be inspected');
     }
     if (!descriptor) {
@@ -108,6 +114,12 @@ function prepareNativeTokenTransition({
       continue;
     }
     if (!descriptor.enumerable || !hasOwn(descriptor, 'value')) {
+      if (tokenTransitionInputErrorCode) {
+        const reason = hasOwn(descriptor, 'value') ? 'not_own_enumerable_data' : 'accessor';
+        tokenLedgerStateFailure(tokenTransitionInputErrorCode,
+          'tokenTransition.' + field, reason,
+          'tokenTransition.' + field + ' must be an own enumerable data property');
+      }
       fail(TYPE_ERROR, null,
         'tokenTransition.' + field + ' must be an own enumerable data property');
     }

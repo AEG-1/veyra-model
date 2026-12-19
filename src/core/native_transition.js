@@ -982,7 +982,8 @@ function validateTokenTransition(
     actorTokens: actor.tokens,
     actorTokensMaxPresent: actorTokensMaxDescriptor !== null,
     actorTokensMaxValue: actorTokensMaxDescriptor ? actorTokensMaxDescriptor.value : undefined,
-    tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+    tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_LEDGER_STATE_INVALID',
+    tokenTransitionInputErrorCode: 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
   });
   if (!prepared.affordable) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
