@@ -320,11 +320,14 @@ for (const scenario of [
     defaultProfile: { rotationSlots: ['Heal'] }
   });
   legacy.selectAction(fixture.input);
-  const snapshot = legacy.snapshotState();
+  const priorState = legacy.snapshotState();
+  const snapshot = structuredClone(priorState);
   snapshot.actors['self:1'].supportTargetRule = 'highest_applied_heal';
   assert.throws(() => legacy.restoreState(snapshot),
     error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
     'legacy state restore must not inject R391 applied-heal scoring');
+  assert.deepEqual(legacy.snapshotState(), priorState,
+    'rejecting an R391-only restored profile must leave the legacy policy state unchanged');
 }
 
 console.log('R824 R391 applied-Heal response passed: shared Engine scoring, robust unknown-state enumeration, exact own-data modifier binding, fail-closed evidence handling, and policy-state rollback.');
