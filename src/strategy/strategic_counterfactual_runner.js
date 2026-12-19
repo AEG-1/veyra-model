@@ -36,6 +36,8 @@ const R824_SET_CONSTRUCTOR = Set;
 const R824_SET_HAS = Set.prototype.has;
 const R824_SET_ADD = Set.prototype.add;
 const R824_REFLECT_APPLY = Reflect.apply;
+const R824_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const R824_ARRAY_PROTOTYPE = Array.prototype;
 const R824_TYPE_ERROR = TypeError;
 const R824_NUMBER_IS_FINITE = Number.isFinite;
 const R824_NUMBER_IS_INTEGER = Number.isInteger;
@@ -1118,7 +1120,7 @@ function validateTargetMarks(unit, index) {
     throw new R824_TYPE_ERROR(`${label} array descriptors could not be inspected`);
   }
   assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
-  if (arrayPrototype !== R824_ARRAY_CONSTRUCTOR.prototype
+  if (arrayPrototype !== R824_ARRAY_PROTOTYPE
       || !lengthDescriptor || !R824_OBJECT_HAS_OWN(lengthDescriptor, 'value')
       || !R824_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
@@ -1127,13 +1129,21 @@ function validateTargetMarks(unit, index) {
   const length = lengthDescriptor.value;
   let arrayKeys;
   try {
-    arrayKeys = R824_OBJECT_KEYS(targetMarks);
+    arrayKeys = R824_REFLECT_OWN_KEYS(targetMarks);
   } catch (_arrayKeysError) {
     throw new R824_TYPE_ERROR(`${label} keys could not be inspected`);
   }
   assertR824ValidationIntrinsicsIntact(index, 'targetMarks');
-  if (arrayKeys.length !== length) {
-    throw new R824_TYPE_ERROR(`${label} must be dense and contain no enumerable side fields`);
+  if (arrayKeys.length !== length + 1) {
+    throw new R824_TYPE_ERROR(`${label} must be dense with no extra own keys`);
+  }
+  for (let keyIndex = 0; keyIndex < arrayKeys.length; keyIndex += 1) {
+    const key = arrayKeys[keyIndex];
+    if (key === 'length') continue;
+    if (typeof key !== 'string' || !/^(?:0|[1-9]\\d*)$/.test(key)
+        || R824_NUMBER_CONSTRUCTOR(key) >= length) {
+      throw new R824_TYPE_ERROR(`${label} must contain only dense numeric own keys`);
+    }
   }
 
   const expectedKeys = ['applierId', 'multiplier', 'source', 'turns'];
@@ -1159,7 +1169,7 @@ function validateTargetMarks(unit, index) {
     let markKeys;
     try {
       markPrototype = R824_OBJECT_GET_PROTOTYPE_OF(mark);
-      markKeys = R824_OBJECT_KEYS(mark);
+      markKeys = R824_REFLECT_OWN_KEYS(mark);
     } catch (_markReflectionError) {
       throw new R824_TYPE_ERROR(`${markLabel} descriptors could not be inspected`);
     }
@@ -1171,7 +1181,8 @@ function validateTargetMarks(unit, index) {
     for (let keyIndex = 0; keyIndex < markKeys.length; keyIndex += 1) {
       let recognized = false;
       for (let expectedIndex = 0; expectedIndex < expectedKeys.length; expectedIndex += 1) {
-        if (markKeys[keyIndex] === expectedKeys[expectedIndex]) recognized = true;
+        if (typeof markKeys[keyIndex] === 'string'
+            && markKeys[keyIndex] === expectedKeys[expectedIndex]) recognized = true;
       }
       if (!recognized) {
         throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
@@ -1340,6 +1351,8 @@ function r824ValidationIntrinsicsIntact() {
     && R824_SET_CONSTRUCTOR.prototype.has === R824_SET_HAS
     && R824_SET_CONSTRUCTOR.prototype.add === R824_SET_ADD
     && R824_REFLECT_CONSTRUCTOR.apply === R824_REFLECT_APPLY
+    && R824_REFLECT_CONSTRUCTOR.ownKeys === R824_REFLECT_OWN_KEYS
+    && R824_ARRAY_CONSTRUCTOR.prototype === R824_ARRAY_PROTOTYPE
     && R824_NUMBER_CONSTRUCTOR.isFinite === R824_NUMBER_IS_FINITE
     && R824_NUMBER_CONSTRUCTOR.isInteger === R824_NUMBER_IS_INTEGER
     && R824_NUMBER_CONSTRUCTOR.isSafeInteger === R824_NUMBER_IS_SAFE_INTEGER;
