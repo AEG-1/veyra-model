@@ -1477,9 +1477,8 @@ const aegisObservedLogIds = [];
     if (currentStatusStateKnown) continue;
 
     // Preserve every valid event for this mechanic/recipient, including rows
-    // that cannot be patched. A repeated or partially-known event set must
-    // suppress a single-row sensitivity rather than letting a later row vanish
-    // and making the first event look like the only possible refresh.
+    // that cannot be patched. An upper-envelope sensitivity is eligible only
+    // when every row is known and the full set remains in R246's source log order.
     const sensitivityKey = liveMechanicsJsonStringify([row.effect, recipientId]);
     let sensitivity = liveMechanicsMapGet(statusSensitivityByMechanicRecipient, sensitivityKey);
     if (!sensitivity) {
@@ -1649,14 +1648,14 @@ const aegisObservedLogIds = [];
             evidenceRefs,
             patches: [burnPatch(durationFullTurns, true, false)]
           },
-          ...(event.durationFullTurns > 1 ? [{
+          ...(durationFullTurns > 1 ? [{
             id: 'one-recipient-owner-turn-already-consumed',
-            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
-              + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
+            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed after the maximum-duration application, leaving '
+              + (durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [burnPatch(event.durationFullTurns - 1, true, false)]
+            patches: [burnPatch(durationFullTurns - 1, true, false)]
           }] : []),
           {
             id: 'final-action-penalty-pending',
