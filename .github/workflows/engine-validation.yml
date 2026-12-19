@@ -199,6 +199,7 @@ jobs:
           path: |
             build/module-registry.json
             SHA256SUMS_SOURCE.txt
+            data/r173_simulator_identity.json
             build/SHA256SUMS_DIST.txt
             work/CURRENT_ENGINE.json
           if-no-files-found: error
