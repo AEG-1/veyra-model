@@ -8654,21 +8654,47 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       oathshieldTransactionFailure('id', 'identity_changed_after_preflight');
     }
   };
-  const capture = (target, field, expectedValue, nextValue) => {
+  const capture = (target, field, expectedValue, nextValue,
+    { allowAbsent = false, allowNullish = false } = {}) => {
     let descriptor;
     try {
       descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
     } catch (_reflectionError) {
       oathshieldTransactionFailure(field, 'reflection_failure');
     }
-    if (!descriptor) oathshieldTransactionFailure(field, 'missing_own_data');
+    if (!descriptor) {
+      if (!allowAbsent) oathshieldTransactionFailure(field, 'missing_own_data');
+      const inherited = effectsHasInheritedOwnDescriptor(target, field);
+      if (inherited.status !== 'absent') {
+        oathshieldTransactionFailure(field,
+          inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited_property');
+      }
+      let extensible = false;
+      try {
+        extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(target);
+      } catch (_reflectionError) {
+        oathshieldTransactionFailure(field, 'reflection_failure');
+      }
+      assertIdentity();
+      if (!extensible) oathshieldTransactionFailure(field, 'not_extensible');
+      // Assignment to an absent own field creates the ordinary data
+      // descriptor. Rollback deletes only this transaction-created property.
+      const expected = {
+        value: nextValue, writable: true, enumerable: true, configurable: true
+      };
+      entries.push({ target, field, before: null, expected });
+      return;
+    }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
       oathshieldTransactionFailure(field, 'accessor');
     }
     if (descriptor.writable !== true) {
       oathshieldTransactionFailure(field, 'not_writable');
     }
-    if (!EFFECTS_OBJECT_IS(descriptor.value, expectedValue)) {
+    const valueMatches = allowNullish
+      ? descriptor.value == null
+      : EFFECTS_OBJECT_IS(descriptor.value, expectedValue);
+    if (!valueMatches) {
       oathshieldTransactionFailure(field, 'destination_changed_after_preflight');
     }
     const before = {
@@ -8699,7 +8725,9 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
   let writeAttempted = false;
   try {
     capture(recipient, 'shield', expectedShield, nextShield);
-    capture(recipient, 'oathShieldLayer', expectedLayer, nextLayer);
+    capture(recipient, 'oathShieldLayer', expectedLayer, nextLayer, {
+      allowAbsent: true, allowNullish: expectedLayer == null
+    });
     capture(owner, 'oathShieldCooldown', expectedCooldown, nextCooldown);
 
     // Recheck the complete read-set twice before the first write. A later
@@ -8737,7 +8765,11 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       for (let index = entries.length - 1; index >= 0; index -= 1) {
         const entry = entries[index];
         try {
-          EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.before);
+          if (entry.before === null) {
+            EFFECTS_REFLECT_DELETE_PROPERTY(entry.target, entry.field);
+          } else {
+            EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.before);
+          }
         } catch (_rollbackError) {
           // The full descriptor postcondition below decides whether rollback
           // actually succeeded; Proxy traps may throw after restoring a field.
