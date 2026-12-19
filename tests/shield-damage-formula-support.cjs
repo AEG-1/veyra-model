@@ -2150,8 +2150,11 @@ async function main() {
     assert.throws(
       () => resolveEngineShieldAccessorProbe(attacker, defender),
       error => error instanceof TypeError
-        && error.message === 'targetBase must be a finite number',
-      'resolveAttack must reject a non-finite derived damage operand at the shared arithmetic boundary'
+        && error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
+        && error.unitRole === 'attacker'
+        && error.field === 'attackCore'
+        && error.reason === 'non_finite',
+      'resolveAttack must reject a non-finite raw actor stat before any derived damage arithmetic'
     );
     assert.deepEqual(
       [attacker, defender],
