@@ -231,6 +231,335 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied').value, false);
 }
 
+// Owner-end receipts use the already-validated snapshots and Party AP
+// commit result. A caller Proxy must not get a second chance to throw after
+// the owner-end DoT/phase/Party AP state has advanced.
+{
+  const target = makeTarget('poison-owner-end-no-postcommit-receipt-reads', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 2,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-receipt-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30,
+    shield: 15,
+    reviveShieldAmount: 15,
+    reviveShieldTurns: 1
+  });
+  const preflightFields = new Set([
+    'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer'
+  ]);
+  const receiptOnlyFields = new Set([
+    'oathShieldCooldown',
+    'partyArmorPenTurns', 'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
+    'shield', 'reviveShieldTurns', 'reviveShieldAmount'
+  ]);
+  const getCalls = Object.create(null);
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      const field = String(key);
+      if (preflightFields.has(field)) {
+        getCalls[field] = (getCalls[field] || 0) + 1;
+        if (getCalls[field] > 1) {
+          throw new Error('owner-end receipt must reuse the preflight snapshot for ' + field);
+        }
+      }
+      if (receiptOnlyFields.has(field)) {
+        getCalls[field] = (getCalls[field] || 0) + 1;
+        throw new Error('owner-end receipt must not reread caller state for ' + field);
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+
+  const result = api.effects.advanceOwnerTurn(proxy);
+  for (const field of preflightFields) {
+    assert.equal(getCalls[field], 1,
+      field + ' may be read only by its existing preflight validator');
+  }
+  for (const field of receiptOnlyFields) {
+    assert.equal(getCalls[field] || 0, 0,
+      field + ' must come from a preflight snapshot or committed plan result');
+  }
+  assert.equal(result.oathShieldCooldown, 1);
+  assert.equal(result.manaShieldTurns, 0);
+  assert.equal(result.manaShieldLayer, null);
+  assert.equal(result.oathShieldLayer, null);
+  assert.equal(result.oathShieldExpired, 0);
+  assert.equal(result.reviveShieldExpired, 15);
+  assert.equal(result.partyArmorPenTurns, 1);
+  assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(result.partyArmorPenApplierId, 'owner-turn-receipt-caster');
+  assert.equal(result.dotDurationAfter.poisonTurns, 0);
+  assert.equal(result.dotOwnerStartTicksApplied, false);
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.dotOwnerStartTicksApplied, false);
+  assert.equal(target.oathShieldCooldown, 1);
+  assert.equal(target.partyArmorPenTurns, 1);
+  assert.equal(target.shield, 0);
+  assert.equal(target.reviveShieldTurns, 0);
+  assert.equal(target.reviveShieldAmount, 0);
+}
+
+// A Party AP setter callback may not replace the already-snapshotted Oath
+// cooldown and let the finalizer decrement a different value. The Party AP
+// ledger and owner-turn DoT prelude must roll back together when this
+// cross-field mutation is observed during the transactional write pass.
+{
+  const target = makeTarget('owner-turn-cooldown-cross-field-mutation', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownMutated = false;
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'dotOwnerStartTicksApplied' && !cooldownMutated) {
+        cooldownMutated = true;
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...cooldownDescriptor, value: 99
+        });
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownMutated, true,
+    'the DoT phase-marker writer must exercise a callback after the initial cooldown snapshot');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the callback-mutated cooldown must be restored to its original descriptor value');
+  assert.equal(target.poisonTurns, 1,
+    'the DoT duration must roll back when the cooldown read-set changes');
+  assert.equal(target.poisoned, true,
+    'the legacy Poison projection must roll back with its duration');
+  assert.equal(target.dotOwnerStartTicksApplied, true,
+    'the one-shot owner-start marker must roll back with the DoT pair');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'Party AP must not commit after the owner-turn read-set changes');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+}
+
+// The Oath cooldown decrement is the first staged write in the shared
+// transaction. Rejecting it must roll back the already-applied DoT/phase
+// prelude before any Party AP field is allowed to commit.
+{
+  const target = makeTarget('owner-turn-cooldown-write-transaction', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-write-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownWriteRejected = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'oathShieldCooldown' && !cooldownWriteRejected) {
+        cooldownWriteRejected = true;
+        return false;
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'write_failure');
+  assert.equal(cooldownWriteRejected, true,
+    'the cooldown must be committed through the shared transaction writer');
+  assert.equal(target.oathShieldCooldown, 1,
+    'a failed cooldown write must preserve its original value');
+  assert.equal(target.poisonTurns, 1,
+    'a failed cooldown write must restore the Poison duration');
+  assert.equal(target.poisoned, true,
+    'a failed cooldown write must restore the legacy Poison projection');
+  assert.equal(target.dotOwnerStartTicksApplied, true,
+    'a failed cooldown write must restore the one-shot owner-start marker');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'a failed cooldown write must roll back the Party AP clock');
+  assert.equal(target.partyArmorPenBuff, 20,
+    'a failed cooldown write must roll back the Party AP contribution');
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-write-caster',
+    'a failed cooldown write must preserve Party AP ownership');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30,
+    'a failed cooldown write must restore the aggregate armor penetration');
+}
+
+// The cooldown write must precede Party AP writes. If a later Party AP
+// defineProperty callback changes the cooldown, the transaction must detect
+// it and roll back both the cooldown and the Party AP ledger.
+{
+  const target = makeTarget('owner-turn-cooldown-party-ap-cross-write', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-applier',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownMutated = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && !cooldownMutated) {
+        cooldownMutated = true;
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...cooldownDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownMutated, true,
+    'the Party AP writer must run after the cooldown has been staged');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the transaction must restore cooldown after a later Party AP callback mutates it');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the Party AP clock must roll back with the cooldown');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-applier');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison decrement must roll back with the Party AP transaction');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// Miracle Thread is a later callback-capable owner-turn write. It must
+// share the cooldown/Party AP transaction so its Proxy callback cannot mutate
+// the already-staged cooldown and leave a partial owner-turn receipt.
+{
+  const target = makeTarget('owner-turn-miracle-thread-cross-field-transaction', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    miracleThreadHealCut: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-miracle-thread-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let miracleThreadCallbackCount = 0;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'miracleThreadHealCut') {
+        miracleThreadCallbackCount += 1;
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...cooldownDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.ok(miracleThreadCallbackCount >= 2,
+    'the Miracle Thread Proxy trap must run during commit and rollback');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the transaction must restore cooldown after the Miracle Thread callback mutates it');
+  assert.equal(target.miracleThreadHealCut, 1,
+    'the transaction must roll back the Miracle Thread decrement');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the transaction must roll back the Party AP clock');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-miracle-thread-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison decrement must roll back with Miracle Thread');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// A callback from an earlier staged write must not mutate a later
+// staged source and have that mutation silently overwritten by the next
+// write. Verify the complete mixed before/after read-set between writes.
+{
+  const target = makeTarget('owner-turn-cooldown-write-mutates-miracle-thread', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    miracleThreadHealCut: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-staged-write-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownWriteCallback = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'oathShieldCooldown' && !cooldownWriteCallback) {
+        cooldownWriteCallback = true;
+        const miracleDescriptor = Object.getOwnPropertyDescriptor(inner, 'miracleThreadHealCut');
+        Object.defineProperty(inner, 'miracleThreadHealCut', {
+          ...miracleDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownWriteCallback, true,
+    'the first staged cooldown write must exercise the later-field callback');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the cooldown transaction must roll back after mutating a later staged field');
+  assert.equal(target.miracleThreadHealCut, 1,
+    'the callback-mutated Miracle Thread counter must be restored, not overwritten');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'Party AP must not commit after an earlier staged write mutates a later source');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-staged-write-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison clock must roll back with the staged-field transaction');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.

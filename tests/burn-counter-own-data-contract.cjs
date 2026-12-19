@@ -1210,4 +1210,39 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.dotOwnerStartTicksApplied, false);
 }
 
-console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
+// The owner-end receipt must reuse the captured Burn write value instead of
+// reading burnActionPending back through a caller Proxy after the tuple commit.
+{
+  const target = makeTarget('burn-owner-end-receipt-snapshot', {
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let burnActionPendingGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'burnActionPending') {
+        burnActionPendingGetCalls += 1;
+        throw new Error('owner-end receipt must not reread the caller Burn latch');
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+
+  const receipt = effects.advanceOwnerTurn(proxy);
+  assert.equal(burnActionPendingGetCalls, 0,
+    'owner-end validation, commit and receipt must not invoke Proxy [[Get]] for the Burn latch');
+  assert.equal(target.burnTurns, 0,
+    'owner-end must commit the captured one-turn Burn decrement');
+  assert.equal(target.burnDamagePenaltyActive, false,
+    'owner-end must clear the outgoing penalty when the captured clock expires');
+  assert.equal(target.burnActionPending, false,
+    'owner-end must clear the pending action latch');
+  assert.equal(receipt.burnActionPending, false,
+    'the receipt must report the exact committed Burn latch without a post-commit caller read');
+  assert.equal(receipt.dotDurationAfter.burnTurns, 0,
+    'the duration receipt must report the same committed Burn clock');
+}
+
+console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, snapshot-backed receipts, no getter execution and no partial mutation.');
