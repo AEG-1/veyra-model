@@ -1604,7 +1604,7 @@ export function createVeyraBrowserShadowHost({
             const rank = boundedDiagnosticInteger(ownDataValue(row, 'rank'), 1, 10000);
             const score = ownDataValue(row, 'worstCaseScore');
             const handle = ownDataValue(row, 'candidateHandle');
-            if (candidateIndex === null || candidateIndexForHandle(handle) !== candidateIndex
+            if (candidateIndex === null || mapHandle(handle) !== candidateIndex
                 || rank === null || !hostNumberIsFinite(score)
                 || HOST_MATH_ABS(score) > 1000000000) continue;
             candidateRankings.push(HOST_OBJECT_FREEZE({
