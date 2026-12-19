@@ -916,4 +916,80 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   assert.equal(publishedRow.turns, 4);
 }
 
+// Timed modifier filtering also pins the consumed row fields. A late
+// callback cannot reclassify a recipient-owned clock as applier-owned after
+// the owner-turn snapshot and still let the stale decrement commit.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-applier-id-drift', 'ally', [row]);
+  const originalEffects = target.effects;
+  target.dotOwnerStartTicksApplied = true;
+  let published = false;
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !published) {
+        published = true;
+        Object.defineProperty(row, 'applierId', {
+          ...Object.getOwnPropertyDescriptor(row, 'applierId'),
+          value: 'other-caster'
+        });
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'applierId'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true);
+  assert.strictEqual(target.effects, originalEffects);
+  assert.equal(row.turns, 2,
+    'the original recipient clock is not decremented after its owner changes');
+  assert.equal(row.applierId, 'other-caster',
+    'the caller-published ownership change remains visible after rejection');
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// A zero-turn row is filtered from the next effects parent. Its duration
+// descriptor therefore remains a source read (not a write target): if a later
+// owner-turn callback reactivates it, reject before publishing the stale
+// filtered array so the caller's live row remains reachable.
+{
+  const row = timedRow(0, null);
+  const target = fighter('timed-recipient-zero-row-reactivation', 'ally', [row]);
+  const originalEffects = target.effects;
+  target.dotOwnerStartTicksApplied = true;
+  let reactivated = false;
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !reactivated) {
+        reactivated = true;
+        Object.defineProperty(row, 'turns', {
+          ...Object.getOwnPropertyDescriptor(row, 'turns'),
+          value: 1
+        });
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(reactivated, true);
+  assert.strictEqual(target.effects, originalEffects);
+  assert.strictEqual(target.effects[0], row);
+  assert.equal(row.turns, 1,
+    'the caller-published active clock remains reachable after the transaction aborts');
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');

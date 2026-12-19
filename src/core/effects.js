@@ -10446,6 +10446,40 @@ function inspectTimedModifierSourceArrays(plans, mismatchReason) {
         };
       }
     }
+
+    // Filter decisions also depend on row fields that may not be write targets
+    // (for example, a zero-turn row is omitted, and a positive applier-owned
+    // row is retained). Pin those consumed descriptors too, otherwise a later
+    // callback could reactivate an omitted row or reclassify an owner clock
+    // without changing the source array's indexed slot.
+    const sourceEffectFields = plan.sourceEffectFields || [];
+    for (let fieldIndex = 0; fieldIndex < sourceEffectFields.length; fieldIndex += 1) {
+      const expected = sourceEffectFields[fieldIndex];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(expected.effect, expected.field);
+      } catch (_reflectionError) {
+        return {
+          write: { unitIndex: plan.unitIndex, effectIndex: expected.effectIndex, field: expected.field },
+          reason: mismatchReason
+        };
+      }
+      if (!timedModifierDescriptorMatches(current, expected.descriptor)) {
+        return {
+          write: { unitIndex: plan.unitIndex, effectIndex: expected.effectIndex, field: expected.field },
+          reason: mismatchReason
+        };
+      }
+      if (expected.descriptor === null) {
+        const inherited = effectsHasInheritedOwnDescriptor(expected.effect, expected.field);
+        if (inherited.status !== 'absent') {
+          return {
+            write: { unitIndex: plan.unitIndex, effectIndex: expected.effectIndex, field: expected.field },
+            reason: mismatchReason
+          };
+        }
+      }
+    }
   }
   return null;
 }
@@ -10767,6 +10801,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   const nextEffects = [];
   const counterUpdates = [];
   const sourceEffectsSlots = [];
+  const sourceEffectFields = [];
   for (let effectIndex = 0; effectIndex < lengthDescriptor.value; effectIndex += 1) {
     const slot = readTimedModifierOwnField(effectRows, EFFECTS_STRING_CONSTRUCTOR(effectIndex), unitIndex, effectIndex);
     if (!slot.present) {
@@ -10786,19 +10821,33 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
     if (!turnsField.present) {
       // Preserve the old filter behavior for rows with no duration; inherited
       // duration values are rejected by readTimedModifierOwnField().
+      effectsAppendArrayValue(sourceEffectFields, {
+        effect, effectIndex, field: 'turns', descriptor: turnsField.descriptor
+      });
       continue;
     }
     const turns = turnsField.value;
     if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
       throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_nonnegative_safe_integer');
     }
-    if (turns === 0) continue;
+    if (turns === 0) {
+      effectsAppendArrayValue(sourceEffectFields, {
+        effect, effectIndex, field: 'turns', descriptor: turnsField.descriptor
+      });
+      continue;
+    }
 
     const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
+    effectsAppendArrayValue(sourceEffectFields, {
+      effect, effectIndex, field: 'applierId', descriptor: applierField.descriptor
+    });
     if (applierField.value != null) {
       if (!isValidTimedModifierApplierId(applierField.value)) {
         throw timedModifierStateError(unitIndex, effectIndex, 'applierId', 'invalid_identity');
       }
+      effectsAppendArrayValue(sourceEffectFields, {
+        effect, effectIndex, field: 'turns', descriptor: turnsField.descriptor
+      });
       effectsAppendArrayValue(nextEffects, effect);
       continue;
     }
@@ -10829,7 +10878,8 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
     effectsDescriptor: effectsField.descriptor,
     sourceEffectsArray: effectRows,
     sourceEffectsLengthDescriptor: lengthDescriptor,
-    sourceEffectsSlots
+    sourceEffectsSlots,
+    sourceEffectFields
   };
 }
 
