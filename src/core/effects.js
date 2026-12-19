@@ -9069,11 +9069,6 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
               && rollbackFailureField === null) {
             rollbackFailureField = entry.field;
           }
-          try {
-            assertIdentity();
-          } catch (_identityError) {
-            if (rollbackFailureField === null) rollbackFailureField = 'id';
-          }
         }
       }
       if (rollbackFailureField !== null) {
