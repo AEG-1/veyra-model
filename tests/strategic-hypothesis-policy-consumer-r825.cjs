@@ -4005,7 +4005,36 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     ),
   /own-data property/);
   assert.equal(accessorReads, 0,
-    'the pre-scorer outcome expansion rejects accessor-backed candidates without invoking them');
+    'the pre-scorer outcome expansion rejects accessor-backed skill identity without invoking it');
+
+  // R422 readiness metadata is independent of R445 candidate outcome
+  // inference. An otherwise supported Spellbreaker candidate may carry a
+  // page-private readiness descriptor with unavailable/accessor-backed
+  // cooldown state; the R267 expander must not traverse or gate on it.
+  {
+    let readinessGetterCalls = 0;
+    const withReadiness = spellbreakerCandidate('r267-readiness-opaque-target', 91);
+    const readinessMetadata = {};
+    Object.defineProperty(readinessMetadata, 'cooldownRemaining', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        readinessGetterCalls += 1;
+        throw new Error('R267 must not traverse unrelated R422 readiness metadata');
+      }
+    });
+    withReadiness.currentViewerSkillDescriptor = {
+      descriptor: { descriptorMetadata: readinessMetadata }
+    };
+    const readinessIndependentExpansion =
+      LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+        riderHypothesisSet, [withReadiness], riderActor.id
+      );
+    assert.equal(readinessIndependentExpansion.status, 'expanded');
+    assert.equal(readinessIndependentExpansion.addedGroupCount, 1);
+    assert.equal(readinessGetterCalls, 0,
+      'R267 must leave page-private R422 readiness metadata to its dedicated consumer');
+  }
 
   // A per-world provider can add candidates that were not present in the
   // baseline legalActions array. Until those provider-owned candidates join
