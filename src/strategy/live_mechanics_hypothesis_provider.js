@@ -1931,7 +1931,7 @@ const aegisObservedLogIds = [];
 
   function snapshotRosterForHypothesisMaterializer(roster) {
     if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
-    const output = new Array(roster.length);
+    const output = [];
     for (let rowIndex = 0; rowIndex < roster.length; rowIndex += 1) {
       const rowDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_MECHANICS_STRING(rowIndex));
       if (!rowDescriptor || !hasOwnDataDescriptorValue(rowDescriptor)
