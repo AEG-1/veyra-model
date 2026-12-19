@@ -80,6 +80,73 @@ for (const turns of [0, -1, 1.5, NaN, Infinity, -Infinity, '2', 2 ** 54]) {
   assert.equal(target.burnActionPending, false);
 }
 
+// Bind the cleanse receipt recipient before the two latches commit. A Proxy
+// get trap on id must not throw after the state transition has succeeded.
+{
+  const raw = makeTarget('burn-cleanse-id-get-trap', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  let idGetCalls = 0;
+  const target = new Proxy(raw, {
+    get(inner, field, receiver) {
+      if (field === 'id') {
+        idGetCalls += 1;
+        throw new Error('recipient id getter must not run');
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+  const result = effects.cleanseBurnDamagePenalty(target, { source: 'proxy-contract' });
+  assert.equal(result.recipientId, 'burn-cleanse-id-get-trap');
+  assert.equal(idGetCalls, 0, 'receipt uses the pre-commit own-data identity');
+  assert.equal(raw.burnTurns, 2);
+  assert.equal(raw.burnDamagePenaltyActive, false);
+  assert.equal(raw.burnActionPending, false);
+}
+
+// A caller-owned latch Proxy can republish recipient identity after the
+// receipt snapshot. The cleanse must reject that stale identity and restore
+// only its own Burn writes, preserving the competing ID publication.
+{
+  const raw = makeTarget('burn-cleanse-id-drift', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  const originalId = Object.getOwnPropertyDescriptor(raw, 'id');
+  let idChanged = false;
+  const target = new Proxy(raw, {
+    set(inner, field, value) {
+      if (field === 'burnDamagePenaltyActive' && !idChanged) {
+        idChanged = true;
+        Reflect.defineProperty(inner, 'id', {
+          ...originalId,
+          value: 'burn-cleanse-id-republished'
+        });
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+
+  assert.throws(() => effects.cleanseBurnDamagePenalty(target, {
+    source: 'proxy-identity-drift-contract'
+  }), error => error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+    && error.field === 'id'
+    && error.reason === 'identity_changed_after_preflight');
+  assert.equal(idChanged, true,
+    'the competing recipient identity must be published from the actual latch write');
+  assert.equal(raw.id, 'burn-cleanse-id-republished',
+    'rollback must preserve the caller-published recipient identity');
+  assert.equal(raw.burnTurns, 2,
+    'a rejected recipient-identity transaction must not clear the Burn clock');
+  assert.equal(raw.burnDamagePenaltyActive, true,
+    'a rejected recipient-identity transaction must restore the active damage penalty');
+  assert.equal(raw.burnActionPending, true,
+    'a rejected recipient-identity transaction must restore the pending action latch');
+}
+
 // The two state latches are explicit booleans, not merely writable slots.
 for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPending', 'false']]) {
   const target = makeTarget('burn-invalid-latch-' + field, { [field]: invalid });
