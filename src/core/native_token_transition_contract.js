@@ -359,6 +359,15 @@ function isNonEmptyString(value) {
     && REFLECT_APPLY(STRING_TRIM, value, []).length > 0;
 }
 
+function appendOwnArrayValues(target, ...items) {
+  for (let index = 0; index < items.length; index += 1) {
+    const key = REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [target.length]);
+    DEFINE_PROPERTY(target, key, {
+      value: items[index], enumerable: true, configurable: true, writable: true
+    });
+  }
+}
+
 function isSha256Hex(value) {
   if (typeof value !== 'string' || value.length !== 64) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -595,7 +604,7 @@ function ownEnumerableDataValue(record, field, label) {
 function ownStringArray(record, field, label, readSets) {
   const value = ownEnumerableDataValue(record, field, label);
   const readSet = captureOwnStringArrayReadSet(value, label);
-  readSets.push(readSet);
+  appendOwnArrayValues(readSets, readSet);
   return readSet.values;
 }
 
@@ -639,12 +648,12 @@ function validateCurrentViewerSkillDescriptorCost({
   const bindingReadSet = captureOwnDataReadSet(
     actionViewerDescriptor, ['schema', 'identity', 'source', 'descriptor'], label
   );
-  readSets.push(bindingReadSet);
+  appendOwnArrayValues(readSets, bindingReadSet);
   const evidenceReadSet = captureOwnDataReadSet(
     evidenceDescriptor, ['source', 'descriptorSchema', 'sourceFieldsPresent', 'identity'],
     'legalityEvidence.currentViewerSkillDescriptor'
   );
-  readSets.push(evidenceReadSet);
+  appendOwnArrayValues(readSets, evidenceReadSet);
 
   const binding = bindingReadSet.values;
   const evidence = evidenceReadSet.values;
@@ -666,7 +675,7 @@ function validateCurrentViewerSkillDescriptorCost({
   const skillDescriptorReadSet = captureOwnDataReadSet(
     skillDescriptor, ['name', 'descriptorMetadata'], label + '.descriptor'
   );
-  readSets.push(skillDescriptorReadSet);
+  appendOwnArrayValues(readSets, skillDescriptorReadSet);
   const row = skillDescriptorReadSet.values;
   const metadata = row.descriptorMetadata;
   if (!metadata || typeof metadata !== 'object' || ARRAY_IS_ARRAY(metadata)) {
@@ -676,7 +685,7 @@ function validateCurrentViewerSkillDescriptorCost({
     metadata, ['schema', 'descriptorSchema', 'sourceFieldsPresent', 'rawDescriptor'],
     label + '.descriptor.descriptorMetadata'
   );
-  readSets.push(metadataReadSet);
+  appendOwnArrayValues(readSets, metadataReadSet);
   const metadataValues = metadataReadSet.values;
   if (metadataValues.schema !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.schema', 'schema_mismatch');
@@ -694,24 +703,24 @@ function validateCurrentViewerSkillDescriptorCost({
   const rawDescriptorReadSet = captureOwnDataReadSet(
     rawDescriptor, ['name', 'cost'], label + '.descriptor.descriptorMetadata.rawDescriptor'
   );
-  readSets.push(rawDescriptorReadSet);
+  appendOwnArrayValues(readSets, rawDescriptorReadSet);
   const raw = rawDescriptorReadSet.values;
 
   const actionReadSet = captureOwnDataReadSet(
     action, ['skill', 'tokenTransition'], 'action'
   );
-  readSets.push(actionReadSet);
+  appendOwnArrayValues(readSets, actionReadSet);
   const sourceTransitionReadSet = captureTokenTransitionReadSet(
     actionReadSet.values.tokenTransition, 'action.tokenTransition'
   );
   const preparedTransitionReadSet = captureTokenTransitionReadSet(transition, 'transition');
-  readSets.push(sourceTransitionReadSet, preparedTransitionReadSet);
+  appendOwnArrayValues(readSets, sourceTransitionReadSet, preparedTransitionReadSet);
   const skill = actionReadSet.values.skill;
   if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
     tokenReadinessFailure('action.skill', 'missing_or_invalid');
   }
   const skillReadSet = captureOwnDataReadSet(skill, ['name', 'cost'], 'action.skill');
-  readSets.push(skillReadSet);
+  appendOwnArrayValues(readSets, skillReadSet);
   const skillValues = skillReadSet.values;
   if (!isNonEmptyString(raw.name) || raw.name !== row.name || row.name !== skillValues.name) {
     tokenReadinessFailure(label + '.descriptor.name', 'skill_name_binding_mismatch');
@@ -794,7 +803,7 @@ function validateNativeTokenReadinessEvidence({
       actionViewerDescriptor, ['schema', 'identity', 'source', 'descriptor'],
       'currentViewerSkillDescriptor'
     );
-    descriptorReadSets.push(sidecarReadSet);
+    appendOwnArrayValues(descriptorReadSets, sidecarReadSet);
     if (sidecarReadSet.values.identity !== actionViewerIdentityDescriptor.value) {
       tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'source_changed_during_snapshot');
     }
@@ -836,7 +845,7 @@ function validateNativeTokenReadinessEvidence({
       ? ['legalityEvidence', 'actorId', 'skill', 'tokenTransition']
       : ['currentViewerSkillDescriptor', 'legalityEvidence', 'actorId', 'skill', 'tokenTransition'];
     const actionReadSet = captureOwnDataReadSet(action, actionFields, 'action');
-    descriptorReadSets.push(actionReadSet);
+    appendOwnArrayValues(descriptorReadSets, actionReadSet);
     if (!sidecarProvided
         && actionReadSet.values.currentViewerSkillDescriptor !== actionViewerDescriptor) {
       tokenReadinessFailure('currentViewerSkillDescriptor', 'source_changed_during_snapshot');
@@ -923,7 +932,7 @@ function validateNativeTokenReadinessEvidence({
       const decisionBindingReadSet = captureOwnDataReadSet(decisionBinding, [
         'providerId', 'decisionKey', 'decisionStateSha256', 'invocation', 'providerConfigSha256'
       ], 'runtimeDecisionBinding');
-      descriptorReadSets.push(decisionBindingReadSet);
+      appendOwnArrayValues(descriptorReadSets, decisionBindingReadSet);
       if (decisionBindingReadSet.values.providerId !== providerId
           || decisionBindingReadSet.values.decisionKey !== decisionKey
           || decisionBindingReadSet.values.decisionStateSha256 !== decisionStateSha256
@@ -932,7 +941,7 @@ function validateNativeTokenReadinessEvidence({
         tokenReadinessFailure('runtimeDecisionBinding', 'source_changed_during_snapshot');
       }
       const actorIdReadSet = captureOwnDataReadSet(action, ['actorId'], 'action');
-      descriptorReadSets.push(actorIdReadSet);
+      appendOwnArrayValues(descriptorReadSets, actorIdReadSet);
       if (actorIdReadSet.values.actorId !== actionActorId) {
         tokenReadinessFailure('action.actorId', 'source_changed_during_snapshot');
       }
@@ -991,7 +1000,7 @@ function validateNativeTokenReadinessEvidence({
   const nestedIdentityReadSet = captureOwnDataReadSet(
     currentViewerIdentity, identityFields, 'currentViewerSkillDescriptor.identity'
   );
-  descriptorReadSets.push(nestedIdentityReadSet);
+  appendOwnArrayValues(descriptorReadSets, nestedIdentityReadSet);
   if (nestedIdentityReadSet.values.matchId !== matchId
       || nestedIdentityReadSet.values.lastLogId !== lastLogId
       || nestedIdentityReadSet.values.turnNo !== turnNo
@@ -1007,7 +1016,7 @@ function validateNativeTokenReadinessEvidence({
     const topLevelIdentityReadSet = captureOwnDataReadSet(
       topLevelIdentity, identityFields, 'action.currentViewerSkillDescriptor.identity'
     );
-    descriptorReadSets.push(topLevelIdentityReadSet);
+    appendOwnArrayValues(descriptorReadSets, topLevelIdentityReadSet);
     for (let identityIndex = 0; identityIndex < identityFields.length; identityIndex += 1) {
       const field = identityFields[identityIndex];
       if (topLevelIdentityReadSet.values[field] !== nestedIdentityReadSet.values[field]) {
@@ -1028,7 +1037,7 @@ function validateNativeTokenReadinessEvidence({
     legalityEvidence, ['runtimeDecisionBinding', 'currentViewerSkillDescriptor', 'tokenCost'],
     'legalityEvidence'
   );
-  descriptorReadSets.push(legalityReadSet);
+  appendOwnArrayValues(descriptorReadSets, legalityReadSet);
   if (legalityReadSet.values.runtimeDecisionBinding !== decisionBinding
       || legalityReadSet.values.currentViewerSkillDescriptor !== currentViewerDescriptor) {
     tokenReadinessFailure('decisionSourceBinding', 'source_changed_during_snapshot');
@@ -1040,7 +1049,7 @@ function validateNativeTokenReadinessEvidence({
   const tokenCostReadSet = captureOwnDataReadSet(
     tokenCostEvidence, ['source', 'authority', 'readiness'], 'tokenCost'
   );
-  descriptorReadSets.push(tokenCostReadSet);
+  appendOwnArrayValues(descriptorReadSets, tokenCostReadSet);
   if (tokenCostReadSet.values.source !== 'data/skill_book.json'
       || tokenCostReadSet.values.authority !== 'canonical_fixed_game_rule') {
     tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
@@ -1053,7 +1062,7 @@ function validateNativeTokenReadinessEvidence({
     readiness, ['status', 'currentTokens', 'requiredTokens', 'remainingAfterCost', 'evidence'],
     'readiness'
   );
-  descriptorReadSets.push(readinessReadSet);
+  appendOwnArrayValues(descriptorReadSets, readinessReadSet);
   if (readinessReadSet.values.status !== 'satisfied') {
     tokenReadinessFailure('readiness', 'not_satisfied');
   }
@@ -1086,7 +1095,7 @@ function validateNativeTokenReadinessEvidence({
   const evidenceReadSet = captureOwnStringArrayReadSet(
     readinessReadSet.values.evidence, 'readiness.evidence'
   );
-  descriptorReadSets.push(evidenceReadSet);
+  appendOwnArrayValues(descriptorReadSets, evidenceReadSet);
   if (evidenceReadSet.values.length !== 2
       || evidenceReadSet.values[0] !== 'data/skill_book.json'
       || evidenceReadSet.values[1] !== 'data/skill_cost_reference_2026-11-06.json') {
@@ -1147,7 +1156,7 @@ function validateNativeTokenReadinessEvidence({
   // Bind candidate, identity, descriptor, readiness and prepared-ledger values
   // across the entire Proxy-capable read window. No later source-field callback
   // may change a previously-checked identity or cost and still pass.
-  descriptorReadSets.push(sourceReadSet, preparedReadSet);
+  appendOwnArrayValues(descriptorReadSets, sourceReadSet, preparedReadSet);
   confirmOwnDataReadSets(descriptorReadSets);
   return true;
 }
