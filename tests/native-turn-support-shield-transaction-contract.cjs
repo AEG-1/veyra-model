@@ -15,9 +15,9 @@ function makeActor(id, className = 'Paladin') {
   });
 }
 
-function prepare(actor) {
+function prepare(actor, roster = [actor]) {
   return api.nativeTurnPreparation.createNativeTurnLifecycle()
-    .prepareActorTurn([actor], actor.id);
+    .prepareActorTurn(roster, actor.id);
 }
 
 function makeReadOnlyOwnData(target, field, value = target[field]) {
@@ -483,7 +483,59 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
  }
 
 
- // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
+ // A Meteor target accessor must be rejected during Native input preflight,
+// before the support-shield transaction commits. The Effects resolver also
+// checks this boundary later, but that later check cannot be the first one:
+// otherwise a valid-looking getter could cause partial shield expiry first.
+{
+  const actor = makeActor('r567-meteor-target-accessor-owner');
+  effects.applyRadiantGuardShield(actor, {
+    applierId: actor.id, connectedHit: true
+  });
+  const target = effects.makeCombatant({
+    id: 'r567-meteor-target-accessor-enemy',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0
+  });
+  effects.meteorCast(actor, target, false);
+
+  const shieldBefore = actor.shield;
+  const layerBefore = structuredClone(actor.radiantGuardShieldLayer);
+  const queueBefore = structuredClone(actor.meteorQueue);
+  const dotMarkerBefore = actor.dotOwnerStartTicksApplied;
+  let aliveGetterCalls = 0;
+  Object.defineProperty(target, 'alive', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      aliveGetterCalls += 1;
+      return true;
+    }
+  });
+
+  assert.throws(
+    () => prepare(actor, [actor, target]),
+    error => error?.code === 'STRATEGY_METEOR_TARGET_STATE_INVALID'
+      && error.field === 'alive'
+      && error.reason === 'accessor',
+    'Native must reject the Meteor liveness accessor before owner-start shield writes'
+  );
+  assert.equal(aliveGetterCalls, 0,
+    'Meteor liveness preflight must inspect the own descriptor without invoking the getter');
+  assert.equal(actor.shield, shieldBefore,
+    'the failed Meteor preflight must not partially expire Radiant Guard');
+  assert.deepEqual(actor.radiantGuardShieldLayer, layerBefore,
+    'the failed Meteor preflight must preserve the source-owned Radiant Guard layer');
+  assert.deepEqual(actor.meteorQueue, queueBefore,
+    'the failed Meteor preflight must preserve the full pending queue');
+  assert.equal(actor.dotOwnerStartTicksApplied, dotMarkerBefore,
+    'the failed Meteor preflight must not consume the owner-start phase marker');
+}
+
+// Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
  // clock. The first recipient start decrements only the layer; after that turn
  // is finalized, the second recipient start expires the residual aggregate.
  // Keep the remote Saint applier and recipient distinct through both Native
