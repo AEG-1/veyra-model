@@ -510,6 +510,35 @@ for (const [name, overrides, expectedCode] of [
 // priority can be derived. Reject the direct helper before changing either
 // the recipient aggregate/layer or the owner's cooldown.
 {
+  const owner = fighter('oathshield-success-owner', 'ally');
+  const rawRecipient = fighter('oathshield-success-recipient', 'ally');
+  let layerCommitted = false;
+  let postCommitIdReads = 0;
+  const recipient = new Proxy(rawRecipient, {
+    get(target, key, receiver) {
+      if (key === 'id' && layerCommitted) {
+        postCommitIdReads += 1;
+        throw new Error('Oathshield receipt must not reread recipient id after commit');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    set(target, key, value, receiver) {
+      const result = Reflect.set(target, key, value, receiver);
+      if (key === 'oathShieldLayer' && result) layerCommitted = true;
+      return result;
+    }
+  });
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.equal(applied.activated, true);
+  assert.equal(applied.recipientId, rawRecipient.id);
+  assert.equal(postCommitIdReads, 0);
+  assert.equal(layerCommitted, true);
+  assert.equal(rawRecipient.shield, 12000);
+  assert.equal(rawRecipient.oathShieldLayer.remaining, 12000);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
+{
   const owner = fighter('oathshield-generic-overlap-owner', 'ally');
   const recipient = fighter('oathshield-generic-overlap-recipient', 'ally');
   recipient.shield = 25;
