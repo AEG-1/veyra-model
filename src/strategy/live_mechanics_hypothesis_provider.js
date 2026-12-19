@@ -56,13 +56,15 @@ function liveMechanicsArrayIncludes(array, value) {
   }
   return false;
 }
-function liveMechanicsArrayAppend(array, value) {
-  LIVE_MECHANICS_DEFINE_PROPERTY(array, array.length, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true
+function liveMechanicsArrayWrite(array, index, value) {
+  LIVE_MECHANICS_DEFINE_PROPERTY(array, String(index), {
+    value, enumerable: true, writable: true, configurable: true
   });
+  return value;
+}
+function liveMechanicsArrayAppend(array, value) {
+  liveMechanicsArrayWrite(array, array.length, value);
+  return array.length;
 }
 
 
@@ -724,7 +726,7 @@ const aegisObservedLogIds = [];
           }
         }
         if (!alreadyPresent) {
-          sourcePresentActiveAegisEvidenceRefs[sourcePresentActiveAegisEvidenceRefs.length] = evidenceRef;
+          liveMechanicsArrayAppend(sourcePresentActiveAegisEvidenceRefs, evidenceRef);
         }
       }
       continue;
@@ -773,7 +775,7 @@ const aegisObservedLogIds = [];
         for (let existingIndex = 0; existingIndex < remaining.length; existingIndex += 1) {
           if (remaining[existingIndex] === candidate) { duplicate = true; break; }
         }
-        if (!duplicate) remaining[remaining.length] = candidate;
+        if (!duplicate) liveMechanicsArrayAppend(remaining, candidate);
       }
       const options = remaining.map(actionsRemaining => ({
         id: actionsRemaining === 0 ? 'no-active-protection-at-current-cursor'
@@ -1046,7 +1048,7 @@ const aegisObservedLogIds = [];
       const evidenceRef = groupRefs[refIndex];
       if (!liveMechanicsSetHas(aegisOverkillEvidenceRefSet, evidenceRef)) {
         liveMechanicsSetAdd(aegisOverkillEvidenceRefSet, evidenceRef);
-        aegisOverkillEvidenceRefs[aegisOverkillEvidenceRefs.length] = evidenceRef;
+        liveMechanicsArrayAppend(aegisOverkillEvidenceRefs, evidenceRef);
       }
     }
   }
@@ -1054,7 +1056,7 @@ const aegisObservedLogIds = [];
     const evidenceRef = sourcePresentActiveAegisEvidenceRefs[refIndex];
     if (!liveMechanicsSetHas(aegisOverkillEvidenceRefSet, evidenceRef)) {
       liveMechanicsSetAdd(aegisOverkillEvidenceRefSet, evidenceRef);
-      aegisOverkillEvidenceRefs[aegisOverkillEvidenceRefs.length] = evidenceRef;
+      liveMechanicsArrayAppend(aegisOverkillEvidenceRefs, evidenceRef);
     }
   }
   aegisOverkillEvidenceRefs.sort();
@@ -1619,7 +1621,7 @@ const aegisObservedLogIds = [];
           }]
         }];
         for (let stacks = 1; stacks <= 3; stacks += 1) {
-          options[options.length] = {
+          liveMechanicsArrayAppend(options, {
             id: 'active-' + stacks + '-stack-at-' + activeDurationLabel,
             assumption: isMultiEvent
               ? 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the maximum same-response application duration ('
@@ -1635,7 +1637,7 @@ const aegisObservedLogIds = [];
               op: 'set',
               value: { bleedStacks: stacks, bleedTurns: durationFullTurns }
             }]
-          };
+          });
         }
       } else if (sensitivity.mechanic === 'Burn') {
         const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
@@ -1991,7 +1993,7 @@ const aegisObservedLogIds = [];
           value: 'uninspectable', enumerable: true, configurable: true, writable: true
         });
       }
-      output[rowIndex] = snapshot;
+      liveMechanicsArrayWrite(output, rowIndex, snapshot);
     }
     return output;
   }
@@ -2084,7 +2086,7 @@ const aegisObservedLogIds = [];
     if (liveMechanicsSetHas(seenRampageHowlLogs, logId)) return null;
     liveMechanicsSetAdd(seenRampageHowlLogs, logId);
 
-    tauntCandidateEvents[tauntCandidateEvents.length] = {
+    liveMechanicsArrayAppend(tauntCandidateEvents, {
       sourceActorId,
       recipientId,
       logId,
@@ -2172,7 +2174,7 @@ const aegisObservedLogIds = [];
       }]
     }];
     if (rampageHowl) {
-      options[options.length] = {
+      liveMechanicsArrayAppend(options, {
         id: 'active-caster-owned-base-rampage-howl',
         assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
         evidenceClass: 'simulator_assumption',
@@ -2189,7 +2191,7 @@ const aegisObservedLogIds = [];
           }
         }]
       };
-      options[options.length] = {
+      liveMechanicsArrayAppend(options, {
         id: 'active-caster-owned-empowered-rampage-howl',
         assumption: 'Simulator alternative: Rampage Howl consumed full Rage before its resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
         evidenceClass: 'simulator_assumption',
@@ -2207,7 +2209,7 @@ const aegisObservedLogIds = [];
         }]
       };
     } else {
-      options[options.length] = {
+      liveMechanicsArrayAppend(options, {
         id: 'active-caster-owned-one-action-taunt',
         assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
         evidenceClass: 'simulator_assumption',
@@ -2816,7 +2818,7 @@ const hypothesisGroupArrays = [
   for (let groupArrayIndex = 0; groupArrayIndex < hypothesisGroupArrays.length; groupArrayIndex += 1) {
     const groupArray = hypothesisGroupArrays[groupArrayIndex];
     for (let groupIndex = 0; groupIndex < groupArray.length; groupIndex += 1) {
-      hypothesisGroups[hypothesisGroups.length] = groupArray[groupIndex];
+      liveMechanicsArrayAppend(hypothesisGroups, groupArray[groupIndex]);
     }
   }
 
@@ -3171,11 +3173,11 @@ function createLiveMechanicsHypothesisSession({
     for (let rowIndex = 0; rowIndex < evidence.supportObservations.length; rowIndex += 1) {
       const row = evidence.supportObservations[rowIndex];
       if (!(row && typeof row === 'object' && recognizedAegisSourceRows.has(row))) {
-        augmentedSupportObservations[augmentedSupportObservations.length] = row;
+        liveMechanicsArrayAppend(augmentedSupportObservations, row);
       }
     }
     for (let rowIndex = 0; rowIndex < rememberedAegis.length; rowIndex += 1) {
-      augmentedSupportObservations[augmentedSupportObservations.length] = rememberedAegis[rowIndex];
+      liveMechanicsArrayAppend(augmentedSupportObservations, rememberedAegis[rowIndex]);
     }
     const augmentedEvidence = {
       ...evidence,
