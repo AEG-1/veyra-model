@@ -352,6 +352,17 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     true,
     'the production provider fixture registers the exact response snapshot before Native callbacks'
   );
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(normalized), true,
+    'transport registration also marks the exact normalized snapshot for later payload-redacted consumers');
+  const laterUnregisteredSnapshot = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.equal(
+    SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(laterUnregisteredSnapshot),
+    false,
+    're-normalizing the same payload cannot inherit the original snapshot registration'
+  );
   const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Heal');
   assert.ok(uiCandidate, 'the UI affordance remains visible for the current skill');
   assert.equal(uiCandidate.clientButtonEnabledAfterTargetSelection, false,
