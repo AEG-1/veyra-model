@@ -12764,6 +12764,80 @@ function assertBlackSkyRainPoisonReadSet(target, entries) {
   }
 }
 
+function assertBlackSkyRainTickIdentityReadSet(plan) {
+  // Queue ownership is bound to the exact caster object, but that alone does
+  // not prove the caster's identity or captured roster membership stayed fixed
+  // while shield-layer Proxy callbacks ran during target damage.
+  const ownerId = 'id';
+  const roster = plan.combatants;
+  const assertOwnerId = () => {
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(plan.owner, ownerId) || null;
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('owner_reflection_failure',
+        'Black Sky rain owner identity could not be revalidated', ownerId);
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(actual, plan.ownerIdDescriptor)) {
+      blackSkyRainQueueFailure('owner_identity_changed',
+        'Black Sky rain owner identity changed after tick preflight', ownerId);
+    }
+  };
+  const assertRoster = () => {
+    let prototype;
+    let lengthDescriptor;
+    try {
+      prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(roster);
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length') || null;
+    } catch (_reflectionError) {
+      blackSkyRainQueueFailure('combatants_reflection_failure',
+        'Black Sky rain combatant roster could not be revalidated', 'combatants');
+    }
+    if (prototype !== plan.rosterPrototype) {
+      blackSkyRainQueueFailure('combatants_changed',
+        'Black Sky rain combatant roster prototype changed after tick preflight',
+        'combatants.prototype');
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(lengthDescriptor, plan.rosterLengthDescriptor)) {
+      blackSkyRainQueueFailure('combatants_changed',
+        'Black Sky rain combatant roster length changed after tick preflight',
+        'combatants.length');
+    }
+    for (let index = 0; index < plan.rosterRows.length; index += 1) {
+      const row = plan.rosterRows[index];
+      const slotField = EFFECTS_STRING_CONSTRUCTOR(row.index);
+      let slotDescriptor;
+      let idDescriptor;
+      try {
+        slotDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, slotField) || null;
+        idDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row.unit, 'id') || null;
+      } catch (_reflectionError) {
+        blackSkyRainQueueFailure('combatants_reflection_failure',
+          'Black Sky rain roster slot or participant identity could not be revalidated',
+          'combatants[' + EFFECTS_STRING_CONSTRUCTOR(row.index) + ']');
+      }
+      if (!sameOwnerTurnOwnDataDescriptor(slotDescriptor, row.slotDescriptor)
+          || slotDescriptor.value !== row.unit) {
+        blackSkyRainQueueFailure('combatants_changed',
+          'Black Sky rain roster slot no longer identifies the preflight participant',
+          'combatants[' + EFFECTS_STRING_CONSTRUCTOR(row.index) + ']');
+      }
+      if (!sameOwnerTurnOwnDataDescriptor(idDescriptor, row.idDescriptor)) {
+        blackSkyRainQueueFailure('participant_identity_changed',
+          'Black Sky rain participant identity changed after tick preflight',
+          'combatants[' + EFFECTS_STRING_CONSTRUCTOR(row.index) + '].id');
+      }
+    }
+  };
+
+  // Repeat the complete identity read-set. A late descriptor callback in the
+  // first pass must not mutate an earlier owner/roster field after it was read.
+  for (let pass = 0; pass < 2; pass += 1) {
+    assertOwnerId();
+    assertRoster();
+  }
+}
+
 function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined) {
   if (!owner) return null;
   const snapshot = queueSnapshot === undefined
@@ -12800,6 +12874,13 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
       'Black Sky rain owner requires an own string or finite numeric identity', 'id');
   }
 
+  let rosterPrototype;
+  try {
+    rosterPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(combatants);
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('combatants_invalid',
+      'Black Sky rain combatant list prototype could not be inspected', 'combatants.prototype');
+  }
   const rosterLengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(combatants, 'length');
   if (!rosterLengthDescriptor || !effectsHasOwnProperty(rosterLengthDescriptor, 'value')
       || !EFFECTS_NUMBER_IS_SAFE_INTEGER(rosterLengthDescriptor.value)
@@ -12833,7 +12914,9 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
           'Black Sky rain combatant list must not contain duplicate identities', field + '.id');
       }
     }
-    effectsAppendArrayValue(rosterRows, { unit, id, idDescriptor });
+    effectsAppendArrayValue(rosterRows, {
+      index, unit, id, slotDescriptor: slot, idDescriptor
+    });
   }
 
   const targetPlans = [];
@@ -12910,10 +12993,13 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
   }
 
   assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
-  return {
-    owner, combatants, ownerIdDescriptor, queueSnapshot: snapshot,
-    targetPlans, outcomes, remainingQueue
+  const plan = {
+    owner, combatants, ownerIdDescriptor,
+    rosterPrototype, rosterLengthDescriptor, rosterRows,
+    queueSnapshot: snapshot, targetPlans, outcomes, remainingQueue
   };
+  assertBlackSkyRainTickIdentityReadSet(plan);
+  return plan;
 }
 
 function preflightBlackSkyRainTick(owner, combatants, queueSnapshot = undefined) {
@@ -12961,6 +13047,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
   }
   if (!plan) return [];
   assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+  assertBlackSkyRainTickIdentityReadSet(plan);
   for (let index = 0; index < plan.targetPlans.length; index += 1) {
     const targetPlan = plan.targetPlans[index];
     if (!dotOwnerStartSnapshotMatches(targetPlan.targetStateSnapshot)) {
@@ -12991,10 +13078,12 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
       }
       const targetPlan = outcome.targetPlan;
       assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+      assertBlackSkyRainTickIdentityReadSet(plan);
       const result = applyDamageInternal(targetPlan.target, targetPlan.input, {
         source: 'Black Sky Volley', tag: 'rain_tick'
       }, () => {
         assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+        assertBlackSkyRainTickIdentityReadSet(plan);
         assertBlackSkyRainPoisonReadSet(targetPlan.target, targetPlan.poisonReadSet);
         const actualId = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(targetPlan.target, 'id');
         if (!sameOwnerTurnOwnDataDescriptor(actualId, targetPlan.targetIdDescriptor)) {
@@ -13011,6 +13100,7 @@ function tickBlackSkyRainWhenDue(owner, combatants, preparedPlanToken = undefine
     }
 
     assertBlackSkyRainQueueSnapshotUnchanged(owner, plan.queueSnapshot);
+    assertBlackSkyRainTickIdentityReadSet(plan);
     const nextDescriptor = {
       ...plan.queueSnapshot.ownerDescriptor,
       value: plan.remainingQueue
