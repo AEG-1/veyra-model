@@ -4159,6 +4159,34 @@ try {
   const tokenChanceCandidate = makeR420ReadinessCandidate(
     tokenChanceObservation, r244AttackCandidate
   );
+  // The R244 frozen skill-inventory receipt must carry the deliberately
+  // non-enumerable R422 source-state sidecar to the later capability reader.
+  // Preserve it as non-enumerable data so the serialized descriptor contract
+  // remains unchanged while the exact raw wire classification stays bound.
+  const tokenChanceSourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(tokenChanceObservation);
+  const tokenChanceSourceMetadata =
+    tokenChanceSourceContext.normalizedState.me.skills[0].descriptorMetadata;
+  const tokenChanceInventory = GameClientState.readNormalizedR244SkillInventoryObservation(
+    tokenChanceSourceContext.normalizedState
+  );
+  assert.ok(tokenChanceInventory && Object.isFrozen(tokenChanceInventory.skills));
+  const tokenChanceSourceStates = Object.getOwnPropertyDescriptor(
+    tokenChanceSourceMetadata, 'tokenDescriptorSourceStates'
+  );
+  const tokenChanceInventoryMetadata = tokenChanceInventory.skills[0].descriptorMetadata;
+  const tokenChanceInventoryStates = Object.getOwnPropertyDescriptor(
+    tokenChanceInventoryMetadata, 'tokenDescriptorSourceStates'
+  );
+  assert.ok(tokenChanceSourceStates && Object.prototype.hasOwnProperty.call(tokenChanceSourceStates, 'value'));
+  assert.ok(tokenChanceInventoryStates
+    && Object.prototype.hasOwnProperty.call(tokenChanceInventoryStates, 'value'));
+  assert.equal(tokenChanceSourceStates.enumerable, false);
+  assert.equal(tokenChanceInventoryStates.enumerable, false);
+  assert.deepEqual(tokenChanceInventoryStates.value, tokenChanceSourceStates.value,
+    'frozen skill-inventory cloning must preserve both token descriptor source-state categories');
+  assert.ok(Object.isFrozen(tokenChanceInventoryStates.value));
+  assert.equal(Object.keys(tokenChanceInventoryMetadata).includes('tokenDescriptorSourceStates'), false,
+    'the private sidecar must not become part of enumerable/serialized descriptor metadata');
   const tokenChanceDescriptorRead =
     StrategicObservation.readCurrentViewerTokenDescriptorObservations(
       tokenChanceCandidate, tokenChanceObservation
