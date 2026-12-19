@@ -1063,4 +1063,33 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   }
 }
 
+// The shield ledger intentionally normalizes explicit null aggregate and
+// Revive fields to zero. Owner-turn transactional verification must pin those
+// exact null descriptors without rejecting the normalized value.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-null-shield-fields', 'ally', [row]);
+  for (const field of ['shield', 'reviveShieldTurns', 'reviveShieldAmount']) {
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: null
+    });
+  }
+  const before = Object.fromEntries(
+    ['shield', 'reviveShieldTurns', 'reviveShieldAmount'].map(field =>
+      [field, Object.getOwnPropertyDescriptor(target, field)])
+  );
+
+  const result = api.effects.advanceOwnerTurn(target);
+  assert.equal(row.turns, 1,
+    'the recipient-owned timer still advances with explicit null shield observations');
+  assert.equal(result.effects, 1);
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'null shield observation remains exact after owner-turn expiry: ' + field);
+  }
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
