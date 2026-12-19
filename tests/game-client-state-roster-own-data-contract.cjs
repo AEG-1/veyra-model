@@ -870,6 +870,39 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
     'invalid_r244_profile_uninspectable');
   assert.equal(sideProjection.features.actorPrivateR244_attackCoreKnown, 0);
   assert.equal(sideProjection.features.actorPrivateR244_attackCoreProvenanceInvalid, 1);
+
+  // The opaque capability also pins captured primitive values, not just the
+  // response watermarks and profile object pointer. A caller cannot mutate
+  // the mutable Engine row and its public source-state map together.
+  const valueTamperedPayload = makeProfilePayload();
+  const valueTamperedInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: valueTamperedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const valueTamperedActor = valueTamperedInput.roster.find(unit => unit.id === valueTamperedInput.actorId);
+  valueTamperedActor.attackCore = 999;
+  const valueTamperedProjection = projectProfile(valueTamperedInput);
+  assert.equal(valueTamperedProjection.actorRow.actorPrivateProfile.provenance,
+    'invalid_r244_profile_uninspectable');
+  assert.equal(valueTamperedProjection.features.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(valueTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+
+  // Matching a changed row value is insufficient when the original immutable
+  // response snapshot says the source field had a different state.
+  const stateTamperedPayload = makeProfilePayload();
+  const stateTamperedInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: stateTamperedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const stateTamperedActor = stateTamperedInput.roster.find(unit => unit.id === stateTamperedInput.actorId);
+  stateTamperedActor.attackCore = 0;
+  stateTamperedActor.sourceFieldStates.attack_core_effective = 'number_zero';
+  const profileAttackCore = stateTamperedActor.currentCombatProfile.fields.find(field =>
+    field.engineField === 'attackCore');
+  profileAttackCore.state = 'number_zero';
+  const stateTamperedProjection = projectProfile(stateTamperedInput);
+  assert.equal(stateTamperedProjection.actorRow.actorPrivateProfile.provenance,
+    'invalid_r244_profile_uninspectable');
+  assert.equal(stateTamperedProjection.features.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(stateTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
 }
 
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
