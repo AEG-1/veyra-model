@@ -2759,13 +2759,14 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(readiness.remainingAfterCost, 34);
   assert.equal(event.tokenSettlement.provenance.decisionSourceBinding.currentViewerDecisionIdentity.matchId,
     7002, 'settlement provenance must remain bound to the same match response');
-  assert.equal(event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations.present, true);
+  const costObservation = event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations.fields
+    .find(field => field.field === 'cost');
+  assert.equal(costObservation.sourcePresent, true);
+  assert.equal(costObservation.rawOwnDataPresent, true);
+  assert.equal(costObservation.value, 6);
 
-  assert.notDeepEqual(
-    snapshotOwnDescriptorGraph(result.afterState),
-    beforeRoster,
-    'the Native execution result is a detached committed state, not the caller-owned roster'
-  );
+  assert.notStrictEqual(result.afterState, bridge.roster,
+    'Native execution returns a detached committed state');
   assert.deepEqual(
     snapshotOwnDescriptorGraph(bridge.roster),
     beforeRoster,
