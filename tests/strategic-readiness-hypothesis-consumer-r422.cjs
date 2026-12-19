@@ -699,9 +699,11 @@ const reorderedProjection = ReadinessRankings.projectStrategicMovesAcrossReadine
   }],
   baselineAnalysis:{
     ranking:{
+      // LiveHypothesis returns this array score-sorted. inputOrder is the
+      // stable ordinal into the original current-response candidate union.
       rankedCandidates:[
-        {candidateHandle:'candidate:0',status:'ranked',worstCaseScore:0.2},
-        {candidateHandle:'candidate:1',status:'ranked',worstCaseScore:0.8}
+        {candidateHandle:'candidate:1',status:'ranked',worstCaseScore:0.8,inputOrder:1},
+        {candidateHandle:'candidate:0',status:'ranked',worstCaseScore:0.2,inputOrder:0}
       ]
     }
   }
