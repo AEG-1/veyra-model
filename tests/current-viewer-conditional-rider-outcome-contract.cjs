@@ -206,6 +206,57 @@ async function main() {
       'the same-response R423 party target partition is complete and remains separate from the AP-state blocker');
   }
 
+  // Native envelope identity checks use the shared resource-name alias
+  // reader. Wrong names and conflicting camel/snake aliases remain unresolved
+  // without falling back to whichever property the old consumer read first.
+  {
+    const wrongResource = currentViewerFixture({
+      skillName: 'Sanctified Breach',
+      className: 'Cleric',
+      role: 'Cleric',
+      resourceName: 'Rage',
+      resource: 0,
+      skillCost: 3,
+      skillType: 'support',
+      targetType: 'party'
+    });
+    const actions = wrongResource.legalProvider(
+      wrongResource.bridge.roster, wrongResource.bridge.actorId, wrongResource.providerContext
+    );
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === 'Sanctified Breach');
+    assert.equal(disposition.status, 'unresolved');
+    assert.ok(disposition.envelopeRejections.some(row =>
+      row.unresolvedInputs.includes('R187AdvancedResourceName')),
+    'Rage cannot satisfy the R187 Sanctified Breach Grace/Zeal resource identity');
+  }
+  {
+    const conflictingResource = currentViewerFixture({
+      skillName: 'Sanctified Breach',
+      className: 'Cleric',
+      role: 'Cleric',
+      resourceName: 'Grace',
+      resource: 0,
+      skillCost: 3,
+      skillType: 'support',
+      targetType: 'party'
+    });
+    const actor = conflictingResource.bridge.roster.find(unit =>
+      unit.id === conflictingResource.bridge.actorId);
+    actor.advanced_resource_name = 'Zeal';
+    const actions = conflictingResource.legalProvider(
+      conflictingResource.bridge.roster,
+      conflictingResource.bridge.actorId,
+      conflictingResource.providerContext
+    );
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === 'Sanctified Breach');
+    assert.equal(disposition.status, 'unresolved');
+    assert.ok(disposition.envelopeRejections.some(row =>
+      row.unresolvedInputs.includes('R187AdvancedResourceName')),
+    'conflicting Grace/Zeal aliases cannot be resolved by precedence');
+  }
+
   const cases = [
     {
       skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',
