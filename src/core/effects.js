@@ -8858,6 +8858,48 @@ function sameOathshieldOwnDataDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
+function snapshotOathshieldPropertyDescriptor(descriptor) {
+  if (descriptor == null) return null;
+  if (effectsHasOwnProperty(descriptor, 'value')) {
+    return {
+      value: descriptor.value,
+      writable: descriptor.writable === true,
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    };
+  }
+  return {
+    get: descriptor.get,
+    set: descriptor.set,
+    enumerable: descriptor.enumerable === true,
+    configurable: descriptor.configurable === true
+  };
+}
+
+function sameOathshieldPropertyDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  const actualData = effectsHasOwnProperty(actual, 'value')
+    || effectsHasOwnProperty(actual, 'writable');
+  const expectedData = effectsHasOwnProperty(expected, 'value')
+    || effectsHasOwnProperty(expected, 'writable');
+  if (actualData !== expectedData
+      || actual.enumerable !== expected.enumerable
+      || actual.configurable !== expected.configurable) return false;
+  if (actualData) {
+    return effectsHasOwnProperty(actual, 'value')
+      && effectsHasOwnProperty(expected, 'value')
+      && EFFECTS_OBJECT_IS(actual.value, expected.value)
+      && actual.writable === expected.writable;
+  }
+  return effectsHasOwnProperty(actual, 'get')
+    && effectsHasOwnProperty(expected, 'get')
+    && effectsHasOwnProperty(actual, 'set')
+    && effectsHasOwnProperty(expected, 'set')
+    && EFFECTS_OBJECT_IS(actual.get, expected.get)
+    && EFFECTS_OBJECT_IS(actual.set, expected.set);
+}
+
+
 // The Oathshield receipt identity and all three grant destinations form one
 // transaction read-set. In particular, recipient Proxy writes must not be
 // able to change who the returned success receipt names after the shield has
@@ -8910,7 +8952,7 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       const expected = {
         value: nextValue, writable: true, enumerable: true, configurable: true
       };
-      effectsAppendArrayValue(entries, { target, field, before: null, expected });
+      effectsAppendArrayValue(entries, { target, field, before: null, expected, writeAttempted: false });
       return;
     }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
@@ -8932,7 +8974,7 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       configurable: descriptor.configurable === true
     };
     const expected = { ...before, value: nextValue };
-    effectsAppendArrayValue(entries, { target, field, before, expected });
+    effectsAppendArrayValue(entries, { target, field, before, expected, writeAttempted: false });
     // A descriptor trap is caller code too: bind the identity again before
     // accepting the captured destination as part of this transaction.
     assertIdentity();
@@ -8968,7 +9010,12 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
 
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
+      // Recheck each destination immediately before its own write. A prior
+      // caller-controlled setter may have changed this entry after the global
+      // preflight sweeps; never overwrite that competing publication.
+      inspect(entry, entry.before, 'destination_changed_after_preflight');
       writeAttempted = true;
+      entry.writeAttempted = true;
       let accepted = false;
       try {
         accepted = EFFECTS_REFLECT_SET(entry.target, entry.field,
@@ -8978,6 +9025,15 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
       }
       if (!accepted) oathshieldTransactionFailure(entry.field, 'write_failure');
       inspect(entry, entry.expected, 'write_failure');
+
+      // Revalidate every destination that has not yet been committed. If the
+      // shield setter publishes a competing layer or cooldown descriptor,
+      // abort before a later stale write can be applied.
+      for (let remainingIndex = index + 1;
+        remainingIndex < entries.length; remainingIndex += 1) {
+        inspect(entries[remainingIndex], entries[remainingIndex].before,
+          'destination_changed_after_preflight');
+      }
     }
 
     // A later setter or descriptor callback may mutate an earlier field.
@@ -8990,22 +9046,53 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
   } catch (error) {
     if (writeAttempted) {
       let rollbackFailureField = null;
+      // Decide ownership from the live descriptor before restoring anything.
+      // Only a destination that still contains this transaction's expected
+      // value is ours to roll back. Unwritten or caller-republished descriptors
+      // are snapshotted and preserved, including multiple concurrent conflicts.
       for (let index = entries.length - 1; index >= 0; index -= 1) {
         const entry = entries[index];
+        let actual;
         try {
-          if (entry.before === null) {
-            EFFECTS_REFLECT_DELETE_PROPERTY(entry.target, entry.field);
-          } else {
-            EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.before);
+          actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+        } catch (_reflectionError) {
+          if (rollbackFailureField === null) rollbackFailureField = entry.field;
+          entry.rollbackExpected = undefined;
+          continue;
+        }
+        const transactionStillOwnsValue = entry.writeAttempted
+          && sameOathshieldOwnDataDescriptor(actual, entry.expected);
+        const alreadyAtPreState = sameOathshieldPropertyDescriptor(actual, entry.before);
+        if (transactionStillOwnsValue) {
+          entry.rollbackExpected = entry.before;
+          entry.rollbackPreserve = false;
+          try {
+            if (entry.before === null) {
+              EFFECTS_REFLECT_DELETE_PROPERTY(entry.target, entry.field);
+            } else {
+              EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.before);
+            }
+          } catch (_rollbackError) {
+            // The complete descriptor postcondition below decides whether a
+            // Proxy trap threw before or after restoring the transaction write.
           }
-        } catch (_rollbackError) {
-          // The full descriptor postcondition below decides whether rollback
-          // actually succeeded; Proxy traps may throw after restoring a field.
+        } else {
+          entry.rollbackExpected = snapshotOathshieldPropertyDescriptor(actual);
+          entry.rollbackPreserve = !alreadyAtPreState;
         }
       }
+
+      // Restoring an earlier transaction-owned field can itself invoke a
+      // caller Proxy callback that rewrites a previously captured conflict.
+      // Reapply every such descriptor after all owned writes have rolled back.
+      // Opposing sweep directions reduce order-dependent cross-destination
+      // callbacks; any instability left after these passes fails closed below.
       for (let pass = 0; pass < 2; pass += 1) {
-        for (let index = 0; index < entries.length; index += 1) {
+        const reverse = pass === 0;
+        for (let offset = 0; offset < entries.length; offset += 1) {
+          const index = reverse ? entries.length - 1 - offset : offset;
           const entry = entries[index];
+          if (entry.rollbackPreserve !== true) continue;
           let actual;
           try {
             actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
@@ -9013,7 +9100,36 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
             if (rollbackFailureField === null) rollbackFailureField = entry.field;
             continue;
           }
-          if (!sameOathshieldOwnDataDescriptor(actual, entry.before)
+          if (sameOathshieldPropertyDescriptor(actual, entry.rollbackExpected)) continue;
+          try {
+            const restored = entry.rollbackExpected === null
+              ? EFFECTS_REFLECT_DELETE_PROPERTY(entry.target, entry.field)
+              : EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.rollbackExpected);
+            if (restored !== true && rollbackFailureField === null) {
+              rollbackFailureField = entry.field;
+            }
+          } catch (_reapplyError) {
+            if (rollbackFailureField === null) rollbackFailureField = entry.field;
+          }
+        }
+      }
+
+      // Verify both the transaction-owned rollback and every preserved
+      // caller-published descriptor. Never "repair" a conflict with stale
+      // preflight state. Identity drift is intentionally excluded here: the
+      // caller-published identity that caused the abort must remain preserved.
+      for (let pass = 0; pass < 3; pass += 1) {
+        for (let index = 0; index < entries.length; index += 1) {
+          const entry = entries[index];
+          if (entry.rollbackExpected === undefined) continue;
+          let actual;
+          try {
+            actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+          } catch (_reflectionError) {
+            if (rollbackFailureField === null) rollbackFailureField = entry.field;
+            continue;
+          }
+          if (!sameOathshieldPropertyDescriptor(actual, entry.rollbackExpected)
               && rollbackFailureField === null) {
             rollbackFailureField = entry.field;
           }
@@ -9023,6 +9139,7 @@ function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expected
         oathshieldTransactionFailure(rollbackFailureField, 'rollback_failure');
       }
     }
+
     throw error;
   }
 }
