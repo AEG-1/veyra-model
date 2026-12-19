@@ -168,10 +168,9 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
   assert.equal(failure.field, 'effects');
   assert.equal(failure.reason, 'own_accessor');
   assert.equal(getterCalls, 0, 'the modifier snapshot must never invoke effects accessors');
-  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'effects'), undefined,
-    'the failed snapshot does not publish a synthetic own effects value');
-  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'effects') === beforeWithAccessor, false);
-  assert.deepEqual([defender], [before[1]],
+  assert.deepEqual(Object.getOwnPropertyDescriptor(attacker, 'effects'), beforeWithAccessor,
+    'the failed snapshot preserves the original accessor descriptor without invoking it');
+  assert.deepEqual(defender, before[1],
     'the rejected modifier snapshot must leave the other participant unchanged');
 }
 
