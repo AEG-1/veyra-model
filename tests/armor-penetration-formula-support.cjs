@@ -198,7 +198,8 @@ for (const [field, value] of [
 }
 assert.throws(
   () => deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE }),
-  /Non-finite value at damage\.stages\.afterSkill/,
+  error => error instanceof TypeError
+    && error.message === 'damage.stages.afterSkill must be a finite number',
   'finite inputs that overflow an intermediate stage must be rejected'
 );
 assert.throws(() => resolveCrit(10, 'false', 2), /triggered must be a boolean/);
