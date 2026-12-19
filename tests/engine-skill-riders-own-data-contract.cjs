@@ -340,35 +340,159 @@ function descriptorSnapshot(unit) {
     'the own-data Back Stab base must add to the Party AP aggregate');
 }
 
-// The caller-supplied armorPenBuff modifier is added before
-// deterministicDamage(), so it must not be coerced from a primitive string.
-{
+// Every caller-supplied attack modifier is a numeric formula operand.
+// Reject primitive strings before any multiplication/addition can coerce them
+// or silently substitute a default through || / ??.
+for (const field of [
+  'armorPenBuff',
+  'outgoingMultiplier',
+  'outgoingSkillMultiplier',
+  'barMultiplier',
+  'globalDamageMultiplier',
+  'postGlobalTargetMultiplier',
+  'targetGuardMultiplier',
+  'retaliationPostGlobalMultiplier'
+]) {
   const attacker = fighter({
-    id: 'string-attack-penetration-modifier',
+    id: 'string-attack-modifier-' + field,
     side: 'ally',
     className: 'Assassin'
   });
   const defender = fighter({
-    id: 'string-attack-penetration-modifier-target',
+    id: 'string-attack-modifier-target-' + field,
     side: 'enemy',
     className: 'Warrior'
   });
+  const modifiers = { [field]: '0.1' };
   const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
   assert.throws(() => api.engine.resolveAttack({
     attacker,
     defender,
     skill: { name: 'Slash' },
-    modifiers: { armorPenBuff: '0.1' },
-    eventKey: 'string-attack-penetration-modifier',
+    modifiers,
+    eventKey: 'string-attack-modifier-' + field,
     rng: new api.triggers.RandomStream(55837),
     combatants: [attacker, defender],
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
   }), error => error.code === 'STRATEGY_ATTACK_MODIFIERS_INVALID'
-    && error.field === 'modifiers.armorPenBuff');
+    && error.field === 'modifiers.' + field);
   assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
-    'invalid caller penetration modifier must be rejected before participant mutation');
+    'invalid caller modifier ' + field + ' must be rejected before participant mutation');
+}
+
+// Present finite numbers remain accepted, and explicit null retains the
+// existing field-specific zero/neutral fallback semantics.
+{
+  const attacker = fighter({
+    id: 'finite-attack-modifier-control',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'finite-attack-modifier-control-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    modifiers: {
+      armorPenBuff: 0.1,
+      outgoingMultiplier: 1,
+      outgoingSkillMultiplier: 1,
+      barMultiplier: 1,
+      globalDamageMultiplier: 0.5,
+      postGlobalTargetMultiplier: 1,
+      targetGuardMultiplier: 1,
+      retaliationPostGlobalMultiplier: 1
+    },
+    eventKey: 'finite-attack-modifier-control',
+    rng: new api.triggers.RandomStream(55838),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  assert.ok(result && typeof result === 'object');
+  const nullDefaults = api.engine.resolveAttack({
+    attacker: fighter({ id: 'null-attack-modifier-control', side: 'ally', className: 'Assassin' }),
+    defender: fighter({ id: 'null-attack-modifier-control-target', side: 'enemy', className: 'Warrior' }),
+    skill: { name: 'Slash' },
+    modifiers: {
+      armorPenBuff: null,
+      outgoingMultiplier: null,
+      outgoingSkillMultiplier: null,
+      barMultiplier: null,
+      globalDamageMultiplier: null,
+      postGlobalTargetMultiplier: null,
+      targetGuardMultiplier: null,
+      retaliationPostGlobalMultiplier: null
+    },
+    eventKey: 'null-attack-modifier-control',
+    rng: new api.triggers.RandomStream(55839),
+    combatants: [],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  assert.ok(nullDefaults && typeof nullDefaults === 'object');
+}
+
+// Replacing the page-realm descriptor helper must not fabricate a finite
+// modifier descriptor and bypass the captured numeric snapshot.
+{
+  const attacker = fighter({
+    id: 'poisoned-descriptor-attack-modifier',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'poisoned-descriptor-attack-modifier-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const modifiers = { barMultiplier: '0.5' };
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  const originalDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  let failure;
+  try {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+      ...originalDescriptor,
+      value(target, key) {
+        const descriptor = Reflect.apply(originalDescriptor.value, Object, [target, key]);
+        if (target === modifiers && key === 'barMultiplier' && descriptor) {
+          return { ...descriptor, value: 1 };
+        }
+        return descriptor;
+      }
+    });
+    try {
+      api.engine.resolveAttack({
+        attacker,
+        defender,
+        skill: { name: 'Slash' },
+        modifiers,
+        eventKey: 'poisoned-descriptor-attack-modifier',
+        rng: new api.triggers.RandomStream(55840),
+        combatants: [attacker, defender],
+        procConfig: [],
+        riderOutcomes: {},
+        resourceTransition: null
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
+  }
+  assert.ok(failure, 'poisoned descriptor lookup must not admit a numeric-looking modifier');
+  assert.equal(failure.code, 'STRATEGY_ATTACK_MODIFIERS_INVALID');
+  assert.equal(failure.field, 'modifiers.barMultiplier');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'poisoned descriptor lookup must not change either combatant');
 }
 
 // Penetration fields retain their established shield-ledger input

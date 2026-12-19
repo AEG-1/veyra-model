@@ -24,6 +24,7 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
@@ -778,7 +779,7 @@ const ATTACK_MODIFIER_FIELDS = Object.freeze([
 ]);
 
 function rejectAttackModifier(field) {
-  const error = new TypeError('Attack modifier ' + field + ' must be an own primitive data value');
+  const error = new TypeError('Attack modifier ' + field + ' must be an own finite numeric data value');
   error.code = 'STRATEGY_ATTACK_MODIFIERS_INVALID';
   error.field = field === 'modifiers' ? 'modifiers' : 'modifiers.' + field;
   throw error;
@@ -788,13 +789,15 @@ function snapshotAttackModifiers(modifiers) {
   if (modifiers == null) rejectAttackModifier('modifiers');
   // Box primitive containers so their ordinary property-read defaults remain
   // unchanged; records and functions retain their own descriptor semantics.
-  const source = Object(modifiers);
-  const snapshot = Object.create(null);
+  const source = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_CONSTRUCTOR, null, [modifiers]);
+  const snapshot = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_CREATE, null, [null]);
   for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
     const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(source, field);
+      descriptor = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, null, [source, field]
+      );
     } catch (_reflectionError) {
       rejectAttackModifier(field);
     }
@@ -809,23 +812,21 @@ function snapshotAttackModifiers(modifiers) {
       snapshot[field] = undefined;
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       rejectAttackModifier(field);
     }
     const value = descriptor.value;
-    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-      rejectAttackModifier(field);
-    }
-    // armorPenBuff is added to the attacker penetration scalar before the
-    // deterministicDamage boundary. Validate it here rather than allowing a
-    // numeric string to be coerced by JavaScript's  operator.
-    if (field === 'armorPenBuff' && value !== null && value !== undefined
+    // Every consumed attack modifier is a numeric formula operand. Null and
+    // absent retain their existing per-field defaults; present values must be
+    // primitive finite numbers before defaulting or arithmetic can coerce
+    // or silently replace an invalid primitive.
+    if (value !== null && value !== undefined
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       rejectAttackModifier(field);
     }
     snapshot[field] = value;
   }
-  return Object.freeze(snapshot);
+  return ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, null, [snapshot]);
 }
 
 const ATTACKER_PROBE_FIELDS = Object.freeze([
