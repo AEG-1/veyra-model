@@ -637,10 +637,13 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: true,
-      // When both snapshots drift in one callback, the final confirmation
-      // may report the raw cost first. The independent identity-only and
-      // cost-only cases below prove each read set without diagnostic masking.
-      expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
+      // Native checks the detached identity pair before the read-set sweep;
+      // StrategicPolicy's scoring-sidecar path reaches the raw-cost snapshot
+      // confirmation first. Both are valid fail-closed consumer boundaries.
+      expectedField: 'decisionSourceBinding',
+      expectedReason: 'current_viewer_identity_mismatch',
+      expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
+      expectedPolicyReason: 'source_changed_during_snapshot'
     },
     {
       mutateIdentity: false,
@@ -678,6 +681,9 @@ function noMutationResolver({ state }) {
     let policyResolverCalls = 0;
     runDescriptorReadSetDriftCase({
       ...testCase,
+      expectedField: testCase.expectedPolicyField || testCase.expectedField,
+      expectedReason: testCase.expectedPolicyReason || testCase.expectedReason
+        || 'source_changed_during_snapshot',
       invoke(candidate) {
         StrategicPolicy.chooseStrategicMove({
           state: { combatants: policyRoster },
