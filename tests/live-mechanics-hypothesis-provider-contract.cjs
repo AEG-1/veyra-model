@@ -5388,17 +5388,22 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   let inheritedSetterCalls = 0;
   let setterGuardedTokenSet = null;
   let setterGuardError = null;
-  const inheritedIndexSetter = function () {
+  let setterCallSamples = '';
+  const makeInheritedIndexSetter = index => function () {
     inheritedSetterCalls += 1;
+    if (inheritedSetterCalls <= 8) {
+      setterCallSamples += '\n--- inherited Array.prototype[' + index + '] write ---\n'
+        + String(new Error().stack);
+    }
   };
   try {
     Object.defineProperty(Array.prototype, '0', {
-      set: inheritedIndexSetter,
+      set: makeInheritedIndexSetter(0),
       enumerable: false,
       configurable: true
     });
     Object.defineProperty(Array.prototype, '1', {
-      set: inheritedIndexSetter,
+      set: makeInheritedIndexSetter(1),
       enumerable: false,
       configurable: true
     });
@@ -5419,7 +5424,8 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'Native token candidate materialization must complete while inherited numeric setters are installed; error='
       + String(setterGuardError && setterGuardError.stack));
   assert.equal(inheritedSetterCalls, 0,
-    'candidate bindings and settlement options must be published through captured own-data writes');
+    'candidate bindings and settlement options must be published through captured own-data writes; samples='
+      + setterCallSamples);
   assert.ok(setterGuardedTokenSet,
     'the setter-guarded provider must return a complete token hypothesis set');
   const setterGuardedPolicies = [];
