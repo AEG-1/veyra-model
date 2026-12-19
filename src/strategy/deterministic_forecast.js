@@ -17,7 +17,7 @@ const REQUIRED_ATTACKER_UNIT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
 const REQUIRED_DEFENDER_UNIT_FIELDS = Object.freeze([
-  'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
+  'id', 'side', 'class', 'maxHP', 'hp', 'shield',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 // An additional roster participant may be used by secondary Engine effects.
@@ -331,6 +331,17 @@ function resolveDeterministicAttackPreview({
   validateProbability(defender.retaliationCritChance, 'defender.retaliationCritChance');
   validateProbability(defender.evadeChance, 'defender.evadeChance');
   const sk = getSkill(skill.name, skill);
+  // Defender resource is consumed only by the Assassin default-evade formula.
+  // Other classes, and Assassins with a source-backed explicit evadeChance,
+  // remain forecastable without opponent-private resource state.
+  if (resolveCombatClass(defender) === 'Assassin'
+      && defender.evadeChance == null
+      && !isFiniteNumber(defender.resource)) {
+    const error = new TypeError('defender is missing exact deterministic inputs: resource');
+    error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
+    error.missingFields = ['resource'];
+    throw error;
+  }
   if (sk.riders?.forceCrit && !isFiniteNumber(attacker.critMultiplier)) {
     const error = new TypeError('A forced-critical skill requires the exact attacker.critMultiplier');
     error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
