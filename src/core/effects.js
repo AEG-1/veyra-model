@@ -9826,56 +9826,116 @@ function sameOwnerTurnOwnDataDescriptor(actual, expected) {
 
 function restoreOwnerTurnStatusDescriptors(
   unit, tauntState, bleedStatus, poisonStatus, burnStatus,
-  dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause
+  dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause,
+  expectedAfterDescriptors = null
 ) {
   let rollbackFailureField = null;
   const originalDescriptors = ownerTurnStatusDescriptorEntries(
     tauntState, bleedStatus, poisonStatus, burnStatus,
     dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
   );
-  const restore = (field, descriptor) => {
+  const expectedAfter = expectedAfterDescriptors || originalDescriptors;
+  const rollbackRows = [];
+  const expectedAfterFor = field => {
+    for (let index = 0; index < expectedAfter.length; index += 1) {
+      if (expectedAfter[index][0] === field) return expectedAfter[index][1] || null;
+    }
+    ownerTurnStatusDescriptorFailure(field, 'missing_after_snapshot');
+  };
+  const markConflict = field => {
+    if (rollbackFailureField === null) rollbackFailureField = field;
+  };
+  const readDescriptor = field => {
     try {
-      if (descriptor === null) {
-        EFFECTS_REFLECT_DELETE_PROPERTY(unit, field);
-      } else {
-        EFFECTS_REFLECT_DEFINE_PROPERTY(unit, field, descriptor);
-      }
-    } catch (_rollbackError) {
-      // The two complete descriptor sweeps below decide whether restoration
-      // actually succeeded; a Proxy's Boolean acknowledgement is insufficient.
+      return EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field) || null;
+    } catch (_reflectionError) {
+      markConflict(field);
+      return null;
     }
   };
 
-  for (let fieldIndex = 0; fieldIndex < originalDescriptors.length; fieldIndex += 1) {
-    const entry = originalDescriptors[fieldIndex];
-    restore(entry[0], entry[1]);
+  // Do not blindly restore a value that a caller callback changed to something
+  // other than both the original descriptor and this transaction's planned
+  // postcondition. That value belongs to the caller; preserve it and report the
+  // conflict instead of silently overwriting it during rollback.
+  for (let index = 0; index < originalDescriptors.length; index += 1) {
+    const [field, beforeDescriptor] = originalDescriptors[index];
+    const actual = readDescriptor(field);
+    const afterDescriptor = expectedAfterFor(field);
+    const isBefore = sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor);
+    const isAfter = sameOwnerTurnOwnDataDescriptor(actual, afterDescriptor);
+    effectsAppendArrayValue(rollbackRows, {
+      field,
+      beforeDescriptor,
+      afterDescriptor,
+      expectedFinal: isBefore ? beforeDescriptor : isAfter ? beforeDescriptor : actual,
+      shouldRestore: !isBefore && isAfter,
+      protected: !isBefore && !isAfter
+    });
+    if (!isBefore && !isAfter) markConflict(field);
   }
 
-  // Restore traps can mutate fields which have already passed an individual
-  // postcondition. Verify every DoT, Taunt and Bleed descriptor only after all
-  // restoration traps have returned, and repeat the complete sweep to catch
-  // one-shot re-entrant mutations.
+  // Descriptor traps during the first read sweep can mutate fields already
+  // visited. Reconcile a complete second sweep before deciding which writes
+  // are still transaction-owned and safe to reverse.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (let fieldIndex = 0; fieldIndex < originalDescriptors.length; fieldIndex += 1) {
-      const field = originalDescriptors[fieldIndex][0];
-      const expected = originalDescriptors[fieldIndex][1];
-      let actual;
-      try {
-        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-      } catch (_reflectionError) {
-        if (rollbackFailureField === null) rollbackFailureField = field;
-        continue;
+    for (let index = 0; index < rollbackRows.length; index += 1) {
+      const row = rollbackRows[index];
+      const actual = readDescriptor(row.field);
+      if (!sameOwnerTurnOwnDataDescriptor(actual, row.expectedFinal)) {
+        row.expectedFinal = actual;
+        row.shouldRestore = false;
+        row.protected = true;
+        markConflict(row.field);
       }
-      if (!sameOwnerTurnOwnDataDescriptor(actual, expected)
-          && rollbackFailureField === null) {
-        rollbackFailureField = field;
+    }
+  }
+
+  for (let index = rollbackRows.length - 1; index >= 0; index -= 1) {
+    const row = rollbackRows[index];
+    if (!row.shouldRestore || row.protected) continue;
+    const actual = readDescriptor(row.field);
+    if (sameOwnerTurnOwnDataDescriptor(actual, row.beforeDescriptor)) {
+      row.expectedFinal = row.beforeDescriptor;
+      row.shouldRestore = false;
+      continue;
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)) {
+      row.expectedFinal = actual;
+      row.shouldRestore = false;
+      row.protected = true;
+      markConflict(row.field);
+      continue;
+    }
+    try {
+      if (row.beforeDescriptor === null) {
+        EFFECTS_REFLECT_DELETE_PROPERTY(unit, row.field);
+      } else {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(unit, row.field, row.beforeDescriptor);
+      }
+    } catch (_rollbackError) {
+      // The complete descriptor sweeps below decide whether restoration
+      // actually succeeded; a Proxy's Boolean acknowledgement is insufficient.
+    }
+    row.expectedFinal = row.beforeDescriptor;
+  }
+
+  // Restoration traps can mutate earlier fields. Verify both the restored
+  // descriptors and any deliberately preserved caller-published descriptors
+  // only after every callback-capable restoration has returned.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < rollbackRows.length; index += 1) {
+      const row = rollbackRows[index];
+      const actual = readDescriptor(row.field);
+      if (!sameOwnerTurnOwnDataDescriptor(actual, row.expectedFinal)) {
+        markConflict(row.field);
       }
     }
   }
 
   if (rollbackFailureField !== null) {
     const error = new EFFECTS_ERROR_CONSTRUCTOR(
-      'Owner-turn status rollback failed after a later lifecycle commit rejected'
+      'Owner-turn status rollback found a callback-published descriptor conflict'
     );
     error.code = 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED';
     error.field = rollbackFailureField;
@@ -10659,6 +10719,7 @@ function advanceOwnerTurn(unit) {
   };
 
   let partyArmorPenTurnAfter = null;
+  let partyArmorPenTurnCommitted = false;
   let recipientTimedEffectCommit = null;
   let ownerTurnShieldCommit = null;
   try {
@@ -10735,6 +10796,7 @@ function advanceOwnerTurn(unit) {
       );
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
+    partyArmorPenTurnCommitted = true;
     // The Party AP transaction's own mixed read set validated its two
     // additional counters during partial writes. Now require their final
     // committed descriptors together with the rest of the owner state.
@@ -10745,7 +10807,10 @@ function advanceOwnerTurn(unit) {
       restoreOwnerTurnStatusDescriptors(
         unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
         dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
-        ownerTurnCommitError
+        ownerTurnCommitError,
+        partyArmorPenTurnCommitted
+          ? ownerTurnStatusAfterPartyApDescriptors
+          : ownerTurnStatusAfterDescriptors
       );
     } catch (rollbackError) {
       statusRollbackError = rollbackError;
