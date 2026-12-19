@@ -900,7 +900,7 @@
     if (!rawDescriptorField || !own(rawDescriptorField, 'value')
         || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
         || !sourceFieldsField || !own(sourceFieldsField, 'value')
-        || !R420_REFLECT_APPLY(R420_ARRAY_IS_ARRAY, Array, [sourceFieldsField.value])) {
+        || !R420_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
       return { status: 'uninspectable', value: undefined };
     }
     const sourceFields = sourceFieldsField.value;
