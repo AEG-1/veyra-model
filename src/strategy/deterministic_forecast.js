@@ -28,6 +28,8 @@ const REQUIRED_OTHER_COMBATANT_UNIT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
+// Preserve the established exported contract as the conservative union.
+const REQUIRED_UNIT_FIELDS = REQUIRED_OTHER_COMBATANT_UNIT_FIELDS;
 const REQUIRED_MECHANIC_STATE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending'
