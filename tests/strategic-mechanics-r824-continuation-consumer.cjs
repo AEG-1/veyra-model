@@ -1260,7 +1260,7 @@ function createLowTargetOpponentSelector() {
   const selector = (actions, context) => {
     const handle = policy.selectAction(context?.actorObservableInput);
     const match = typeof handle === 'string'
-      ? /^candidate:(\\d+)$/.exec(handle) : null;
+      ? /^candidate:(\d+)$/.exec(handle) : null;
     if (!match) throw new TypeError('R376 selector must return a structural candidate handle');
     const index = Number(match[1]);
     if (!Number.isSafeInteger(index) || index < 0 || index >= actions.length) {
