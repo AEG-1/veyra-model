@@ -6374,6 +6374,8 @@ async function main() {
     // to the 240-world status/Aegis product. The 480-world product must be
     // rejected wholesale at the shared 256-world bound, never prefix-truncated.
     let missingLedgerSubmitCalls = 0;
+    let missingLedgerHypothesisProviderError = null;
+    let missingLedgerHypothesisProviderInput = null;
     const missingLedgerProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const missingLedgerResult = await actionTransport.runGameClientEngineTurn({
       payload: livePayload,
@@ -6389,9 +6391,45 @@ async function main() {
         }),
       legalActionsProvider: (roster, actorId, context) =>
         missingLedgerProvider(roster, actorId, context),
-      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-        ...options, decisionModule: LiveHypothesisDecision
-      }),
+      hypothesisAnalysisProvider: options => {
+        const rosterRows = [];
+        if (Array.isArray(options?.currentRoster)) {
+          for (let index = 0; index < Math.min(options.currentRoster.length, 8); index += 1) {
+            const rowDescriptor = Object.getOwnPropertyDescriptor(options.currentRoster, String(index));
+            const row = rowDescriptor && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')
+              ? rowDescriptor.value : undefined;
+            const idDescriptor = row && typeof row === 'object' && !Array.isArray(row)
+              ? Object.getOwnPropertyDescriptor(row, 'id') : null;
+            rosterRows.push({
+              index,
+              hasOwnRow: !!rowDescriptor,
+              rowIsOwnData: !!rowDescriptor && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value'),
+              rowType: typeof row,
+              rowIsArray: Array.isArray(row),
+              rowIdType: idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+                ? typeof idDescriptor.value : 'missing_or_accessor'
+            });
+          }
+        }
+        missingLedgerHypothesisProviderInput = {
+          currentRosterIsArray: Array.isArray(options?.currentRoster),
+          currentRosterLength: Array.isArray(options?.currentRoster) ? options.currentRoster.length : null,
+          rows: rosterRows
+        };
+        try {
+          return LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+            ...options, decisionModule: LiveHypothesisDecision
+          });
+        } catch (error) {
+          missingLedgerHypothesisProviderError = {
+            name: error && error.name || null,
+            code: error && error.code || null,
+            message: String(error && error.message || error),
+            stack: String(error && error.stack || '')
+          };
+          throw error;
+        }
+      },
       chooseMove({ legalActions }) { return { chosenAction: legalActions[0] }; },
       transport: {
         async submit() {
@@ -6403,7 +6441,12 @@ async function main() {
     assert.equal(missingLedgerResult.status, 'shadow_only');
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysisStatus.status,
       'no_actionable_hypothesis_worlds',
-      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation');
+      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation: '
+        + JSON.stringify({
+          status: missingLedgerResult.decision.liveHypothesisAnalysisStatus,
+          providerError: missingLedgerHypothesisProviderError,
+          providerInput: missingLedgerHypothesisProviderInput
+        }));
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
       'no partial prefix or misleading analysis may escape an over-budget envelope');
     assert.equal(missingLedgerResult.submission.requestSent, false);
@@ -7047,18 +7090,24 @@ async function main() {
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
     assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1,
       'the recognized earlier Taunt event retains its independent caster-owned alternatives');
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2,
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 3,
       'the incomplete same-recipient status blocks Poison worlds without suppressing the separate Taunt caster worlds');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
-    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => [
-      scenario.hypothesisTrace[0].groupId,
-      scenario.hypothesisTrace[0].optionId,
-      scenario.hypothesisTrace[0].evidenceClass,
-      scenario.initialState.find(unit => unit.id === 'game-client:enemy:1').tauntTurnsRemaining
-    ]), [
-      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0],
-      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt', 'simulator_assumption', 1]
-    ], 'only the Engine caster receives the inactive/active Taunt alternatives');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 3);
+    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => {
+      const caster = scenario.initialState.find(unit => unit.id === 'game-client:enemy:1');
+      return [
+        scenario.hypothesisTrace[0].groupId,
+        scenario.hypothesisTrace[0].optionId,
+        scenario.hypothesisTrace[0].evidenceClass,
+        caster.tauntTurnsRemaining,
+        caster.tauntSkipNextOwnerEnd,
+        caster.tauntSource
+      ];
+    }), [
+      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0, false, null],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption', 1, true, 'Taunt'],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption', 1, false, 'Taunt']
+    ], 'only the Engine caster receives inactive, fresh-latch and consumed-latch Taunt alternatives');
     assert.ok(capturedPoisonHypothesisSet.scenarios.every(scenario => {
       const recipient = scenario.initialState.find(unit => unit.id === 'game-client:ally:2');
       return !Object.hasOwn(recipient, 'poisonTurns');
@@ -7084,7 +7133,7 @@ async function main() {
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -7100,7 +7149,7 @@ async function main() {
     assert.equal(typeof conditionalRecommendation.candidateHandle, 'string');
     assert.ok(Number.isFinite(conditionalRecommendation.conditionalModeledScore));
     assert.equal(conditionalRecommendation.mechanicCoverageComplete, false);
-    assert.equal(conditionalRecommendation.modeledWorldCount, 2);
+    assert.equal(conditionalRecommendation.modeledWorldCount, 3);
     assert.equal(conditionalRecommendation.qualification,
       'conditional_on_enumerated_mechanics_unmodeled_states_remain');
     assert.deepEqual(conditionalRecommendation.unmodeledMechanics,
@@ -7110,8 +7159,8 @@ async function main() {
     assert.equal(conditionalRecommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null, null],
-      'the real scorer sees both Taunt worlds with the same unchanged, unclassified Poison recipient');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null, null, null],
+      'the real scorer sees all three Taunt worlds with the same unchanged, unclassified Poison recipient');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
@@ -10560,7 +10609,6 @@ async function main() {
       'the polling shell must block repeated evaluation of a read-only Shadow turn');
   }
 
-
   // The same-response R422 readiness profile now participates in action
   // selection. The transport may choose only a candidate already returned by
   // the Native provider and stable across every mechanics and readiness world.
@@ -10682,6 +10730,13 @@ async function main() {
   assert.equal(unknownReadinessDecision.submitCalls, 0);
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
 main().catch(error => {
