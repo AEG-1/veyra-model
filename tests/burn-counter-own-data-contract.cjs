@@ -1438,4 +1438,24 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'the duration receipt must report the same committed Burn clock');
 }
 
+
+{
+  const target = makeTarget('burn-alive-own-accessor', {
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'alive', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  const hpBefore = target.hp;
+  assert.throws(() => effects.tickBurnWhenDue(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0, 'standalone Burn must not invoke an own alive accessor');
+  assert.equal(target.hp, hpBefore, 'unsafe liveness must reject before Burn damage');
+  assert.equal(target.burnTurns, 1);
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, snapshot-backed receipts, no getter execution and no partial mutation.');

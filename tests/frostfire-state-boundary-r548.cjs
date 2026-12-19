@@ -2173,4 +2173,86 @@ for (const mutation of [
     'the owner-start Burn resolver must not reread maxHP after preflight');
 }
 
+
+/*
+ * Alive is part of the owner-start decision snapshot. Accessors and inherited
+ * values must not be invoked, and a Proxy [[Get]] cannot hide a live target.
+ */
+{
+  const unit = makeCombatant({
+    id: 'frostfire-alive-own-accessor',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  unit.frostfireEffects = [row];
+  let aliveGetterCalls = 0;
+  Object.defineProperty(unit, 'alive', {
+    configurable: true,
+    enumerable: true,
+    get() { aliveGetterCalls += 1; return true; }
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'accessor');
+  assert.equal(aliveGetterCalls, 0, 'Frostfire must not invoke an own alive accessor');
+  assert.equal(unit.hp, hpBefore, 'unsafe liveness must reject before the Frostfire tick');
+  assert.strictEqual(unit.frostfireEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'dot-owner-start-alive-inherited-accessor',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  delete unit.alive;
+  let aliveGetterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'alive', {
+    configurable: true,
+    get() { aliveGetterCalls += 1; return true; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'inherited_value');
+  assert.equal(aliveGetterCalls, 0, 'inherited liveness accessors must never execute');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'dot-owner-start-alive-proxy-get',
+    side: 'enemy', maxHP: 1000, hp: 1000,
+    poisonTurns: 1, poisoned: true,
+    burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  unit.bleedStacks = 0;
+  unit.bleedTurns = 0;
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'alive') {
+        aliveGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const poisonTick = events.find(event => event && event.tag === 'poison_tick');
+  const burnTick = events.find(event => event && event.tag === 'burn_tick');
+  assert.ok(poisonTick, 'a Proxy [[Get]] cannot suppress a descriptor-confirmed Poison tick');
+  assert.ok(burnTick, 'the Burn death gate must use descriptor-backed liveness');
+  assert.equal(poisonTick.dealt, 10);
+  assert.equal(burnTick.dealt, 10);
+  assert.equal(unit.hp, 980);
+  assert.equal(aliveGetCalls, 0, 'owner-start liveness must never use the Proxy [[Get]] trap');
+  assert.equal(unit.dotOwnerStartTicksApplied, true);
+}
+
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
