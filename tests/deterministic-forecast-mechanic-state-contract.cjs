@@ -260,8 +260,8 @@ function assertMechanicError(fn, field, reason) {
       && error.reason === 'source_changed_during_snapshot',
     'a valid evadeChance descriptor callback that changes validated petDefenseRaw must reject before clone/Engine resolution'
   );
-  assert.equal(evadeDescriptorCalls, 8,
-    'the mutation is triggered by the optional evadeChance read after initial capture and validation');
+  assert.equal(evadeDescriptorCalls, 9,
+    'the eighth descriptor read triggers the mutation and the next read is the post-optional-read confirmation');
   assert.equal(mutationCalls, 1,
     'the own-data mutation must occur inside the optional evadeChance descriptor callback');
   assert.equal(defender.petDefenseRaw, originalPetDefenseRaw + 1,
