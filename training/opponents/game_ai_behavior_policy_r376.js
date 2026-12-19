@@ -1067,7 +1067,7 @@ function makeActorProfile(profile = {}) {
   const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
-  if (!['first_legal', 'lowest_hp_fraction'].includes(supportTargetRule)) {
+  if (!['first_legal', 'lowest_hp_fraction', 'highest_effective_heal'].includes(supportTargetRule)) {
     const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
@@ -1150,8 +1150,17 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
 function applySupportTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'heal'
       || profile.supportTargetRule === 'first_legal') return selected;
-  if (profile.supportTargetRule !== 'lowest_hp_fraction') {
+  if (!['lowest_hp_fraction', 'highest_effective_heal'].includes(profile.supportTargetRule)) {
     const error = new TypeError('unsupported support target rule in normalized actor profile');
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+
+  const useHighestEffectiveHeal = profile.supportTargetRule === 'highest_effective_heal';
+  const healRate = getSkill(selected.skill)?.healRate;
+  if (useHighestEffectiveHeal
+      && (typeof healRate !== 'number' || !Number.isFinite(healRate) || healRate <= 0)) {
+    const error = new TypeError('effective-heal triage requires a positive canonical Heal rate');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
   }
@@ -1210,16 +1219,27 @@ function applySupportTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
+    const effectiveHealAmount = useHighestEffectiveHeal
+      ? Math.min(maxHP - hp, Math.round(maxHP * healRate))
+      : null;
     return {
       candidate: row,
       healthFraction: hp / maxHP,
+      effectiveHealAmount,
       slot: targetSlot,
       index: candidateIndex
     };
   });
-  ranked.sort((left, right) => left.healthFraction - right.healthFraction
-    || left.slot - right.slot
-    || left.index - right.index);
+  if (useHighestEffectiveHeal) {
+    ranked.sort((left, right) => right.effectiveHealAmount - left.effectiveHealAmount
+      || left.healthFraction - right.healthFraction
+      || left.slot - right.slot
+      || left.index - right.index);
+  } else {
+    ranked.sort((left, right) => left.healthFraction - right.healthFraction
+      || left.slot - right.slot
+      || left.index - right.index);
+  }
   return ranked[0].candidate;
 }
 // Native support targeting consumes allied public state. Detach the exact
