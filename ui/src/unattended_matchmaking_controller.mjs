@@ -260,7 +260,10 @@ export function createUnattendedMatchmakingController({
     if (timer == null) return false;
     const current = timer;
     timer = null;
-    try { clearTimeoutImpl(current); } catch (_) { /* stop remains authoritative */ }
+    // The scheduler slot carries a unique generation-local token as well as
+    // the host timer handle. A callback already queued before clearTimeout()
+    // must not clear a newer session's slot.
+    try { clearTimeoutImpl(current.handle); } catch (_) { /* stop remains authoritative */ }
     return true;
   }
 
@@ -283,17 +286,28 @@ export function createUnattendedMatchmakingController({
 
   function schedule(expectedGeneration, delay = pollIntervalMs) {
     if (!enabled || generation !== expectedGeneration || timer != null) return false;
-    let scheduled;
+    // Keep a unique slot token separate from the host timer handle. Some
+    // schedulers can have a callback queued even after clearTimeoutImpl()
+    // returns; that stale callback must not detach a timer from a restarted
+    // generation (or an explicit tickNow()).
+    const scheduledTimer = { handle: null };
+    timer = scheduledTimer;
+    let handle;
     try {
-      scheduled = setTimeoutImpl(() => {
+      handle = setTimeoutImpl(() => {
+        if (timer !== scheduledTimer) return;
         timer = null;
         void tick(expectedGeneration);
       }, delay);
     } catch (_) {
+      if (timer === scheduledTimer) timer = null;
       return failScheduler();
     }
-    if (scheduled == null) return failScheduler();
-    timer = scheduled;
+    if (handle == null) {
+      if (timer === scheduledTimer) timer = null;
+      return failScheduler();
+    }
+    scheduledTimer.handle = handle;
     return true;
   }
 
