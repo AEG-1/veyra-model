@@ -5,6 +5,11 @@
 // strategic_policy.js; this module remains the single-action mechanics primitive.
 const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
+// Capture own-data reflection primitives before caller-owned source callbacks.
+const FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const FORECAST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const FORECAST_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const FORECAST_REFLECT_APPLY = Reflect.apply;
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
 
@@ -44,6 +49,71 @@ const MECHANIC_STATE_TYPES = Object.freeze({
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function defenderOptionalInputFailure(field, reason) {
+  const error = new TypeError(`defender.${field} is not a valid own-data formula input`);
+  error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
+  error.field = field;
+  error.reason = reason;
+  error.missingFields = [field];
+  throw error;
+}
+
+// Evasion inputs are optional, but when present they must be source-owned
+// primitive numbers. Do not invoke getters or consume inherited profile data.
+function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
+  let descriptor;
+  try {
+    descriptor = FORECAST_REFLECT_APPLY(
+      FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [defender, field]
+    );
+  } catch (_reflectionError) {
+    defenderOptionalInputFailure(field, 'reflection_failure');
+  }
+  if (descriptor === undefined) {
+    let prototype;
+    try {
+      prototype = FORECAST_REFLECT_APPLY(
+        FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [defender]
+      );
+    } catch (_reflectionError) {
+      defenderOptionalInputFailure(field, 'reflection_failure');
+    }
+    let depth = 0;
+    while (prototype !== null) {
+      if (depth >= 32) defenderOptionalInputFailure(field, 'prototype_chain_unbounded');
+      let inherited;
+      try {
+        inherited = FORECAST_REFLECT_APPLY(
+          FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [prototype, field]
+        );
+      } catch (_reflectionError) {
+        defenderOptionalInputFailure(field, 'reflection_failure');
+      }
+      if (inherited !== undefined) defenderOptionalInputFailure(field, 'inherited_value');
+      try {
+        prototype = FORECAST_REFLECT_APPLY(
+          FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [prototype]
+        );
+      } catch (_reflectionError) {
+        defenderOptionalInputFailure(field, 'reflection_failure');
+      }
+      depth += 1;
+    }
+    return { present: false, value: undefined };
+  }
+  if (!FORECAST_REFLECT_APPLY(
+    FORECAST_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+  )) defenderOptionalInputFailure(field, 'own_accessor');
+  if (descriptor.enumerable !== true) defenderOptionalInputFailure(field, 'non_enumerable');
+  const value = descriptor.value;
+  if (value === null || value === undefined) return { present: true, value };
+  if (!isFiniteNumber(value)) defenderOptionalInputFailure(field, 'invalid_value');
+  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+    defenderOptionalInputFailure(field, 'out_of_range');
+  }
+  return { present: true, value };
 }
 
 function deterministicMechanicStateFailure(unit, label, field, reason) {
@@ -198,7 +268,8 @@ function validateUnit(unit, label, requiredFields = REQUIRED_OTHER_COMBATANT_UNI
     error.missingFields = ['alive'];
     throw error;
   }
-  if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0 || unit.resource < 0) {
+  const invalidResource = requiredFields !== REQUIRED_DEFENDER_UNIT_FIELDS && unit.resource < 0;
+  if (unit.maxHP <= 0 || unit.hp < 0 || unit.hp > unit.maxHP || unit.shield < 0 || invalidResource) {
     throw new RangeError(`${label} has an invalid HP, shield, resource, or maxHP value`);
   }
   if (unit.alive !== (unit.hp > 0)) {
@@ -232,7 +303,7 @@ function validateProbability(value, label) {
   }
 }
 
-function effectiveLuckInputs(attacker, defender, skill) {
+function effectiveLuckInputs(attacker, defender, skill, defenderEvadeChance, defenderResource) {
   const riders = skill.riders || {};
   let effectiveCritChance = probabilityInput(attacker.critChance);
   if (effectiveCritChance != null) {
@@ -250,10 +321,10 @@ function effectiveLuckInputs(attacker, defender, skill) {
       + activeAdditiveModifier(defender, 'crit_chance_add')));
   const defenderClass = resolveCombatClass(defender);
   const effectiveEvadeChance = defenderClass === 'Assassin'
-    ? (defender.evadeChance == null
-      ? 0.05 + 0.002 * Math.max(0, Math.min(100, Number(defender.resource || 0)))
-      : Number(defender.evadeChance))
-    : (defenderClass ? 0 : probabilityInput(defender.evadeChance));
+    ? (defenderEvadeChance == null
+      ? 0.05 + 0.002 * Math.max(0, Math.min(100, Number(defenderResource || 0)))
+      : defenderEvadeChance)
+    : (defenderClass ? 0 : probabilityInput(defenderEvadeChance));
 
   const poisoned = Number(defender.poisonTurns || 0) > 0 || defender.poisoned === true;
   const conditionalCritDamage = Number(riders.critDamageBonus || 0)
@@ -273,7 +344,7 @@ function effectiveLuckInputs(attacker, defender, skill) {
     defenderRetaliationCritChanceRaw: rawRetaliationCritChance,
     defenderRetaliationCritChanceEffective: effectiveRetaliationCritChance,
     defenderRetaliationCritMultiplierEffective: effectiveRetaliationCritMultiplier,
-    defenderEvadeChanceRaw: probabilityInput(defender.evadeChance),
+    defenderEvadeChanceRaw: probabilityInput(defenderEvadeChance),
     defenderEvadeChanceEffective: effectiveEvadeChance
   };
 }
@@ -329,18 +400,18 @@ function resolveDeterministicAttackPreview({
 
   validateProbability(attacker.critChance, 'attacker.critChance');
   validateProbability(defender.retaliationCritChance, 'defender.retaliationCritChance');
-  validateProbability(defender.evadeChance, 'defender.evadeChance');
+  const defenderEvadeSnapshot = readOptionalDefenderNumber(defender, 'evadeChance', { min: 0, max: 1 });
+  const defenderResourceSnapshot = readOptionalDefenderNumber(defender, 'resource', { min: 0 });
+  const defenderEvadeChance = defenderEvadeSnapshot.value;
+  const defenderResource = defenderResourceSnapshot.value;
   const sk = getSkill(skill.name, skill);
   // Defender resource is consumed only by the Assassin default-evade formula.
-  // Other classes, and Assassins with a source-backed explicit evadeChance,
+  // Other classes, and Assassins with an own-data explicit evadeChance,
   // remain forecastable without opponent-private resource state.
   if (resolveCombatClass(defender) === 'Assassin'
-      && defender.evadeChance == null
-      && !isFiniteNumber(defender.resource)) {
-    const error = new TypeError('defender is missing exact deterministic inputs: resource');
-    error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
-    error.missingFields = ['resource'];
-    throw error;
+      && defenderEvadeChance == null
+      && !isFiniteNumber(defenderResource)) {
+    defenderOptionalInputFailure('resource', 'required_for_assassin_default_evade');
   }
   if (sk.riders?.forceCrit && !isFiniteNumber(attacker.critMultiplier)) {
     const error = new TypeError('A forced-critical skill requires the exact attacker.critMultiplier');
@@ -348,7 +419,9 @@ function resolveDeterministicAttackPreview({
     error.missingFields = ['attacker.critMultiplier'];
     throw error;
   }
-  const effectiveLuck = effectiveLuckInputs(attacker, defender, sk);
+  const effectiveLuck = effectiveLuckInputs(
+    attacker, defender, sk, defenderEvadeChance, defenderResource
+  );
   validateProbability(effectiveLuck.defenderEvadeChanceEffective, 'effective defender evade chance');
   let graph;
 

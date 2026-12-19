@@ -127,6 +127,104 @@ function assertMechanicError(fn, field, reason) {
     'an Assassin with explicit evade chance does not require the unused resource fallback');
 }
 
+// Optional defender evasion inputs must remain own-data observations. Reject
+// malformed, inherited and accessor-backed values without invoking getters.
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-malformed-evade', 'enemy');
+  defender.class = 'Assassin';
+  defender.evadeChance = '0.05';
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'invalid_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-accessor-evade', 'enemy');
+  defender.class = 'Assassin';
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'evadeChance', {
+    enumerable: true, configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('evadeChance accessor must not run');
+    }
+  });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'own_accessor'
+  );
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-inherited-evade', 'enemy');
+  defender.class = 'Assassin';
+  Object.setPrototypeOf(defender, { evadeChance: 0.05 });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'inherited_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-with-malformed-resource', 'enemy');
+  defender.class = 'Mage';
+  defender.resource = '0';
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'invalid_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-with-accessor-resource', 'enemy');
+  defender.class = 'Mage';
+  delete defender.resource;
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'resource', {
+    enumerable: true, configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('resource accessor must not run');
+    }
+  });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'own_accessor'
+  );
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-inherited-resource', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  Object.setPrototypeOf(defender, { resource: 25 });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'inherited_value'
+  );
+}
+
 {
   const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-without-attack-channels', 'enemy');
