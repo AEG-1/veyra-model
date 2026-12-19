@@ -1,0 +1,173 @@
+'use strict';
+
+// R244 owner-private action-value research is a separate, opt-in consumer of
+// the maintained R369 Engine oracle/trainer. The public R455 runtime remains
+// the default and is retained as a paired held-out decision baseline.
+const PolicyRuntime = __require('src/strategy/policy_runtime.js');
+const Pipeline = __require('training/pipeline/engine_learning_pipeline.js');
+const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
+const Learning = __require('training/pipeline/engine_selfplay_learning.js');
+
+const RESEARCH_RUN_SCHEMA = 'veyra.owner_private_action_value_research_run.r244.v1';
+const RESEARCH_MODEL_SCHEMA = PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA;
+const FEATURE_SCHEMA = PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA;
+const PROVIDER_ID = PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID;
+const PROVIDER_VERSION = PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION;
+const PROVIDER_CONFIG_SHA256 = PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256;
+
+const R455_BASELINE_ID = 'veyra.public_r455_decision_baseline';
+const R455_BASELINE_VERSION = PolicyRuntime.MODEL_ID;
+const R455_BASELINE_CONFIG_SHA256 = PolicyRuntime.MODEL_SHA256;
+
+function fail(message, code = 'OWNER_PRIVATE_ACTION_RESEARCH_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function createR455BaselinePolicy() {
+  const selector = SelfPlay.createActionValueSelector({
+    model: PolicyRuntime.model,
+    featureProvider: PolicyRuntime.buildActionValueFeatures
+  });
+  return Object.freeze({
+    id: R455_BASELINE_ID,
+    version: R455_BASELINE_VERSION,
+    configSha256: R455_BASELINE_CONFIG_SHA256,
+    selectAction: selector.selectAction
+  });
+}
+
+function createR455BaselineDescriptor() {
+  return Object.freeze({
+    id: R455_BASELINE_ID,
+    version: R455_BASELINE_VERSION,
+    configSha256: R455_BASELINE_CONFIG_SHA256,
+    createPolicy: createR455BaselinePolicy
+  });
+}
+
+function validateFeatureSchema(featureNames) {
+  const expected = PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES;
+  if (!Array.isArray(featureNames) || featureNames.length !== expected.length) {
+    fail('private action-value model does not carry the complete owner-private feature schema',
+      'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH');
+  }
+  const actual = featureNames.slice().sort();
+  const sortedExpected = expected.slice().sort();
+  for (let index = 0; index < sortedExpected.length; index += 1) {
+    if (actual[index] !== sortedExpected[index]) {
+      fail('private action-value model feature names differ from the pinned R244 schema',
+        'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH');
+    }
+  }
+}
+
+function runOwnerPrivateActionValueResearch(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    fail('research options must be an object');
+  }
+  const extraBaselines = options.decisionBaselinePolicies || [];
+  if (!Array.isArray(extraBaselines)) fail('decisionBaselinePolicies must be an array');
+  const baselineDescriptor = createR455BaselineDescriptor();
+  if (extraBaselines.some(row => row?.id === R455_BASELINE_ID)) {
+    fail('the pinned R455 paired baseline must not be replaced or duplicated',
+      'OWNER_PRIVATE_ACTION_BASELINE_DUPLICATE');
+  }
+
+  const result = Pipeline.runEngineLearningPipeline({
+    ...options,
+    actionFeatureProvider: PolicyRuntime.buildOwnerPrivateActionValueFeatures,
+    actionFeatureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    actionFeatureProviderId: PROVIDER_ID,
+    actionFeatureProviderConfigSha256: PROVIDER_CONFIG_SHA256,
+    decisionBaselinePolicies: [baselineDescriptor, ...extraBaselines]
+  });
+
+  const model = result?.artifacts?.actionValue?.model;
+  if (!model || result.schema !== 'veyra.engine_learning_pipeline_r369.v1') {
+    fail('Engine learning pipeline did not return a completed action-value model');
+  }
+  validateFeatureSchema(model.featureNames);
+  Learning.validateActionValueModel(model);
+  const providerBinding = result.providerBindings?.actionFeatures;
+  if (!providerBinding || providerBinding.id !== PROVIDER_ID
+      || providerBinding.configSha256 !== PROVIDER_CONFIG_SHA256
+      || !/^[a-f0-9]{64}$/i.test(providerBinding.implementationSha256 || '')) {
+    fail('Engine learning pipeline did not retain the exact private feature-provider binding',
+      'OWNER_PRIVATE_ACTION_PROVIDER_BINDING_MISMATCH');
+  }
+  const baseline = result.evaluation?.decisionBaselines?.find(
+    row => row?.policy?.id === R455_BASELINE_ID
+      && row.policy.version === R455_BASELINE_VERSION
+      && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
+  );
+  if (!baseline || baseline.rootCount !== result.evaluation.oracleRows
+      || baseline.selection?.attemptCount !== result.evaluation.oracleRows) {
+    fail('the frozen public R455 policy was not paired across every private-model held-out oracle root',
+      'OWNER_PRIVATE_ACTION_BASELINE_EVALUATION_INCOMPLETE');
+  }
+
+  const modelArtifact = Object.freeze({
+    schema: RESEARCH_MODEL_SCHEMA,
+    featureSchema: FEATURE_SCHEMA,
+    featureNames: Object.freeze(model.featureNames.slice()),
+    providerBinding: Object.freeze({ ...providerBinding }),
+    model
+  });
+  return Object.freeze({
+    schema: RESEARCH_RUN_SCHEMA,
+    featureSchema: FEATURE_SCHEMA,
+    providerId: PROVIDER_ID,
+    providerVersion: PROVIDER_VERSION,
+    providerConfigSha256: PROVIDER_CONFIG_SHA256,
+    modelArtifact,
+    pairedPublicR455Baseline: baseline,
+    result
+  });
+}
+
+function createOwnerPrivateActionValueResearchRuntime(researchRun) {
+  if (!researchRun || researchRun.schema !== RESEARCH_RUN_SCHEMA
+      || researchRun.featureSchema !== FEATURE_SCHEMA
+      || researchRun.providerId !== PROVIDER_ID
+      || researchRun.providerVersion !== PROVIDER_VERSION
+      || researchRun.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
+      || !researchRun.modelArtifact || !researchRun.result) {
+    fail('a completed, version-matched owner-private action-value research run is required',
+      'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID');
+  }
+  const chooseMove = PolicyRuntime.createOwnerPrivateActionValueResearchChooser(
+    researchRun.modelArtifact
+  );
+  const model = researchRun.modelArtifact.model;
+  return Object.freeze({
+    schema: 'veyra.owner_private_action_value_research_runtime.r244.v1',
+    policy: Object.freeze({
+      id: 'veyra.r244.owner_private_action_value',
+      version: model.policyVersion,
+      configSha256: model.modelSha256
+    }),
+    chooseMove,
+    policySelectorOptions: Object.freeze({ chooseMove }),
+    activation: 'explicit_opt_in_research_only',
+    defaultR455RuntimeChanged: false,
+    productionSubmissionEligible: false,
+    qualification: researchRun.result.qualification,
+    evaluation: researchRun.result.evaluation,
+    modelArtifact: researchRun.modelArtifact
+  });
+}
+
+module.exports = Object.freeze({
+  RESEARCH_RUN_SCHEMA,
+  RESEARCH_MODEL_SCHEMA,
+  FEATURE_SCHEMA,
+  PROVIDER_ID,
+  PROVIDER_VERSION,
+  PROVIDER_CONFIG_SHA256,
+  R455_BASELINE_ID,
+  createR455BaselineDescriptor,
+  runOwnerPrivateActionValueResearch,
+  createOwnerPrivateActionValueResearchRuntime
+});
