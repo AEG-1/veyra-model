@@ -2638,6 +2638,7 @@ function prepareNextScheduledActor(roster, order, lastActorId, initialActorId, l
         statusEvents: clone(prepared.events || []), skip: prepared.skip === true,
         skipReason: prepared.skipReason || null,
         ownerTurnFinalized: prepared.ownerTurnFinalized === true,
+        ...(prepared.ownerTurnEnd ? { ownerTurnEnd: clone(prepared.ownerTurnEnd) } : {}),
         statusPhaseOrder: clone(prepared.statusPhaseOrder || []),
         shieldLedgersBefore, shieldLedgersAfter,
         aegisProtectionsBefore, aegisProtectionsAfter,
