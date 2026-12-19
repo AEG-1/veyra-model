@@ -782,8 +782,10 @@ const missingTarget=fighter({id:'missing-enemy',side:'enemy',className:'Paladin'
 const missingOwner=makeQueuedOwner(missingTarget);
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([missingOwner],missingOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_INVALID');
-const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
-const conflictingOwner=makeQueuedOwner(conflictingTarget);
+const initialConflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
+const conflictingOwner=makeQueuedOwner(initialConflictingTarget);
+// Reuse the queue's target ID with a different roster object carrying a
+// contradictory Poison alias; the Native preflight must reject that conflict.
 const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
 conflictingTarget.poisonTurns=1;
 conflictingTarget.poisoned=false;
