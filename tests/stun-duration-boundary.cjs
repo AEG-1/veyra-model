@@ -886,6 +886,77 @@ for (const [name, overrides, expectedCode] of [
     'the applier cooldown is rolled back');
 }
 
+// A recipient shield setter can publish competing values for multiple later
+// Oathshield destinations. The transaction must detect both conflicts before
+// writing either stale preflight value, roll back only its own shield write,
+// and preserve the caller's layer and cooldown descriptors.
+{
+  const owner = fighter('oathshield-destination-conflict-owner', 'ally');
+  const rawRecipient = fighter('oathshield-destination-conflict-recipient', 'ally');
+  const shieldBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'shield');
+  const publishedLayer = Object.freeze({
+    remaining: 77, grantedTotal: 77, turnsRemaining: 2
+  });
+  const publishedLayerDescriptor = {
+    value: publishedLayer, writable: true, enumerable: true, configurable: true
+  };
+  const publishedCooldownDescriptor = {
+    value: 77, writable: true, enumerable: true, configurable: true
+  };
+  let destinationsPublished = false;
+  let rollbackCallbackPublished = false;
+  const rollbackCallbackLayer = Object.freeze({
+    remaining: 88, grantedTotal: 88, turnsRemaining: 4
+  });
+  const rollbackCallbackLayerDescriptor = {
+    value: rollbackCallbackLayer, writable: true, enumerable: true, configurable: true
+  };
+  const rollbackCallbackCooldownDescriptor = {
+    value: 88, writable: true, enumerable: true, configurable: true
+  };
+  const recipient = new Proxy(rawRecipient, {
+    set(target, key, value) {
+      const accepted = Reflect.set(target, key, value, target);
+      if (key === 'shield' && accepted && !destinationsPublished) {
+        destinationsPublished = true;
+        Object.defineProperty(target, 'oathShieldLayer', publishedLayerDescriptor);
+        Object.defineProperty(owner, 'oathShieldCooldown', publishedCooldownDescriptor);
+      }
+      return accepted;
+    },
+    defineProperty(target, key, descriptor) {
+      const accepted = Reflect.defineProperty(target, key, descriptor);
+      // Rollback of the transaction-owned shield invokes this callback after
+      // the conflicting 77-valued descriptors have been captured. Republish
+      // different descriptors to prove the rollback phase re-applies the
+      // original caller publication rather than trusting a single snapshot.
+      if (key === 'shield' && accepted && destinationsPublished && !rollbackCallbackPublished) {
+        rollbackCallbackPublished = true;
+        Object.defineProperty(target, 'oathShieldLayer', rollbackCallbackLayerDescriptor);
+        Object.defineProperty(owner, 'oathShieldCooldown', rollbackCallbackCooldownDescriptor);
+      }
+      return accepted;
+    }
+  });
+
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID'
+      && error.field === 'oathShieldLayer'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(destinationsPublished, true,
+    'the shield setter must publish both later destinations during the real transaction write');
+  assert.equal(rollbackCallbackPublished, true,
+    'restoring the transaction-owned shield must exercise a callback that republishes both conflicts');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'shield'), shieldBefore,
+    'the transaction-owned shield write is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer'),
+    publishedLayerDescriptor,
+    'the competing caller-published layer descriptor survives rollback');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'),
+    publishedCooldownDescriptor,
+    'the competing caller-published cooldown descriptor survives rollback');
+}
+
 // The Oathshield transaction's private destination list must not use an
 // inherited Array index setter installed by recipient-controlled descriptor code.
 {
