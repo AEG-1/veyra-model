@@ -18,6 +18,7 @@ const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
 const EFFECTS_ARRAY_PROTOTYPE = Array.prototype;
 const EFFECTS_ARRAY_PUSH = Array.prototype.push;
+const EFFECTS_ARRAY_SPLICE = Array.prototype.splice;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
 const EFFECTS_OBJECT_CREATE = Object.create;
@@ -5915,15 +5916,349 @@ function meteorCast(owner, target, fullBar = false) {
   for (let i = 0; i < count; i++) owner.meteorQueue.push({ targetId: String(target.id), multiplier: 3, due: 'next_owner_turn_start' });
   return { queued: count, targetId: String(target.id), multiplier: 3 };
 }
-function resolveMeteorAtTurnStart(owner, units) {
-  const queue = owner.meteorQueue.splice(0), events = [];
-  for (const m of queue) {
-    const target = units.find(u => String(u.id) === m.targetId);
-    if (!target || !target.alive) continue;
+function meteorTargetStateFailure(targetId, reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Meteor delayed target liveness must be own non-accessor data');
+  // This helper may run after caller-owned Proxy descriptor callbacks. Publish
+  // every diagnostic as an own data property through the captured primitive;
+  // inherited Error/TypeError setters must never intercept typed failures.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+    enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: 'alive', enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'targetId', {
+    value: typeof targetId === 'string' ? targetId : null,
+    enumerable: true, writable: true, configurable: true
+  });
+  throw error;
+}
+
+function readMeteorTargetAliveSnapshot(target, targetId) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'alive') || null;
+  } catch (_reflectionError) {
+    meteorTargetStateFailure(targetId, 'reflection_failure');
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(target, 'alive');
+    if (inherited.status === 'reflection_failure') {
+      meteorTargetStateFailure(targetId, 'reflection_failure');
+    }
+    if (inherited.present) meteorTargetStateFailure(targetId, 'inherited_value');
+    // Preserve the existing skip behavior when an otherwise valid target has
+    // no own liveness field at all.
+    return { alive: false, descriptor: null };
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    meteorTargetStateFailure(targetId, 'accessor');
+  }
+  if (typeof descriptor.value !== 'boolean') {
+    meteorTargetStateFailure(targetId, 'invalid_value');
+  }
+  return { alive: descriptor.value, descriptor };
+}
+
+function sameMeteorTargetAliveDescriptor(left, right) {
+  if (left === null || right === null) return left === right;
+  return effectsHasOwnProperty(left, 'value')
+    && effectsHasOwnProperty(right, 'value')
+    && left.configurable === right.configurable
+    && left.enumerable === right.enumerable
+    && left.writable === right.writable
+    && EFFECTS_OBJECT_IS(left.value, right.value);
+}
+
+function snapshotMeteorTargetAliveOwnData(target, targetId) {
+  const snapshot = readMeteorTargetAliveSnapshot(target, targetId);
+  if (!snapshot.descriptor) {
+    meteorTargetStateFailure(targetId, 'missing_own_data');
+  }
+  if (typeof snapshot.descriptor.value !== 'boolean') {
+    meteorTargetStateFailure(targetId, 'invalid_value');
+  }
+  const descriptor = {
+    value: snapshot.descriptor.value,
+    writable: snapshot.descriptor.writable === true,
+    enumerable: snapshot.descriptor.enumerable === true,
+    configurable: snapshot.descriptor.configurable === true
+  };
+  return EFFECTS_OBJECT_FREEZE({
+    alive: descriptor.value,
+    descriptor: EFFECTS_OBJECT_FREEZE(descriptor)
+  });
+}
+
+function confirmMeteorTargetAliveOwnData(target, targetId, expectedSnapshot) {
+  const current = snapshotMeteorTargetAliveOwnData(target, targetId);
+  if (!expectedSnapshot
+      || !sameMeteorTargetAliveDescriptor(current.descriptor, expectedSnapshot.descriptor)) {
+    meteorTargetStateFailure(targetId, 'read_set_changed');
+  }
+  return current.alive;
+}
+
+function createMeteorUnresolvedTargetEvents(owner, pending, reason) {
+  const events = [];
+  const actorId = EFFECTS_STRING_CONSTRUCTOR(owner.id);
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    effectsArrayPush(events, {
+      source: 'Meteor Sigil',
+      tag: 'delayed_explosion',
+      status: 'unresolved_target_liveness',
+      actorId,
+      targetId: item.targetId,
+      input: 0,
+      blocked: 0,
+      dealt: 0,
+      ignored: true,
+      errorCode: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
+      field: 'alive',
+      reason
+    });
+  }
+  return events;
+}
+
+function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = null) {
+  const queue = owner.meteorQueue;
+  const queueLength = queue.length;
+  const pending = [];
+  let preDrainFailureReason = null;
+  if (preparedTargetAliveReadSet !== null
+      && (!EFFECTS_ARRAY_IS_ARRAY(preparedTargetAliveReadSet)
+        || preparedTargetAliveReadSet.length !== queueLength
+        || (preparedTargetAliveReadSet.length > 0
+          && (preparedTargetAliveReadSet.meteorQueue !== queue
+            || preparedTargetAliveReadSet.meteorQueueLength !== queueLength)))) {
+    preDrainFailureReason = 'prepared_read_set_mismatch';
+  }
+
+  // Resolve the complete target/liveness read set before consuming any queued
+  // work. A caller-owned target Proxy may throw during descriptor inspection;
+  // in that case the queue and every target remain untouched for a safe retry.
+  for (let index = 0; index < queueLength; index += 1) {
+    const meteor = queue[index];
+    const targetId = meteor.targetId;
+    const multiplier = meteor.multiplier;
+    let target = null;
+    for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+      const candidate = units[unitIndex];
+      if (candidate && String(candidate.id) === targetId) {
+        target = candidate;
+        break;
+      }
+    }
+    const preparedEntry = preparedTargetAliveReadSet === null
+      ? null : preparedTargetAliveReadSet[index];
+    if (preparedTargetAliveReadSet !== null
+        && (!preparedEntry || preparedEntry.meteor !== meteor
+          || preparedEntry.target !== target || preparedEntry.targetId !== targetId)) {
+      preDrainFailureReason = preDrainFailureReason || 'prepared_read_set_mismatch';
+    }
+    let aliveSnapshot = { alive: false, descriptor: null };
+    const preparedSnapshot = preparedEntry ? preparedEntry.snapshot : null;
+    if (target) {
+      try {
+        if (preparedSnapshot && preparedTargetAliveReadSet !== null) {
+          const alive = confirmMeteorTargetAliveOwnData(target, targetId, preparedSnapshot);
+          aliveSnapshot = { alive, descriptor: preparedSnapshot.descriptor };
+        } else {
+          aliveSnapshot = readMeteorTargetAliveSnapshot(target, targetId);
+        }
+      } catch (readError) {
+        if (preparedTargetAliveReadSet === null) throw readError;
+        preDrainFailureReason = preDrainFailureReason
+          || (readError?.reason || 'prepared_liveness_unverified');
+        if (preparedSnapshot) {
+          aliveSnapshot = {
+            alive: preparedSnapshot.alive,
+            descriptor: preparedSnapshot.descriptor
+          };
+        }
+      }
+    }
+    effectsArrayPush(pending, {
+      meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot
+    });
+  }
+
+  if (preparedTargetAliveReadSet !== null) {
+    // A queue callback can remove a preflighted row before Effects reads the
+    // current queue. Keep an explicit unresolved receipt for every prepared
+    // row that is no longer present, rather than returning an empty result.
+    for (let preparedIndex = 0; preparedIndex < preparedTargetAliveReadSet.length; preparedIndex += 1) {
+      const entry = preparedTargetAliveReadSet[preparedIndex];
+      let found = false;
+      for (let pendingIndex = 0; pendingIndex < pending.length; pendingIndex += 1) {
+        const item = pending[pendingIndex];
+        if (item.meteor === entry.meteor && item.target === entry.target
+            && item.targetId === entry.targetId) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        preDrainFailureReason = preDrainFailureReason || 'queue_changed_after_native_preflight';
+        effectsArrayPush(pending, {
+          meteor: entry.meteor,
+          target: entry.target,
+          targetId: entry.targetId,
+          multiplier: entry.multiplier,
+          aliveSnapshot: {
+            alive: !!(entry.snapshot && entry.snapshot.alive === true),
+            descriptor: entry.snapshot ? entry.snapshot.descriptor : null
+          },
+          preparedSnapshot: entry.snapshot
+        });
+      }
+    }
+  }
+
+  // Reconfirm every target descriptor after the full roster has been read.
+  // This catches a later Proxy descriptor callback changing an earlier target
+  // before queue consumption, without invoking target.alive getters.
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    if (!item.target) continue;
+    if (item.preparedSnapshot) {
+      try {
+        confirmMeteorTargetAliveOwnData(
+          item.target, item.targetId, item.preparedSnapshot
+        );
+      } catch (readError) {
+        if (preparedTargetAliveReadSet === null) throw readError;
+        preDrainFailureReason = preDrainFailureReason
+          || (readError?.reason || 'prepared_liveness_unverified');
+      }
+      continue;
+    }
+    let current;
+    try {
+      current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    } catch (readError) {
+      if (preparedTargetAliveReadSet === null) throw readError;
+      preDrainFailureReason = preDrainFailureReason
+        || (readError?.reason || 'prepared_liveness_unverified');
+      continue;
+    }
+    if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+      if (preparedTargetAliveReadSet === null) {
+        meteorTargetStateFailure(item.targetId, 'read_set_changed');
+      }
+      preDrainFailureReason = preDrainFailureReason || 'read_set_changed';
+    }
+  }
+
+  // The queue itself must still be the exact sequence that was preflighted.
+  if (owner.meteorQueue !== queue || queue.length !== queueLength) {
+    if (preparedTargetAliveReadSet === null) {
+      meteorTargetStateFailure(null, 'queue_changed');
+    }
+    preDrainFailureReason = preDrainFailureReason || 'queue_changed';
+  }
+  for (let index = 0; index < queueLength; index += 1) {
+    const item = pending[index];
+    if (queue[index] !== item.meteor
+        || !EFFECTS_OBJECT_IS(queue[index].targetId, item.targetId)
+        || !EFFECTS_OBJECT_IS(queue[index].multiplier, item.multiplier)) {
+      if (preparedTargetAliveReadSet === null) {
+        meteorTargetStateFailure(item.targetId, 'queue_changed');
+      }
+      preDrainFailureReason = preDrainFailureReason || 'queue_changed';
+    }
+  }
+  if (preDrainFailureReason !== null) {
+    return createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason);
+  }
+
+  EFFECTS_REFLECT_APPLY(EFFECTS_ARRAY_SPLICE, queue, [0, queueLength]);
+
+  // Queue truncation is callback-capable for a Proxy-backed meteorQueue.
+  // Re-read target liveness after the drain boundary so a queue trap cannot
+  // make a previously-live target dead and still receive the delayed hit.
+  // If post-drain inspection fails, the queue is already consumed. Return an
+  // explicit unresolved result for the staged batch instead of throwing and
+  // silently losing the queued work without either damage or a receipt.
+  let postDrainFailureReason = null;
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    if (!item.target) continue;
+    try {
+      if (item.preparedSnapshot) {
+        // Native preflight's original descriptor remains authoritative after
+        // drain too. The permissive direct-call helper treats a missing own
+        // alive property as dead; that must not downgrade a prepared live
+        // target after a Proxy-backed queue callback deletes the property.
+        const alive = confirmMeteorTargetAliveOwnData(
+          item.target, item.targetId, item.preparedSnapshot
+        );
+        item.aliveSnapshot = {
+          alive,
+          descriptor: item.preparedSnapshot.descriptor
+        };
+      } else {
+        item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+      }
+    } catch (_postDrainError) {
+      postDrainFailureReason = 'post_drain_liveness_unverified';
+      break;
+    }
+  }
+  // The descriptor reads above can themselves invoke Proxy callbacks. Use
+  // bounded confirmation sweeps before any target damage is committed. Since
+  // the queue has drained, uninspectable or unstable state becomes an explicit
+  // unresolved outcome for the whole staged batch, with no partial damage.
+  if (postDrainFailureReason === null) {
+    outer: for (let pass = 0; pass < 3; pass += 1) {
+      for (let offset = 0; offset < pending.length; offset += 1) {
+        const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
+        const item = pending[index];
+        if (!item.target) continue;
+        let current;
+        try {
+          if (item.preparedSnapshot) {
+            const alive = confirmMeteorTargetAliveOwnData(
+              item.target, item.targetId, item.preparedSnapshot
+            );
+            current = {
+              alive,
+              descriptor: item.preparedSnapshot.descriptor
+            };
+          } else {
+            current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+          }
+        } catch (_postDrainError) {
+          postDrainFailureReason = 'post_drain_liveness_unverified';
+          break outer;
+        }
+        if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+          postDrainFailureReason = 'read_set_changed_after_queue_drain';
+          break outer;
+        }
+        item.aliveSnapshot = current;
+      }
+    }
+  }
+
+  if (postDrainFailureReason !== null) {
+    return createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason);
+  }
+  const events = [];
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    const target = item.target;
+    if (!target || !item.aliveSnapshot.alive) continue;
     const attackerWins = clashScore(owner.attackCore, owner.attackEquipment) > clashScore(target.defenseCore, target.defenseEquipment);
     const base = exchangeBase({ family: 'std', attacker: owner, defender: target, attackerWins }).targetBase;
     events.push({
-      ...applyDamage(target, base * m.multiplier, { source: 'Meteor Sigil', tag: 'delayed_explosion' }),
+      ...applyDamage(target, base * item.multiplier, { source: 'Meteor Sigil', tag: 'delayed_explosion' }),
       actorId: String(owner.id), targetId: String(target.id)
     });
   }
@@ -13996,7 +14331,8 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
-  finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
+  finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
+  snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
