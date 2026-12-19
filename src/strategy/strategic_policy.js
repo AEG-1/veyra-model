@@ -24,6 +24,8 @@ const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const {
   candidateExecutionIdentity,
+  copyCurrentViewerTokenDescriptorSidecar,
+  getCurrentViewerTokenDescriptorForSettlement,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy
 } = __require("src/strategy/live_hypothesis_decision.js");
@@ -1394,7 +1396,7 @@ function normalizeAction(action, expectedActorId = null) {
     }
   }
 
-  return {
+  const normalizedAction = {
     ...action,
     actorId,
     targetId,
@@ -1413,6 +1415,8 @@ function normalizeAction(action, expectedActorId = null) {
     resourceTransition,
     eventKey: action.eventKey || `strategic-policy:${actorId}:${skill.name}:${targetId ?? 'self'}`
   };
+  copyCurrentViewerTokenDescriptorSidecar(action, normalizedAction);
+  return normalizedAction;
 }
 
 function validateResolverState(beforeRoster, afterRoster, action) {
@@ -1615,7 +1619,8 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   } else {
     NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
       action,
-      transition: preparedTransition
+      transition: preparedTransition,
+      currentViewerSkillDescriptor: getCurrentViewerTokenDescriptorForSettlement(action) ?? undefined
     });
   }
   if (tokenPolicyMatchesCandidate) {
