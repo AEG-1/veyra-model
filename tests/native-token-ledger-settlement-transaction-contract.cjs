@@ -473,7 +473,7 @@ function noMutationResolver({ state }) {
   for (const testCase of [
     {
       label: 'source cost changed after candidate admission',
-      reason: 'source_cost_mismatch',
+      reason: 'canonical_skill_cost_mismatch',
       mutate(candidate) {
         candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = 6;
       }
