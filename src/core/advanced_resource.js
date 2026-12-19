@@ -178,18 +178,23 @@ function previewInquisitorZealOwnerTurnGain(unit) {
   // Use the same own-data alias contract as Native admission and Engine rider
   // resolution. In particular, a null or conflicting second alias must not be
   // silently discarded while the first alias supplies "Zeal".
-  const resourceName = readAdvancedResourceName(unit);
+  const sourceReadSet = [];
+  const resourceName = readAdvancedResourceName(unit, sourceReadSet);
   if (resourceName !== 'Zeal') {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires an explicit Zeal resource name',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: [resourceName] });
   }
   let state;
   try {
-    state = readAdvancedResource(unit);
+    state = readAdvancedResourceWithReadSet(unit, {}, sourceReadSet);
   } catch (error) {
     throw resourceOwnerTurnError('Inquisitor Zeal state is invalid or inconsistent',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { causeCode: error.code || null, cause: error.message });
   }
+  // Confirm the name and numeric meter together: a Proxy callback triggered
+  // while reading the meter cannot swap Zeal for another resource after the
+  // identity-only snapshot has already been accepted.
+  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
   const resourceAliasKeys = state[RESOURCE_ALIAS_KEYS];
   const resourceFields = [];
   const maxFields = [];
@@ -289,7 +294,7 @@ function readOwnResourceAliases(unit, keys, sourceReadSet = null) {
  * present. Missing, null, accessor-backed and conflicting aliases remain
  * unknown; a single supported own-data alias is sufficient.
  */
-function readAdvancedResourceName(unit) {
+function readAdvancedResourceName(unit, sourceReadSet = null) {
   if (!unit || typeof unit !== 'object') {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
   }
@@ -301,9 +306,14 @@ function readAdvancedResourceName(unit) {
   }
   if (isArray) throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
 
-  const sourceReadSet = [];
-  const entries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS, sourceReadSet);
-  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
+  // When a caller is validating more than one related input, join its read
+  // set and defer confirmation until every input has been captured. This
+  // prevents a later numeric-resource descriptor trap from changing the
+  // resource identity after this helper has returned.
+  const ownsSourceReadSet = sourceReadSet === null;
+  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
+  const entries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS, activeSourceReadSet);
+  if (ownsSourceReadSet) resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
 
   const names = [];
   const unknownFields = [];

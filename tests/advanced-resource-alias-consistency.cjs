@@ -1280,6 +1280,37 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   'owner-turn identity cannot select one conflicting resource alias by precedence');
   assert.deepEqual(conflictingAliases, conflictingBefore,
     'a rejected resource identity conflict leaves the owner-turn actor unchanged');
+
+  // The resource identity and numeric meter are one logical input. A later
+  // resource descriptor callback must not change the name after the identity
+  // helper returns but before the owner-turn preview finishes its read.
+  const backing = {
+    resource: 25,
+    resourceMax: 100,
+    advancedResourceName: 'Zeal'
+  };
+  let changedIdentity = false;
+  const aliased = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'resource' && !changedIdentity) {
+        changedIdentity = true;
+        Reflect.defineProperty(target, 'advancedResourceName', {
+          ...Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName'),
+          value: 'Rage'
+        });
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(() => previewInquisitorZealOwnerTurnGain(aliased), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'),
+  'a resource meter callback cannot change the Zeal identity after its first read');
+  assert.equal(changedIdentity, true,
+    'the numeric resource descriptor callback must run in the regression');
+  assert.equal(backing.resource, 25,
+    'a changed resource identity prevents an owner-turn transition');
 }
 
 {
