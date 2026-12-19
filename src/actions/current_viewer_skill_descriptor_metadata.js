@@ -476,6 +476,8 @@
       available: readinessFieldSourceState(raw, ['available'], index)
     };
     const allowedModes = firstOwn(raw, ['allowed_modes', 'modes'], index);
+    const allowedModesSourceState =
+      readinessFieldSourceState(raw, ['allowed_modes', 'modes'], index);
     let normalizedModes = null;
     if (allowedModes.present && allowedModes.value != null) {
       // Clone only own array data descriptors before iteration. Array methods
@@ -556,6 +558,15 @@
     // the JSON descriptor contract or leaking raw descriptor state.
     R420_DEFINE_PROPERTY(metadata, 'tokenDescriptorSourceStates', {
       value: tokenDescriptorSourceStates,
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    // Keep the exact wire knownness of allowed_modes/modes out of the public
+    // descriptor JSON while making it available to the same-response private
+    // model feature path. Inherited and non-enumerable values are not missing.
+    R420_DEFINE_PROPERTY(metadata, 'allowedModesSourceState', {
+      value: allowedModesSourceState,
       enumerable: false,
       configurable: false,
       writable: false
@@ -1047,6 +1058,29 @@
     return true;
   }
 
+
+  // The R244 freezer snapshots descriptor metadata with enumerable keys only.
+  // Transfer the page-mode knownness marker separately, just like the token
+  // source-state capsule, without publishing it in the serialized descriptor.
+  function copyCurrentViewerAllowedModesSourceState(source, target) {
+    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') {
+      return false;
+    }
+    const stateDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(source, 'allowedModesSourceState');
+    if (!stateDescriptor || !own(stateDescriptor, 'value')
+        || stateDescriptor.enumerable !== false
+        || stateDescriptor.configurable !== false
+        || stateDescriptor.writable !== false
+        || typeof stateDescriptor.value !== 'string') return false;
+    R420_DEFINE_PROPERTY(target, 'allowedModesSourceState', {
+      value: stateDescriptor.value,
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    return true;
+  }
+
   function readinessRawWireValue(metadata, field) {
     const firstAlias = field === 'cooldownRemaining' ? 'cooldown_remaining'
       : field === 'chargesRemaining' ? 'charges_remaining' : 'available';
@@ -1189,6 +1223,136 @@
     return observed('uninspectable');
   }
 
+
+  // R422 page mode hints remain observational only. Reconcile the normalized
+  // allowedModes view with the detached raw descriptor so a multi-read source
+  // graph cannot publish a different mode list through the private sidecar.
+  function allowedModesRawWireValue(metadata) {
+    const rawDescriptorField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'rawDescriptor');
+    const sourceFieldsField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'sourceFieldsPresent');
+    if (!rawDescriptorField || !own(rawDescriptorField, 'value')
+        || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
+        || !sourceFieldsField || !own(sourceFieldsField, 'value')
+        || !R420_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    const sourceFields = sourceFieldsField.value;
+    const lengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, 'length');
+    if (!lengthDescriptor || !own(lengthDescriptor, 'value')
+        || !R420_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    let selectedAlias = null;
+    let matches = 0;
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, R420_STRING(index));
+      if (!fieldDescriptor || !own(fieldDescriptor, 'value')
+          || fieldDescriptor.enumerable !== true || typeof fieldDescriptor.value !== 'string') {
+        return { status: 'uninspectable', value: undefined };
+      }
+      if (fieldDescriptor.value === 'allowed_modes' || fieldDescriptor.value === 'modes') {
+        matches += 1;
+        selectedAlias = fieldDescriptor.value;
+      }
+    }
+    if (matches === 0) return { status: 'missing', value: undefined };
+    if (matches !== 1) return { status: 'multiple_aliases', value: undefined };
+    const rawField = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptorField.value, selectedAlias);
+    if (!rawField) return { status: 'uninspectable', value: undefined };
+    if (!own(rawField, 'value')) return { status: 'accessor', value: undefined };
+    if (rawField.enumerable !== true) return { status: 'non_enumerable', value: undefined };
+    return { status: 'data', value: rawField.value };
+  }
+
+  function allowedModesObservation(sourceState, rawWire, normalizedModes) {
+    const empty = {
+      category: 'uninspectable',
+      includesSolo: false,
+      includesTeam: false,
+      includesOther: false,
+      valueCount: 0
+    };
+    if (sourceState === 'absent') {
+      return { ...empty, category: rawWire.status === 'missing' ? 'missing' : 'uninspectable' };
+    }
+    if (sourceState === 'inherited') {
+      return { ...empty, category: rawWire.status === 'missing' ? 'inherited' : 'uninspectable' };
+    }
+    if (sourceState === 'non_enumerable') {
+      return { ...empty, category: rawWire.status === 'missing' ? 'non_enumerable' : 'uninspectable' };
+    }
+    if (sourceState === 'multiple_aliases') {
+      return { ...empty, category: rawWire.status === 'data' || rawWire.status === 'multiple_aliases'
+        ? 'multiple_aliases' : 'uninspectable' };
+    }
+    if (sourceState === 'reflection_error' || sourceState === 'not_reported') {
+      return empty;
+    }
+    if (sourceState === 'null') {
+      return rawWire.status === 'data' && rawWire.value === null && normalizedModes === null
+        ? { ...empty, category: 'null' } : { ...empty, category: 'uninspectable' };
+    }
+    if (sourceState !== 'object' || rawWire.status !== 'data'
+        || !R420_ARRAY_IS_ARRAY(rawWire.value) || !R420_ARRAY_IS_ARRAY(normalizedModes)) {
+      return {
+        ...empty,
+        category: rawWire.status === 'accessor' ? 'accessor'
+          : rawWire.status === 'non_enumerable' ? 'non_enumerable'
+            : rawWire.status === 'data' || sourceState === 'undefined' ? 'malformed' : 'uninspectable'
+      };
+    }
+    const rawLengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawWire.value, 'length');
+    const normalizedLengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(normalizedModes, 'length');
+    if (!rawLengthDescriptor || !own(rawLengthDescriptor, 'value')
+        || !R420_NUMBER_IS_SAFE_INTEGER(rawLengthDescriptor.value)
+        || rawLengthDescriptor.value < 0 || rawLengthDescriptor.value > 32
+        || !normalizedLengthDescriptor || !own(normalizedLengthDescriptor, 'value')
+        || !R420_NUMBER_IS_SAFE_INTEGER(normalizedLengthDescriptor.value)
+        || normalizedLengthDescriptor.value < 0 || normalizedLengthDescriptor.value > 32) {
+      return { ...empty, category: 'uninspectable' };
+    }
+    const modeSet = new R420_SET();
+    let includesSolo = false;
+    let includesTeam = false;
+    let includesOther = false;
+    for (let index = 0; index < rawLengthDescriptor.value; index += 1) {
+      const modeDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawWire.value, R420_STRING(index));
+      if (!modeDescriptor || !own(modeDescriptor, 'value') || modeDescriptor.enumerable !== true
+          || typeof modeDescriptor.value !== 'string'
+          || R420_REFLECT_APPLY(R420_STRING_TRIM, modeDescriptor.value, []).length === 0) {
+        return { ...empty, category: 'malformed' };
+      }
+      const mode = R420_REFLECT_APPLY(R420_STRING_TRIM, modeDescriptor.value, []);
+      R420_REFLECT_APPLY(R420_SET_ADD, modeSet, [mode]);
+      if (mode === 'solo') includesSolo = true;
+      else if (mode === 'team') includesTeam = true;
+      else includesOther = true;
+    }
+    if (R420_REFLECT_APPLY(R420_SET_SIZE_GET, modeSet, []) !== normalizedLengthDescriptor.value) {
+      return { ...empty, category: 'uninspectable' };
+    }
+    const normalizedSet = new R420_SET();
+    for (let index = 0; index < normalizedLengthDescriptor.value; index += 1) {
+      const modeDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(normalizedModes, R420_STRING(index));
+      if (!modeDescriptor || !own(modeDescriptor, 'value') || modeDescriptor.enumerable !== true
+          || typeof modeDescriptor.value !== 'string'
+          || !R420_REFLECT_APPLY(R420_SET_HAS, modeSet, [modeDescriptor.value])
+          || R420_REFLECT_APPLY(R420_SET_HAS, normalizedSet, [modeDescriptor.value])) {
+        return { ...empty, category: 'uninspectable' };
+      }
+      R420_REFLECT_APPLY(R420_SET_ADD, normalizedSet, [modeDescriptor.value]);
+    }
+    return {
+      category: normalizedLengthDescriptor.value === 0 ? 'empty' : 'known',
+      includesSolo,
+      includesTeam,
+      includesOther,
+      valueCount: normalizedLengthDescriptor.value
+    };
+  }
+
+
   function readinessCategory(sourceState, value, field, rawWire) {
     if (sourceState === 'absent') return { category: 'missing', value: 0 };
     if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
@@ -1243,6 +1407,58 @@
         : { category: 'malformed', value: 0 };
     }
     return { category: 'malformed', value: 0 };
+  }
+
+
+  function readBoundCurrentViewerSkillAllowedModes(
+    source, ownerProfileBinding, actorId, skillName
+  ) {
+    const uninspectable = {
+      bindingStatus: 'uninspectable',
+      category: 'uninspectable',
+      includesSolo: false,
+      includesTeam: false,
+      includesOther: false,
+      valueCount: 0
+    };
+    const stale = { ...uninspectable, bindingStatus: 'stale' };
+    const skillMismatch = { ...uninspectable, bindingStatus: 'skill_mismatch' };
+    if (!source || typeof source !== 'object') return uninspectable;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
+    );
+    if (!capability) return uninspectable;
+    if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
+        || !ownerProfileBinding.sourceResponseIdentity
+        || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
+        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
+        || capability.lastLogId !== ownerProfileBinding.lastLogId
+        || capability.turnNo !== ownerProfileBinding.turnNo
+        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
+        || capability.viewerUserId !== ownerProfileBinding.viewerUserId
+        || capability.viewerSide !== ownerProfileBinding.actorSide
+        || capability.pageUserId !== ownerProfileBinding.pageUserId
+        || capability.pageUserIdType !== ownerProfileBinding.pageUserIdType
+        || capability.actorId !== R420_STRING(actorId)
+        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)) return stale;
+    if (capability.skillName !== R420_STRING(skillName)) return skillMismatch;
+    const metadata = capability.descriptorMetadata;
+    if (!metadata || typeof metadata !== 'object' || R420_ARRAY_IS_ARRAY(metadata)) {
+      return uninspectable;
+    }
+    const normalizedModesDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'allowedModes');
+    const sourceStateDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'allowedModesSourceState');
+    if (!normalizedModesDescriptor || !own(normalizedModesDescriptor, 'value')
+        || !sourceStateDescriptor || !own(sourceStateDescriptor, 'value')
+        || sourceStateDescriptor.enumerable !== false
+        || typeof sourceStateDescriptor.value !== 'string') return uninspectable;
+    const rawWire = allowedModesRawWireValue(metadata);
+    return {
+      bindingStatus: 'bound',
+      ...allowedModesObservation(
+        sourceStateDescriptor.value, rawWire, normalizedModesDescriptor.value
+      )
+    };
   }
 
   function readBoundCurrentViewerSkillReadiness(
@@ -1448,6 +1664,8 @@
     assertCurrentViewerSkillInventoryBinding,
     copyCurrentViewerSkillReadinessCapability,
     copyCurrentViewerTokenDescriptorSourceStates,
+    copyCurrentViewerAllowedModesSourceState,
     readBoundCurrentViewerSkillReadiness,
+    readBoundCurrentViewerSkillAllowedModes,
     readBoundCurrentViewerTokenDescriptorObservations
   };

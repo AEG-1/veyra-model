@@ -13,6 +13,7 @@ global.nativeRequire = require;
 
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const R423 = require('../src/actions/current_viewer_target_provider.js');
@@ -5640,6 +5641,205 @@ async function main() {
     currentViewerHealAction.outcomeUnresolvedInputs);
   assert.deepEqual(currentViewerHealDisposition?.envelopeRejections, [],
     'outcome incompleteness does not masquerade as a candidate-legality rejection');
+
+
+  // R422 page allowed_modes is a same-response descriptor observation, not a
+  // candidate legality gate. Bind it through the real current-viewer path and
+  // make it available to the private action-value feature consumer while
+  // retaining explicit missing/null/empty/other distinctions.
+  function pageAllowedModesFeatureProbe(modeDescriptor) {
+    const payload = structuredClone(currentGetHealPayload);
+    const skillDescriptor = payload.me.skills[0];
+    delete skillDescriptor.allowed_modes;
+    delete skillDescriptor.modes;
+    if (modeDescriptor.inherited === true) {
+      const prototype = {};
+      Object.defineProperty(prototype, 'allowed_modes', {
+        enumerable: true,
+        configurable: true,
+        writable: true,
+        value: modeDescriptor.value
+      });
+      Object.setPrototypeOf(skillDescriptor, prototype);
+    } else if (modeDescriptor.nonEnumerable === true) {
+      Object.defineProperty(skillDescriptor, 'allowed_modes', {
+        enumerable: false,
+        configurable: true,
+        writable: true,
+        value: modeDescriptor.value
+      });
+    } else if (modeDescriptor.present) {
+      skillDescriptor.allowed_modes = modeDescriptor.value;
+    }
+    if (modeDescriptor.alsoModes !== undefined) skillDescriptor.modes = modeDescriptor.alsoModes;
+
+    const normalizedState = gameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    gameClientState.freezeNormalizedR244State(normalizedState);
+    assert.equal(SourceResponseIdentity.registerPreCallbackNormalizedR244State(
+      normalizedState, payload
+    ), true, 'each mode probe must retain its exact pre-callback same-response snapshot');
+    const rootConstruction = {
+      matchId: normalizedState.match.matchId,
+      lastLogId: normalizedState.stream.lastLogId,
+      turnNo: normalizedState.match.turnNo,
+      actorBattleKey: normalizedState.turn.key,
+      viewerUserId: normalizedState.me.userId,
+      viewerSide: normalizedState.turn.side
+    };
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      normalizedState
+    });
+    const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      pageUserId: 'u-1',
+      pageUserIdType: normalizedState.decision.pageUserIdType,
+      skills: normalizedState.me.skills
+    });
+    const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const legalActions = legalProvider(bridge.roster, bridge.actorId, {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientNormalizedState: normalizedState,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: true,
+      rootConstruction,
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    });
+    assert.equal(legalActions.length, 1,
+      'descriptive page mode hints must not remove the independently legal Heal candidate');
+    const observation = StrategicObservation.projectVeyraDecisionObservation({
+      roster: bridge.roster,
+      actorId: bridge.actorId,
+      legalActions
+    });
+    const candidate = observation.legalActions[0];
+    const allowedModes = StrategicObservation.readCurrentViewerSkillAllowedModes(
+      candidate, observation
+    );
+    const features = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, candidate
+    );
+    return { payload, bridge, legalActions, observation, candidate, allowedModes, features };
+  }
+
+  const teamOnlyPageMode = pageAllowedModesFeatureProbe({
+    present: true,
+    value: ['team']
+  });
+  assert.deepEqual(teamOnlyPageMode.allowedModes, {
+    bindingStatus: 'bound',
+    category: 'known',
+    includesSolo: false,
+    includesTeam: true,
+    includesOther: false,
+    valueCount: 1
+  }, 'R422 preserves a source-bound page mode list as a bounded observation');
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesIncludesTeam, 1);
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'a contradictory team-only page hint is visible to the model without blocking the current solo candidate');
+  assert.equal(teamOnlyPageMode.legalActions[0].skill.name, 'Heal');
+  const soloPageModes = pageAllowedModesFeatureProbe({
+    present: true,
+    value: ['solo']
+  });
+  assert.equal(soloPageModes.features.actorPrivateR422_pageAllowedModesMatchesRosterMode, 1,
+    'an exact same-response solo hint is exposed as matching the independently derived 1v1 roster shape');
+  assert.equal(soloPageModes.features.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0);
+
+
+  const emptyPageModes = pageAllowedModesFeatureProbe({ present: true, value: [] });
+  assert.equal(emptyPageModes.allowedModes.category, 'empty',
+    'an explicitly empty allowed_modes list remains distinct from a missing member');
+  assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesMissing, 0);
+
+  const nullPageModes = pageAllowedModesFeatureProbe({ present: true, value: null });
+  assert.equal(nullPageModes.allowedModes.category, 'null',
+    'explicit null remains distinct from missing and exact-empty');
+  assert.equal(nullPageModes.features.actorPrivateR422_pageAllowedModesNull, 1);
+
+  const missingPageModes = pageAllowedModesFeatureProbe({ present: false });
+  assert.equal(missingPageModes.allowedModes.category, 'missing',
+    'an absent mode descriptor remains explicit missing evidence');
+  assert.equal(missingPageModes.features.actorPrivateR422_pageAllowedModesMissing, 1);
+
+
+  const inheritedPageModes = pageAllowedModesFeatureProbe({
+    inherited: true,
+    value: ['solo']
+  });
+  assert.equal(inheritedPageModes.allowedModes.category, 'inherited',
+    'an inherited mode hint is not promoted as a same-response own data observation');
+  assert.equal(inheritedPageModes.features.actorPrivateR422_pageAllowedModesInherited, 1);
+  assert.equal(inheritedPageModes.features.actorPrivateR422_pageAllowedModesMissing, 0);
+
+  const nonEnumerablePageModes = pageAllowedModesFeatureProbe({
+    nonEnumerable: true,
+    value: ['solo']
+  });
+  assert.equal(nonEnumerablePageModes.allowedModes.category, 'non_enumerable',
+    'a non-enumerable descriptor is distinct from a missing JSON response member');
+  assert.equal(nonEnumerablePageModes.features.actorPrivateR422_pageAllowedModesNonEnumerable, 1);
+
+  const otherPageModes = pageAllowedModesFeatureProbe({
+    present: true,
+    value: ['guild_raid']
+  });
+  assert.equal(otherPageModes.allowedModes.category, 'known');
+  assert.equal(otherPageModes.allowedModes.includesOther, true,
+    'unrecognized page mode labels remain descriptive instead of being normalized into solo/team');
+  assert.equal(otherPageModes.features.actorPrivateR422_pageAllowedModesIncludesOther, 1);
+
+  const duplicateModeAliases = pageAllowedModesFeatureProbe({
+    present: true,
+    value: ['solo'],
+    alsoModes: ['team']
+  });
+  assert.equal(duplicateModeAliases.allowedModes.category, 'multiple_aliases',
+    'simultaneous allowed_modes and modes aliases do not select one silently');
+  assert.equal(duplicateModeAliases.features.actorPrivateR422_pageAllowedModesMultipleAliases, 1);
+
+  const staleModeObservation = StrategicObservation.readCurrentViewerSkillAllowedModes(
+    teamOnlyPageMode.candidate, missingPageModes.observation
+  );
+  assert.equal(staleModeObservation.bindingStatus, 'stale',
+    'a descriptor sidecar from an earlier GET response must not cross into the next actor observation');
+  const staleModeFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    missingPageModes.observation, teamOnlyPageMode.candidate
+  );
+  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesBindingStale, 1);
+  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesUninspectable, 1);
+  assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'stale mode hints must not be compared with current roster mode');
+
+  assert.equal(StrategicPolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    'veyra.owner_private_action_features.r244.v7');
+  for (const featureName of [
+    'actorPrivateR422_pageAllowedModesIncludesSolo',
+    'actorPrivateR422_pageAllowedModesIncludesTeam',
+    'actorPrivateR422_pageAllowedModesMatchesRosterMode',
+    'actorPrivateR422_pageAllowedModesNotListedForRosterMode',
+    'actorPrivateR422_pageAllowedModesInherited',
+    'actorPrivateR422_pageAllowedModesNonEnumerable'
+  ]) {
+    assert.ok(StrategicPolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.includes(featureName),
+      'the owner-private feature inventory must register ' + featureName);
+  }
 
   // The live selector must preserve the candidate but withhold a choice:
   // neither the native Heal resolver nor a value-model feature callback may
