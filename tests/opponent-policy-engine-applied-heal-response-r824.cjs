@@ -305,7 +305,14 @@ for (const scenario of [
     id: 'r376-r391-profile-version-bypass',
     defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_applied_heal' }
   }), error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
-  'legacy R376 profiles must not activate R391 applied-heal scoring');
+  'legacy R376 default profiles must not activate R391 applied-heal scoring');
+  assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+    id: 'r376-r391-named-profile-version-bypass',
+    profiles: {
+      'self:1': { rotationSlots: ['Heal'], supportTargetRule: 'highest_applied_heal' }
+    }
+  }), error => error?.code === 'R391_POLICY_VERSION_MISMATCH',
+  'legacy R376 named actor profiles must not activate R391 applied-heal scoring');
 
   const fixture = makeFixture();
   const legacy = GameAI.createGameAiBehaviorPolicy({
