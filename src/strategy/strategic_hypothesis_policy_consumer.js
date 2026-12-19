@@ -938,7 +938,18 @@ function readinessUnknownFields(candidateHandle, observation) {
  * result incomplete instead of being treated as ready.
  */
 function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
-  const baselineAnalysis = scoreStrategicMovesAcrossMechanicsHypotheses(options);
+  return projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(
+    scoreStrategicMovesAcrossMechanicsHypotheses(options));
+}
+
+// Project readiness sensitivity from an already-computed mechanics ranking.
+// This permits the browser transport to reuse the exact same current-response
+// ranking rather than enumerate candidates or score every mechanics world twice.
+function projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(baselineAnalysis) {
+  if (!baselineAnalysis || typeof baselineAnalysis !== 'object'
+      || !baselineAnalysis.ranking || typeof baselineAnalysis.ranking !== 'object') {
+    throw new TypeError('baselineAnalysis must contain the maintained mechanics ranking');
+  }
   const ranking = baselineAnalysis.ranking;
   const candidateRows = ranking && SAFE_ARRAY_IS_ARRAY(ranking.rankedCandidates)
     ? ranking.rankedCandidates : [];
@@ -1141,5 +1152,6 @@ module.exports = {
   RESULT_SCHEMA,
   READINESS_RESULT_SCHEMA,
   scoreStrategicMovesAcrossMechanicsHypotheses,
-  scoreStrategicMovesAcrossReadinessHypotheses
+  scoreStrategicMovesAcrossReadinessHypotheses,
+  projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis
 };
