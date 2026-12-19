@@ -1525,9 +1525,9 @@ const judgmentSealEvidence = {
     assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
       /defeated|defeat|applier/i,
       entry.mechanic + ' scenario trace identifies the applier-death assumption');
-    assert.match(result.scenarios[0].rationale,
-      /same source actor|source actor.*defeated/i,
-      entry.mechanic + ' group rationale identifies the unique verified-dead source actor');
+    assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
+      /sole source applier|source applier.*defeated/i,
+      entry.mechanic + ' scenario assumption identifies its single defeated applier');
   }
   assert.equal(input.currentRoster.find(unit => unit.id === 'rogue-1').alive, true,
     'defeated-applier status worlds must not mutate the source roster');
