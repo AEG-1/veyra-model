@@ -993,7 +993,7 @@ for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
     failedEntryPoint === 'advanceOwnerTurn'
       ? error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
         && error.field === 'id' && error.reason === 'reflection_failure'
-      : error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      : error?.code === 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID'
         && error.field === 'dotOwnerStartTicksApplied'
         && error.reason === 'reflection_failure',
     failedEntryPoint + ' must preserve its established typed descriptor-failure contract');
