@@ -58,6 +58,123 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
     label + ': rejection must occur before any exchange participant mutates');
 }
 
+// Ordinary Slash modifier evaluation must use descriptor-snapshotted effect
+// rows. A caller Proxy whose [[Get]] returns a different live effect list must
+// not change attacker, defender, outgoing, critical or damage-taken modifiers.
+{
+  const makePair = prefix => {
+    const attacker = fighter(prefix + '-attacker', 'ally');
+    const defender = fighter(prefix + '-defender', 'enemy');
+    attacker.effects = [{ key: 'attack_core', turns: 2, multiplier: 0.5 }];
+    defender.effects = [{ key: 'defense_core', turns: 2, multiplier: 0.75 }];
+    return { attacker, defender };
+  };
+  const plain = makePair('effects-modifier-plain');
+  const expected = api.engine.resolveAttack({
+    attacker: plain.attacker,
+    defender: plain.defender,
+    skill: { name: 'Slash' },
+    eventKey: 'effects-modifier-snapshot-control',
+    rng: new api.triggers.RandomStream(55491),
+    procConfig: [],
+    combatants: [plain.attacker, plain.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  const source = makePair('effects-modifier-proxy-read');
+  const fakeAttackerEffects = [{ key: 'attack_core', turns: 2, multiplier: 4 }];
+  const fakeDefenderEffects = [{ key: 'defense_core', turns: 2, multiplier: 0.1 }];
+  let attackerEffectsGetCalls = 0;
+  let defenderEffectsGetCalls = 0;
+  const attacker = new Proxy(source.attacker, {
+    get(target, field, receiver) {
+      if (field === 'effects') {
+        attackerEffectsGetCalls += 1;
+        return fakeAttackerEffects;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const defender = new Proxy(source.defender, {
+    get(target, field, receiver) {
+      if (field === 'effects') {
+        defenderEffectsGetCalls += 1;
+        return fakeDefenderEffects;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const actual = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey: 'effects-modifier-snapshot-proxy',
+    rng: new api.triggers.RandomStream(55491),
+    procConfig: [],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  assert.equal(attackerEffectsGetCalls, 0,
+    'ordinary attacker modifier evaluation never reads the caller effects property through [[Get]]');
+  assert.equal(defenderEffectsGetCalls, 0,
+    'ordinary defender modifier evaluation never reads the caller effects property through [[Get]]');
+  assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
+    'attacker and defender modifiers come from the same descriptor-backed effect rows as the plain control');
+  assert.equal(actual.damage.retaliation.dealt, expected.damage.retaliation.dealt,
+    'retaliation formula also consumes detached defender modifier rows');
+  assert.deepEqual(source.attacker.effects, plain.attacker.effects,
+    'attack snapshot construction leaves the caller-owned attacker effect rows unchanged');
+  assert.deepEqual(source.defender.effects, plain.defender.effects,
+    'attack snapshot construction leaves the caller-owned defender effect rows unchanged');
+}
+
+// Accessor-backed modifier sources are rejected at the shared snapshot
+// boundary without invoking the getter or mutating either participant.
+{
+  const attacker = fighter('effects-modifier-accessor-attacker', 'ally');
+  const defender = fighter('effects-modifier-accessor-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let getterCalls = 0;
+  Object.defineProperty(attacker, 'effects', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('attacker effects getter must not execute');
+    }
+  });
+  const beforeWithAccessor = Object.getOwnPropertyDescriptor(attacker, 'effects');
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'effects-modifier-accessor',
+      rng: new api.triggers.RandomStream(55492),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'an accessor-backed modifier list must fail closed');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(getterCalls, 0, 'the modifier snapshot must never invoke effects accessors');
+  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'effects'), undefined,
+    'the failed snapshot does not publish a synthetic own effects value');
+  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'effects') === beforeWithAccessor, false);
+  assert.deepEqual([defender], [before[1]],
+    'the rejected modifier snapshot must leave the other participant unchanged');
+}
+
 {
   let getterReads = 0;
   const outcomes = {};
