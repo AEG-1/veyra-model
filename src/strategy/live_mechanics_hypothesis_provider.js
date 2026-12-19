@@ -590,6 +590,7 @@ function buildLiveMechanicsHypothesisSet({
   const statusSensitivityByMechanicRecipient = new Map();
   const frostfireSensitivityByRecipient = new Map();
   const tauntCandidateEvents = [];
+  const seenTauntCandidateLogIds = new LIVE_MECHANICS_SET();
   const incompleteStatusRecipients = new LIVE_MECHANICS_SET();
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
@@ -1150,6 +1151,7 @@ const aegisObservedLogIds = [];
   }
 
   const effectObservationRows = eventEvidence.effectObservations || [];
+  let lastTauntEffectObservationLogId = null;
   for (let rowIndex = 0; rowIndex < effectObservationRows.length; rowIndex += 1) {
     const row = effectObservationRows[rowIndex];
     const effectSource = row?.effectSource;
@@ -1303,6 +1305,10 @@ const aegisObservedLogIds = [];
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
+      if (lastTauntEffectObservationLogId !== null && row.logId <= lastTauntEffectObservationLogId) return null;
+      lastTauntEffectObservationLogId = row.logId;
+      if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
+      liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
       const rampageHowlField = readOwnDataValue(row, 'rampageHowl');
       if (rampageHowlField.present
           && (!rampageHowlField.valid || typeof rampageHowlField.value !== 'boolean')) return null;
@@ -2042,7 +2048,7 @@ const aegisObservedLogIds = [];
   // identifies only a candidate skill; it does not prove a connected/non-evaded
   // cast, rider application, or the pre-gain consumption state.
   const rampageHowlAttackRows = eventEvidence.attackObservations || [];
-  const seenRampageHowlLogs = new LIVE_MECHANICS_SET();
+  let lastRampageHowlAttackLogId = null;
   for (let rowIndex = 0; rowIndex < rampageHowlAttackRows.length; rowIndex += 1) {
     const row = rampageHowlAttackRows[rowIndex];
     if (row?.skill?.name !== 'Rampage Howl') continue;
@@ -2073,8 +2079,10 @@ const aegisObservedLogIds = [];
         || actorSide.value !== sourceActor.side
         || targetSide.value !== recipient.side
         || sourceActor.side === recipient.side) return null;
-    if (liveMechanicsSetHas(seenRampageHowlLogs, logId)) return null;
-    liveMechanicsSetAdd(seenRampageHowlLogs, logId);
+    if (lastRampageHowlAttackLogId !== null && logId <= lastRampageHowlAttackLogId) return null;
+    lastRampageHowlAttackLogId = logId;
+    if (liveMechanicsSetHas(seenTauntCandidateLogIds, logId)) return null;
+    liveMechanicsSetAdd(seenTauntCandidateLogIds, logId);
 
     tauntCandidateEvents[tauntCandidateEvents.length] = {
       sourceActorId,
@@ -2093,135 +2101,187 @@ const aegisObservedLogIds = [];
   }
 
   // Candidate Taunt events are partitioned by their actual Engine caster.
-  // A single candidate for one caster can be modeled independently of a
-  // different caster's event: each hypothesis writes a disjoint complete
-  // three-field tuple, and the materializer combines those groups as a product.
-  // Multiple events for the same caster remain unmodeled because they may be
-  // refreshes or consumed owner actions whose order is not authenticated by
-  // response-array position. One ambiguous caster must not suppress another
-  // caster's independent state alternatives.
+  // R246 filters attack/effect projections separately. Keep order in each
+  // stream and merge candidates by source log ID, not response-array position.
   const tauntEventsByCaster = [];
-  for (let eventIndex = 0; eventIndex < tauntCandidateEvents.length; eventIndex += 1) {
-    const event = tauntCandidateEvents[eventIndex];
-    let casterGroup = null;
-    for (let groupIndex = 0; groupIndex < tauntEventsByCaster.length; groupIndex += 1) {
-      if (tauntEventsByCaster[groupIndex].sourceActorId === event.sourceActorId) {
-        casterGroup = tauntEventsByCaster[groupIndex];
+  function insertTauntEventByLogId(events, event) {
+    const ordered = [];
+    let inserted = false;
+    for (let i = 0; i < events.length; i += 1) {
+      const prior = events[i];
+      if (prior.logId === event.logId) return false;
+      if (!inserted && event.logId < prior.logId) {
+        liveMechanicsArrayAppend(ordered, event);
+        inserted = true;
+      }
+      liveMechanicsArrayAppend(ordered, prior);
+    }
+    if (!inserted) liveMechanicsArrayAppend(ordered, event);
+    events.length = 0;
+    for (let i = 0; i < ordered.length; i += 1) liveMechanicsArrayAppend(events, ordered[i]);
+    return true;
+  }
+  for (let i = 0; i < tauntCandidateEvents.length; i += 1) {
+    const event = tauntCandidateEvents[i];
+    let caster = null;
+    for (let j = 0; j < tauntEventsByCaster.length; j += 1) {
+      if (tauntEventsByCaster[j].sourceActorId === event.sourceActorId) {
+        caster = tauntEventsByCaster[j];
         break;
       }
     }
-    if (casterGroup === null) {
-      casterGroup = { sourceActorId: event.sourceActorId, events: [] };
-      liveMechanicsArrayAppend(tauntEventsByCaster, casterGroup);
+    if (caster === null) {
+      caster = { sourceActorId: event.sourceActorId, events: [] };
+      liveMechanicsArrayAppend(tauntEventsByCaster, caster);
     }
-    liveMechanicsArrayAppend(casterGroup.events, event);
+    if (!insertTauntEventByLogId(caster.events, event)) return null;
   }
 
   const tauntHypothesisGroups = [];
   for (let casterIndex = 0; casterIndex < tauntEventsByCaster.length; casterIndex += 1) {
-    const casterGroup = tauntEventsByCaster[casterIndex];
-    if (casterGroup.events.length !== 1) {
-      for (let eventIndex = 0; eventIndex < casterGroup.events.length; eventIndex += 1) {
-        const event = casterGroup.events[eventIndex];
-        recordUnmodeledMechanic(
-          'Taunt',
-          event.recipientId,
-          event.logId,
-          'Multiple same-response Taunt candidates from this caster may represent refreshes or consumed owner actions. Their response-array positions do not establish chronology or one current caster tuple, so this caster remains unmodeled.',
-          event.sourceActorId,
-          'application_and_taunt_lifecycle_unresolved'
-        );
-      }
-      continue;
-    }
-
-    const event = casterGroup.events[0];
-    const sourceActor = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.sourceActorId));
-    const recipient = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.recipientId));
-    if (!sourceActor || !recipient
+    const caster = tauntEventsByCaster[casterIndex];
+    const events = caster.events;
+    const sourceActor = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(caster.sourceActorId));
+    if (!events.length || !sourceActor
         || !casterLifeIsKnown(sourceActor) || !casterTauntTupleIsUnobserved(sourceActor)) continue;
 
-    const evidenceRefs = [liveRef(matchId, event.logId)];
-    const rampageHowl = event.skillName === 'Rampage Howl';
-    const inactive = {
-      tauntTurnsRemaining: 0,
-      tauntSkipNextOwnerEnd: false,
-      tauntSource: null
-    };
+    let hasTaunt = false;
+    let hasRampageHowl = false;
+    let recipientsKnown = true;
+    const evidenceRefs = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = events[i];
+      if (!liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.recipientId))) {
+        recipientsKnown = false;
+        break;
+      }
+      liveMechanicsArrayAppend(evidenceRefs, liveRef(matchId, event.logId));
+      if (event.skillName === 'Taunt') hasTaunt = true;
+      else if (event.skillName === 'Rampage Howl') hasRampageHowl = true;
+      else return null;
+    }
+    if (!recipientsKnown) continue;
+
+    const multi = events.length > 1;
+    const first = events[0], last = events[events.length - 1];
     const options = [{
       id: 'not-applied-or-expired-before-decision',
-      assumption: rampageHowl
-        ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
-        : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+      assumption: multi
+        ? 'Simulator alternative: none of the ' + events.length + ' ordered same-caster candidates produced a Taunt tuple that remains active at this decision cursor.'
+        : first.skillName === 'Rampage Howl'
+          ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
+          : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
       evidenceRefs,
       patches: [{
-        unitId: event.sourceActorId,
+        unitId: caster.sourceActorId,
         path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
         op: 'set',
-        value: inactive
+        value: { tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null }
       }]
     }];
-    if (rampageHowl) {
-      options[options.length] = {
-        id: 'active-caster-owned-base-rampage-howl',
-        assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
-        patches: [{
-          unitId: event.sourceActorId,
-          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-          op: 'set',
-          value: {
-            tauntTurnsRemaining: 1,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Rampage Howl'
-          }
-        }]
-      };
-      options[options.length] = {
-        id: 'active-caster-owned-empowered-rampage-howl',
-        assumption: 'Simulator alternative: Rampage Howl consumed full Rage before its resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs,
-        patches: [{
-          unitId: event.sourceActorId,
-          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-          op: 'set',
-          value: {
-            tauntTurnsRemaining: 2,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Rampage Howl'
-          }
-        }]
-      };
+
+    if (!multi) {
+      if (hasRampageHowl) {
+        options[options.length] = {
+          id: 'active-caster-owned-base-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+        options[options.length] = {
+          id: 'active-caster-owned-empowered-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl consumed full Rage before resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+      } else {
+        options[options.length] = {
+          id: 'active-caster-owned-one-action-taunt',
+          assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+          }]
+        };
+      }
     } else {
-      options[options.length] = {
-        id: 'active-caster-owned-one-action-taunt',
-        assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+      // Event order does not prove which candidate applied or how many caster
+      // owner-ends followed. applyTaunt replaces the tuple; owner-end decrements.
+      // Retain the union of current tuples admitted by every source type.
+      if (hasTaunt) options[options.length] = {
+        id: 'active-caster-owned-one-action-taunt-from-event-set',
+        assumption: 'Simulator alternative: one ordered Taunt candidate applied and its caster-owned one-action aura remains active. The event rows do not identify which candidate landed.',
         evidenceClass: 'simulator_assumption',
         confidenceBand: 'unrated',
         evidenceRefs,
         patches: [{
-          unitId: event.sourceActorId,
+          unitId: caster.sourceActorId,
           path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
           op: 'set',
-          value: {
-            tauntTurnsRemaining: 1,
-            tauntSkipNextOwnerEnd: false,
-            tauntSource: 'Taunt'
-          }
+          value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
         }]
       };
+      if (hasRampageHowl) {
+        options[options.length] = {
+          id: 'active-caster-owned-base-rampage-howl-from-event-set',
+          assumption: 'Simulator alternative: one ordered Rampage Howl candidate applied its base one-action caster-owned tuple. The event sequence does not establish a connected cast or full Rage consumption.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+        options[options.length] = {
+          id: 'active-caster-owned-empowered-rampage-howl-from-event-set',
+          assumption: 'Simulator alternative: one ordered Rampage Howl candidate consumed full Rage before resource gain and its two-action caster-owned tuple remains active. Intervening caster owner-end transitions are not observable.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: caster.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Rampage Howl' }
+          }]
+        };
+      }
     }
+
+    const rationale = multi
+      ? events.length + ' same-caster Taunt candidates are joined in strictly increasing R246 log-ID order (' + first.logId + ' through ' + last.logId + '). The IDs order candidates but do not prove application or the number of caster owner-end transitions. The Engine replaces the caster-owned tuple on application and decrements it at owner-end. Preserve the inactive world and union of valid current tuples admitted by event source types; logged targets never own the aura. All options remain unweighted simulator assumptions.'
+      : hasRampageHowl
+        ? 'A same-response Rampage Howl candidate binds this caster and its logged target but does not prove a non-evaded action or Taunt application. The Engine applies this aura to its caster for one action normally or two after full Rage consumption before resource gain. Compare inactive/expired, base and empowered caster tuples; all are unweighted assumptions. The logged target is never the aura holder.'
+        : 'A same-response Taunt candidate binds this caster and its logged target, but does not prove application. The Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch consumed. Compare inactive/expired with an Engine-shaped active tuple; both are unweighted simulator assumptions. The logged target is never the aura holder.';
+
     liveMechanicsArrayAppend(tauntHypothesisGroups, {
-      id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
-      rationale: rampageHowl
-        ? 'A same-response Rampage Howl attack/skill candidate binds this caster and its logged target but does not prove a non-evaded action or Taunt application. The maintained Engine applies this aura to its caster for one owner action normally or two after full Rage is consumed before resource gain. Compare inactive/expired, base one-action and empowered two-action caster tuples; all are unweighted simulator assumptions. The logged target is never treated as the aura holder.'
-        : 'A same-response Taunt candidate binds this caster and its logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+      id: 'taunt-caster-' + caster.sourceActorId
+        + (multi ? '-logs-' + first.logId + '-' + last.logId : '-log-' + first.logId),
+      rationale,
       evidenceRefs,
       options
     });
