@@ -9890,6 +9890,10 @@ function advanceOwnerTurn(unit) {
     ? bleedTurnsBefore - 1 : bleedTurnsBefore;
   const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
     ? 0 : bleedStacksBefore;
+  const poisonTurnsAfter = poisonStatus.hasTurnCounter
+    ? (dotOwnerTurnWasPrepared && poisonStatus.turns > 0
+      ? EFFECTS_MATH_MAX(0, poisonStatus.turns - 1) : poisonStatus.turns)
+    : 0;
   const tauntStateBefore = inspectTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   const tauntStateAfter = {
     turns: tauntStateBefore.turns,
@@ -9950,7 +9954,7 @@ function advanceOwnerTurn(unit) {
       writeBleedDataFields(unit, bleedWrites);
     }
     if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
-      writePoisonTurns(unit, EFFECTS_MATH_MAX(0, poisonStatus.turns - 1), poisonStatus);
+      writePoisonTurns(unit, poisonTurnsAfter, poisonStatus);
     }
     writeBurnStatusFields(unit, burnUpdates, burnStatus);
     if (dotOwnerTurnWasPrepared) {
@@ -9965,7 +9969,7 @@ function advanceOwnerTurn(unit) {
     throw ownerTurnCommitError;
   }
   const dotDurationAfter = {
-    poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
+    poisonTurns: poisonTurnsAfter,
     burnTurns: burnTurnsAfter,
     bleedTurns: bleedTurnsAfter,
     bleedStacks: bleedStacksAfter
