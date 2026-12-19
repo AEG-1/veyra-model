@@ -223,8 +223,13 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
     const stunnedOnly = fighter({
       id: 'astral-stunned-secondary', side: 'enemy', stunTurns: 2
     });
+    const deadSecondary = fighter({
+      id: 'astral-dead-secondary', side: 'enemy', hp: 0
+    });
     const ally = fighter({ id: 'astral-ally', side: 'ally' });
     const primaryHpBefore = primary.hp;
+    const secondaryTargets = [plain, poisoned, stunnedOnly, deadSecondary, ally];
+    const secondaryHpBefore = new Map(secondaryTargets.map(unit => [unit.id, unit.hp]));
     const result = api.engine.resolveAttack({
       attacker,
       defender: primary,
@@ -232,7 +237,7 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
       modifiers: { globalDamageMultiplier },
       eventKey: 'astral-splash-' + seed,
       rng: new api.triggers.RandomStream(seed),
-      combatants: [attacker, primary, plain, poisoned, stunnedOnly, ally],
+      combatants: [attacker, primary, plain, poisoned, stunnedOnly, deadSecondary, ally],
       procConfig: [],
       riderOutcomes: {},
       resourceTransition: null
@@ -241,9 +246,13 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
       .filter(event => event.tag === 'astral_splash')
       .map(event => ({ targetId: event.targetId, dealt: event.dealt }))
       .sort((left, right) => left.targetId.localeCompare(right.targetId));
+    const secondaryHpDeltas = secondaryTargets
+      .map(unit => ({ targetId: unit.id, dealt: secondaryHpBefore.get(unit.id) - unit.hp }))
+      .sort((left, right) => left.targetId.localeCompare(right.targetId));
     return {
       primaryDamage: primaryHpBefore - primary.hp,
-      splash
+      splash,
+      secondaryHpDeltas
     };
   }
 
@@ -264,8 +273,27 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
   assert.deepEqual(ordinaryPrimary.splash, expectedSplash);
   assert.deepEqual(boostedPrimary.splash, expectedSplash,
     'secondary splash must remain independent of primary critical/global multipliers');
+  const expectedSecondaryHpDeltas = [
+    { targetId: 'astral-dead-secondary', dealt: 0 },
+    { targetId: 'astral-plain-secondary', dealt: 19200 },
+    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
+    { targetId: 'astral-stunned-secondary', dealt: 19200 },
+    { targetId: 'astral-ally', dealt: 0 }
+  ];
+  assert.deepEqual(ordinaryPrimary.secondaryHpDeltas, expectedSecondaryHpDeltas,
+    'splash receipts must correspond to actual HP transitions and leave dead opponents/allies untouched');
+  assert.deepEqual(boostedPrimary.secondaryHpDeltas, expectedSecondaryHpDeltas,
+    'recipient HP transitions must remain independent of primary critical/global multipliers');
+  for (const scenario of [ordinaryPrimary, boostedPrimary]) {
+    const hpDeltaByTarget = new Map(scenario.secondaryHpDeltas.map(row => [row.targetId, row.dealt]));
+    for (const event of scenario.splash) {
+      assert.equal(event.dealt, hpDeltaByTarget.get(event.targetId),
+        'each astral_splash event amount must equal the recipient HP loss');
+    }
+  }
   assert.equal(ordinaryPrimary.splash.some(event =>
-    event.targetId === 'astral-primary' || event.targetId === 'astral-ally'), false);
+    event.targetId === 'astral-primary' || event.targetId === 'astral-ally'
+      || event.targetId === 'astral-dead-secondary'), false);
   assert.equal(ordinaryPrimary.splash.some(event =>
     event.targetId === 'astral-stunned-secondary' && event.dealt === 28800), false,
   'Stun alone is not counted as an Astral splash debuff');
