@@ -1113,7 +1113,7 @@ function createR390NominalBaseHealValuePolicyDescriptor(options = {}) {
         healValueInterpretation: 'nominal_base_rate_estimate_only_not_engine_applied_heal',
         healValueAssumption: 'assumes_pre_poison_heal_multiplier_1_and_neutral_recipient_modifiers_for_synthetic_policy_scoring_only',
         healValueExcludedInputs: ['action.healMultiplier', 'recipient Poison reduction', 'recipient Miracle Thread heal cut'],
-        healValueUnknowns: 'excluded inputs are unavailable to this policy; unavailable does_not_mean_known_neutral',
+        healValueUnknowns: 'excluded inputs may be missing or unavailable; missing or unavailable inputs are unknown, not evidence of neutral state',
         tieBreak: 'highest_nominal_base_hp_restoration_estimate_then_lowest_hp_fraction_then_structural_slot_then_candidate_index',
         qualification: 'explicit_simulator_assumption_not_observed_behavior_or_native_applied_heal_prediction'
       })
