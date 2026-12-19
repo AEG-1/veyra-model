@@ -28,6 +28,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/true-critical-observation-formula-support.cjs',
     'tests/advanced-retaliation-score-formula-support.cjs',
     'tests/healing-revive-formula-support.cjs',
+    'tests/heaven-mercy-event-time-boundary-r565.cjs',
     'tests/revive-shield-lifecycle-r562.cjs',
     'tests/armor-penetration-formula-support.cjs',
     'tests/party-armor-penetration-atomic-commit-contract.cjs',
