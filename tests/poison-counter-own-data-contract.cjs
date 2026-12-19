@@ -356,6 +356,57 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.armorPenBuff, 30);
 }
 
+// The Oath cooldown decrement is part of the same verified write set as
+// Party AP. Rejecting that final write must roll back the already-applied
+// DoT/phase prelude and every Party AP field, rather than fail after commit.
+{
+  const target = makeTarget('owner-turn-cooldown-write-transaction', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-write-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownWriteRejected = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'oathShieldCooldown' && !cooldownWriteRejected) {
+        cooldownWriteRejected = true;
+        return false;
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'write_failure');
+  assert.equal(cooldownWriteRejected, true,
+    'the cooldown must be committed through the shared transaction writer');
+  assert.equal(target.oathShieldCooldown, 1,
+    'a failed cooldown write must preserve its original value');
+  assert.equal(target.poisonTurns, 1,
+    'a failed cooldown write must restore the Poison duration');
+  assert.equal(target.poisoned, true,
+    'a failed cooldown write must restore the legacy Poison projection');
+  assert.equal(target.dotOwnerStartTicksApplied, true,
+    'a failed cooldown write must restore the one-shot owner-start marker');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'a failed cooldown write must roll back the Party AP clock');
+  assert.equal(target.partyArmorPenBuff, 20,
+    'a failed cooldown write must roll back the Party AP contribution');
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-write-caster',
+    'a failed cooldown write must preserve Party AP ownership');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30,
+    'a failed cooldown write must restore the aggregate armor penetration');
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
