@@ -10662,6 +10662,22 @@ async function main() {
   assert.equal(cooldownSensitiveDecision.result.submission.requestSent, false);
   assert.equal(cooldownSensitiveDecision.submitCalls, 0);
 
+  // An own but undefined source field is unknown rather than zero/ready.
+  // The readiness overlay must leave the independently selected mechanics
+  // action intact when its source-completeness contract is not met.
+  const unknownReadinessDecision = await runReadinessSelectionFixture(undefined);
+  assert.equal(unknownReadinessDecision.fixture.legalActions.length, 1);
+  assert.equal(unknownReadinessDecision.result.status, 'shadow_only');
+  assert.equal(unknownReadinessDecision.result.decision.liveCurrentViewerReadinessSelection.status,
+    'withheld_incomplete_readiness_evidence');
+  assert.equal(unknownReadinessDecision.result.decision.chosenAction.skill.name, 'Revive',
+    'unknown cooldown knownness preserves the already-selected mechanics candidate');
+  assert.equal(unknownReadinessDecision.result.decision.selectionStatus, undefined,
+    'the readiness overlay does not manufacture a new selection status when it is incomplete');
+  assert.equal(unknownReadinessDecision.result.submission.status, 'disabled');
+  assert.equal(unknownReadinessDecision.result.submission.requestSent, false);
+  assert.equal(unknownReadinessDecision.submitCalls, 0);
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
