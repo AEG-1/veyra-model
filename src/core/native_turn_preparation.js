@@ -1259,7 +1259,8 @@ function validateWitchHuntResolutionInput(actor, roster) {
 function createNativeTurnLifecycle({
   burnOutgoingPenaltyForActionProvider = null,
   chaosEruptionInputsProvider = null,
-  chaosRecoveryHealMultiplierProvider = null
+  chaosRecoveryHealMultiplierProvider = null,
+  manaShieldResidualExpiryPolicy = null
 } = {}) {
   if (burnOutgoingPenaltyForActionProvider != null
       && typeof burnOutgoingPenaltyForActionProvider !== 'function') {
@@ -1270,6 +1271,13 @@ function createNativeTurnLifecycle({
   }
   if (chaosRecoveryHealMultiplierProvider != null && typeof chaosRecoveryHealMultiplierProvider !== 'function') {
     throw new TypeError('chaosRecoveryHealMultiplierProvider must be a function or null');
+  }
+  if (manaShieldResidualExpiryPolicy !== null
+      && manaShieldResidualExpiryPolicy !== 'discard_residual'
+      && manaShieldResidualExpiryPolicy !== 'retain_as_generic_shield') {
+    throw new TypeError(
+      'manaShieldResidualExpiryPolicy must be discard_residual, retain_as_generic_shield, or null'
+    );
   }
 
   function validateActorState(actor, actorId) {
@@ -2227,6 +2235,18 @@ function createNativeTurnLifecycle({
       }
     );
 
+    // A Stun skip finalizes the owner turn inside this preparation call. If
+    // Mana Shield has a positive residual on its final turn and no expiry
+    // policy is selected, reject before the owner-start transaction can tick
+    // DoTs or consume Stun. Ordinary action turns keep the decision at
+    // finalizeActorTurn(), after their action has run.
+    if (stunTurnsBefore > 0) {
+      const manaShieldAtStart = effects.validateManaShieldLayerState(actor, { allowAbsent: false });
+      effects.assertManaShieldResidualExpiryResolved(
+        actor, manaShieldAtStart, manaShieldResidualExpiryPolicy
+      );
+    }
+
     const {
       radiantGuardExpiry,
       supportBundleExpiry,
@@ -2295,7 +2315,7 @@ function createNativeTurnLifecycle({
       // Owner-start death forfeits the action, but the scheduler moves on to
       // the next actor. Finalize this turn now so recipient-owned clocks and
       // the one-shot phase marker cannot leak into a later Revive re-entry.
-      const ownerTurnEnd = effects.advanceOwnerTurn(actor);
+      const ownerTurnEnd = effects.advanceOwnerTurn(actor, manaShieldResidualExpiryPolicy);
       return {
         skip: true, afterState: roster, events: ownerStartEvents,
         skipReason: 'killed_by_owner_turn_dot', ownerTurnFinalized: true,
@@ -2434,7 +2454,7 @@ function createNativeTurnLifecycle({
       // The positive destination was preflighted before owner-start effects.
       // Consume the exact captured value without a post-DOT [[Get]]/descriptor reread.
       actor.stunTurns = stun.remaining;
-      const ownerTurnEnd = effects.advanceOwnerTurn(actor);
+      const ownerTurnEnd = effects.advanceOwnerTurn(actor, manaShieldResidualExpiryPolicy);
       return {
         skip: true,
         afterState: roster,
@@ -2469,7 +2489,7 @@ function createNativeTurnLifecycle({
     }
     // A lethal resolved action still consumed the owner's turn; clocks that
     // are defined by owner turns must not be skipped merely because HP hit 0.
-    const ownerTurnEnd = effects.advanceOwnerTurn(actor);
+    const ownerTurnEnd = effects.advanceOwnerTurn(actor, manaShieldResidualExpiryPolicy);
     return { afterState: roster, actorId: String(actor.id), ownerTurnEnd, finalized: true };
   }
 

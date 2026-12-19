@@ -1557,6 +1557,19 @@ function validateScenario(scenario, index) {
     throw new RangeError(`scenarios[${index}] timestamps are inconsistent`);
   }
   if (typeof scenario.syntheticOnly !== 'boolean') throw new TypeError(`scenarios[${index}].syntheticOnly must be explicit boolean`);
+  const manaShieldResidualExpiryPolicy = scenario.manaShieldResidualExpiryPolicy ?? null;
+  if (manaShieldResidualExpiryPolicy !== null
+      && manaShieldResidualExpiryPolicy !== 'discard_residual'
+      && manaShieldResidualExpiryPolicy !== 'retain_as_generic_shield') {
+    throw new TypeError(
+      `scenarios[${index}].manaShieldResidualExpiryPolicy must be discard_residual, retain_as_generic_shield, or null`
+    );
+  }
+  if (manaShieldResidualExpiryPolicy !== null && scenario.syntheticOnly !== true) {
+    throw new TypeError(
+      `scenarios[${index}].manaShieldResidualExpiryPolicy hypotheses are allowed only for syntheticOnly scenarios`
+    );
+  }
   if (scenario.syntheticOnly === false) {
     requireText(scenario.sourceEvidenceRef, `scenarios[${index}].sourceEvidenceRef`);
     requireText(scenario.initialStateEvidenceRef, `scenarios[${index}].initialStateEvidenceRef`);
@@ -2736,7 +2749,8 @@ function createScenarioNativeLifecycle({ scenario, arm, branchId, chaosEruptionI
     : null;
   return createNativeTurnLifecycle({
     chaosEruptionInputsProvider: eruption,
-    chaosRecoveryHealMultiplierProvider: recovery
+    chaosRecoveryHealMultiplierProvider: recovery,
+    manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null
   });
 }
 
@@ -3385,6 +3399,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     sourceMatchStartedAtMs: scenario.sourceMatchStartedAtMs,
     sourceMatchFinalAtMs: scenario.sourceMatchFinalAtMs,
     scenarioId: String(scenario.scenarioId),
+    manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
     scenarioStartedAtMs: scenario.scenarioStartedAtMs,
     pairId: `${scenario.scenarioId}:seed-${scenario.randomSeed}`,
     initialStateHash, finalStateHash: hashJson(roster), terminalEventId,
@@ -3400,7 +3415,9 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     outcomeKnown: terminalOutcome.outcomeKnown
   };
   return { row, preparedRootDecisionReused: canReusePreparedRootDecision,
-    trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
+    trace: { branchId, scenarioId: scenario.scenarioId,
+      manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
+      policyArm: arm,
       initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
       initialAegisProtections: aegisRosterSnapshot(scenario.initialState),
       initialOwnerQueues: ownerQueueRosterSnapshot(scenario.initialState),
@@ -3603,6 +3620,7 @@ function runEngineSelfPlayMatch({
   return {
     row: {
       scenarioId: String(scenario.scenarioId),
+      manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
       initialStateCluster: String(scenario.initialStateCluster || scenario.scenarioId),
       initialStateHash, finalStateHash: hashJson(roster),
       simulatorVersion: SIMULATION_VERSION,
@@ -3626,6 +3644,7 @@ function runEngineSelfPlayMatch({
     trace: {
       branchId: id,
       scenarioId: String(scenario.scenarioId),
+      manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
       initialState: clone(scenario.initialState),
       finalState: clone(roster),
       events,
@@ -3755,6 +3774,7 @@ function prepareCounterfactualRootDecision({
   }
   return {
     scenarioId: String(scenario.scenarioId),
+    manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
     actorId: rootActorId,
     side: String(rootActor.side),
     branchId: resolvedBranchId,
@@ -3895,6 +3915,10 @@ function runCounterfactualActionComparison({
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
+    manaShieldResidualExpiryPolicies: validatedScenarios.map(scenario => ({
+      scenarioId: String(scenario.scenarioId),
+      policy: scenario.manaShieldResidualExpiryPolicy ?? null
+    })),
     reusePrevalidatedRootActionSet,
     reusePrevalidatedRootDecision,
     simulationVersion: SIMULATION_VERSION,
@@ -4056,6 +4080,7 @@ function runCounterfactualActionComparison({
         scenarioId: String(scenario.scenarioId),
         sourceMatchId: String(scenario.sourceMatchId),
         syntheticOnly: scenario.syntheticOnly,
+        manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
         sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
         sourceEvidenceSha256: scenario.syntheticOnly ? null : scenario.sourceEvidenceSha256.toLowerCase(),
         initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
@@ -4211,12 +4236,18 @@ function runPairedCounterfactualSimulations({
 
   const baselineVersion = 'material_heuristic_v2';
   const searchVersion = 'strategic_move_policy_v3';
+  const manaShieldResidualExpiryPolicies = validatedScenarios.map(scenario => ({
+    scenarioId: String(scenario.scenarioId),
+    policy: scenario.manaShieldResidualExpiryPolicy ?? null
+  }));
   const baselineConfigHash = hashJson({ policy: baselineVersion, weights, legalActionProviderId, legalActionProviderConfigHash,
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
-    chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash, simulationVersion: SIMULATION_VERSION });
+    chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
+    manaShieldResidualExpiryPolicies, simulationVersion: SIMULATION_VERSION });
   const searchConfigHash = hashJson({ policy: searchVersion, searchPlies, nodeBudget, weights,
     legalActionProviderId, legalActionProviderConfigHash, opponentPolicyId, opponentPolicyVersion,
-    opponentPolicyConfigHash, chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash, simulationVersion: SIMULATION_VERSION });
+    opponentPolicyConfigHash, chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
+    manaShieldResidualExpiryPolicies, simulationVersion: SIMULATION_VERSION });
 
   const rows = [];
   const traces = [];
@@ -4242,6 +4273,7 @@ function runPairedCounterfactualSimulations({
         scenarioId: String(scenario.scenarioId),
         sourceMatchId: String(scenario.sourceMatchId),
         syntheticOnly: scenario.syntheticOnly,
+        manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
         sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
         sourceEvidenceSha256: scenario.syntheticOnly ? null : scenario.sourceEvidenceSha256.toLowerCase(),
         initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
@@ -4266,7 +4298,7 @@ function runPairedCounterfactualSimulations({
         'seven already-modeled timed modifier families with owner-action expiry',
         'source-owned Brand of Guilt and Death Mark 1.25 target marks; consumed on the applier next attack even when that attack selects another target',
         'source-owned Inquisitor Condemn 1.15 target mark carried from explicit initial state and consumed on the applier next attack',
-        'canonical native shield-ledger source carry-in and single-source absorption for generic, Oathshield, Mana Shield, Divine Barrier, Runic Momentum, Runebound Slash, Radiant Guard, Sacred Oath, both captured composite shield bundles, and Revive; native owner-phase guards retain unresolved expiry boundaries and mixed-source priority remains rejected',
+        'canonical native shield-ledger source carry-in and single-source absorption for generic, Oathshield, Mana Shield, Divine Barrier, Runic Momentum, Runebound Slash, Radiant Guard, Sacred Oath, both captured composite shield bundles, and Revive; synthetic paired scenarios can compare explicit Mana residual discard versus generic-shield retention while source expiry semantics remain unknown; null remains fail-closed; mixed-source priority remains rejected',
         'eight deterministic ultimate attack transitions use an explicitly full 100/100 meter, captured consume-before-action and capped +25 post-action resource gain; Heaven Mercy additionally requires explicit solo applied-heal outcomes because its healing formula is not present in native state',
         'native Heal, Revive and Sanctified Breach resolvers wired through the native action transition bridge; Heal is admitted only with complete living-same-side target coverage, explicit recipient Poison/Miracle Thread state, and a positive caller-supplied pre-Poison multiplier; Revive/Sanctified Breach retain explicit target/recipient sets, token ledgers and captured expiry clocks',
         'native Meteor Sigil delayed queue cast and next-owner-turn explosion; native Black Sky Volley immediate damage, caster-owned refresh and non-overlap rain ticks; audited co-occurrence guards remain enforced',
@@ -4290,7 +4322,7 @@ function runPairedCounterfactualSimulations({
         'critical, retaliation-critical, and evasion luck channels',
         'overlapping shield sources, unknown absorption priority, Revive with positive generic/other-source overlap, and unsupported owner-phase overlaps',
         'Aegis multiple active protectors per recipient, dead/missing protector continuation, split overkill, AoE/secondary damage, and unresolved damage-derived rider interactions',
-        'positive residual at unresolved Runic Momentum, Runebound Slash, Radiant Guard, and composite bundle recipient-owner-start clocks; Runebound Slash additionally rejects pre-existing shields, same-exchange shield procs, mixed-source overlaps and unresolved owner-turn residuals; Mana Shield positive residual at expiry; Divine Barrier strip interactions; and Revive regrant/source-attribution semantics',
+        'positive residual at unresolved Runic Momentum, Runebound Slash, Radiant Guard, and composite bundle recipient-owner-start clocks; Runebound Slash additionally rejects pre-existing shields, same-exchange shield procs, mixed-source overlaps and unresolved owner-turn residuals; Mana Shield positive residual at expiry when no explicit synthetic per-world policy is supplied (null remains fail-closed and source expiry behavior is unestablished); Divine Barrier strip interactions; and Revive regrant/source-attribution semantics',
         'resource transitions outside the explicit full-meter ultimate/action-gain contract; class-specific resource readiness and future resource-producing actions are not authoritative legality',
         'unknown per-unit state fields and unsupported timed-effect sources',
         'token gain rules not explicitly supplied in each action ledger'
