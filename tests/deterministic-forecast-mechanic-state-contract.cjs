@@ -53,6 +53,112 @@ function assertMechanicError(fn, field, reason) {
   assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
 }
 
+// The Engine's damage formula reads petDefenseRaw from the defender only.
+// Preserve that role distinction in the deterministic policy primitive.
+{
+  const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  delete attacker.petDefenseRaw;
+  const result = preview(attacker, defender);
+  assert.equal(result.selectedAction.skill, 'Slash',
+    "an outgoing attack does not require the attacker's unused raw pet-defense input");
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-without-attack-channels', 'enemy');
+  delete defender.attackCore;
+  delete defender.attackEquipment;
+  delete defender.petAttackContribution;
+  const result = preview(attacker, defender);
+  assert.equal(result.selectedAction.skill, 'Slash',
+    'the defender is validated against its defense read set, not attacker-private channels');
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-without-raw-pet-defense', 'enemy');
+  delete defender.petDefenseRaw;
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('defender')
+      && Array.isArray(error.missingFields)
+      && error.missingFields.includes('petDefenseRaw'),
+    'the defending row must still provide the exact raw pet-defense input'
+  );
+}
+
+// Opponent resource is not part of every defender's read set. The Engine
+// reads it only to derive an Assassin's default evade chance.
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-without-private-resource', 'enemy');
+  defender.class = 'Mage';
+  delete defender.resource;
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash',
+    'a non-Assassin defender does not require an unobserved resource value');
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-without-resource-or-evade', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('defender')
+      && Array.isArray(error.missingFields)
+      && error.missingFields.includes('resource'),
+    'an Assassin without explicit evade chance still requires resource for its default evade formula'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-explicit-evade', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  defender.evadeChance = 0.05;
+  assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash',
+    'an Assassin with explicit evade chance does not require the unused resource fallback');
+}
+
+{
+  const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-without-attack-channels', 'enemy');
+  const unrelated = makeUnit('unrelated-roster-participant', 'ally');
+  defender.class = 'Mage';
+  delete attacker.petDefenseRaw;
+  delete defender.resource;
+  delete defender.attackCore;
+  delete defender.attackEquipment;
+  delete defender.petAttackContribution;
+  delete unrelated.petDefenseRaw;
+  assert.doesNotThrow(
+    () => preview(attacker, defender, [defender, unrelated, attacker]),
+    'exact attacker and defender objects keep their role-specific read sets when the roster order differs'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  const unrelated = makeUnit('unrelated-roster-participant', 'ally');
+  delete unrelated.attackCore;
+  assert.throws(
+    () => preview(attacker, defender, [attacker, defender, unrelated]),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('combatants[2]')
+      && error.missingFields.includes('attackCore'),
+    'unrelated roster participants retain the conservative non-role-specific stat contract'
+  );
+}
+
 // Live policy wrappers convert an incomplete mechanic-state input into a
 // complete no-score result; they never leak the validator exception or choose
 // a sibling candidate as though the roster state were known.
