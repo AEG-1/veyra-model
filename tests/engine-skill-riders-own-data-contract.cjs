@@ -832,6 +832,73 @@ for (const [field, value] of [
     'the descriptor-snapshotted Party AP aggregate must feed the ordinary Engine attack formula');
 }
 
+// Runic Momentum consumes the same validated resource-name contract as
+// Focus scaling and Native R182 admission. A null secondary alias cannot let
+// the first populated Runic Energy alias activate the shield rider; conflicting
+// names are invalid rather than a precedence choice.
+{
+  const attacker = fighter({
+    id: 'runic-null-secondary-name-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  attacker.advanced_resource_name = null;
+  const defender = fighter({
+    id: 'runic-null-secondary-name-defender',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-null-secondary-resource-name',
+    rng: new api.triggers.RandomStream(55815),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
+    'an unknown Runic name must not activate Runic Momentum through nullish alias precedence');
+  assert.equal(attacker.runicMomentumLayer, null,
+    'the unverified resource identity must not create a Runic shield layer');
+}
+{
+  const attacker = fighter({
+    id: 'runic-conflicting-name-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  attacker.advanced_resource_name = 'Rage';
+  const defender = fighter({
+    id: 'runic-conflicting-name-defender',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  const before = structuredClone([attacker, defender]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-conflicting-resource-name',
+    rng: new api.triggers.RandomStream(55816),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT',
+  'conflicting Runic/Rage aliases must not activate a resource-specific rider');
+  assert.deepEqual([attacker, defender], before,
+    'resource identity conflicts reject before Runic formula mutations');
+}
+
 // Direct Runic and Runebound actions must establish the descriptor-safe ledger
 // boundary before legacy residual checks inspect typed shield sources. The
 // Runic case also uses a resource transition, whose preview must not spread the
