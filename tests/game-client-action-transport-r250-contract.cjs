@@ -6015,6 +6015,18 @@ async function main() {
   assert.equal(r422PoisonedMetadata.descriptorResourceCost, 0);
   assert.equal(r422PoisonedMetadata.requiresFullResource, false);
 
+  const resourceDescriptorFreezePoisonProbe = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: 0, requires_full_resource: false }, poisonFreeze: true }
+  );
+  assert.equal(resourceDescriptorFreezePoisonProbe.poisonedDuringDescriptorRead, true,
+    'the end-to-end current-viewer fixture must poison ambient freeze during the resource descriptor read');
+  assert.equal(resourceDescriptorFreezePoisonProbe.poisonedFreezeCalls, 0,
+    'captured R420/R244/R266 freeze intrinsics must carry the resource descriptor through the private feature consumer');
+  assert.equal(resourceDescriptorFreezePoisonProbe.legalActions.length, 1,
+    'hostile descriptor callbacks must not change the independently supplied Native legal candidate');
+  assert.equal(resourceDescriptorFreezePoisonProbe.selectorFeatures.actorPrivateR422_resourceDescriptorBindingBound, 1);
+
   const teamOnlyPageMode = pageAllowedModesFeatureProbe({
     present: true,
     value: ['team']
