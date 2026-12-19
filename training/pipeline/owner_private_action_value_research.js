@@ -134,9 +134,23 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
       || researchRun.providerId !== PROVIDER_ID
       || researchRun.providerVersion !== PROVIDER_VERSION
       || researchRun.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
-      || !researchRun.modelArtifact || !researchRun.result) {
+      || !researchRun.modelArtifact || !researchRun.result
+      || researchRun.result.schema !== 'veyra.engine_learning_pipeline_r369.v1') {
     fail('a completed, version-matched owner-private action-value research run is required',
       'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID');
+  }
+  const pairedBaseline = researchRun.pairedPublicR455Baseline;
+  const resultBinding = researchRun.result.providerBindings?.actionFeatures;
+  if (!pairedBaseline || pairedBaseline.policy?.id !== R455_BASELINE_ID
+      || pairedBaseline.rootCount !== researchRun.result.evaluation?.oracleRows
+      || pairedBaseline.selection?.attemptCount !== researchRun.result.evaluation?.oracleRows
+      || !resultBinding || resultBinding.id !== PROVIDER_ID
+      || resultBinding.configSha256 !== PROVIDER_CONFIG_SHA256
+      || resultBinding.implementationSha256 !== researchRun.modelArtifact.providerBinding?.implementationSha256
+      || researchRun.result.artifacts?.actionValue?.model?.modelSha256
+        !== researchRun.modelArtifact.model?.modelSha256) {
+    fail('private model runtime is missing its exact provider binding or paired R455 held-out baseline',
+      'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID');
   }
   const chooseMove = PolicyRuntime.createOwnerPrivateActionValueResearchChooser(
     researchRun.modelArtifact
