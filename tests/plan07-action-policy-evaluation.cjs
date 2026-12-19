@@ -1998,6 +1998,9 @@ global.nativeRequire = require;
 try {
   const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+  const StrategicObservation = require('../src/strategy/strategic_observation.js');
+  const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
   const makePublicUnit = (id, side, overrides = {}) => {
     const values = {
       hp: 80, maxHP: 100, alive: true, shield: 20,
@@ -3408,6 +3411,647 @@ try {
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
   }), /sourceSha256 must come from the registered public-state WPR module entry/);
+
+  // R244 owner-private current effective channels are captured only for the
+  // acting row, carry per-field knownness, and feed a separately versioned
+  // action model provider. The frozen 66-feature R455 builder is unchanged.
+  const r244Specs = StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS;
+  function makeR244Observation(overrides = {}, profileOptions = {}) {
+    const actorSide = profileOptions.actorSide || 'ally';
+    const profileActorSide = profileOptions.profileActorSide || actorSide;
+    const profileSourceSide = profileOptions.profileSourceSide || profileActorSide;
+    const sourceFieldStates = {};
+    const actor = {
+      id: 'r244-owner-actor',
+      side: actorSide,
+      position: 1,
+      class: 'Warrior',
+      role: 'fighter',
+      hp: 80,
+      maxHP: 100,
+      alive: true,
+      shield: 0,
+      tokens: 30,
+      tokensMax: 40,
+      resource: 20,
+      resourceMax: 100,
+      effects: [],
+      attackCore: 200,
+      attackEquipment: 20,
+      petAttackContribution: 5,
+      defenseCore: 100,
+      defenseEquipment: 10,
+      petDefenseContribution: 4,
+      petDefenseRaw: 2
+    };
+    for (const spec of r244Specs) {
+      const override = overrides[spec.engineField];
+      let state;
+      if (override?.state === 'absent') {
+        delete actor[spec.engineField];
+        state = 'absent';
+      } else if (override?.state === 'null') {
+        actor[spec.engineField] = null;
+        state = 'null';
+      } else if (override?.state === 'malformed') {
+        actor[spec.engineField] = 'not-a-number';
+        state = 'nonempty_string';
+      } else if (override?.state === 'accessor') {
+        Object.defineProperty(actor, spec.engineField, {
+          configurable: true,
+          enumerable: true,
+          get() { r244AccessorCalls += 1; return 123; }
+        });
+        state = 'accessor';
+      } else {
+        const value = override && Object.prototype.hasOwnProperty.call(override, 'value')
+          ? override.value : actor[spec.engineField];
+        actor[spec.engineField] = value;
+        state = value === 0 ? 'number_zero' : 'number_positive';
+      }
+      sourceFieldStates[spec.sourceField] = state;
+    }
+    sourceFieldStates.hp_max = 'number_positive';
+    if (profileOptions.omitSourceLedger !== true) actor.sourceFieldStates = sourceFieldStates;
+    const complete = r244Specs.every(spec =>
+      sourceFieldStates[spec.sourceField] === 'number_zero'
+        || sourceFieldStates[spec.sourceField] === 'number_positive');
+    if (profileOptions.omitProfile !== true) actor.currentCombatProfile = {
+      schema: 'veyra.current_viewer_combat_profile.r244.v1',
+      source: 'pvp_battle_state.php',
+      temporalScope: 'current_same_response_roster_snapshot',
+      profileStage: 'current_effective_combat_channels',
+      matchId: Object.prototype.hasOwnProperty.call(profileOptions, 'matchId')
+        ? profileOptions.matchId : 'private-match-id-must-not-project',
+      turnNo: Object.prototype.hasOwnProperty.call(profileOptions, 'turnNo') ? profileOptions.turnNo : 7,
+      lastLogId: Object.prototype.hasOwnProperty.call(profileOptions, 'lastLogId') ? profileOptions.lastLogId : 91,
+      actorUnitKey: Object.prototype.hasOwnProperty.call(profileOptions, 'actorUnitKey')
+        ? profileOptions.actorUnitKey : 'private-unit-key-must-not-project',
+      actorSide: profileActorSide,
+      status: complete ? 'complete' : 'incomplete',
+      combatStatChannelsComplete: complete,
+      fields: r244Specs.map(spec => ({
+        engineField: spec.engineField,
+        sourceField: spec.sourceField,
+        sourcePath: 'teams.' + profileSourceSide + '.players_by_num.1.' + spec.sourceField,
+        state: sourceFieldStates[spec.sourceField]
+      }))
+    };
+    const opponent = {
+      id: 'r244-opponent',
+      side: actorSide === 'ally' ? 'enemy' : 'ally',
+      position: 1,
+      class: 'Warrior',
+      role: 'fighter',
+      hp: 90,
+      maxHP: 100,
+      alive: true,
+      shield: 0,
+      tokens: 20,
+      tokensMax: 40,
+      resource: 0,
+      resourceMax: 100,
+      effects: []
+    };
+    return StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, opponent],
+      actorId: actor.id,
+      legalActions: [],
+      perspectiveSide: actorSide,
+      ply: 1
+    }).observation;
+  }
+  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null, engineMaxHpOverride = undefined) {
+    const payload = {
+      ok: true,
+      match_id: 7001,
+      match: { match_id: 7001, turn_no: 4, ended: false },
+      me: {
+        user_id: 'u-1', in_match: true, alive: true,
+        skills: [{ id: 'live-skill-1', name: 'Slash', target: 'enemy',
+          cost: 0, resource_cost: 0, requires_full_resource: 0 }]
+      },
+      turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+      teams: {
+        ally: { players_by_num: { '1': {
+          key: 'ally:1', user_id: 'u-1', alive: true, hp: 80, hp_max: 100, shield: 0,
+          tokens: 30, tokens_max: 40, advanced_resource: 20,
+          advanced_resource_max: 100, advanced_class_name: 'Warrior',
+          advanced_resource_name: 'Rage', effects: [],
+          attack_core_effective: attackCore, equipment_attack: 20,
+          pet_attack_contribution: 5, defense_core_effective: 100,
+          equipment_defense: 10, pet_defense_contribution: 4,
+          pet_defense_raw_total: 2
+        } } },
+        enemy: { players_by_num: { '1': {
+          key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100, shield: 0,
+          tokens: 20, tokens_max: 40, advanced_resource: 0,
+          advanced_resource_max: 100, advanced_class_name: 'Mage',
+          advanced_resource_name: 'Mana', effects: []
+        } } }
+      },
+      last_log_id: 12,
+      new_logs: []
+    };
+    const engineInput = GameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    assert.equal(engineActor.shield, 0,
+      'same-response Native profile fixture retains the explicit aggregate shield input');
+    const sourceBoundActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    if (engineMaxHpOverride !== undefined) sourceBoundActor.maxHP = engineMaxHpOverride;
+    if (typeof mutateProfile === 'function') mutateProfile(sourceBoundActor.currentCombatProfile);
+    const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: engineInput.roster,
+      actorId: engineInput.actorId,
+      legalActions: [{
+        actorId: engineInput.actorId,
+        targetId: enemy.id,
+        skill: 'Slash',
+        kind: 'attack',
+        targetCount: 1,
+        targets: [enemy.id]
+      }],
+      perspectiveSide: 'ally',
+      ply: 1
+    });
+    const observation = selectorInput.observation;
+    const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
+    assert.equal(actorRow.public.shield, 0,
+      'same-response actor observation retains the explicit aggregate shield input');
+    return observation;
+  }
+
+  let r244AccessorCalls = 0;
+  const r244AttackCandidate = {
+    skill: 'Slash', kind: 'attack', target: 'enemy:1', targets: ['enemy:1'], targetCount: 1
+  };
+  const r244NativeCandidate = {
+    skill: 'Slash', kind: 'native', target: 'self:1', targets: ['self:1'], targetCount: 1
+  };
+  const r244HighObservation = makeR244Observation({ attackCore: { value: 200 } }, { omitProfile: true });
+  const r244ActorRow = r244HighObservation.units.find(row => row.ref === r244HighObservation.perspective.actorRef);
+  const r244OpponentRow = r244HighObservation.units.find(row => row.side === 'opponent');
+  assert.equal(r244ActorRow.actorPrivateProfile.schema,
+    'veyra.actor_private_combat_profile_observation.r244.v1');
+  assert.equal(r244ActorRow.actorPrivateProfile.provenance, 'source_field_state_projection');
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.sourcePath, null,
+    'a source-field ledger without the opaque response capability is not promoted to a same-response profile');
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.value, 200);
+  assert.equal(r244ActorRow.actorPrivateProfile.channels.attackCore.stateCategory, 'known');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244OpponentRow, 'actorPrivateProfile'), false,
+    'owner-private profile must not be projected onto opponent rows');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.public, 'attackCore'), false,
+    'private combat profile must not enter the frozen public-value row');
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.actorPrivateProfile, 'matchId'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(r244ActorRow.actorPrivateProfile, 'actorUnitKey'), false);
+
+  const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
+  const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v2');
+  assert.equal(PolicyRuntime.model.featureNames.length, 66,
+    'R455 remains the frozen 66-feature action model');
+  assert.equal(Object.keys(r455Features).length, 66,
+    'the frozen R455 feature vector retains its exact 66-key schema');
+  assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
+  assert.deepEqual(Object.keys(r244Features).sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+    'source-ledger values never enter the simulator-only numeric slot');
+  assert.equal(r244Features.actorPrivateR244_attackCoreProvenanceSourceFieldState, 1);
+  assert.equal(r244Features.actorPrivateR244_attackCoreProvenanceR244, 0);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
+  assert.equal(r244Features.actorPrivateR244_attackCoreSourceNativeInteraction, 0);
+  const r244NativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244HighObservation, r244NativeCandidate
+  );
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 0);
+  assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceNativeInteraction, 2);
+
+  // A source-declared value is admitted only when the Native adapter minted
+  // the opaque response capability for this exact normalized response/actor.
+  const r244SameResponseObservation = makeSourceBoundR244TrainingObservation(200);
+  const r244SameResponseActor = r244SameResponseObservation.units.find(row =>
+    row.ref === r244SameResponseObservation.perspective.actorRef);
+  const r244SameResponseFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244SameResponseObservation, r244AttackCandidate
+  );
+  assert.equal(r244SameResponseActor.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(r244SameResponseActor.actorPrivateProfile.channels.attackCore.value, 200);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreKnown, 1);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+
+  const r244SameResponseChangedObservation = makeSourceBoundR244TrainingObservation(400);
+  const r244SameResponseChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244SameResponseChangedObservation, r244AttackCandidate
+  );
+  assert.equal(r244SameResponseChangedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 4);
+
+  const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } }, { omitProfile: true });
+  const r244ChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244ChangedObservation, r244AttackCandidate
+  );
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 4,
+    'a changed source-ledger attack channel changes the source-state feature slot');
+  assert.equal(r244ChangedFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 4,
+    'the source-ledger attack channel is coupled to attack candidates');
+
+  // Simulator-owned combat fields use a separate numeric slot; changing the
+  // source provenance cannot silently alias simulator values into the source
+  // evidence feature family.
+  const r244EngineObservation = makeR244Observation(
+    { attackCore: { value: 300 } },
+    { omitProfile: true, omitSourceLedger: true }
+  );
+  const r244EngineActor = r244EngineObservation.units.find(row =>
+    row.ref === r244EngineObservation.perspective.actorRef);
+  const r244EngineFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244EngineObservation, r244AttackCandidate
+  );
+  assert.equal(r244EngineActor.actorPrivateProfile.provenance, 'engine_state_projection');
+  assert.equal(r244EngineActor.actorPrivateProfile.maxHpScale.provenance, 'engine_state_projection');
+  assert.equal(r244EngineActor.actorPrivateProfile.maxHpScale.stateCategory, 'known');
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 1);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceR244, 0);
+  assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 3);
+  assert.equal(r244EngineFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 1,
+    'Engine-only projections cannot read or inherit the source profile scale');
+  assert.equal(r244EngineFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  let engineOnlySourceScaleGetterCalls = 0;
+  const engineOnlyWithSourceScaleAccessor = structuredClone(r244EngineObservation);
+  const engineOnlyActorWithAccessor = engineOnlyWithSourceScaleAccessor.units.find(row =>
+    row.ref === engineOnlyWithSourceScaleAccessor.perspective.actorRef);
+  Object.defineProperty(engineOnlyActorWithAccessor.actorPrivateProfile, 'maxHpScale', {
+    configurable: true, enumerable: true,
+    get() {
+      engineOnlySourceScaleGetterCalls += 1;
+      return { stateCategory: 'known', provenance: 'engine_state_projection', value: 100 };
+    }
+  });
+  const engineOnlyAccessorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    engineOnlyWithSourceScaleAccessor, r244AttackCandidate
+  );
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 1);
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  assert.equal(engineOnlyAccessorFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
+  assert.equal(engineOnlySourceScaleGetterCalls, 0,
+    'Engine-only projections do not even read the source maxHP scale property');
+
+  // The R244/source denominator is independent from the strictly required
+  // Engine/R455 public.maxHP denominator. Invalid source-scale evidence is
+  // observable without weakening or bypassing the 66-feature R455 contract.
+  let invalidScaleGetterCalls = 0;
+  const invalidScaleCases = [
+    ['missing', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      delete actor.actorPrivateProfile.maxHpScale;
+    }, 'Missing'],
+    ['null', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = null;
+    }, 'Null'],
+    ['accessor', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      Object.defineProperty(actor.actorPrivateProfile, 'maxHpScale', {
+        configurable: true, enumerable: true,
+        get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'r244_same_response_declared', value: 100 }; }
+      });
+    }, 'Uninspectable'],
+    ['malformed', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'malformed', provenance: 'r244_same_response_declared', state: 'nonempty_string'
+      };
+    }, 'Malformed'],
+    ['non_finite', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_positive', value: Infinity
+      };
+    }, 'Malformed'],
+    ['malformed_object', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_positive', value: { value: 100 }
+      };
+    }, 'Malformed'],
+    ['zero', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_zero', value: 0
+      };
+    }, 'Malformed'],
+    ['negative', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_negative', value: -100
+      };
+    }, 'Malformed']
+  ];
+  for (const [label, mutate, expectedSourceScaleState] of invalidScaleCases) {
+    const observation = structuredClone(r244SameResponseObservation);
+    mutate(observation);
+    const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    const r455FeaturesForUnknownSourceScale = PolicyRuntime.buildActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    assert.equal(r455FeaturesForUnknownSourceScale.actorHpFraction, 0.8,
+      label + ': R455 still uses the valid Engine/public maxHP denominator');
+    assert.equal(r455FeaturesForUnknownSourceScale.actorShieldFraction, 0,
+      label + ': R455 keeps its ordinary Engine shield fraction');
+    assert.equal(scaleFeatures.actorPrivateR244_sourceMaxHpScaleKnown, 0, label + ': source maxHP scale is not known');
+    assert.equal(scaleFeatures.actorPrivateR244_sourceMaxHpScaleMissing
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleNull
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleMalformed
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleUninspectable, 1,
+    label + ': exactly one invalid source scale state is emitted');
+    assert.equal(scaleFeatures['actorPrivateR244_sourceMaxHpScale' + expectedSourceScaleState], 1,
+      label + ': the exact source scale knownness state is emitted');
+    assert.equal(scaleFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1,
+      label + ': valid Engine denominator remains independently known');
+    assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
+      label + ': source normalized value is suppressed');
+    assert.equal(scaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+      label + ': source channel never populates the Engine slot');
+  }
+  assert.equal(invalidScaleGetterCalls, 0, 'source maxHP scale accessor is never invoked');
+  const accessorScaleObservation = structuredClone(r244SameResponseObservation);
+  const accessorScaleActor = accessorScaleObservation.units.find(row =>
+    row.ref === accessorScaleObservation.perspective.actorRef);
+  Object.defineProperty(accessorScaleActor.actorPrivateProfile, 'maxHpScale', {
+    configurable: true, enumerable: true,
+    get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'r244_same_response_declared', value: 100 }; }
+  });
+  PolicyRuntime.buildOwnerPrivateActionValueFeatures(accessorScaleObservation, r244AttackCandidate);
+  assert.equal(invalidScaleGetterCalls, 0, 'source-scale accessor remains unexecuted by the feature provider');
+
+  // Cross the other direction: keep the exact response-bound R244 hp_max
+  // valid while corrupting only the Engine/public maxHP. Source values keep
+  // their source denominator; Engine values are suppressed with Engine-only
+  // scale knownness, while the exported R455 builder rejects the bad divisor.
+  let invalidEngineScaleGetterCalls = 0;
+  const invalidEngineScaleCases = [
+    ['missing', actor => { delete actor.public.maxHP; }, 'Missing'],
+    ['null', actor => { actor.public.maxHP = null; }, 'Null'],
+    ['accessor', actor => {
+      Object.defineProperty(actor.public, 'maxHP', {
+        configurable: true, enumerable: true,
+        get() { invalidEngineScaleGetterCalls += 1; return 100; }
+      });
+    }, 'Uninspectable'],
+    ['malformed', actor => { actor.public.maxHP = '100'; }, 'Malformed'],
+    ['non_finite', actor => { actor.public.maxHP = Infinity; }, 'Malformed'],
+    ['zero', actor => { actor.public.maxHP = 0; }, 'Malformed'],
+    ['negative', actor => { actor.public.maxHP = -100; }, 'Malformed']
+  ];
+  const validBoundScaleObservation = makeSourceBoundR244TrainingObservation(200);
+  for (const [label, mutate, expectedEngineScaleState] of invalidEngineScaleCases) {
+    const observation = structuredClone(validBoundScaleObservation);
+    const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+    mutate(actor);
+    const features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    assert.throws(
+      () => PolicyRuntime.buildActionValueFeatures(observation, r244AttackCandidate),
+      error => error && error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE',
+      label + ': R455 continues rejecting invalid Engine maxHP'
+    );
+    assert.equal(features.actorPrivateR244_sourceMaxHpScaleKnown, 1,
+      label + ': response-bound source scale remains independently known');
+    assert.equal(features.actorPrivateR244_sourceMaxHpScaleMissing, 0);
+    assert.equal(features.actorPrivateR244_engineMaxHpScaleKnown, 0,
+      label + ': invalid Engine scale is not promoted to known');
+    const engineScaleStates = features.actorPrivateR244_engineMaxHpScaleMissing
+      + features.actorPrivateR244_engineMaxHpScaleNull
+      + features.actorPrivateR244_engineMaxHpScaleMalformed
+      + features.actorPrivateR244_engineMaxHpScaleUninspectable;
+    assert.equal(engineScaleStates, 1,
+      label + ': exactly one Engine maxHP scale state is emitted');
+    assert.equal(features['actorPrivateR244_engineMaxHpScale' + expectedEngineScaleState], 1,
+      label + ': the exact Engine scale knownness state is emitted');
+    assert.equal(features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2,
+      label + ': the source feature still divides by the bound R244 hp_max');
+    assert.equal(features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+      label + ': invalid Engine maxHP suppresses Engine-normalized channels');
+    assert.equal(features.actorHpFraction, 0,
+      label + ': v2 base HP fraction is zero when Engine maxHP is unknown');
+  }
+  assert.equal(invalidEngineScaleGetterCalls, 0,
+    'Engine maxHP accessors are never invoked while capturing v2 scale knownness');
+
+  // A caller-created profile envelope is not a SourceResponseIdentity
+  // capability. Plausible match/turn/log/actor strings remain untrusted when
+  // the Native adapter did not mint and attach the opaque response binding.
+  const forgedProfileFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    makeR244Observation(), r244AttackCandidate
+  );
+  assert.equal(forgedProfileFeatures.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(forgedProfileFeatures.actorPrivateR244_attackCoreProvenanceInvalid, 1);
+
+  // A profile cannot establish its own team identity by declaring an actorSide
+  // and then repeating that declaration in every sourcePath. Bind the profile
+  // to the independently observed roster-row side in both directions. Since
+  // sourceFieldStates still contains the original numeric values, this also
+  // verifies that invalid present metadata cannot fall back to known numbers.
+  for (const mismatch of [
+    { actorSide: 'ally', profileActorSide: 'enemy', profileSourceSide: 'enemy' },
+    { actorSide: 'enemy', profileActorSide: 'ally', profileSourceSide: 'ally' }
+  ]) {
+    const mismatchedObservation = makeR244Observation({}, mismatch);
+    const mismatchedActorRow = mismatchedObservation.units.find(row =>
+      row.ref === mismatchedObservation.perspective.actorRef);
+    assert.equal(mismatchedActorRow.actorPrivateProfile.provenance,
+      'invalid_r244_profile_uninspectable');
+    for (const spec of r244Specs) {
+      assert.equal(mismatchedActorRow.actorPrivateProfile.channels[spec.engineField].stateCategory,
+        'uninspectable',
+        spec.engineField + ': a side-transplanted profile must not be promoted from sourceFieldStates');
+    }
+    const mismatchedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      mismatchedObservation, mismatch.actorSide === 'ally' ? r244AttackCandidate : r244NativeCandidate
+    );
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreKnown, 0);
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreUninspectable, 1);
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+  }
+
+  // Mutate an adapter-minted profile after Native row construction but before
+  // observation projection. The private binding remains tied to the original
+  // object and response; self-consistent-looking public claims cannot rewrite it.
+  for (const invalidIdentity of [
+    ['matchId', 7002],
+    ['turnNo', 5],
+    ['lastLogId', 13],
+    ['actorUnitKey', 'ally:2']
+  ]) {
+    const invalidIdentityObservation = makeSourceBoundR244TrainingObservation(200, profile => {
+      profile[invalidIdentity[0]] = invalidIdentity[1];
+    });
+    const invalidIdentityRow = invalidIdentityObservation.units.find(row =>
+      row.ref === invalidIdentityObservation.perspective.actorRef);
+    assert.equal(invalidIdentityRow.actorPrivateProfile.provenance,
+      'invalid_r244_profile_uninspectable', invalidIdentity[0] + ' must invalidate the bound profile');
+    assert.equal(invalidIdentityRow.actorPrivateProfile.channels.attackCore.stateCategory,
+      'uninspectable', invalidIdentity[0] + ' must not fall back to source-field ledger values');
+    const invalidIdentityFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      invalidIdentityObservation, r244AttackCandidate
+    );
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreKnown, 0);
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreUninspectable, 1);
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+  }
+
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    'veyra.owner_private_action_features.r244.v2');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 129);
+  assert.equal(PolicyRuntime.model.featureNames.length, 66);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 195);
+  const boundObservation = makeSourceBoundR244TrainingObservation(200);
+  const boundActorRow = boundObservation.units.find(row =>
+    row.ref === boundObservation.perspective.actorRef);
+  assert.equal(boundActorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.stateCategory, 'known');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.sourcePath,
+    'teams.ally.players_by_num.1.hp_max');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.value, 100);
+  const boundFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, r244AttackCandidate
+  );
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
+  assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleKnown, 1);
+  assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 0);
+  assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleMissing, 0);
+
+  const differentEngineScaleObservation = makeSourceBoundR244TrainingObservation(200, null, 200);
+  const differentEngineActor = differentEngineScaleObservation.units.find(row =>
+    row.ref === differentEngineScaleObservation.perspective.actorRef);
+  const differentScaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    differentEngineScaleObservation, r244AttackCandidate
+  );
+  assert.equal(differentScaleFeatures.actorHpFraction, 0.4,
+    'the unchanged R455 base uses the current Engine/public denominator');
+  assert.equal(differentScaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2,
+    'R244 source values retain their own same-response hp_max denominator');
+  assert.equal(differentScaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+    'source profile values never migrate to the Engine denominator slot');
+
+  const r244UnknownObservation = makeR244Observation({
+    attackCore: { state: 'null' },
+    attackEquipment: { state: 'absent' },
+    petAttackContribution: { state: 'malformed' },
+    defenseCore: { state: 'accessor' }
+  }, { omitProfile: true });
+  const r244UnknownProfile = r244UnknownObservation.units.find(row =>
+    row.ref === r244UnknownObservation.perspective.actorRef).actorPrivateProfile;
+  const r244UnknownFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244UnknownObservation, r244AttackCandidate
+  );
+  assert.equal(r244UnknownProfile.channels.attackCore.stateCategory, 'null');
+  assert.equal(r244UnknownProfile.channels.attackEquipment.stateCategory, 'missing');
+  assert.equal(r244UnknownProfile.channels.petAttackContribution.stateCategory, 'malformed');
+  assert.equal(r244UnknownProfile.channels.defenseCore.stateCategory, 'uninspectable');
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreNull, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackEquipmentMissing, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_petAttackContributionMalformed, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_defenseCoreUninspectable, 1);
+  assert.equal(r244UnknownFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 1);
+  assert.equal(r244AccessorCalls, 0, 'profile accessors are never invoked by observation or features');
+
+  // The very same extended provider schema is trainable/evaluable through the
+  // existing paired action-value pipeline; no WPR/public feature registry is
+  // modified and no static R455 coefficients are rewritten.
+  function ownerPrivateTrainingRow(cluster, attackCore, provenance = 'source_field_state') {
+    const observation = provenance === 'r244'
+      ? makeSourceBoundR244TrainingObservation(attackCore)
+      : makeR244Observation({ attackCore: { value: attackCore } }, {
+        omitProfile: true, omitSourceLedger: provenance === 'engine_state'
+      });
+    const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    const nativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244NativeCandidate
+    );
+    const row = makeRow(cluster);
+    const attackPreferred = attackCore > 200;
+    const attackUtility = attackPreferred ? 10 : 0;
+    const nativeUtility = attackPreferred ? 0 : 10;
+    row.actions[0].features = attackFeatures;
+    row.actions[1].features = nativeFeatures;
+    row.actions[0].meanUtility = attackUtility;
+    row.actions[1].meanUtility = nativeUtility;
+    row.actions[0].scenarioUtilities = row.actions[0].scenarioUtilities.map(item => ({
+      ...item, utility: attackUtility
+    }));
+    row.actions[1].scenarioUtilities = row.actions[1].scenarioUtilities.map(item => ({
+      ...item, utility: nativeUtility
+    }));
+    return row;
+  }
+  // This is schema/trainability coverage only, not evidence of model lift:
+  // paired held-out baseline/ablation evaluation is still required before use.
+  const r244TrainingRows = [
+    ownerPrivateTrainingRow('r244-private-train-1', 80, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-train-2', 100, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-train-3', 120, 'r244'),
+    ownerPrivateTrainingRow('r244-private-train-4', 400, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-train-5', 500, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-train-6', 450, 'r244')
+  ];
+  const r244Model = Learning.trainActionValueModel({
+    rows: r244TrainingRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    lambda: 1,
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.deepEqual(r244Model.featureNames.slice().sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  const trainedProvenanceClasses = new Set(r244TrainingRows.flatMap(row =>
+    row.actions.map(action => [
+      action.features.actorPrivateR244_attackCoreProvenanceR244,
+      action.features.actorPrivateR244_attackCoreProvenanceSourceFieldState,
+      action.features.actorPrivateR244_attackCoreProvenanceEngineState
+    ].findIndex(value => value === 1)
+    )
+  ));
+  assert.deepEqual([...trainedProvenanceClasses].sort(), [0, 1, 2],
+    'the train input includes exact R244, source-field-ledger and simulator provenance families');
+  const r244EvaluationRows = [
+    ownerPrivateTrainingRow('r244-private-eval-1', 90, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-eval-2', 450, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-eval-3', 300, 'r244')
+  ];
+  const r244Evaluation = Learning.evaluateActionPolicy({
+    model: r244Model,
+    rows: r244EvaluationRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
+  });
+  assert.ok(r244Evaluation && typeof r244Evaluation === 'object');
+
 } finally {
   if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
   else global.__require = previousGlobalRequireForPublicWpr;
