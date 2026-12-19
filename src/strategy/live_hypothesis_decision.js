@@ -3686,6 +3686,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
   let providerOutcomeUncoveredCandidateWorldCount = 0;
+  let providerUnexpandedSpellbreakerCandidateCount = 0;
   const providerUnexpandedSpellbreakerExecutionKeys = new LIVE_PROVIDER_SET();
   const providerUnexpandedSpellbreakerWorldIndexes = new LIVE_PROVIDER_SET();
 
@@ -3803,7 +3804,10 @@ function scoreLiveCandidatesAcrossHypotheses({
         // it, so keep it unresolved and expose an explicit coverage blocker.
         if (!hasScenarioOutcomePolicy
             && !liveProviderSetHas(baselineExecutionKeySet, providerExecutionKey)) {
-          liveProviderSetAdd(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey);
+          if (!liveProviderSetHas(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey)) {
+            liveProviderSetAdd(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey);
+            providerUnexpandedSpellbreakerCandidateCount += 1;
+          }
           liveProviderSetAdd(providerUnexpandedSpellbreakerWorldIndexes, worldIndex);
         }
       }
@@ -4201,7 +4205,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     uniquelyBestInEveryAvailableWorld: true,
     absentWorldsHaveNoAlternatives: true
   });
-  const providerOutcomeExpansionBlocked = providerUnexpandedSpellbreakerExecutionKeys.size > 0;
+  const providerOutcomeExpansionBlocked = providerUnexpandedSpellbreakerCandidateCount > 0;
   const providerOutcomeExpansionWorldIndexes = [];
   for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
     if (liveProviderSetHas(providerUnexpandedSpellbreakerWorldIndexes, worldIndex)) {
@@ -4212,13 +4216,13 @@ function scoreLiveCandidatesAcrossHypotheses({
     status: providerOutcomeExpansionBlocked
       ? 'provider_produced_spellbreaker_candidate_not_expanded'
       : 'no_unexpanded_provider_spellbreaker_candidates',
-    unsupportedCandidateCount: providerUnexpandedSpellbreakerExecutionKeys.size,
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerCandidateCount,
     affectedWorldIndexes: providerOutcomeExpansionWorldIndexes
   };
   const recommendation = providerOutcomeExpansionBlocked ? {
     status: 'withheld_provider_produced_spellbreaker_outcome_not_expanded',
     candidateHandle: null,
-    unsupportedCandidateCount: providerUnexpandedSpellbreakerExecutionKeys.size,
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerCandidateCount,
     affectedWorldIndexes: providerOutcomeExpansionWorldIndexes,
     liveSubmissionAuthorized: false
   } : !completeWorldPolicyGrid ? {
