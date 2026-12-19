@@ -7001,15 +7001,19 @@ async function main() {
         assert.ok(joinedTauntEvent, 'the earlier Taunt event must retain its minimized effect observation');
         assert.equal(joinedTauntEvent.tauntSkill, 'Taunt',
           'R246 may carry only an allowlisted minimized Taunt skill identity into effect observations');
-        assert.equal(joinedPoisonEvent.tauntSkill, null,
-          'unrelated Poison skill labels must project only a null Taunt discriminator');
+        assert.equal(Object.hasOwn(joinedPoisonEvent, 'tauntSkill'), false,
+          'unrelated Poison skill labels must omit Taunt identity entirely');
+        assert.equal(Object.hasOwn(joinedPoisonEvent, 'rampageHowl'), false,
+          'unrelated Poison skill labels must omit Rampage Howl identity entirely');
         assert.equal(Object.hasOwn(joinedPoisonEvent, 'skill'), false,
           'raw Poison skill identity must never cross the minimized effect projection');
         for (const unknownLogId of [15, 17, 18]) {
           const unknownEvent = options.eventEvidence.effectObservations.find(row => row.logId === unknownLogId);
           assert.ok(unknownEvent, 'unknown effect observation remains available as bounded evidence: ' + unknownLogId);
-          assert.equal(unknownEvent.tauntSkill, null,
-            'private or unrelated skill labels must project only a null Taunt discriminator: ' + unknownLogId);
+          assert.equal(Object.hasOwn(unknownEvent, 'tauntSkill'), false,
+            'private or unrelated skill labels must omit Taunt identity: ' + unknownLogId);
+          assert.equal(Object.hasOwn(unknownEvent, 'rampageHowl'), false,
+            'private or unrelated skill labels must omit Rampage Howl identity: ' + unknownLogId);
           assert.equal(Object.hasOwn(unknownEvent, 'skill'), false,
             'the raw private skill record must not cross the minimized effect projection: ' + unknownLogId);
         }
