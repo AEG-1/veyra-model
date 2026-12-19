@@ -4259,6 +4259,64 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
 
+  const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: 100000, charges_remaining: 100000 }
+    }
+  );
+  const maximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    maximumNumericReadinessObservation,
+    makeR420ReadinessCandidate(maximumNumericReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
+
+  const overMaximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: 100001, charges_remaining: 100001 }
+    }
+  );
+  const overMaximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    overMaximumNumericReadinessObservation,
+    makeR420ReadinessCandidate(overMaximumNumericReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingMalformed, 1);
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+
+  const maximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '100000', charges_remaining: '100000' }
+    }
+  );
+  const maximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    maximumNumericStringReadinessObservation,
+    makeR420ReadinessCandidate(maximumNumericStringReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 1);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
+
+  const overMaximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '100001', charges_remaining: '100001' }
+    }
+  );
+  const overMaximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    overMaximumNumericStringReadinessObservation,
+    makeR420ReadinessCandidate(overMaximumNumericStringReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingMalformed, 1);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 0);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+
   const multipleAliasObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
     values: { cooldownRemaining: 2 }
   });
