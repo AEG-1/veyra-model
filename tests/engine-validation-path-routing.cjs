@@ -97,6 +97,7 @@ assert.ok(engineWorkflow.includes('name: R508 modular build and release gate'));
 assert.ok(engineWorkflow.includes('name: R508 modular smoke tests ($' + '{{ matrix.test_group }})'));
 assert.ok(engineWorkflow.includes('actions/upload-artifact@v4'));
 assert.ok(engineWorkflow.includes('actions/download-artifact@v4'));
+assert.ok(engineWorkflow.includes('data/r173_simulator_identity.json'));
 assert.ok(engineWorkflow.includes('npm run build:refresh'));
 assert.ok(engineWorkflow.includes('npm run build:verify'));
 assert.ok(engineWorkflow.includes('npm run build:release'));
