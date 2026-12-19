@@ -1424,7 +1424,6 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   {
     const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
     const savedDefineProperty = Object.defineProperty;
-    const arrayDescriptors = null;
     const originalMapClear = savedGetOwnPropertyDescriptor(Map.prototype, 'clear');
     const originalMapSize = savedGetOwnPropertyDescriptor(Map.prototype, 'size');
     const originalWeakSetAdd = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add');
@@ -1488,7 +1487,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       }
     });
     const ownerChangeSession = createLiveMechanicsHypothesisSession({
-      decisionModule: LiveHypothesisDecision
+      decisionModule: { buildLiveHypothesisSet(options) { return options; } }
     });
     try {
       const firstResult = ownerChangeSession({
