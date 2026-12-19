@@ -1395,8 +1395,8 @@ for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
   assert.throws(() => effects.consumeStunOnOwnerTurn(proxy), error =>
     error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
       && error.field === 'stunTurns' && error.reason === 'write_failure');
-  assert.equal(actor.stunTurns, 1,
-    'the rejected callback mutation is observable but never reported as an applied Stun result');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'stunTurns'), before,
+    'a setter that mutates and then throws is rolled back to the captured descriptor');
 }
 
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
