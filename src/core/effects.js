@@ -3514,6 +3514,8 @@ const BURN_STATUS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const BURN_STATUS_OBJECT_IS = Object.is;
 const BURN_STATUS_ARRAY_INCLUDES = Array.prototype.includes;
 const BURN_STATUS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const BURN_STATUS_NUMBER_IS_FINITE = Number.isFinite;
+const BURN_STATUS_STRING_CONSTRUCTOR = String;
 const BURN_STATUS_ERROR_CONSTRUCTOR = Error;
 const BURN_STATUS_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const BURN_STATUS_REFLECT_APPLY = Reflect.apply;
@@ -3588,7 +3590,7 @@ function sameBurnOwnDataDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
-function writeBurnStatusFields(target, updates, status, failure = status.failure) {
+function writeBurnStatusFields(target, updates, status, failure = status.failure, transactionGuard = null) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const expected = BURN_STATUS_CREATE(null);
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
@@ -3618,6 +3620,22 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
     if (!sameBurnOwnDataDescriptor(actual, descriptor)) {
       markFailure(field, 'write_failure');
       return false;
+    }
+    // Receipt identity is a transaction input too. Revalidate it immediately
+    // after every callback-capable status descriptor read so a Proxy write or
+    // reflection trap cannot publish a different recipient while the latches
+    // commit under the original identity.
+    if (transactionGuard !== null) {
+      let identityUnchanged = false;
+      try {
+        identityUnchanged = transactionGuard() === true;
+      } catch (_identityReflectionError) {
+        identityUnchanged = false;
+      }
+      if (!identityUnchanged) {
+        markFailure('id', 'identity_changed_after_preflight');
+        return false;
+      }
     }
     return true;
   };
@@ -3754,12 +3772,53 @@ function addBurn(target, turns) {
   return { turns: nextTurns, outgoingDamagePenaltyActive: true };
 }
 
+function snapshotBurnCleanseRecipientIdentity(target) {
+  // Bind receipt identity before latch writes; never re-read caller-owned
+  // identity through Proxy [[Get]] on the post-commit path. Retain the exact
+  // own-data descriptor as a transaction guard so a nested latch callback
+  // cannot make the receipt refer to a different recipient than the commit.
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
+  } catch (_reflectionError) {
+    return { recipientId: null, descriptor: null };
+  }
+  if (!descriptor || !burnStatusHasOwn(descriptor, 'value')) {
+    return { recipientId: null, descriptor: null };
+  }
+  const value = descriptor.value;
+  const recipientId = typeof value === 'string' ? value
+    : (typeof value === 'number' && BURN_STATUS_NUMBER_IS_FINITE(value)
+      ? BURN_STATUS_STRING_CONSTRUCTOR(value) : null);
+  return {
+    recipientId,
+    descriptor: {
+      value: descriptor.value,
+      writable: descriptor.writable === true,
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    }
+  };
+}
+
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   if (!target || typeof target !== 'object') throw new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR('Burn damage-penalty cleanse requires a combatant');
   const current = inspectBurnStatus(target, {
     failure: burnCleanseStatusFailure,
     writableFields: ['burnDamagePenaltyActive', 'burnActionPending']
   });
+  // Resolve receipt identity before commit. A caller-owned id getter must
+  // not be invoked after the latch writes have succeeded.
+  const recipientIdentity = snapshotBurnCleanseRecipientIdentity(target);
+  const recipientIdentityGuard = recipientIdentity.descriptor === null ? null : () => {
+    let actual;
+    try {
+      actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
+    } catch (_reflectionError) {
+      return false;
+    }
+    return sameBurnOwnDataDescriptor(actual, recipientIdentity.descriptor);
+  };
   const burnTurns = current.turns;
   const beforeActive = burnTurns > 0
     ? current.outgoingDamagePenaltyActive
@@ -3770,10 +3829,10 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   writeBurnStatusFields(target, {
     burnDamagePenaltyActive: false,
     burnActionPending: false
-  }, current, current.failure);
+  }, current, current.failure, recipientIdentityGuard);
   return {
     type: 'cleanse', source, effect: 'burn_outgoing_damage_penalty',
-    recipientId: target.id == null ? null : String(target.id),
+    recipientId: recipientIdentity.recipientId,
     removed: beforeActive || pendingBefore,
     burnTurnsRemaining: burnTurns,
     stateAfter: { burnDamagePenaltyActive: false, burnActionPending: false }
