@@ -3506,7 +3506,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     // This capability is a WeakMap (the companion policy lookup is in the
     // same map); use its captured has operation, not the WeakSet intrinsic.
     if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)
-        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)) {
+        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioActionRiderOutcomes, scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
       throw error;
@@ -3521,6 +3522,8 @@ function scoreLiveCandidatesAcrossHypotheses({
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, scenario));
     liveProviderWeakMapSet(trustedScenarioTokenTransitionPolicy,
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioTokenTransitionPolicy, scenario));
+    liveProviderWeakMapSet(trustedScenarioActionRiderOutcomes,
+      scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, scenario));
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
         'live hypothesis worlds cannot change actor identity, side or roster position');
@@ -3558,7 +3561,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       reportStage('per_world_candidate_provider_result_snapshot_complete');
       worldSetComplete = providerResult.complete;
     }
-    const worldActions = candidateSetProvider
+    let worldActions = candidateSetProvider
       ? providerResult.legalActions : providerResult;
     let worldMetadata = null;
     if (candidateSetProvider) {
@@ -3576,6 +3579,11 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
+    }
+    worldActions = applyTrustedScenarioActionRiderOutcomes(worldActions, actorId, scenarioForConsumer);
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_PROJECTION_INVALID',
+        'scenario-bound outcome projection must preserve the candidate array');
     }
     if (!worldSetComplete) candidateSetsComplete = false;
     const worldRows = [];
@@ -4127,5 +4135,7 @@ module.exports = {
   candidateExecutionIdentity,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
-  resolveTrustedHypothesisScenarioTokenTransitionPolicy
+  resolveTrustedHypothesisScenarioTokenTransitionPolicy,
+  extendLiveHypothesisSetWithCandidateOutcomeAlternatives,
+  resolveTrustedScenarioActionRiderOutcomes
 };
