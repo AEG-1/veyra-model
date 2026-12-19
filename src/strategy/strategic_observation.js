@@ -1164,6 +1164,19 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
     }
+    if (skillName === 'Heal') {
+      for (const field of ['healMultiplier', 'healMultiplierComplete', 'healMultiplierStage']) {
+        let descriptor;
+        try { descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, field); }
+        catch (_reflectionError) { descriptor = null; }
+        if (!descriptor || descriptor.enumerable !== true
+            || !actorObservationHasOwn(descriptor, 'value')) continue;
+        const value = descriptor.value;
+        const validType = field === 'healMultiplier' ? typeof value === 'number'
+          : field === 'healMultiplierComplete' ? typeof value === 'boolean' : typeof value === 'string';
+        if (validType) projected[field] = value;
+      }
+    }
     // Preserve a non-sensitive disposition for the source slot. The reducer
     // operands themselves cross this boundary only when a complete own-data
     // snapshot succeeded; invalid transition metadata never removes a legal
@@ -1408,6 +1421,14 @@ function cloneActorObservableLegalAction(action) {
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;
+    if (key === 'healMultiplier' || key === 'healMultiplierComplete'
+        || key === 'healMultiplierStage') {
+      // Preserve Heal inputs only as primitive own data; never invoke their accessors.
+      if (!actorObservationHasOwn(descriptor, 'value')) continue;
+      const value = descriptor.value;
+      if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) cloneSource[key] = value;
+      continue;
+    }
     cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
       ? descriptor.value : action[key];
   }
