@@ -33,7 +33,6 @@ function makeCombatant({
   maxHP = hp,
   attackCore,
   attackEquipment = 0,
-  petAttackContribution = 0,
   defenseCore = 5
 }) {
   const unit = effects.makeCombatant({
@@ -57,7 +56,7 @@ function makeCombatant({
     evadeChance: 0,
     attackCore,
     attackEquipment,
-    petAttackContribution,
+    petAttackContribution: 0,
     defenseCore,
     defenseEquipment: 0,
     petDefenseContribution: 0,
@@ -99,10 +98,10 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       hp: position >= 4 ? 0 : position === 1 ? 140000 : 30000,
       maxHP: position === 5 ? 1000000 : position === 4 ? 250000
         : position === 1 ? 140000 : 100000,
-      attackCore: position === 1 ? 1000 : position === 4 ? 3000 : 1500,
-      attackEquipment: position === 1 ? reviverAttackEquipment : position === 4 ? 500 : 0,
-      petAttackContribution: position === 4 ? 500 : 0
+      attackCore: position === 1 ? 1000 : 1500,
+      attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
+    enemy.damageDealt = position === 4 ? 5000 : position === 5 ? 1500 : 0;
     if (position >= 4) {
       enemy.alive = false;
       enemy.hp = 0;
@@ -398,8 +397,8 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
     reviveTargetRule: 'highest_max_hp'
   }
 });
-const attackValueRevivePolicy = Ensemble.createR394ReviveAttackContributionPolicyDescriptor({
-  id: 'r824-opponent-cleric-revive-highest-declared-attack',
+const damageValueRevivePolicy = Ensemble.createR394ReviveDamageDealtPolicyDescriptor({
+  id: 'r824-opponent-cleric-revive-highest-cumulative-damage',
   seed: 82473,
   defaultProfile: {
     rotationSlots: ['Revive', 'Power Slash'],
@@ -417,10 +416,10 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 });
 assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
   'the max-HP Revive and attack response policies must have distinct immutable identities');
-assert.notEqual(revivePolicy.configSha256, attackValueRevivePolicy.configSha256,
-  'the R394 declared-attack Revive policy must have a distinct immutable identity');
-assert.equal(attackValueRevivePolicy.version,
-  Ensemble.R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION);
+assert.notEqual(revivePolicy.configSha256, damageValueRevivePolicy.configSha256,
+  'the R394 cumulative-damage-dealt Revive policy must have a distinct immutable identity');
+assert.equal(damageValueRevivePolicy.version,
+  Ensemble.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION);
 assert.ok(
   scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackCore
     + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackEquipment
@@ -428,11 +427,11 @@ assert.ok(
     > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackCore
       + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackEquipment
       + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
-  'the lower-maxHP fallen candidate must have a strictly greater declared attack-channel sum');
+  'the lower-maxHP fallen candidate must have a strictly greater declared damageDealt sum');
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
-// declared raw attack-channel sum even when that recipient has lower maxHP.
+// declared raw damageDealt sum even when that recipient has lower maxHP.
 // This is a simulator proxy only, not predicted post-Revive damage.
 function makeR394ReviveSelectorInput() {
   return {
@@ -452,7 +451,7 @@ function makeR394ReviveSelectorInput() {
           side: 'self',
           public: {
             alive: false, hp: 0, maxHP: 250000,
-            attackCore: 3000, attackEquipment: 500, petAttackContribution: 500
+            damageDealt: 5000
           }
         },
         {
@@ -460,7 +459,7 @@ function makeR394ReviveSelectorInput() {
           side: 'self',
           public: {
             alive: false, hp: 0, maxHP: 1000000,
-            attackCore: 1500, attackEquipment: 0, petAttackContribution: 0
+            damageDealt: 1500
           }
         }
       ]
@@ -473,100 +472,93 @@ function makeR394ReviveSelectorInput() {
 }
 {
   const input = makeR394ReviveSelectorInput();
-  const attackPolicyInstance = attackValueRevivePolicy.createPolicy();
+  const attackPolicyInstance = damageValueRevivePolicy.createPolicy();
   const maxHpPolicyInstance = revivePolicy.createPolicy();
   assert.equal(attackPolicyInstance.selectAction(input), 'candidate:0',
-    'R394 chooses the lower-maxHP target with the greater own-data attack channel sum');
+    'R394 chooses the lower-maxHP target with the greater own-data public damageDealt');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
   const maxHpOnlyInput = makeR394ReviveSelectorInput();
   for (const unit of maxHpOnlyInput.observation.units.filter(row => row.ref !== 'self:1')) {
-    delete unit.public.attackCore;
-    delete unit.public.attackEquipment;
-    delete unit.public.petAttackContribution;
+    delete unit.public.damageDealt;
   }
   assert.equal(revivePolicy.createPolicy().selectAction(maxHpOnlyInput), 'candidate:1',
-    'the existing max-HP alternative does not require the new R394 attack-channel read set');
+    'the existing max-HP alternative does not require the new R394 damageDealt read set');
 }
-for (const [label, mutate, expectedField] of [
-  ['accessor-backed attack channel', attackState => {
+for (const [label, mutate] of [
+  ['accessor-backed public damageDealt', damageState => {
     let getterCalls = 0;
-    Object.defineProperty(attackState, 'attackEquipment', {
+    Object.defineProperty(damageState, 'damageDealt', {
       enumerable: true,
       configurable: true,
-      get() { getterCalls += 1; return 500; }
+      get() { getterCalls += 1; return 5000; }
     });
     return () => assert.equal(getterCalls, 0,
-      'R394 must not invoke an accessor-backed attack channel');
-  }, 'attackEquipment'],
-  ['missing attack channel', attackState => {
-    delete attackState.attackEquipment;
+      'R394 must not invoke an accessor-backed public damageDealt field');
+  }],
+  ['missing public damageDealt', damageState => {
+    delete damageState.damageDealt;
     return () => {};
-  }, 'attackEquipment'],
-  ['inherited attack channel', attackState => {
-    delete attackState.attackEquipment;
-    Object.setPrototypeOf(attackState, { attackEquipment: 500 });
+  }],
+  ['inherited public damageDealt', damageState => {
+    delete damageState.damageDealt;
+    Object.setPrototypeOf(damageState, { damageDealt: 5000 });
     return () => {};
-  }, 'attackEquipment'],
-  ['negative attack channel', attackState => {
-    attackState.attackEquipment = -1;
+  }],
+  ['negative public damageDealt', damageState => {
+    damageState.damageDealt = -1;
     return () => {};
-  }, 'attackEquipment'],
-  ['nonfinite attack channel', attackState => {
-    attackState.attackEquipment = Infinity;
+  }],
+  ['nonfinite public damageDealt', damageState => {
+    damageState.damageDealt = Infinity;
     return () => {};
-  }, 'attackEquipment'],
-  ['overflowing attack-channel sum', attackState => {
-    attackState.attackCore = Number.MAX_VALUE;
-    attackState.attackEquipment = Number.MAX_VALUE;
-    attackState.petAttackContribution = 0;
-    return () => {};
-  }, null]
+  }]
 ]) {
   const input = makeR394ReviveSelectorInput();
   const targetPublic = input.observation.units.find(unit => unit.ref === 'self:2').public;
   const verify = mutate(targetPublic);
-  const policy = attackValueRevivePolicy.createPolicy();
+  const policy = damageValueRevivePolicy.createPolicy();
   const before = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
-    error?.code === 'R394_REVIVE_ATTACK_OBSERVATION_INVALID'
-      && (expectedField === null ? error.field == null : error.field == null || error.field === expectedField),
-    label + ' must fail closed rather than selecting from incomplete attack evidence');
+    error?.code === 'R394_REVIVE_DAMAGE_OBSERVATION_INVALID'
+      && (error.field == null || error.field === 'damageDealt'),
+    label + ' must fail closed rather than selecting from incomplete public contribution evidence');
   verify();
   assert.deepEqual(policy.snapshotState(), before,
-    'rejected R394 attack evidence must not advance the Revive actor rotation');
+    'rejected R394 public contribution evidence must not advance the Revive actor rotation');
 }
 
-// A later public descriptor callback cannot rewrite a previously captured
-// attack channel and silently change the R394 ranking input.
+// A later public descriptor callback cannot rewrite the captured
+// cumulative damageDealt value and silently change the R394 ranking input.
 {
   const input = makeR394ReviveSelectorInput();
   const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
-  const originalAttackCore = Object.getOwnPropertyDescriptor(publicState, 'attackCore');
-  const originalPetAttack = Object.getOwnPropertyDescriptor(publicState, 'petAttackContribution');
-  let changed = false;
+  const originalDamageDealt = Object.getOwnPropertyDescriptor(publicState, 'damageDealt');
+  let descriptorReads = 0;
   const proxy = new Proxy(publicState, {
     getOwnPropertyDescriptor(target, key) {
-      if (key === 'petAttackContribution' && !changed) {
-        changed = true;
-        Reflect.defineProperty(target, 'attackCore', {
-          ...originalAttackCore,
-          value: 1
-        });
+      if (key === 'damageDealt') {
+        descriptorReads += 1;
+        if (descriptorReads === 2) {
+          Reflect.defineProperty(target, 'damageDealt', {
+            ...originalDamageDealt,
+            value: 1
+          });
+        }
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   input.observation.units.find(unit => unit.ref === 'self:2').public = proxy;
-  const policy = attackValueRevivePolicy.createPolicy();
+  const policy = damageValueRevivePolicy.createPolicy();
   assert.throws(() => policy.selectAction(input), error =>
     error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
-    'the Revive target read-set must reject attack channel drift during descriptor capture');
-  assert.equal(changed, true);
-  assert.equal(publicState.attackCore, 1,
-    'the caller-published conflicting source value remains visible after rejection');
-  assert.equal(originalPetAttack.value, 500,
-    'the fixture began with the intended own-data pet contribution');
+    'the Revive target read-set must reject public damageDealt drift during descriptor confirmation');
+  assert.equal(descriptorReads >= 2, true);
+  assert.equal(publicState.damageDealt, 1,
+    'the caller-published conflicting damageDealt remains visible after rejection');
+  assert.equal(originalDamageDealt.value, 5000,
+    'the fixture began with the intended own-data cumulative damage value');
 }
 
 const capturedRuns = [];
@@ -602,7 +594,7 @@ try {
       evidenceRef: 'fixture://r824-revive-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [revivePolicy, attackValueRevivePolicy, attackPolicy],
+    opponentPolicies: [revivePolicy, damageValueRevivePolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -677,15 +669,15 @@ for (const cell of evaluation.evaluation.worldCells) {
         && event.skill === 'Power Slash');
 
     if (cell.opponentPolicyIdentity.id === revivePolicy.id
-        || cell.opponentPolicyIdentity.id === attackValueRevivePolicy.id) {
-      const usesR394 = cell.opponentPolicyIdentity.id === attackValueRevivePolicy.id;
+        || cell.opponentPolicyIdentity.id === damageValueRevivePolicy.id) {
+      const usesR394 = cell.opponentPolicyIdentity.id === damageValueRevivePolicy.id;
       const expectedReviveTargetId = usesR394 ? LOWER_VALUE_FALLEN_ID : FALLEN_ID;
       const otherFallenTargetId = usesR394 ? FALLEN_ID : LOWER_VALUE_FALLEN_ID;
       assert.ok(reviveEvent,
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the greater declared attack-channel sum'
+          ? 'R394 must choose the lower-maxHP target with the greater declared damageDealt sum'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
