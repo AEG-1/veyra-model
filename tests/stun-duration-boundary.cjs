@@ -867,9 +867,9 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(actor.dotOwnerStartTicksApplied, true);
 }
 
-// A Proxy trap receives the raw backing target as its first argument. A
-// guard keyed only by the outer Proxy wrapper can therefore be bypassed by
-// re-entering either public lifecycle phase with that raw identity.
+// A Proxy trap receives the raw backing target as its first argument. Use
+// a nested Proxy as that target so the regression can count descriptor reads
+// made through the raw-target alias, not just calls through the outer wrapper.
 {
   const actor = effects.makeCombatant({
     id: 'raw-target-owner-turn-advance-reentrant',
@@ -886,31 +886,45 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(actor.hp, 990);
   assert.equal(actor.dotOwnerStartTicksApplied, true);
 
+  let rawTargetDescriptorReads = 0;
+  const rawTarget = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      rawTargetDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
   let attemptedNestedCalls = false;
   let nestedEndReturned = false;
   let nestedStartReturned = false;
   let nestedEndError = null;
   let nestedStartError = null;
+  let nestedEndDescriptorReads = null;
+  let nestedStartDescriptorReads = null;
   let descriptorReads = 0;
-  const proxy = new Proxy(actor, {
+  const proxy = new Proxy(rawTarget, {
     getOwnPropertyDescriptor(target, key) {
       descriptorReads += 1;
       if (!attemptedNestedCalls) {
         attemptedNestedCalls = true;
-        // Do not pass the Proxy wrapper: use the raw target supplied by the
-        // JavaScript Proxy protocol, which defeats a wrapper-keyed WeakSet.
+        // This is the outer Proxy's actual [[ProxyTarget]], supplied by the
+        // trap. It is a distinct Proxy identity backed by the same combatant.
+        const beforeNestedEnd = rawTargetDescriptorReads;
         try {
           effects.advanceOwnerTurn(target);
           nestedEndReturned = true;
         } catch (error) {
           nestedEndError = error;
         }
+        nestedEndDescriptorReads = rawTargetDescriptorReads - beforeNestedEnd;
+
+        const beforeNestedStart = rawTargetDescriptorReads;
         try {
           effects.tickStartOfOwnerTurn(target);
           nestedStartReturned = true;
         } catch (error) {
           nestedStartError = error;
         }
+        nestedStartDescriptorReads = rawTargetDescriptorReads - beforeNestedStart;
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
@@ -925,13 +939,19 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(nestedEndError?.code, 'STRATEGY_OWNER_TURN_ADVANCE_REENTRANT');
   assert.equal(nestedEndError?.field, 'ownerTurnAdvance');
   assert.equal(nestedEndError?.reason, 'in_progress');
+  assert.equal(nestedEndDescriptorReads, 0,
+    'raw-target owner-end must reject before invoking the raw target descriptor trap');
   assert.equal(nestedStartReturned, false,
     'raw-target owner-start must reject before it can apply a second DoT tick');
   assert.equal(nestedStartError?.code, 'STRATEGY_DOT_OWNER_START_STATE_INVALID');
   assert.equal(nestedStartError?.field, 'dotOwnerStartTicksApplied');
   assert.equal(nestedStartError?.reason, 'in_progress');
+  assert.equal(nestedStartDescriptorReads, 0,
+    'raw-target owner-start must reject before invoking the raw target descriptor trap');
   assert.ok(descriptorReads > 0,
     'the outer transition must complete through the caller Proxy');
+  assert.ok(rawTargetDescriptorReads > 0,
+    'the outer descriptor reads must traverse the nested raw-target Proxy');
   assert.equal(actor.hp, 990,
     'the raw-target nested calls must not apply a second Poison tick');
   assert.equal(actor.poisonTurns, 1,
@@ -948,6 +968,35 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
     'the next ordinary owner-start remains available after guard release');
 }
 
+// Both public lifecycle entrypoints must release the global and identity
+// guards when a caller-owned descriptor trap aborts the outer transition.
+for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
+  const actor = effects.makeCombatant({
+    id: 'owner-turn-lifecycle-failure-release-' + failedEntryPoint,
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1
+  });
+  let throwDescriptor = true;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (throwDescriptor) {
+        throwDescriptor = false;
+        throw new Error('owner-turn lifecycle descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  assert.throws(() => effects[failedEntryPoint](proxy),
+    /owner-turn lifecycle descriptor failure/,
+    failedEntryPoint + ' must surface the caller descriptor failure');
+  const recoveryEntryPoint = failedEntryPoint === 'advanceOwnerTurn'
+    ? 'tickStartOfOwnerTurn' : 'advanceOwnerTurn';
+  assert.doesNotThrow(() => effects[recoveryEntryPoint](actor),
+    failedEntryPoint + ' failure must release the shared lifecycle guard');
+}
 // Owner-end is also blocked while owner-start is ticking. A descriptor
 // callback cannot finalize the same recipient clocks halfway through the
 // owner-start transaction and let the outer tick use stale phase inputs.
