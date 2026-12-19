@@ -105,7 +105,7 @@ assert.ok(engineWorkflow.includes('max-parallel: 6'));
 assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js "' + '${{ matrix.test_group }}' + '"'));
 const matrixSection = engineWorkflow.split('        test_group:\n')[1]
   ?.split('    runs-on: ubuntu-latest')[0] || '';
-const matrixGroups = Array.from(matrixSection.matchAll(/^\\s+- ([a-z-]+)\\s*$/gm), match => match[1]);
+const matrixGroups = Array.from(matrixSection.matchAll(/^\s+- ([a-z-]+)\s*$/gm), match => match[1]);
 assert.deepEqual(matrixGroups, TEST_GROUP_ORDER,
   'parallel Engine CI must run every canonical smoke group exactly once');
 
@@ -113,7 +113,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
   const changedPathsFile = path.join(temp, 'changed-paths.txt');
   const outputFile = path.join(temp, 'github-output.txt');
-  fs.writeFileSync(changedPathsFile, 'training/pipeline/new-module.js\\ndocs/PLAN.md\\n');
+  fs.writeFileSync(changedPathsFile, 'training/pipeline/new-module.js\ndocs/PLAN.md\n');
   const result = spawnSync(process.execPath, [
     path.resolve(__dirname, '../scripts/engine-validation-paths.js'),
     changedPathsFile
@@ -124,7 +124,7 @@ try {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(fs.readFileSync(outputFile, 'utf8'),
-    'modular_changed=true\\nlegacy_changed=false\\n');
+    'modular_changed=true\nlegacy_changed=false\n');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }
