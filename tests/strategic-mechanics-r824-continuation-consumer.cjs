@@ -89,6 +89,29 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+{
+  for (const policy of ['discard_residual', 'retain_as_generic_shield']) {
+    const world = structuredClone(baseScenario);
+    world.manaShieldResidualExpiryPolicy = policy;
+    assert.doesNotThrow(() => Runner.validateScenario(world, 0),
+      'R824 accepts each explicit residual-expiry hypothesis on synthetic worlds');
+  }
+
+  const unsupported = structuredClone(baseScenario);
+  unsupported.manaShieldResidualExpiryPolicy = 'refresh_forever';
+  assert.throws(() => Runner.validateScenario(unsupported, 0),
+    /manaShieldResidualExpiryPolicy must be discard_residual, retain_as_generic_shield, or null/);
+
+  const sourceBacked = structuredClone(baseScenario);
+  sourceBacked.syntheticOnly = false;
+  sourceBacked.sourceEvidenceRef = 'fixture://r824/mana-residual-source-unresolved';
+  sourceBacked.initialStateEvidenceRef = 'fixture://r824/mana-residual-initial-state';
+  sourceBacked.sourceEvidenceSha256 = DIGEST('c');
+  sourceBacked.manaShieldResidualExpiryPolicy = 'discard_residual';
+  assert.throws(() => Runner.validateScenario(sourceBacked, 0),
+    /hypotheses are allowed only for syntheticOnly scenarios/,
+    'an unresolved Mana Shield assumption cannot alter a source-backed scenario');
+}
 assert.equal(baseScenario.initialState.length, 10,
   'the R824 continuation fixture must retain the complete 5v5 roster');
 assert.ok(baseScenario.initialState.every(unit =>
@@ -1187,6 +1210,20 @@ for (const malformed of [
 }
 
 const standardProvider = createLegalActionsProvider();
+for (const policy of ['discard_residual', 'retain_as_generic_shield']) {
+  const world = structuredClone(baseScenario);
+  world.manaShieldResidualExpiryPolicy = policy;
+  const root = Runner.prepareCounterfactualRootDecision({
+    scenario: world,
+    legalActionsProvider: standardProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 16
+  });
+  assert.equal(root.manaShieldResidualExpiryPolicy, policy,
+    'the maintained R824 root consumer retains the selected per-world lifecycle assumption');
+  assert.ok(root.legalActions.length > 0);
+}
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
   legalActionsProvider: standardProvider,
