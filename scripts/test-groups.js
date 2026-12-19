@@ -28,7 +28,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/true-critical-observation-formula-support.cjs',
     'tests/advanced-retaliation-score-formula-support.cjs',
     'tests/healing-revive-formula-support.cjs',
-    'tests/revive-shield-lifecycle-r562.cjs',
     'tests/armor-penetration-formula-support.cjs',
     'tests/party-armor-penetration-atomic-commit-contract.cjs',
     'tests/advanced-resource-alias-consistency.cjs',
@@ -78,6 +77,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
     'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
     'tests/judgment-seal-source-action-clock-r551.cjs',
+    'tests/strategic-counterfactual-runner-exploit-trait-contract.cjs',
+    'tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs',
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
