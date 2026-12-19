@@ -428,7 +428,7 @@ async function main() {
         payload.last_log_id = 13;
         payload.new_logs = [{
           id: 13,
-          kind: 'future_event',
+          details: { kind: 'future_event' },
           content: 'An unclassified event supplies the bounded baseline evidence.'
         }];
       }
