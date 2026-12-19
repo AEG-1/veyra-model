@@ -1,0 +1,543 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+const R392 = global.__require('training/opponents/r392_final_sentence_debuff_target_value_policy.js');
+
+const R392_VERSION = 'r392-final-sentence-debuff-target-value-v1';
+const R392_BASE_VERSION = 'r376-r392-final-sentence-control-v1';
+const DIGEST = value => String(value).repeat(64);
+const POLICY_SEED = 38701;
+
+function makeSelectorInput({
+  actorClass = 'Inquisitor',
+  targetRows,
+  ply = 3
+}) {
+  const units = [{
+    ref: 'self:1',
+    side: 'self',
+    public: {
+      class: actorClass,
+      alive: true,
+      hp: 5000,
+      maxHP: 5000
+    }
+  }];
+  const candidates = [];
+  for (let index = 0; index < targetRows.length; index += 1) {
+    const row = targetRows[index];
+    const targetPublic = {
+      alive: true,
+      hp: row.hp,
+      maxHP: row.maxHP === undefined ? row.hp : row.maxHP
+    };
+    if (Object.prototype.hasOwnProperty.call(row, 'debuffCount')) {
+      targetPublic.debuffCount = row.debuffCount;
+    }
+    if (row.inheritedDebuffCount === true) {
+      delete targetPublic.debuffCount;
+      Object.setPrototypeOf(targetPublic, { debuffCount: row.inheritedValue });
+    }
+    if (row.debuffCountAccessor === true) {
+      delete targetPublic.debuffCount;
+      Object.defineProperty(targetPublic, 'debuffCount', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          row.getterCalls = (row.getterCalls || 0) + 1;
+          return row.accessorValue;
+        }
+      });
+    }
+    if (row.debuffCountNonEnumerable === true) {
+      delete targetPublic.debuffCount;
+      Object.defineProperty(targetPublic, 'debuffCount', {
+        value: row.nonEnumerableValue,
+        enumerable: false,
+        configurable: true
+      });
+    }
+    units.push({
+      ref: 'opponent:' + String(index + 1),
+      side: 'opponent',
+      public: targetPublic
+    });
+    candidates.push({
+      handle: 'candidate:' + String(index),
+      skill: 'Final Sentence',
+      kind: 'atk',
+      target: 'opponent:' + String(index + 1)
+    });
+  }
+  return {
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units
+    },
+    candidates,
+    ply
+  };
+}
+
+function makeR376Control(actorClass = 'Inquisitor', id = 'r392-final-sentence-policy') {
+  return GameAI.createGameAiBehaviorPolicy({
+    id,
+    version: R392_BASE_VERSION,
+    seed: POLICY_SEED,
+    defaultProfile: {
+      rotationSlots: ['Final Sentence'],
+      targetType: 'st_low'
+    }
+  });
+}
+
+function makeR392Policy() {
+  const descriptor = R392.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
+    id: 'r392-final-sentence-policy',
+    seed: POLICY_SEED,
+    defaultProfile: {
+      rotationSlots: ['Final Sentence'],
+      targetType: 'st_low'
+    }
+  });
+  assert.equal(descriptor.version, R392_VERSION);
+  assert.match(descriptor.configSha256, /^[a-f0-9]{64}$/);
+  return descriptor;
+}
+
+assert.equal(SkillRules.getSkill('Final Sentence').riders.perDebuffMultiplier, 0.2);
+assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
+
+// The R376 control is low-HP target selection. With debuff counts 1 versus 3,
+// the high-count recipient is uniquely best whether either recipient does or
+// does not have an unknown Inquisitor-owned Condemn mark.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  assert.equal(makeR376Control().selectAction(input), 'candidate:0');
+  const policy = makeR392Policy().createPolicy();
+  assert.equal(policy.selectAction(input), 'candidate:1');
+  assert.equal(policy.describe().probabilitiesAssigned, false);
+  assert.equal(policy.describe().liveSubmissionAuthorized, false);
+  assert.match(policy.describe().finalSentenceOwnCondemnHandling, /without_probabilities/);
+}
+
+// If the 3-debuff recipient is Condemn-marked and the 2-debuff recipient is
+// not, their capped rider scores tie. R392 must preserve the R376 selection.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 2 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const baseline = makeR376Control().selectAction(input);
+  assert.equal(baseline, 'candidate:0');
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline,
+    'a Condemn alternative that creates a tie must withhold a policy override');
+}
+
+// Candidate variants for one structural recipient share one hidden Condemn bit.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const duplicate = {
+    ...input.candidates[1],
+    handle: 'candidate:2',
+    variant: 'second-handle-same-recipient'
+  };
+  input.candidates.push(duplicate);
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), 'candidate:1',
+    'duplicate candidate handles for one recipient must not create independent Condemn states');
+}
+
+for (const [label, malformed] of [
+  ['missing count', { hp: 10000 }],
+  ['negative count', { hp: 10000, debuffCount: -1 }],
+  ['fractional count', { hp: 10000, debuffCount: 1.5 }],
+  ['NaN count', { hp: 10000, debuffCount: Number.NaN }],
+  ['infinite count', { hp: 10000, debuffCount: Number.POSITIVE_INFINITY }],
+  ['string count', { hp: 10000, debuffCount: '3' }],
+  ['null count', { hp: 10000, debuffCount: null }],
+  ['inherited count', { hp: 10000, inheritedDebuffCount: true, inheritedValue: 3 }],
+  ['accessor count', { hp: 10000, debuffCountAccessor: true, accessorValue: 3 }],
+  ['non-enumerable count', { hp: 10000, debuffCountNonEnumerable: true, nonEnumerableValue: 3 }]
+]) {
+  const rows = [{ hp: 50, debuffCount: 1 }, malformed];
+  const input = makeSelectorInput({ targetRows: rows });
+  const baseline = makeR376Control().selectAction(input);
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline,
+    label + ' must preserve the upstream choice');
+  if (malformed.getterCalls !== undefined) {
+    assert.equal(malformed.getterCalls, 0,
+      'an accessor-backed debuff count must not be read');
+  }
+}
+
+// Present zero remains a known count, but unknown Condemn still has to be
+// considered. The 2-debuff recipient remains uniquely best against zero.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 0 },
+      { hp: 10000, debuffCount: 2 }
+    ]
+  });
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), 'candidate:1');
+}
+
+// The skill is an Inquisitor kit action. R392 must not apply to another class.
+{
+  const input = makeSelectorInput({
+    actorClass: 'Assassin',
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const baseline = makeR376Control('Assassin').selectAction(input);
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline);
+}
+
+// Policy state is identity-bound and restores deterministically.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 1 },
+      { hp: 10000, debuffCount: 3 }
+    ]
+  });
+  const policy = makeR392Policy().createPolicy();
+  const before = policy.snapshotState();
+  const first = policy.selectAction(input);
+  const after = policy.snapshotState();
+  policy.restoreState(before);
+  assert.equal(policy.selectAction(input), first);
+  policy.restoreState(after);
+  const stable = policy.snapshotState();
+  assert.throws(() => policy.restoreState({ ...stable, version: 'wrong-version' }),
+    error => error?.code === 'R392_POLICY_STATE_IDENTITY_MISMATCH');
+  assert.deepEqual(policy.snapshotState(), stable,
+    'rejecting a mismatched state snapshot must not alter the policy state');
+}
+
+assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescriptor({
+  id: 'r392-version-mismatch',
+  version: 'r391-not-r392'
+}), error => error?.code === 'R392_POLICY_VERSION_MISMATCH');
+
+// End-to-end multi-world R824 integration proves target preference against
+// real Engine execution. Every world begins with the same controlled-side state;
+// the opposing Inquisitor has a distinct source state in the enemy equipment.
+{
+  const ROOT_ID = 'r824-r392-owner-root';
+  const ENEMY_ID = 'r824-r392-inquisitor-responder';
+  const LOW_HP_ID = 'r824-r392-low-hp-one-debuff';
+  const HIGH_DEBUFF_ID = 'r824-r392-high-hp-three-debuffs';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R392 Final Sentence target-value fixture; not observed opponent targeting, R509 evidence, or source legality';
+
+  function makeCombatant({
+    id, side, className, position, hp, maxHP = hp, attackCore, attackEquipment = 0, defenseCore = 5
+  }) {
+    const unit = api.effects.makeCombatant({
+      id, side, class: className, position, hp, maxHP, shield: 0,
+      tokens: 100, tokensMax: 100,
+      advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
+      resource: 100, resourceMax: 100, armorPenBuff: 0,
+      attackCore, attackEquipment, petAttackContribution: 0,
+      defenseCore, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+      retaliationCritMultiplier: 1, evadeChance: 0,
+      poisonTurns: 0, poisoned: false, exploitTrait: false
+    });
+    unit.position = position;
+    unit.poisonTurns = 0;
+    unit.poisoned = false;
+    return unit;
+  }
+
+  function makeScenario(scenarioId, enemyAttackEquipment) {
+    const initialState = [
+      makeCombatant({
+        id: ROOT_ID, side: 'ally', className: 'Paladin', position: 2,
+        hp: 1000, attackCore: 100
+      }),
+      makeCombatant({
+        id: ENEMY_ID, side: 'enemy', className: 'Inquisitor', position: 1,
+        hp: 4000, maxHP: 9000, attackCore: 3000, attackEquipment: enemyAttackEquipment
+      }),
+      makeCombatant({
+        id: LOW_HP_ID, side: 'ally', className: 'Paladin', position: 1,
+        hp: 50, attackCore: 2000
+      }),
+      makeCombatant({
+        id: HIGH_DEBUFF_ID, side: 'ally', className: 'Paladin', position: 3,
+        hp: 10000, attackCore: 2000
+      })
+    ];
+    initialState.find(unit => String(unit.id) === LOW_HP_ID).debuffCount = 1;
+    initialState.find(unit => String(unit.id) === HIGH_DEBUFF_ID).debuffCount = 3;
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 38711 + enemyAttackEquipment,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENEMY_ID, LOW_HP_ID, HIGH_DEBUFF_ID],
+      initialStateCluster: 'r824-r392-final-sentence-debuff-value',
+      syntheticOnly: true,
+      initialState
+    };
+  }
+
+  const scenarios = [
+    makeScenario('r824-r392-inquisitor-standard-world', 0),
+    makeScenario('r824-r392-inquisitor-equipped-world', 200)
+  ];
+
+  function legalActionsProvider(roster, currentActorId) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R392 fixture received an unknown Engine actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true && unit.side !== actor.side
+        && unit.alive === true && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const activeSkills = String(currentActorId) === ROOT_ID
+      ? ['Slash']
+      : String(currentActorId) === ENEMY_ID
+        ? (actor.resource === actor.resourceMax ? ['Final Sentence'] : ['Slash'])
+        : ['Slash'];
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const activeSkillSet = new Set(activeSkills);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkillSet.has(skillName))
+      .map(skillName => ({
+        skillName, status: 'excluded',
+        reasonCode: 'r824_r392_fixture_skill_exclusion',
+        reason: 'This synthetic fixture exposes only its explicitly declared response slot.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+      skillName, status: 'excluded',
+      reasonCode: 'r824_r392_fixture_native_action_exclusion',
+      reason: 'This focused fixture declares attack actions only.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = SkillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r824-r392:' + currentActorId + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost, gain: 0, max: actor.tokensMax,
+            costPhase: 'after_action', gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        if (skillName === 'Final Sentence') {
+          action.resourceTransition = {
+            gain: 25, max: actor.resourceMax,
+            consumeAtMax: true, gainOnlyIfAlive: true
+          };
+          action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits: roster
+          .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
+          .map(unit => ({
+            unitId: String(unit.id),
+            reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+            evidence: FIXTURE_EVIDENCE
+          })),
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(scenarios[0].initialState), ROOT_ID
+  );
+  const rootCandidates = runner.validateActionSet(
+    scenarios[0].initialState, ROOT_ID, rootProvided
+  );
+  assert.equal(rootCandidates.length, 1);
+  assert.equal(rootCandidates[0].skill, 'Slash');
+  assert.equal(rootCandidates[0].targetId, ENEMY_ID);
+
+  const decisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r392-synthetic-legal-action-provider',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      rootSkill: 'Slash',
+      responseSkill: 'Final Sentence',
+      finalSentenceCost: SkillRules.getSkill('Final Sentence').cost,
+      targetIds: [ROOT_ID, LOW_HP_ID, HIGH_DEBUFF_ID],
+      debuffCounts: [1, 3]
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r392-synthetic-target-state-worlds',
+    version: 'v1',
+    configSha256: DIGEST('c'),
+    sourceSha256: DIGEST('d')
+  };
+  const baseline = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r392-final-sentence-policy',
+    version: R392_BASE_VERSION,
+    seed: POLICY_SEED,
+    defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
+  });
+  const r392 = makeR392Policy();
+
+  const comparisons = [];
+  const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR392Comparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      comparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: scenario.scenarioId,
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824-r392/world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: [baseline, r392],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 16,
+      maxCandidates: 1,
+      maxCells: 4,
+      maxTotalBranches: 4
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R392 Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+
+  const comparisonByCell = new Map(comparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]
+  ));
+  for (const cell of evaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId);
+    assert.ok(scenario, 'each R392 cell must retain its exact source-world fixture');
+    const comparison = comparisonByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R392 world-policy cell must retain its actual Engine trace');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 1);
+    const response = comparison.traces[0].events.find(event =>
+      event.type === 'attack_action' && event.actorId === ENEMY_ID
+    );
+    assert.ok(response, 'the simulated Inquisitor must execute its legal Final Sentence response');
+    assert.equal(response.skill, 'Final Sentence');
+    const usesR392 = cell.opponentPolicyIdentity.id === r392.id;
+    const expectedTarget = usesR392 ? HIGH_DEBUFF_ID : LOW_HP_ID;
+    assert.equal(response.targetId, expectedTarget,
+      'R392 must select the target that wins under every admissible own-Condemn state; R376 retains its low-HP target');
+    const targetBefore = response.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === expectedTarget
+    );
+    assert.ok(targetBefore, 'the chosen target must be present in the same Engine pre-action snapshot');
+    assert.equal(targetBefore.debuffCount, usesR392 ? 3 : 1);
+    const expectedRiderMultiplier = usesR392 ? 2.4 : 1.8;
+    assert.ok(Math.abs(response.skillRiders.skillRiderMultiplier - expectedRiderMultiplier) < 1e-9,
+      'Engine trace must show the exact capped Final Sentence rider multiplier for the selected target');
+    assert.equal(cell.candidateOutcomes[0].candidateHandle, 'candidate:0');
+    assert.equal(cell.candidateOutcomes[0].complete, true);
+    assert.equal(cell.candidateOutcomes[0].terminal, true);
+    const receipt = cell.candidateOutcomes[0].continuationReceipt;
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
+    assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+  }
+}
+
+console.log('R392 R824 Engine integration passed: matched R376 control vs Inquisitor Final Sentence capped debuff-rider choice, robust unknown Condemn handling, complete world-policy cells and receipts; synthetic-only.');
