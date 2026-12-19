@@ -4992,12 +4992,26 @@ function dotOwnerStartStateFailure(field, reason, message, observedDescriptor) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     message || 'Owner-start DoT transaction could not safely snapshot target state: ' + field
   );
-  error.code = 'STRATEGY_DOT_OWNER_START_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
+  // These failures can be raised after a caller-owned Proxy callback. Define
+  // metadata directly so inherited Error/TypeError setters cannot intercept
+  // the typed lifecycle rejection.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_DOT_OWNER_START_STATE_INVALID',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
   if (arguments.length >= 4) {
-    error.hasObservedDescriptor = true;
-    error.observedDescriptor = observedDescriptor;
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'hasObservedDescriptor', {
+      value: true, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'observedDescriptor', {
+      value: observedDescriptor, writable: true, enumerable: true, configurable: true
+    });
   }
   throw error;
 }
