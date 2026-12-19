@@ -5860,8 +5860,10 @@ function tickBurnWhenDueWithSnapshot(unit, {
   const turnsRemainingAtTick = burnStatus.turns;
   // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
   // trap cannot change Burn damage after the descriptor read-set was checked.
-  const resolvedDamageAmount = damageAmount === undefined
-    ? jsRound(unit.maxHP * 0.01) : damageAmount;
+  if (damageAmount === undefined) {
+    burnStatusFailure('missing_read_set', 'maxHP');
+  }
+  const resolvedDamageAmount = damageAmount;
   const e = applyDamage(unit, resolvedDamageAmount, { source: 'burn', tag: 'burn_tick' });
   // R338: this duration remains active through the upcoming action.
   const outgoingPenaltyActive = burnStatus.outgoingDamagePenaltyActive;
@@ -5874,6 +5876,46 @@ function tickBurnWhenDueWithSnapshot(unit, {
     outgoingDamagePenaltyActive: outgoingPenaltyActive };
 }
 
+// The standalone Burn helper has no outer owner-start read set to bind
+// damage to. Capture maxHP as own data before its rollback snapshot, then
+// revalidate the exact descriptor after every callback-capable snapshot/tick
+// boundary. The computed scalar is passed into the private helper so no
+// caller-owned maxHP getter can change the damage after preflight.
+function snapshotStandaloneBurnDamageAmount(unit) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP');
+  } catch (_reflectionError) {
+    burnStatusFailure('reflection_failure', 'maxHP');
+  }
+  if (!descriptor) burnStatusFailure('missing_own_data', 'maxHP');
+  if (!burnStatusHasOwn(descriptor, 'value')) {
+    burnStatusFailure('accessor', 'maxHP');
+  }
+  const maxHP = descriptor.value;
+  if (typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0) {
+    burnStatusFailure('invalid_value', 'maxHP');
+  }
+  return { descriptor, damageAmount: jsRound(maxHP * 0.01) };
+}
+
+function assertStandaloneBurnDamageAmountUnchanged(unit, snapshot) {
+  let actual;
+  try {
+    actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP') || null;
+  } catch (_reflectionError) {
+    dotOwnerStartStateFailure('maxHP', 'reflection_failure');
+  }
+  if (!sameDotOwnerStartDescriptor(actual, snapshot.descriptor)) {
+    dotOwnerStartStateFailure(
+      'maxHP',
+      'read_set_changed_after_preflight',
+      'Standalone Burn maxHP changed while binding to its transaction snapshot',
+      actual
+    );
+  }
+}
+
 // The private snapshot path is used only by the owner-start transaction.
 // External Effects callers cannot forge a validated Burn duration/penalty
 // tuple; the public helper always inspects the actual target descriptors.
@@ -5884,6 +5926,7 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const aliveSnapshot = readOwnerStartAliveOwnData(unit, (field, reason) =>
     burnStatusFailure(reason, field));
   if (!aliveSnapshot || statusSnapshot.turns <= 0) return null;
+  const damageSnapshot = snapshotStandaloneBurnDamageAmount(unit);
 
   // The standalone helper has the same damage-before-final-action-latch order
   // as the private owner-start path, but it is not called inside that outer
@@ -5892,10 +5935,20 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
     const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
     if (!snapshotAlive || statusSnapshot.turns <= 0) return null;
-    return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot: snapshotAlive, hasAliveSnapshot: true
+    const event = tickBurnWhenDueWithSnapshot(unit, {
+      outgoingPenaltyForAction,
+      statusSnapshot,
+      damageAmount: damageSnapshot.damageAmount,
+      aliveSnapshot: snapshotAlive,
+      hasAliveSnapshot: true
     });
+    // Shield/HP and Burn-latch Proxy callbacks occur during the tick. A newer
+    // maxHP descriptor invalidates the old scalar and causes the surrounding
+    // transaction to restore only the tick's HP/shield writes.
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
+    return event;
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);
     throw burnError;
