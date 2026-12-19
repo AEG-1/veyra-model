@@ -1519,9 +1519,132 @@ const judgmentSealEvidence = {
     { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
+// Bound status-event source actors can be confirmed defeated at the current
+// response cursor. Keep death cleanup distinct from natural expiry and active
+// persistence, and only specialize a group when its complete event set has one
+// unique, verified-dead applier.
+{
+  const defeatedApplierRoster = structuredClone(input.currentRoster);
+  const defeatedApplier = defeatedApplierRoster.find(unit => unit.id === 'rogue-1');
+  defeatedApplier.alive = false;
+  defeatedApplier.hp = 0;
+  defeatedApplier.sourceFieldStates = {
+    alive: 'boolean_false',
+    hp: 'number_zero'
+  };
+
+  const cases = [
+    {
+      mechanic: 'Poison',
+      evidence: poisonEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-persists-after-applier-death'
+      ]
+    },
+    {
+      mechanic: 'Bleed',
+      evidence: bleedEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-1-stack-persists-after-applier-death',
+        'active-2-stack-persists-after-applier-death',
+        'active-3-stack-persists-after-applier-death'
+      ]
+    },
+    {
+      mechanic: 'Burn',
+      evidence: burnEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-persists-after-applier-death',
+        'one-recipient-owner-turn-consumed-and-persists-after-applier-death',
+        'final-action-penalty-pending-after-applier-death',
+        'outgoing-penalty-cleansed-clock-persists-after-applier-death'
+      ]
+    }
+  ];
+
+  for (const entry of cases) {
+    const result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: structuredClone(defeatedApplierRoster),
+      eventEvidence: entry.evidence
+    });
+    assert.equal(result.coverage.hypothesisGroupCount, 1,
+      entry.mechanic + ' keeps one lifecycle group for a unique defeated applier');
+    assert.deepEqual(result.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
+      entry.options,
+      entry.mechanic + ' distinguishes inactive/death-cleanup from active persistence after applier defeat');
+    assert.equal(result.hiddenStateSet.probabilitiesAssigned, false,
+      entry.mechanic + ' death alternatives remain unweighted');
+    assert.equal(result.coverage.mechanicCoverageComplete, false,
+      entry.mechanic + ' death alternatives do not promote source or lifecycle coverage');
+    assert.ok(result.coverage.unmodeledMechanics.some(row =>
+      row.mechanic === entry.mechanic
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'applier_death_cleanup_unresolved'),
+    entry.mechanic + ' retains the defeated-applier cleanup gap as unmodeled evidence');
+    assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
+      /defeated|defeat|applier/i,
+      entry.mechanic + ' scenario trace identifies the applier-death assumption');
+    assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
+      /sole source applier|source applier.*defeated/i,
+      entry.mechanic + ' scenario assumption identifies its single defeated applier');
+  }
+  assert.equal(input.currentRoster.find(unit => unit.id === 'rogue-1').alive, true,
+    'defeated-applier status worlds must not mutate the source roster');
+
+  const incompleteDeathRoster = structuredClone(defeatedApplierRoster);
+  incompleteDeathRoster.find(unit => unit.id === 'rogue-1').sourceFieldStates = {
+    alive: 'boolean_false',
+    hp: 'number_positive'
+  };
+  const unverifiedDeath = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: incompleteDeathRoster,
+    eventEvidence: poisonEvidence
+  });
+  assert.deepEqual(unverifiedDeath.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId), [
+    'expired-before-decision-cursor',
+    'active-at-applied-duration'
+  ], 'contradictory applier life provenance must not create a death-cleanup interpretation');
+
+  const mixedApplierRoster = structuredClone(defeatedApplierRoster);
+  mixedApplierRoster.push({
+    id: 'rogue-2', side: 'enemy', position: 2, hp: 80, alive: true,
+    sourceFieldStates: { alive: 'boolean_true', hp: 'number_positive' }
+  });
+  const mixedEvidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+    logRows: [41, 42].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [
+      poisonObservation,
+      { ...poisonObservation, logId: 42, actor: { key: 'enemy:2', side: 'enemy' } }
+    ]
+  };
+  const mixedAppliers = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: mixedApplierRoster,
+    nativeIdToBattleKey: {
+      ...input.nativeIdToBattleKey,
+      'rogue-2': 'enemy:2'
+    },
+    eventEvidence: mixedEvidence
+  });
+  assert.deepEqual(mixedAppliers.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId), [
+    'expired-before-decision-cursor',
+    'active-at-max-observed-application-duration'
+  ], 'mixed source actors must not be collapsed into one defeated-applier lifecycle rule');
+}
+
 // The maintained Effects/Engine owner-end transition consumes the fresh
 // skip latch during the caster's own action, leaving one active action for
-// the opposing response; the next caster owner-end expires the aura.
+// the opposing response; the next caster owner-end expires the aura;
 {
   const caster = effects.makeCombatant({
     id: 'taunt-engine-caster',
@@ -5451,4 +5574,4 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   'the inherited-setter guard must retain both exact Native action identities');
 }
  
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh clocks and defeated-applier cleanup remain unweighted; Judgment Seal source-death clocks remain unmodeled.');
