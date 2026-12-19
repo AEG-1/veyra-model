@@ -1272,10 +1272,20 @@ function buildDetailedEventObservations(logRows, matchId) {
     };
     if (['passive', 'status'].includes(row.kind)) {
       const effectSource = projectSingleSourceField(formula, ['effect', 'curse', 'status']);
+      const skillNameDescriptor = skill === null
+        ? null : LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(skill, 'name');
+      const skillNameIsData = skillNameDescriptor
+        && LIVE_OBSERVATION_REFLECT_APPLY(
+          LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, skillNameDescriptor, ['value']);
+      const skillName = skillNameIsData ? skillNameDescriptor.value : undefined;
+      const tauntSkill = effectSource.value === 'Taunt'
+        && (skillName === 'Taunt' || skillName === 'Rampage Howl')
+        ? skillName : undefined;
       const durationFullTurnsSource = projectSingleSourceField(
         formula, ['duration_full_turns', 'duration_turns']);
       effectObservations.push({
         ...event,
+        ...(tauntSkill === undefined ? {} : { tauntSkill }),
         effect: effectSource.value,
         effectSource,
         // Preserve the convenience duration only when exactly one wire field

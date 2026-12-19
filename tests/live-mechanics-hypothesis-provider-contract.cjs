@@ -1417,27 +1417,158 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.equal(builderCalls, 2);
   }
 
-  // A new owner is the other legitimate history boundary. Even an invalid
-  // first batch for that verified new match cannot retain the prior match's
-  // relations or sticky coverage failure.
+  // A new owner is the other legitimate history boundary. The descriptor
+  // callback poisons the late Map/WeakSet/String operations before the session
+  // has to retire its previous relation. Both the retained relation and its
+  // public count must still be cleared by the module-captured operations.
   {
-    const ownerChangeSession = createLiveMechanicsHypothesisSession({
-      decisionModule: LiveHypothesisDecision
+    const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    const savedDefineProperty = Object.defineProperty;
+    const originalMapClear = savedGetOwnPropertyDescriptor(Map.prototype, 'clear');
+    const originalMapDelete = savedGetOwnPropertyDescriptor(Map.prototype, 'delete');
+    const originalMapSize = savedGetOwnPropertyDescriptor(Map.prototype, 'size');
+    const originalWeakSetAdd = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add');
+    const originalWeakSetHas = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has');
+    const originalTrim = savedGetOwnPropertyDescriptor(String.prototype, 'trim');
+    const originalFreeze = savedGetOwnPropertyDescriptor(Object, 'freeze');
+    const poisonCalls = { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 };
+    let poisonInstalled = false;
+    let firstFailure = null;
+    let changedOwnerResult = 'not-run';
+    const installPoison = () => {
+      if (poisonInstalled) return;
+      poisonInstalled = true;
+      savedDefineProperty(Map.prototype, 'clear', {
+        ...originalMapClear,
+        value() {
+          poisonCalls.mapClear += 1;
+          return undefined;
+        }
+      });
+      savedDefineProperty(Map.prototype, 'delete', {
+        ...originalMapDelete,
+        value() {
+          poisonCalls.mapDelete += 1;
+          throw new Error('page-owned Map#delete must not run after source callbacks');
+        }
+      });
+      savedDefineProperty(Map.prototype, 'size', {
+        ...originalMapSize,
+        get() {
+          poisonCalls.mapSize += 1;
+          return 999;
+        }
+      });
+      savedDefineProperty(WeakSet.prototype, 'add', {
+        ...originalWeakSetAdd,
+        value() {
+          poisonCalls.weakAdd += 1;
+          return this;
+        }
+      });
+      savedDefineProperty(WeakSet.prototype, 'has', {
+        ...originalWeakSetHas,
+        value() {
+          poisonCalls.weakHas += 1;
+          return true;
+        }
+      });
+      savedDefineProperty(String.prototype, 'trim', {
+        ...originalTrim,
+        value() {
+          poisonCalls.trim += 1;
+          return '';
+        }
+      });
+      savedDefineProperty(Object, 'freeze', {
+        ...originalFreeze,
+        value(value) {
+          poisonCalls.freeze += 1;
+          return value;
+        }
+      });
+    };
+    const hostileSupportRow = new Proxy(eventEvidence.supportObservations[0], {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'skill') installPoison();
+        return savedGetOwnPropertyDescriptor(target, key);
+      }
     });
-    ownerChangeSession(input);
-    const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
-    invalidNewOwnerEvidence.matchId = '7002';
-    invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
-    assert.equal(ownerChangeSession({
-      ...input,
-      matchId: 7002,
-      turnNo: 5,
-      eventEvidence: invalidNewOwnerEvidence
-    }), null);
-    assert.equal(ownerChangeSession.getStatus().matchId, null);
-    assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0);
-    assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
-      'a verified match change cleanly retires the previous session history');
+    const ownerChangeSession = createLiveMechanicsHypothesisSession({
+      decisionModule: { buildLiveHypothesisSet(options) { return options; } }
+    });
+    try {
+      const firstResult = ownerChangeSession({
+        ...input,
+        eventEvidence: {
+          ...eventEvidence,
+          supportObservations: [hostileSupportRow]
+        }
+      });
+      assert.ok(firstResult,
+        'the descriptor-backed Aegis row still creates the original session relation');
+      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 1,
+        'the captured Map size getter reports the retained recipient accurately');
+      const observedRoster = structuredClone(roster);
+      observedRoster[1].aegisProtections = [];
+      const supersededResult = ownerChangeSession({
+        ...input,
+        turnNo: 5,
+        currentRoster: observedRoster,
+        eventEvidence: {
+          ...eventEvidence,
+          turnNo: 5,
+          cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+          attackObservations: [],
+          supportObservations: []
+        }
+      });
+      assert.equal(supersededResult, null,
+        'an exact source-owned Aegis ledger retires the retained hypothesis relation');
+      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0,
+        'source-ledger supersession removes the relation through captured Map#delete');
+      const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
+      invalidNewOwnerEvidence.matchId = '7002';
+      invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
+      changedOwnerResult = ownerChangeSession({
+        ...input,
+        matchId: 7002,
+        turnNo: 5,
+        eventEvidence: invalidNewOwnerEvidence
+      });
+      assert.equal(changedOwnerResult, null);
+      assert.equal(ownerChangeSession.getStatus().matchId, null);
+      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0,
+        'the verified match switch retires the previous Aegis relation despite poisoned Map.clear/size');
+      assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
+        'a verified match change cleanly retires sticky coverage failure');
+    } catch (error) {
+      firstFailure = error;
+    } finally {
+      if (poisonInstalled) {
+        savedDefineProperty(Map.prototype, 'clear', originalMapClear);
+        savedDefineProperty(Map.prototype, 'delete', originalMapDelete);
+        savedDefineProperty(Map.prototype, 'size', originalMapSize);
+        savedDefineProperty(WeakSet.prototype, 'add', originalWeakSetAdd);
+        savedDefineProperty(WeakSet.prototype, 'has', originalWeakSetHas);
+        savedDefineProperty(String.prototype, 'trim', originalTrim);
+        savedDefineProperty(Object, 'freeze', originalFreeze);
+      }
+    }
+    assert.equal(poisonInstalled, true,
+      'the Aegis row descriptor callback must install the collection/string poisons');
+    assert.equal(firstFailure, null,
+      'session classification and match-boundary cleanup must complete under hostile collection methods');
+    assert.deepEqual(poisonCalls,
+      { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 },
+      'all Aegis session operations after the caller Proxy trap use their captured implementations');
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'clear'), originalMapClear);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'delete'), originalMapDelete);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'size'), originalMapSize);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add'), originalWeakSetAdd);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has'), originalWeakSetHas);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'freeze'), originalFreeze);
   }
 }
 
@@ -1741,6 +1872,124 @@ tauntCaster.sourceFieldStates = {
   tauntSource: 'absent'
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+
+// R246 can project a passive/status Taunt effect without an identified
+// skill. Missing/null or well-formed but unrecognized identity remains
+// unmodeled evidence; malformed and accessor-backed records invalidate input.
+function assertUnidentifiedTauntSkillRemainsUnmodeled(label, mutateObservation) {
+  const observation = { ...tauntObservation };
+  mutateObservation(observation);
+  const result = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [observation]
+    }
+  });
+  assert.ok(result, label + ' remains retained as unmodeled event evidence');
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    label + ' cannot contribute a Taunt lifecycle hypothesis group');
+  assert.equal(result.coverage.generatedScenarioCount, 1,
+    label + ' contributes no Taunt state patch');
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt'
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'taunt_skill_identity_unestablished'
+      && row.eventLogIds.includes(47)
+      && row.evidenceRefs.includes('live-response:7001:log:47')),
+  label + ' retains the original actor/target/log evidence reference');
+  const caster = result.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  const recipient = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(caster, field), false,
+      label + ' does not fabricate caster-owned state: ' + field);
+    assert.equal(Object.hasOwn(recipient, field), false,
+      label + ' does not transfer state to the logged target: ' + field);
+  }
+}
+
+assertUnidentifiedTauntSkillRemainsUnmodeled('missing skill', observation => {
+  delete observation.skill;
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('null skill', observation => {
+  observation.skill = null;
+});
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: {
+    ...tauntEvidence,
+    effectObservations: [{ ...tauntObservation, skill: 'Taunt' }]
+  }
+}), null, 'a malformed non-record skill is not a typed Taunt event');
+
+assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observation => {
+  observation.skill = { id: 'curse', name: 'Curse', cost: 0 };
+});
+{
+  let nameGetterCalls = 0;
+  const malformedSkill = {};
+  Object.defineProperty(malformedSkill, 'name', {
+    enumerable: true,
+    get() {
+      nameGetterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [{ ...tauntObservation, skill: malformedSkill }]
+    }
+  }), null, 'an accessor-backed nested skill name is invalid input, not an unmodeled typed event');
+  assert.equal(nameGetterCalls, 0,
+    'an accessor-backed nested skill name must be rejected without invoking the getter');
+}
+const projectedTauntObservation = { ...tauntObservation };
+delete projectedTauntObservation.skill;
+projectedTauntObservation.tauntSkill = 'Taunt';
+const projectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [projectedTauntObservation] }
+});
+assert.equal(projectedTauntResult.coverage.hypothesisGroupCount, 1,
+  'the minimized R246/R250 Taunt discriminator preserves the identified skill family');
+assert.equal(projectedTauntResult.coverage.generatedScenarioCount, 3);
+assert.deepEqual(projectedTauntResult.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    casterTuple: [0, false, null]
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-fresh-latch',
+    casterTuple: [1, true, 'Taunt']
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-after-first-owner-end',
+    casterTuple: [1, false, 'Taunt']
+  }
+], 'the minimized R246/R250 Taunt discriminator retains inactive and active lifecycle alternatives');
+
+const privateProjectedTaunt = { ...projectedTauntObservation, tauntSkill: 'PRIVATE_TAUNT_SKILL' };
+const privateProjectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [privateProjectedTaunt] }
+});
+assert.equal(privateProjectedTauntResult.coverage.hypothesisGroupCount, 0,
+  'an unallowlisted private skill string cannot create Taunt lifecycle alternatives');
+assert.ok(privateProjectedTauntResult.coverage.unmodeledMechanics.some(row =>
+  row.disposition === 'taunt_skill_identity_unestablished'));
+assert.equal(JSON.stringify(privateProjectedTauntResult).includes('PRIVATE_TAUNT_SKILL'), false,
+  'a well-formed unallowlisted skill identity is not retained in policy diagnostics or scenarios');
+
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
 });
@@ -2188,9 +2437,9 @@ const rampageHowlAttackObservation = {
     }
   });
   assert.equal(statusResult, null,
-    'an accessor-backed R246 status skill name cannot qualify as a typed Taunt event');
+    'an accessor-backed raw status skill record is not a typed Taunt event');
   assert.equal(skillNameGetterCalls, 0,
-    'status classification must inspect the nested skill name descriptor without invoking it');
+    'status classification inspects the nested skill name descriptor without invoking its getter');
 
   const hostileAttack = {
     ...rampageHowlAttackObservation,
@@ -5245,6 +5494,257 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   }), 'accessor-backed legacy Frostfire tag');
   assert.equal(legacyFrostfireGetterCalls, 0,
     'the provider must classify nested Frostfire source accessors without invoking them');
+}
+
+// A caller-owned observation descriptor trap can run before status
+// classification and replace page collection methods. None of those methods
+// may control event-kind attribution, candidate hypotheses or session maps.
+{
+  const arrayMethodNames = [
+    'includes', 'some', 'every', 'find', 'map', 'filter', 'flatMap', 'sort', 'slice'
+  ];
+  const mapMethodNames = ['get', 'set', 'has', 'delete', 'forEach', 'values', 'entries', Symbol.iterator];
+  const savedDefineProperty = Object.defineProperty;
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const savedMapPrototype = Map.prototype;
+  const originalArrayDescriptors = {};
+  const originalMapDescriptors = {};
+  for (let index = 0; index < arrayMethodNames.length; index += 1) {
+    const name = arrayMethodNames[index];
+    originalArrayDescriptors[name] = savedGetOwnPropertyDescriptor(Array.prototype, name);
+  }
+  for (let index = 0; index < mapMethodNames.length; index += 1) {
+    const name = mapMethodNames[index];
+    originalMapDescriptors[name] = savedGetOwnPropertyDescriptor(savedMapPrototype, name);
+  }
+  const originalObjectEntriesDescriptor = savedGetOwnPropertyDescriptor(Object, 'entries');
+  const globalConstructorNames = ['Map', 'WeakSet', 'Number'];
+  const originalGlobalConstructorDescriptors = {};
+  const savedObjectCreate = Object.create;
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    const name = globalConstructorNames[index];
+    originalGlobalConstructorDescriptors[name] = savedGetOwnPropertyDescriptor(globalThis, name);
+  }
+  const poisonedCalls = {};
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    poisonedCalls['global.' + globalConstructorNames[index]] = 0;
+  }
+  for (let index = 0; index < arrayMethodNames.length; index += 1) poisonedCalls[arrayMethodNames[index]] = 0;
+  for (let index = 0; index < mapMethodNames.length; index += 1) poisonedCalls['Map.' + String(mapMethodNames[index])] = 0;
+  poisonedCalls.objectEntries = 0;
+  let poisonInstalled = false;
+  const installPoison = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
+      savedDefineProperty(Array.prototype, name, {
+        ...originalArrayDescriptors[name],
+        value() {
+          poisonedCalls[name] += 1;
+          return true;
+        }
+      });
+    }
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
+      savedDefineProperty(savedMapPrototype, name, {
+        ...originalMapDescriptors[name],
+        value() {
+          poisonedCalls['Map.' + String(name)] += 1;
+          return true;
+        }
+      });
+    }
+    savedDefineProperty(Object, 'entries', {
+      ...originalObjectEntriesDescriptor,
+      value() {
+        poisonedCalls.objectEntries += 1;
+        return [];
+      }
+    });
+    for (let index = 0; index < globalConstructorNames.length; index += 1) {
+      const name = globalConstructorNames[index];
+      savedDefineProperty(globalThis, name, {
+        ...originalGlobalConstructorDescriptors[name],
+        value() {
+          poisonedCalls['global.' + name] += 1;
+          return savedObjectCreate(null);
+        }
+      });
+    }
+  };
+  const sourceRow = {
+    ...poisonObservation,
+    logId: 45,
+    kind: 'attack',
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const hostileRow = new Proxy(sourceRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'source') installPoison();
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  const captureDecision = { buildLiveHypothesisSet(options) { return options; } };
+  const baseline = buildLiveMechanicsHypothesisSet({
+    ...input,
+    decisionModule: captureDecision
+  });
+  let result = null;
+  let failure = null;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...eventEvidence,
+        cursor: { ...eventEvidence.cursor, lastLogId: 45 },
+        logRows: [
+          ...eventEvidence.logRows,
+          { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
+        ],
+        effectObservations: [hostileRow]
+      },
+      decisionModule: captureDecision
+    });
+
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      for (let index = 0; index < arrayMethodNames.length; index += 1) {
+        const name = arrayMethodNames[index];
+        savedDefineProperty(Array.prototype, name, originalArrayDescriptors[name]);
+      }
+      for (let index = 0; index < mapMethodNames.length; index += 1) {
+        const name = mapMethodNames[index];
+        savedDefineProperty(savedMapPrototype, name, originalMapDescriptors[name]);
+      }
+      savedDefineProperty(Object, 'entries', originalObjectEntriesDescriptor);
+      for (let index = 0; index < globalConstructorNames.length; index += 1) {
+        const name = globalConstructorNames[index];
+        savedDefineProperty(globalThis, name, originalGlobalConstructorDescriptors[name]);
+      }
+    }
+  }
+  assert.equal(poisonInstalled, true,
+    'the event-row descriptor callback must exercise the page-prototype mutation seam');
+  assert.equal(failure, null,
+    'a hostile collection-method replacement must not turn provider analysis into an implementation failure');
+  for (let index = 0; index < arrayMethodNames.length; index += 1) {
+    const name = arrayMethodNames[index];
+    assert.equal(poisonedCalls[name], 0,
+      'live mechanics must not dispatch through page-owned Array.prototype.' + name);
+    assert.deepEqual(savedGetOwnPropertyDescriptor(Array.prototype, name), originalArrayDescriptors[name],
+      'Array.prototype.' + name + ' is restored with its exact descriptor');
+  }
+  for (let index = 0; index < mapMethodNames.length; index += 1) {
+    const name = mapMethodNames[index];
+    assert.equal(poisonedCalls['Map.' + String(name)], 0,
+      'live mechanics must not dispatch through page-owned Map.prototype.' + String(name));
+    assert.deepEqual(savedGetOwnPropertyDescriptor(savedMapPrototype, name), originalMapDescriptors[name],
+      'Map.prototype.' + String(name) + ' is restored with its exact descriptor');
+  }
+  assert.equal(poisonedCalls.objectEntries, 0,
+    'live mechanics must use its captured Object.entries implementation');
+  assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'entries'), originalObjectEntriesDescriptor,
+    'Object.entries is restored with its exact descriptor');
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    const name = globalConstructorNames[index];
+    assert.equal(poisonedCalls['global.' + name], 0,
+      'live mechanics must not resolve the page-owned global ' + name + ' after a source descriptor callback');
+    assert.deepEqual(savedGetOwnPropertyDescriptor(globalThis, name), originalGlobalConstructorDescriptors[name],
+      'globalThis.' + name + ' is restored with its exact descriptor');
+  }
+  assert.ok(result, 'the original Aegis evidence remains available');
+  assert.deepEqual(result.hypothesisGroups, baseline.hypothesisGroups,
+    'an attack-kind event must not acquire a Frostfire hypothesis through poisoned collection methods');
+  assert.deepEqual(result.unmodeledMechanics, baseline.unmodeledMechanics,
+    'the mismatched attack observation must not be relabelled as status-mechanic evidence');
+}
+
+// Aegis session relation retirement must use the captured Map.delete
+// operation when a source-owned recipient ledger supersedes the hypothesis.
+// The poison is installed by that exact own-descriptor callback (not by a
+// different event-row trap), and the result is compared with an ordinary run.
+{
+  const supersessionEvidence = {
+    ...eventEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    attackObservations: [],
+    supportObservations: []
+  };
+  const controlSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  controlSession(input);
+  const controlRoster = structuredClone(roster);
+  controlRoster[1].aegisProtections = [];
+  const controlOutput = controlSession({
+    ...input,
+    turnNo: 5,
+    currentRoster: controlRoster,
+    eventEvidence: supersessionEvidence
+  });
+  assert.equal(controlOutput, null);
+  assert.equal(controlSession.getStatus().activeRecipientCount, 0);
+
+  const savedDefineProperty = Object.defineProperty;
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDeleteDescriptor = savedGetOwnPropertyDescriptor(Map.prototype, 'delete');
+  let poisonInstalled = false;
+  let poisonedDeleteCalls = 0;
+  const hostileSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  hostileSession(input);
+  const hostileRoster = structuredClone(roster);
+  hostileRoster[1].aegisProtections = [];
+  const hostileRecipient = new Proxy(hostileRoster[1], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections' && !poisonInstalled) {
+        poisonInstalled = true;
+        savedDefineProperty(Map.prototype, 'delete', {
+          ...originalDeleteDescriptor,
+          value() {
+            poisonedDeleteCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  hostileRoster[1] = hostileRecipient;
+  let hostileOutput = undefined;
+  let failure = null;
+  try {
+    hostileOutput = hostileSession({
+      ...input,
+      turnNo: 5,
+      currentRoster: hostileRoster,
+      eventEvidence: supersessionEvidence
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    savedDefineProperty(Map.prototype, 'delete', originalDeleteDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source-owned aegisProtections descriptor installs the poisoned Map.delete');
+  assert.equal(failure, null,
+    'session supersession remains valid while Map.prototype.delete is poisoned');
+  assert.equal(poisonedDeleteCalls, 0,
+    'retained Aegis relation removal uses the captured Map.delete intrinsic');
+  assert.equal(hostileOutput, controlOutput,
+    'hostile and ordinary sessions produce identical supersession results');
+  assert.equal(hostileSession.getStatus().activeRecipientCount, 0,
+    'the captured delete removes the retained relation from the session');
+  assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'delete'), originalDeleteDescriptor,
+    'Map.prototype.delete is restored with its exact descriptor');
 }
 
 // The formula descriptor callback is caller-controlled and can poison page
