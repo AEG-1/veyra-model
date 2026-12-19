@@ -3181,6 +3181,7 @@ function runOpponentPolicyEnsemble({
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
   reusePrevalidatedRootActionSet = false,
+  reusePrevalidatedRootDecision = false,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
@@ -3192,6 +3193,9 @@ function runOpponentPolicyEnsemble({
 }) {
   if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
     throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
+  }
+  if (typeof reusePrevalidatedRootDecision !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootDecision must be a boolean');
   }
   if (chaosEruptionInputsProvider != null && typeof chaosEruptionInputsProvider !== 'function') {
     throw new TypeError('chaosEruptionInputsProvider must be a function or null');
@@ -3390,6 +3394,7 @@ function runOpponentPolicyEnsemble({
     maxCells,
     maxTotalBranches,
     reusePrevalidatedRootActionSet,
+    reusePrevalidatedRootDecision,
     ...(chaosOwnerStartProviderIdentity
       ? { chaosOwnerStartProviderIdentity } : {}),
     weights
@@ -3592,6 +3597,7 @@ function runOpponentPolicyEnsemble({
         maxCandidates,
         maxTotalBranches: remainingBranchBudget,
         reusePrevalidatedRootActionSet,
+        reusePrevalidatedRootDecision,
         chaosEruptionInputsProvider,
         chaosRecoveryHealMultiplierProvider,
         chaosOwnerStartProviderId,
@@ -3606,6 +3612,24 @@ function runOpponentPolicyEnsemble({
       if (!Array.isArray(rootActions) || rootActions.length !== cellCandidateCount) {
         const error = new Error('world/policy cell root candidate count differs from its independently verified world candidate set');
         error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        throw error;
+      }
+      const preparedRootDecisionReuse = result.preparedRootDecisionReuse;
+      const expectedPreparedRootReuseCount = reusePrevalidatedRootDecision
+        && chaosEruptionInputsProvider == null
+        && chaosRecoveryHealMultiplierProvider == null
+        ? rootActions.length : 0;
+      if (!preparedRootDecisionReuse
+          || preparedRootDecisionReuse.requested !== reusePrevalidatedRootDecision
+          || preparedRootDecisionReuse.candidateBranchCount !== rootActions.length
+          || preparedRootDecisionReuse.reusedBranchCount !== expectedPreparedRootReuseCount
+          || typeof preparedRootDecisionReuse.scope !== 'string'
+          || !preparedRootDecisionReuse.scope.trim()) {
+        const error = new Error('R173 prepared-root reuse receipt does not match the requested bounded reuse mode');
+        error.code = 'R824_PREPARED_ROOT_REUSE_REPORT_INVALID';
+        error.preparedRootDecisionReuse = preparedRootDecisionReuse ?? null;
+        error.expectedReuseCount = expectedPreparedRootReuseCount;
+        error.expectedCandidateBranchCount = rootActions.length;
         throw error;
       }
       const orderedActionKeys = rootActions.map(action => R173.counterfactualActionExecutionKey(action));
@@ -3817,6 +3841,7 @@ function runOpponentPolicyEnsemble({
         status: 'complete',
         candidateCount: candidateOutcomes.length,
         durationMs,
+        preparedRootDecisionReuse: clone(preparedRootDecisionReuse),
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
       });
     } catch (error) {
@@ -3824,6 +3849,7 @@ function runOpponentPolicyEnsemble({
           || error?.code === 'R824_POLICY_SELECTION_RESULT_INVALID'
           || error?.code === 'R824_CALLER_CALLBACK_FAILED'
           || error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
+          || error?.code === 'R824_PREPARED_ROOT_REUSE_REPORT_INVALID'
           || error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE'
           || error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH'
           || error?.code === 'R824_ROOT_ACTOR_MISMATCH'
