@@ -461,6 +461,9 @@ function coercionSentinel(counter, label) {
     advancedResource: true,
     advancedResourceMax: false
   }, 'the actual UI || fallback is marked even when the source value is explicit zero');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.sourceState, 'number_zero');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.fallbackApplied, true);
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.tokenBalance.value, 0);
 }
 
 {
@@ -480,24 +483,69 @@ function coercionSentinel(counter, label) {
     advancedResource: true,
     advancedResourceMax: true
   });
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.sourceState, 'undefined');
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.fallbackApplied, true);
+  assert.equal(normalized.clientActionCandidates[0].clientInputEvidence.advancedResource.value, 0);
 }
 
-for (const [meField, mismatch, rosterField] of [
-  ['tokens', 1, 'tokens'],
-  ['advanced_resource', 1, 'advanced_resource'],
-  ['advanced_resource_max', 99, 'advanced_resource_max']
-]) {
+// Viewer-level UI precheck values and per-unit Native ledgers are distinct
+// source scopes. Preserve both without asserting cross-path numeric equality.
+{
   const payload = battlePayload();
-  payload.me[meField] = mismatch;
-  assert.throws(
-    () => normalize(payload),
-    error => error?.code === 'GAME_CLIENT_ACTOR_RESOURCE_MISMATCH'
-      && error.field === meField
-      && error.meSourcePath === 'me.' + meField
-      && error.rosterSourcePath === 'teams.ally.players_by_num.1.' + rosterField
-      && error.valueType === 'numeric_mismatch',
-    meField + ' duplicate resource must not contradict the current turn roster'
-  );
+  payload.me.tokens = 1;
+  payload.me.advanced_resource = 8;
+  payload.me.advanced_resource_max = 50;
+  const row = payload.teams.ally.players_by_num['1'];
+  row.tokens = 7;
+  row.tokens_max = 40;
+  row.advanced_resource = 2;
+  row.advanced_resource_max = 100;
+
+  const normalized = normalize(payload);
+  assert.equal(normalized.decision.clientActionChecks.tokenBalance, 1);
+  assert.equal(normalized.decision.clientActionChecks.advancedResource, 8);
+  assert.equal(normalized.decision.clientActionChecks.advancedResourceMax, 50);
+  assert.deepEqual(normalized.decision.clientActionChecks.sourceFieldStates, {
+    tokens: 'number_positive',
+    advanced_resource: 'number_positive',
+    advanced_resource_max: 'number_positive',
+    advanced_resource_name: 'absent'
+  });
+  const affordance = normalized.clientActionCandidates[0];
+  assert.deepEqual(affordance.clientInputEvidence, {
+    tokenBalance: {
+      sourcePath: 'me.tokens',
+      sourceState: 'number_positive',
+      value: 1,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    },
+    advancedResource: {
+      sourcePath: 'me.advanced_resource',
+      sourceState: 'number_positive',
+      value: 8,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    },
+    advancedResourceMax: {
+      sourcePath: 'me.advanced_resource_max',
+      sourceState: 'number_positive',
+      value: 50,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    }
+  });
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.tokens, 7);
+  assert.equal(actor.tokensMax, 40);
+  assert.equal(actor.resource, 2);
+  assert.equal(actor.resourceMax, 100);
+  assert.equal(actor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'number_positive');
 }
 
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
