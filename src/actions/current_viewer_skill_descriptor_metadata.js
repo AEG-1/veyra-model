@@ -1760,32 +1760,40 @@
     const costDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'descriptorResourceCost');
     const fullResourceDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'requiresFullResource');
     if (!statesDescriptor || !own(statesDescriptor, 'value')
-        || statesDescriptor.enumerable !== false || !statesDescriptor.value
-        || typeof statesDescriptor.value !== 'object' || R420_ARRAY_IS_ARRAY(statesDescriptor.value)
-        || !costDescriptor || !own(costDescriptor, 'value')
-        || !fullResourceDescriptor || !own(fullResourceDescriptor, 'value')) return uninspectable;
+        || statesDescriptor.enumerable !== false
+        || statesDescriptor.configurable !== false || statesDescriptor.writable !== false
+        || !statesDescriptor.value || typeof statesDescriptor.value !== 'object'
+        || R420_ARRAY_IS_ARRAY(statesDescriptor.value)
+        || !costDescriptor || !own(costDescriptor, 'value') || costDescriptor.enumerable !== true
+        || !fullResourceDescriptor || !own(fullResourceDescriptor, 'value')
+        || fullResourceDescriptor.enumerable !== true) return uninspectable;
     const states = statesDescriptor.value;
     const costState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'descriptorResourceCost');
     const fullResourceState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'requiresFullResource');
-    if (!costState || !own(costState, 'value') || typeof costState.value !== 'string'
+    if (!costState || !own(costState, 'value') || costState.enumerable !== true
+        || costState.configurable !== false || costState.writable !== false
+        || typeof costState.value !== 'string'
         || !fullResourceState || !own(fullResourceState, 'value')
-        || typeof fullResourceState.value !== 'string') return uninspectable;
+        || fullResourceState.enumerable !== true || fullResourceState.configurable !== false
+        || fullResourceState.writable !== false || typeof fullResourceState.value !== 'string') {
+      return uninspectable;
+    }
 
-    return {
+    return Object.freeze({
       bindingStatus: 'bound',
-      descriptorResourceCost: resourceDescriptorFieldObservation(
+      descriptorResourceCost: Object.freeze(resourceDescriptorFieldObservation(
         costState.value,
         resourceDescriptorRawWireValue(metadata, ['resource_cost', 'resCost']),
         costDescriptor.value,
         'number'
-      ),
-      requiresFullResource: resourceDescriptorFieldObservation(
+      )),
+      requiresFullResource: Object.freeze(resourceDescriptorFieldObservation(
         fullResourceState.value,
         resourceDescriptorRawWireValue(metadata, ['requires_full_resource', 'full']),
         fullResourceDescriptor.value,
         'boolean'
-      )
-    };
+      ))
+    });
   }
 
   // Reconcile the complete post-adapter inventory with the exact descriptor
