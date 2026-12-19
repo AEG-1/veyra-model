@@ -899,6 +899,57 @@ for (const [field, value] of [
     'resource identity conflicts reject before Runic formula mutations');
 }
 
+// An inherited Aegis recipient ledger is not equivalent to an absent ledger.
+// The unknown-Runic fallback must invoke the canonical validator before it
+// creates its detached continuation projection, otherwise the inherited link
+// silently disappears from the preview's overlap check.
+{
+  const attacker = fighter({
+    id: 'runic-inherited-aegis-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-inherited-aegis-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const inheritedLinks = [{
+    protectorId: 'runic-inherited-aegis-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(attacker));
+  Object.defineProperty(inheritedPrototype, 'aegisProtections', {
+    value: inheritedLinks,
+    enumerable: true,
+    writable: false,
+    configurable: false
+  });
+  Object.setPrototypeOf(attacker, inheritedPrototype);
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-inherited-aegis-ledger-rejection',
+    rng: new api.triggers.RandomStream(55819),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_AEGIS_STATE_INVALID',
+  'an inherited recipient-protection ledger must remain unresolved rather than disappear from the no-Runic preview');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'rejecting inherited recipient-protection state must leave attacker and defender unchanged');
+  assert.deepEqual(inheritedPrototype.aegisProtections, inheritedLinks,
+    'the inherited source ledger remains unchanged');
+}
+
 // A Magic Knight's full-meter Runic check must bind identity to the numeric
 // meter from the original actor, not the already-copied attacker probe. When
 // the resource alias changes during that combined read, suppress only Runic
