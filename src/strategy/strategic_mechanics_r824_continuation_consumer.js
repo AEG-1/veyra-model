@@ -187,6 +187,7 @@ const ROLLOUT_OPTION_KEYS = new Set([
   'maxCells',
   'maxTotalBranches',
   'reusePrevalidatedRootActionSet',
+  'reusePrevalidatedRootDecision',
   'enableCellResultCache',
   'cellResultCacheMaxEntries',
   'cellResultCacheMaxBytes',
@@ -502,6 +503,7 @@ function normalizeRolloutOptions(value) {
     maxCells: supplied.maxCells ?? 256,
     maxTotalBranches: supplied.maxTotalBranches ?? 10000,
     reusePrevalidatedRootActionSet: supplied.reusePrevalidatedRootActionSet ?? false,
+    reusePrevalidatedRootDecision: supplied.reusePrevalidatedRootDecision ?? false,
     weights: supplied.weights ?? {}
   };
   if (supplied.actorObservableContinuationPolicy != null) {
@@ -562,6 +564,9 @@ function normalizeRolloutOptions(value) {
   output.weights = Object.freeze({ ...weightOverrides });
   if (typeof output.reusePrevalidatedRootActionSet !== 'boolean') {
     throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.reusePrevalidatedRootActionSet must be Boolean');
+  }
+  if (typeof output.reusePrevalidatedRootDecision !== 'boolean') {
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.reusePrevalidatedRootDecision must be Boolean');
   }
   if (supplied.enableCellResultCache != null && typeof supplied.enableCellResultCache !== 'boolean') {
     throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.enableCellResultCache must be Boolean');
