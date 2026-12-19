@@ -820,10 +820,16 @@
       // cannot distinguish an immutable transport snapshot from a later
       // re-normalization after caller mutation. Live readiness is issued only
       // from the exact first snapshot registered by the trusted transport.
-      const isTransportRegisteredSnapshot = state !== null && typeof state === 'object'
-        && SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
-          normalizedState, state
-        );
+      // NativeActionCatalog intentionally removes the mutable raw response
+      // graph from later callback contexts while retaining this exact normalized
+      // snapshot. Prefer the pair check when the payload is present; otherwise
+      // verify opaque membership in the transport-registered snapshot set.
+      const isTransportRegisteredSnapshot = state === undefined
+        ? SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(normalizedState)
+        : state !== null && typeof state === 'object'
+          && SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+            normalizedState, state
+          );
       if (sourceResponseIdentity && typeof sourceResponseIdentity === 'object'
           && isTransportRegisteredSnapshot) {
         const metadata = currentMetadata;
