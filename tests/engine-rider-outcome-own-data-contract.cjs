@@ -2014,4 +2014,66 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   }, before, 'nested getter rejection must precede combatant mutation');
 }
 
+
+// Truthy non-array effect/target-mark containers must not reach the helpers'
+// direct .filter()/.some() calls or a secondary graph clone. Keep each
+// combatant ordinary/cloneable and put the hostile method on the nested
+// caller-owned value that the attack snapshot must validate.
+{
+  const cases = [
+    { field: 'effects', method: 'filter' },
+    { field: 'targetMarks', method: 'some' }
+  ];
+  for (const item of cases) {
+    const attacker = fighter('invalid-' + item.field + '-attacker', 'ally');
+    const defender = fighter('invalid-' + item.field + '-defender', 'enemy');
+    let hostileMethodCalls = 0;
+    const malformedContainer = Object.create(null);
+    testObjectDefineProperty(malformedContainer, item.method, {
+      value() {
+        hostileMethodCalls += 1;
+        return [];
+      },
+      enumerable: true,
+      writable: false,
+      configurable: false
+    });
+    attacker[item.field] = malformedContainer;
+    const before = {
+      attackerHp: attacker.hp,
+      attackerShield: attacker.shield,
+      defenderHp: defender.hp,
+      defenderShield: defender.shield
+    };
+    let failure = null;
+    try {
+      api.engine.resolveAttack({
+        attacker,
+        defender,
+        skill: { name: 'Slash' },
+        eventKey: 'invalid-' + item.field + '-container',
+        rng: new api.triggers.RandomStream(55496),
+        procConfig: [],
+        combatants: [attacker, defender],
+        resourceTransition: null,
+        riderOutcomes: {}
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(failure, item.field + ': truthy non-array containers must be rejected');
+    assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(failure.field, item.field);
+    assert.equal(failure.reason, 'invalid_array_type');
+    assert.equal(hostileMethodCalls, 0,
+      item.field + ': caller-provided array-like methods must never execute');
+    assert.deepEqual({
+      attackerHp: attacker.hp,
+      attackerShield: attacker.shield,
+      defenderHp: defender.hp,
+      defenderShield: defender.shield
+    }, before, item.field + ': invalid container rejection precedes participant mutation');
+  }
+}
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
