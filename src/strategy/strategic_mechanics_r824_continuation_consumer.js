@@ -1637,7 +1637,10 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       const scenarioContext = Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
-        hypothesisOnly: scenario.hypothesisOnly === true
+        hypothesisOnly: scenario.hypothesisOnly === true,
+        ...(scenario.manaShieldResidualExpiryPolicy !== undefined ? {
+          manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy
+        } : {})
       });
       const supplied = invokeR824CallerCallback(options.rolloutContextProvider, options, [{
         actorId,
@@ -1647,6 +1650,28 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       }]);
       const label = 'rolloutContextProvider world ' + worldIndex;
       const context = normalizeContext(supplied, label);
+      const manaShieldResidualExpiryPolicy = scenario.manaShieldResidualExpiryPolicy;
+      if (manaShieldResidualExpiryPolicy !== undefined) {
+        if (manaShieldResidualExpiryPolicy !== 'discard_residual'
+            && manaShieldResidualExpiryPolicy !== 'retain_as_generic_shield') {
+          fail('STRATEGIC_R824_MANA_SHIELD_EXPIRY_POLICY_INVALID',
+            'R824 received an unsupported trusted Mana Shield residual-expiry assumption');
+        }
+        for (let worldIndex = 0; worldIndex < context.worlds.length; worldIndex += 1) {
+          const engineScenario = context.worlds[worldIndex].scenario;
+          if (!engineScenario || engineScenario.syntheticOnly !== true) {
+            fail('STRATEGIC_R824_MANA_SHIELD_EXPIRY_POLICY_NON_SYNTHETIC_WORLD',
+              'R824 Mana Shield residual-expiry assumptions may only enter synthetic Engine scenarios');
+          }
+          if (R824_CAPTURED_REFLECT_APPLY(
+            R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, engineScenario, ['manaShieldResidualExpiryPolicy']
+          ) && engineScenario.manaShieldResidualExpiryPolicy !== manaShieldResidualExpiryPolicy) {
+            fail('STRATEGIC_R824_MANA_SHIELD_EXPIRY_POLICY_MISMATCH',
+              'R824 rollout context conflicts with the trusted per-world Mana Shield residual-expiry assumption');
+          }
+          engineScenario.manaShieldResidualExpiryPolicy = manaShieldResidualExpiryPolicy;
+        }
+      }
       const side = assertSharedOwnerState(initialState, context.worlds, actorId, label);
       const preflight = Runner.prepareCounterfactualRootDecision({
         scenario: context.worlds[0].scenario,
