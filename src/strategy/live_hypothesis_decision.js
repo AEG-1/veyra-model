@@ -3823,18 +3823,35 @@ function scoreLiveCandidatesAcrossHypotheses({
           && action.outcomeStatus === 'unresolved'
           && action.outcomeReasonCode === R445_SPELLBREAKER_HYPOTHESIS_REASON) {
         const providerExecutionKey = candidateExecutionIdentity(action);
-        const hasScenarioOutcomePolicy = (() => {
-          const policies = resolveTrustedScenarioActionRiderOutcomes(scenarioForConsumer);
-          for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
-            if (policies[policyIndex].candidateExecutionIdentity === providerExecutionKey) return true;
+        let hasScenarioExecutionPolicy = false;
+        let hasScenarioOutcomePolicy = false;
+        const policies = resolveTrustedScenarioActionRiderOutcomes(scenarioForConsumer);
+        for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
+          const policy = policies[policyIndex];
+          if (policy.candidateExecutionIdentity !== providerExecutionKey) continue;
+          hasScenarioExecutionPolicy = true;
+          const projectedContract = projectR445SpellbreakerCandidate(
+            action, actionIndex, providerIntegrityBaseline
+          );
+          const riderContractIdentity = projectedContract
+            ? liveEmptyJsonStringify([
+              projectedContract.skill.name,
+              projectedContract.skill.kind ?? null,
+              projectedContract.skill.riders?.bonusWhenBuffRemoved ?? null
+            ]) : null;
+          if (policy.riderContractIdentity === riderContractIdentity) {
+            hasScenarioOutcomePolicy = true;
           }
-          return false;
-        })();
-        // Baseline candidates are eligible for the pre-scorer expansion. A
-        // provider-only target is not: no branch group was materialized for
-        // it, so keep it unresolved and expose an explicit coverage blocker.
+          break;
+        }
+        // A matching execution key is insufficient: the mechanics-world
+        // provider must also preserve the exact rider contract used when the
+        // scenario outcome capability was issued. Contract-mismatched
+        // baseline candidates are explicit unsupported outcomes, just like
+        // provider-only candidates, and must withhold the recommendation.
         if (!hasScenarioOutcomePolicy
-            && !liveProviderSetHas(baselineExecutionKeySet, providerExecutionKey)) {
+            && (hasScenarioExecutionPolicy
+              || !liveProviderSetHas(baselineExecutionKeySet, providerExecutionKey))) {
           if (!liveProviderSetHas(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey)) {
             liveProviderSetAdd(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey);
             providerUnexpandedSpellbreakerCandidateCount += 1;
