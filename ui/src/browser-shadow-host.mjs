@@ -1157,8 +1157,7 @@ export function createVeyraBrowserShadowHost({
   ]);
   const RESPONSE_EVENT_CURSOR_STATUSES = hostCreateSet([
     'contiguous_response_batch_only',
-    'response_batch_has_cursor_gaps',
-    'unassessed_no_since_log_id'
+    'response_batch_has_cursor_gaps'
   ]);
   const TURN_CYCLE_ERROR_PHASES = hostCreateSet([
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
@@ -1235,6 +1234,11 @@ export function createVeyraBrowserShadowHost({
     const sourceMatchId = ownDataValue(sourceResponse, 'matchId');
     const sourceTurnNo = ownDataValue(sourceResponse, 'turnNo');
     const sourceLastLogId = ownDataValue(sourceResponse, 'lastLogId');
+    const frameMatchId = ownDataValue(frame, 'matchId');
+    const pinnedMatchId = pinned ? ownDataValue(pinned, 'matchId') : null;
+    const frameCurrentObservation = ownDataValue(frame, 'currentObservation');
+    const frameTurnNo = ownDataValue(frameCurrentObservation, 'turnNo');
+    const frameLastLogId = ownDataValue(frameCurrentObservation, 'lastLogId');
     const sinceLogId = ownDataValue(responseCursor, 'sinceLogId');
     const cursorLastLogId = ownDataValue(responseCursor, 'lastLogId');
     const cursorStatus = ownDataValue(responseCursor, 'status');
@@ -1244,18 +1248,23 @@ export function createVeyraBrowserShadowHost({
 
     const matchIdValid = (typeof sourceMatchId === 'string' && sourceMatchId.length > 0)
       || (hostNumberIsSafeInteger(sourceMatchId) && sourceMatchId >= 1);
+    const frameMatchIdValid = (typeof frameMatchId === 'string' && frameMatchId.length > 0)
+      || (hostNumberIsSafeInteger(frameMatchId) && frameMatchId >= 1);
+    const pinnedMatchIdValid = (typeof pinnedMatchId === 'string' && pinnedMatchId.length > 0)
+      || (hostNumberIsSafeInteger(pinnedMatchId) && pinnedMatchId >= 1);
+    const samePinnedMatch = matchIdValid && frameMatchIdValid && pinnedMatchIdValid
+      && HOST_STRING(sourceMatchId) === HOST_STRING(frameMatchId)
+      && HOST_STRING(sourceMatchId) === HOST_STRING(pinnedMatchId);
     if (ownDataValue(sourceResponse, 'identityKnownness') !== 'same_exact_response_as_r244_snapshot'
-        || !matchIdValid
+        || !samePinnedMatch
         || !hostNumberIsSafeInteger(sourceTurnNo) || sourceTurnNo < 0
+        || frameTurnNo !== sourceTurnNo
         || !hostNumberIsSafeInteger(sourceLastLogId) || sourceLastLogId < 0
-        || (sinceLogId !== null && (!hostNumberIsSafeInteger(sinceLogId) || sinceLogId < 0))
+        || frameLastLogId !== sourceLastLogId
+        || !hostNumberIsSafeInteger(sinceLogId) || sinceLogId < 0
         || cursorLastLogId !== sourceLastLogId
         || !hostSetHas(RESPONSE_EVENT_CURSOR_STATUSES, cursorStatus)
-        || (sinceLogId === null
-          ? ownDataValue(responseCursor, 'assessed') !== false
-            || cursorStatus !== 'unassessed_no_since_log_id'
-          : ownDataValue(responseCursor, 'assessed') !== true
-            || cursorStatus === 'unassessed_no_since_log_id')
+        || ownDataValue(responseCursor, 'assessed') !== true
         || ownDataValue(ordering, 'ordinalField') !== 'responseOrdinal'
         || ownDataValue(ordering, 'ordinalBase') !== 0
         || ownDataValue(ordering, 'ordinalSource') !== 'new_logs_array_position'
@@ -2345,6 +2354,7 @@ export function createVeyraBrowserShadowHost({
           },
           onObservationError: observationError => {
             lastTurnCycleObservationError = summarizeTurnCycleObservationError(observationError);
+            lastResponseEventSequence = null;
           }
         }) : transport;
       if (!observationTransport || typeof observationTransport.readBattleState !== 'function'
