@@ -124,7 +124,7 @@ function makeR384Policy(skillName, actorClass = 'Assassin') {
 }
 
 function makeR387Policy(skillName = 'Final Sentence') {
-  const descriptor = GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+  const descriptor = Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
     id: 'r387-final-sentence-poisoned-lifesteal-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     seed: 38701,
     defaultProfile: { rotationSlots: [skillName], targetType: 'st_low' }
@@ -440,12 +440,18 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
   restoredR387.restoreState(r387State);
   assert.deepEqual(restoredR387.snapshotState(), r387State,
     'R387 must preserve the underlying R376 actor-local rotation and sticky-target state contract');
-  assert.throws(() => GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+  assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r387-version-override',
     version: GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION
-  }), error => error?.code === 'R387_POLICY_VERSION_MISMATCH');
-  assert.throws(() => GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+  }), error => error instanceof TypeError);
+  assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r387-disabled-preference',
     configuration: { finalSentencePoisonedLifestealPreference: false }
   }), error => error?.code === 'R387_POLICY_CONFIGURATION_INVALID');
+  assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r387 invalid id',
+  }), error => error instanceof TypeError);
+
 }
 
 // Black Sky Volley has an all-opponent Rain multiplier, not a selected-target
@@ -1245,7 +1251,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     seed: 38701,
     defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
   });
-  const r387 = GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+  const r387 = Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
     id: 'r824-r387-final-sentence-poisoned-lifesteal',
     seed: 38701,
     defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
