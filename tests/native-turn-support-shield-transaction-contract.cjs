@@ -483,18 +483,20 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
  }
 
 
- // A Meteor target accessor must be rejected during Native input preflight,
-// before the support-shield transaction commits. The Effects resolver also
-// checks this boundary later, but that later check cannot be the first one:
-// otherwise a valid-looking getter could cause partial shield expiry first.
+ // A teammate-granted Divine Barrier is on its supported recipient clock-only
+// 2 -> 1 path. Unsafe Meteor target liveness must reject before that clock,
+// aggregate shield, or queue changes.
 {
-  const actor = makeActor('r567-meteor-target-accessor-owner');
+  const applier = makeActor('r567-meteor-target-accessor-applier', 'Saint');
+  const actor = makeActor('r567-meteor-target-accessor-owner', 'Warrior');
   actor.attackCore = 1000;
   actor.attackEquipment = 200;
   actor.petAttackContribution = 0;
-  effects.applyRadiantGuardShield(actor, {
-    applierId: actor.id, connectedHit: true
-  });
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const barrierLayer = actor.divineBarrierLayer;
+  const barrierBefore = structuredClone(barrierLayer);
+  const shieldBefore = actor.shield;
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2);
   const target = effects.makeCombatant({
     id: 'r567-meteor-target-accessor-enemy',
     side: 'enemy',
@@ -508,8 +510,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   });
   effects.meteorCast(actor, target, false);
 
-  const shieldBefore = actor.shield;
-  const layerBefore = structuredClone(actor.radiantGuardShieldLayer);
   const queueBefore = structuredClone(actor.meteorQueue);
   const dotMarkerBefore = actor.dotOwnerStartTicksApplied;
   let aliveGetterCalls = 0;
@@ -523,22 +523,141 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   });
 
   assert.throws(
-    () => prepare(actor, [actor, target]),
+    () => prepare(actor, [applier, actor, target]),
     error => error?.code === 'STRATEGY_METEOR_TARGET_STATE_INVALID'
       && error.field === 'alive'
       && error.reason === 'accessor',
-    'Native must reject the Meteor liveness accessor before owner-start shield writes'
+    'Native must reject the Meteor liveness accessor before the supported Divine Barrier clock write'
   );
   assert.equal(aliveGetterCalls, 0,
     'Meteor liveness preflight must inspect the own descriptor without invoking the getter');
+  assert.strictEqual(actor.divineBarrierLayer, barrierLayer,
+    'the failed Meteor preflight must preserve the teammate-owned source layer');
+  assert.deepEqual(actor.divineBarrierLayer, barrierBefore);
   assert.equal(actor.shield, shieldBefore,
-    'the failed Meteor preflight must not partially expire Radiant Guard');
-  assert.deepEqual(actor.radiantGuardShieldLayer, layerBefore,
-    'the failed Meteor preflight must preserve the source-owned Radiant Guard layer');
+    'the failed Meteor preflight must preserve the aggregate shield');
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2,
+    'the teammate recipient clock must remain at its original two-turn value');
   assert.deepEqual(actor.meteorQueue, queueBefore,
-    'the failed Meteor preflight must preserve the full pending queue');
+    'the failed Meteor preflight must preserve the complete pending queue');
   assert.equal(actor.dotOwnerStartTicksApplied, dotMarkerBefore,
     'the failed Meteor preflight must not consume the owner-start phase marker');
+}
+
+// A Proxy [[Get]] lie cannot hide a descriptor-confirmed live Meteor target.
+// Invalid live-target HP must still be rejected during Native preflight.
+{
+  const actor = makeActor('r568-meteor-native-get-lie-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  const target = effects.makeCombatant({
+    id: 'r568-meteor-native-get-lie-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  target.hp = target.maxHP + 1;
+  Object.defineProperty(target, 'alive', {
+    configurable: true, enumerable: true, writable: true, value: true
+  });
+  effects.meteorCast(actor, target, false);
+  const queueBefore = structuredClone(actor.meteorQueue);
+  const hpBefore = target.hp;
+  let aliveGetCalls = 0;
+  const targetProxy = new Proxy(target, {
+    get(object, key, receiver) {
+      if (key === 'alive') {
+        aliveGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(object, key, receiver);
+    }
+  });
+
+  assert.throws(() => prepare(actor, [actor, targetProxy]), error =>
+    error?.code === 'NATIVE_TURN_METEOR_INPUT_INVALID'
+      && error.field === 'hp/maxHP',
+  'descriptor-confirmed live targets must still receive Native HP validation');
+  assert.equal(aliveGetCalls, 0,
+    'Native Meteor preflight must never consult the Proxy alive [[Get]] value');
+  assert.equal(target.hp, hpBefore);
+  assert.deepEqual(actor.meteorQueue, queueBefore);
+  assert.equal(actor.dotOwnerStartTicksApplied, false);
+}
+
+// Post-drain liveness failure is a typed unresolved turn-preparation result,
+// never an ordinary action-ready candidate or a silent successful skip.
+{
+  const actor = makeActor('r569-meteor-unresolved-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  const target = effects.makeCombatant({
+    id: 'r569-meteor-unresolved-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, target, false);
+  const originalHp = target.hp;
+  const originalQueue = actor.meteorQueue;
+  let queueDrainCallback = false;
+  let aliveGetCalls = 0;
+  actor.meteorQueue = new Proxy(originalQueue, {
+    set(queue, key, value, receiver) {
+      if (key === 'length' && value === 0) queueDrainCallback = true;
+      return Reflect.set(queue, key, value, receiver);
+    }
+  });
+  const targetProxy = new Proxy(target, {
+    getOwnPropertyDescriptor(object, key) {
+      if (key === 'alive' && queueDrainCallback) {
+        throw new Error('Meteor target liveness unavailable after queue drain');
+      }
+      return Reflect.getOwnPropertyDescriptor(object, key);
+    },
+    get(object, key, receiver) {
+      if (key === 'alive') aliveGetCalls += 1;
+      return Reflect.get(object, key, receiver);
+    }
+  });
+
+  const result = prepare(actor, [actor, targetProxy]);
+  assert.equal(queueDrainCallback, true);
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.skip, true);
+  assert.equal(result.skipReason, 'meteor_target_liveness_unresolved');
+  assert.equal(result.actionReady, false);
+  assert.equal(result.errorCode, 'NATIVE_TURN_METEOR_RESOLUTION_UNRESOLVED');
+  assert.equal(result.field, 'alive');
+  assert.equal(result.reason, 'post_drain_liveness_unverified');
+  assert.equal(result.ownerTurnFinalized, false,
+    'an unresolved receipt must not invent owner-turn consumption');
+  assert.equal(result.ownerTurnEndRequired, false,
+    'an unresolved receipt cannot enter the normal action/owner-turn-end flow');
+  assert.ok(result.events.some(event =>
+    event.status === 'unresolved_target_liveness'
+      && event.errorCode === 'STRATEGY_METEOR_TARGET_STATE_INVALID'));
+  assert.ok(!result.statusPhaseOrder.includes('target_owned_dots'),
+    'later owner-start ticks must not be committed on unresolved Meteor state');
+  assert.equal(actor.dotOwnerStartTicksApplied, false);
+  assert.equal(target.hp, originalHp,
+    'unverified target liveness must not apply delayed damage');
+  assert.equal(actor.meteorQueue.length, 0,
+    'the queued event is consumed only with its explicit unresolved receipt');
+  assert.equal(aliveGetCalls, 0,
+    'neither preflight nor post-drain resolution may use target.alive [[Get]]');
 }
 
 // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
