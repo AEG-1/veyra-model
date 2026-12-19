@@ -609,6 +609,70 @@ function freshManaResidualExpiryOwner(id) {
   assert.equal(api.effects.inspectShieldLedger(actor).genericRemaining, 31);
 }
 
+// The Native Stun-skip path finalizes the owner turn inside prepareActorTurn.
+// Exercise discard semantics there, not only through the ordinary public
+// finalizeActorTurn() callback.
+{
+  const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-skip');
+  actor.stunTurns = 1;
+  const lifecycle = createNativeTurnLifecycle({
+    manaShieldResidualExpiryPolicy: 'discard_residual'
+  });
+  const prepared = lifecycle.prepareActorTurn([actor], actor.id);
+  assert.equal(prepared.skip, true);
+  assert.equal(prepared.skipReason, 'stunned');
+  assert.equal(prepared.ownerTurnFinalized, true);
+  assert.equal(prepared.ownerTurnEnd.manaShieldResidualExpiryPolicy, 'discard_residual');
+  assert.equal(prepared.ownerTurnEnd.manaShieldResidualExpired, 31);
+  assert.equal(prepared.ownerTurnEnd.manaShieldResidualRetainedAsGeneric, 0);
+  assert.equal(actor.shield, 0);
+  assert.equal(actor.manaShieldLayer, null);
+  assert.equal(actor.manaShieldTurns, 0);
+  assert.equal(actor.stunTurns, 0);
+}
+
+// Isolate the Native immediate-finalization branch used after a lethal
+// owner-start effect. The Effects seam is deliberately stubbed *after* its
+// real owner-start tick so this test checks policy propagation/commit receipt,
+// not whether any captured DoT can bypass an active shield or leave residual.
+// That damage interaction remains unresolved and is not inferred here.
+{
+  const actor = freshManaResidualExpiryOwner('mana-residual-native-lethal-dot-skip');
+  const nativeEffects = global.__require('src/core/effects.js');
+  const originalTickStartOfOwnerTurn = nativeEffects.tickStartOfOwnerTurn;
+  let tickCalls = 0;
+  nativeEffects.tickStartOfOwnerTurn = function tickAndPublishLethalFixture(unit, options) {
+    const events = originalTickStartOfOwnerTurn(unit, options);
+    if (unit === actor) {
+      tickCalls += 1;
+      unit.hp = 0;
+      unit.alive = false;
+    }
+    return events;
+  };
+  try {
+    const lifecycle = createNativeTurnLifecycle({
+      manaShieldResidualExpiryPolicy: 'retain_as_generic_shield'
+    });
+    const prepared = lifecycle.prepareActorTurn([actor], actor.id);
+    assert.equal(tickCalls, 1);
+    assert.equal(prepared.skip, true);
+    assert.equal(prepared.skipReason, 'killed_by_owner_turn_dot');
+    assert.equal(prepared.ownerTurnFinalized, true);
+    assert.equal(prepared.ownerTurnEnd.manaShieldResidualExpiryPolicy, 'retain_as_generic_shield');
+    assert.equal(prepared.ownerTurnEnd.manaShieldResidualExpired, 0);
+    assert.equal(prepared.ownerTurnEnd.manaShieldResidualRetainedAsGeneric, 31);
+    assert.equal(actor.hp, 0);
+    assert.equal(actor.alive, false);
+    assert.equal(actor.shield, 31);
+    assert.equal(actor.manaShieldLayer, null);
+    assert.equal(actor.manaShieldTurns, 0);
+    assert.equal(api.effects.inspectShieldLedger(actor).genericRemaining, 31);
+  } finally {
+    nativeEffects.tickStartOfOwnerTurn = originalTickStartOfOwnerTurn;
+  }
+}
+
 // The real Strategic Move consumer must abstain before ranking a legal action
 // whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
 // each disposition, not only a missing core input: amount, source overlap and
