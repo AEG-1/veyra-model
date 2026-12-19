@@ -1413,16 +1413,16 @@
   function readBoundCurrentViewerSkillAllowedModes(
     source, ownerProfileBinding, actorId, skillName
   ) {
-    const uninspectable = {
+    const uninspectable = Object.freeze({
       bindingStatus: 'uninspectable',
       category: 'uninspectable',
       includesSolo: false,
       includesTeam: false,
       includesOther: false,
       valueCount: 0
-    };
-    const stale = { ...uninspectable, bindingStatus: 'stale' };
-    const skillMismatch = { ...uninspectable, bindingStatus: 'skill_mismatch' };
+    });
+    const stale = Object.freeze({ ...uninspectable, bindingStatus: 'stale' });
+    const skillMismatch = Object.freeze({ ...uninspectable, bindingStatus: 'skill_mismatch' });
     if (!source || typeof source !== 'object') return uninspectable;
     const capability = R420_REFLECT_APPLY(
       R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
@@ -1453,12 +1453,12 @@
         || sourceStateDescriptor.enumerable !== false
         || typeof sourceStateDescriptor.value !== 'string') return uninspectable;
     const rawWire = allowedModesRawWireValue(metadata);
-    return {
+    return Object.freeze({
       bindingStatus: 'bound',
       ...allowedModesObservation(
         sourceStateDescriptor.value, rawWire, normalizedModesDescriptor.value
       )
-    };
+    });
   }
 
   function readBoundCurrentViewerSkillReadiness(
