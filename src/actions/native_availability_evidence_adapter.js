@@ -3,12 +3,6 @@
 
 const R385_REFLECT_APPLY = Reflect.apply;
 const R385_ARRAY_IS_ARRAY = Array.isArray;
-const R385_ARRAY_FILTER = Array.prototype.filter;
-const R385_ARRAY_MAP = Array.prototype.map;
-const R385_ARRAY_SOME = Array.prototype.some;
-const R385_ARRAY_FIND = Array.prototype.find;
-const R385_ARRAY_INCLUDES = Array.prototype.includes;
-const R385_ARRAY_JOIN = Array.prototype.join;
 const R385_OBJECT_CREATE = Object.create;
 const R385_OBJECT_FREEZE = Object.freeze;
 const R385_OBJECT_IS_FROZEN = Object.isFrozen;
@@ -30,22 +24,49 @@ function r385Apply(fn, receiver, args) {
   return R385_REFLECT_APPLY(fn, receiver, args);
 }
 function r385ArrayFilter(array, callback) {
-  return r385Apply(R385_ARRAY_FILTER, array, [callback]);
+  const result = [];
+  for (let index = 0; index < array.length; index += 1) {
+    const value = array[index];
+    if (callback(value, index, array)) r385Append(result, value);
+  }
+  return result;
 }
 function r385ArrayMap(array, callback) {
-  return r385Apply(R385_ARRAY_MAP, array, [callback]);
+  const result = [];
+  for (let index = 0; index < array.length; index += 1) {
+    r385Append(result, callback(array[index], index, array));
+  }
+  return result;
 }
 function r385ArraySome(array, callback) {
-  return r385Apply(R385_ARRAY_SOME, array, [callback]);
+  for (let index = 0; index < array.length; index += 1) {
+    if (callback(array[index], index, array)) return true;
+  }
+  return false;
 }
 function r385ArrayFind(array, callback) {
-  return r385Apply(R385_ARRAY_FIND, array, [callback]);
+  for (let index = 0; index < array.length; index += 1) {
+    const value = array[index];
+    if (callback(value, index, array)) return value;
+  }
+  return undefined;
 }
 function r385ArrayIncludes(array, value) {
-  return r385Apply(R385_ARRAY_INCLUDES, array, [value]);
+  for (let index = 0; index < array.length; index += 1) {
+    const current = array[index];
+    if (current === value || (current !== current && value !== value)) return true;
+  }
+  return false;
 }
 function r385ArrayJoin(array, separator) {
-  return r385Apply(R385_ARRAY_JOIN, array, [separator]);
+  const delimiter = separator === undefined ? ',' : R385_STRING(separator);
+  let result = '';
+  for (let index = 0; index < array.length; index += 1) {
+    if (index > 0) result += delimiter;
+    const value = array[index];
+    if (value !== null && value !== undefined) result += R385_STRING(value);
+  }
+  return result;
 }
 function r385ObjectKeys(value) {
   return r385Apply(R385_OBJECT_KEYS, Object, [value]);
