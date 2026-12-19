@@ -47,6 +47,26 @@ assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r4
 assert.equal(Runner.RECEIPT_SCHEMA, 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1');
 assert.equal(Runner.CALIBRATION_ONCE_TAG, 'veyra-plan07-r557-v4-model-calibration-r495-once');
 
+const calibrationRunnerSource = fs.readFileSync(path.join(
+  __dirname, '../scripts/run_stage_d_calibration_r557_v4.js'
+), 'utf8');
+const capabilityGuardStart =
+  calibrationRunnerSource.indexOf('function requireCalibrationPlanCapability(');
+const capabilityGuardEnd =
+  calibrationRunnerSource.indexOf('function reserveCalibrationAttempt(', capabilityGuardStart);
+assert.ok(capabilityGuardStart >= 0 && capabilityGuardEnd > capabilityGuardStart,
+  'the calibration attempt boundary must retain its private plan-capability validator');
+const capabilityGuardSource = calibrationRunnerSource.slice(
+  capabilityGuardStart, capabilityGuardEnd
+);
+assert.ok(capabilityGuardSource.includes(
+  "verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack)"
+), 'an issued plan must reproduce its canonical digest whenever its private capability is consumed');
+assert.ok(calibrationRunnerSource.includes(
+  "requireCalibrationPlanCapability(frozenPlan, 'calibration execution', Stack)"
+), 'root execution must revalidate the exact issued plan before reading calibration seed inventory');
+
+
 const forgedCalibrationPlan = {
   schema: Runner.PLAN_SCHEMA,
   status: 'frozen_pre_read',
