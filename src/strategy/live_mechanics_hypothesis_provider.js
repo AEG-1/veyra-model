@@ -1488,16 +1488,25 @@ const aegisObservedLogIds = [];
     // Preserve every valid event for this mechanic/recipient, including rows
     // that cannot be patched. An upper-envelope sensitivity is eligible only
     // when every row is known and the full set remains in R246's source log order.
+    // Applier-death alternatives are narrower: every event in the group must
+    // bind the same source actor, whose defeated state is verified by the
+    // same-response own-data life tuple. Mixed/unknown appliers do not inherit
+    // a death-cleanup interpretation.
+    const applierDeadAtDecisionCursor = hasVerifiedDeadLifeState(actor);
     const sensitivityKey = liveMechanicsJsonStringify([row.effect, recipientId]);
     let sensitivity = liveMechanicsMapGet(statusSensitivityByMechanicRecipient, sensitivityKey);
     if (!sensitivity) {
       sensitivity = {
         mechanic: row.effect,
         recipientId,
+        sourceActorId: actorId,
+        applierDeadAtDecisionCursor,
         events: [],
         patchEligible: true
       };
       liveMechanicsMapSet(statusSensitivityByMechanicRecipient, sensitivityKey, sensitivity);
+    } else if (sensitivity.sourceActorId !== actorId || !applierDeadAtDecisionCursor) {
+      sensitivity.applierDeadAtDecisionCursor = false;
     }
     // R246 preserves the strictly increasing new_logs[] order when it
     // projects effectObservations. Require that same order within each
@@ -1516,13 +1525,20 @@ const aegisObservedLogIds = [];
     });
     sensitivity.patchEligible = sensitivity.patchEligible && statusPatchEligible;
 
+    const baseStatusRationale = row.effect === 'Poison'
+      ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
+      : row.effect === 'Bleed'
+        ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
+        : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.';
+    const applierDeathRationale = applierDeadAtDecisionCursor
+      ? ' The same-response roster confirms this event source actor is defeated at the current decision cursor (own-data alive=false and hp=0). The projection does not establish whether the application preceded defeat or whether an already-applied status is removed on applier death.'
+      : '';
     recordUnmodeledMechanic(row.effect, recipientId, row.logId,
-      row.effect === 'Poison'
-        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
-        : row.effect === 'Bleed'
-          ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
-          : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.',
-      actorId);
+      baseStatusRationale + applierDeathRationale,
+      actorId,
+      applierDeadAtDecisionCursor
+        ? 'applier_death_cleanup_unresolved'
+        : 'unbounded_application_or_refresh_clock');
   }
 
   // A single event and a repeated same-recipient event set can both support a
@@ -1562,12 +1578,20 @@ const aegisObservedLogIds = [];
       const isMultiEvent = eventCount > 1;
       const activeDurationLabel = isMultiEvent
         ? 'max-observed-application-duration' : 'applied-duration';
+      const applierDeadAtDecisionCursor = sensitivity.applierDeadAtDecisionCursor === true;
+      const statusOptionId = (ordinaryId, deathId) =>
+        applierDeadAtDecisionCursor ? deathId : ordinaryId;
+      const statusOptionAssumption = (ordinaryText, deathText) =>
+        applierDeadAtDecisionCursor ? deathText : ordinaryText;
       let options;
       if (sensitivity.mechanic === 'Poison') {
         options = [
           {
-            id: 'expired-before-decision-cursor',
-            assumption: 'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+            id: statusOptionId('expired-before-decision-cursor', 'inactive-or-cleared-after-applier-death'),
+            assumption: statusOptionAssumption(
+              'Simulator alternative: the observed Poison application/refresh had expired by the current decision snapshot.',
+              'Simulator alternative: Poison is inactive at the current decision cursor, either because it expired naturally or because an already-applied status was removed when its sole source applier was defeated. Death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1579,12 +1603,16 @@ const aegisObservedLogIds = [];
             }]
           },
           {
-            id: 'active-at-' + activeDurationLabel,
-            assumption: isMultiEvent
-              ? 'Simulator alternative: Poison remains active at the maximum same-response application duration ('
-                + durationFullTurns + ' turns), assuming no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
-              : 'Simulator alternative: Poison remains active at the event duration ('
-                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: statusOptionId('active-at-' + activeDurationLabel, 'active-persists-after-applier-death'),
+            assumption: statusOptionAssumption(
+              isMultiEvent
+                ? 'Simulator alternative: Poison remains active at the maximum same-response application duration ('
+                  + durationFullTurns + ' turns), assuming no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+                : 'Simulator alternative: Poison remains active at the event duration ('
+                  + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+              'Simulator alternative: Poison remains active after its sole source applier is defeated, at the maximum same-response application duration ('
+                + durationFullTurns + ' turns). This assumes the application preceded defeat and the recipient-owned status persists; death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1598,8 +1626,11 @@ const aegisObservedLogIds = [];
         ];
       } else if (sensitivity.mechanic === 'Bleed') {
         options = [{
-          id: 'expired-before-decision-cursor',
-          assumption: 'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
+          id: statusOptionId('expired-before-decision-cursor', 'inactive-or-cleared-after-applier-death'),
+          assumption: statusOptionAssumption(
+            'Simulator alternative: the observed Bleed application/refresh had expired by the current decision snapshot.',
+            'Simulator alternative: Bleed is inactive at the current decision cursor, either because it expired naturally or because an already-applied status was removed when its sole source applier was defeated. Death chronology and cleanup behavior are not established.'
+          ),
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
@@ -1612,12 +1643,19 @@ const aegisObservedLogIds = [];
         }];
         for (let stacks = 1; stacks <= 3; stacks += 1) {
           options[options.length] = {
-            id: 'active-' + stacks + '-stack-at-' + activeDurationLabel,
-            assumption: isMultiEvent
-              ? 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the maximum same-response application duration ('
-                + durationFullTurns + ' turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
-              : 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
-                + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: statusOptionId(
+              'active-' + stacks + '-stack-at-' + activeDurationLabel,
+              'active-' + stacks + '-stack-persists-after-applier-death'
+            ),
+            assumption: statusOptionAssumption(
+              isMultiEvent
+                ? 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the maximum same-response application duration ('
+                  + durationFullTurns + ' turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+                : 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
+                  + durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+              'Simulator alternative: ' + stacks + ' Bleed stack(s) persist after the sole source applier is defeated, at the maximum same-response application duration ('
+                + durationFullTurns + ' turns). This assumes the application preceded defeat and the recipient-owned status persists; death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1638,45 +1676,68 @@ const aegisObservedLogIds = [];
         });
         options = [
           {
-            id: 'expired-before-decision-cursor',
-            assumption: 'Simulator alternative: the observed Burn application/refresh has expired by the current decision snapshot.',
+            id: statusOptionId('expired-before-decision-cursor', 'inactive-or-cleared-after-applier-death'),
+            assumption: statusOptionAssumption(
+              'Simulator alternative: the observed Burn application/refresh has expired by the current decision snapshot.',
+              'Simulator alternative: Burn is inactive at the current decision cursor, either because it expired naturally or because an already-applied status was removed when its sole source applier was defeated. Death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(0, false, false)]
           },
           {
-            id: 'active-at-' + activeDurationLabel,
-            assumption: isMultiEvent
-              ? 'Simulator alternative: Burn remains active at the maximum same-response application duration ('
-                + durationFullTurns + ' owner turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
-              : 'Simulator alternative: Burn remains active at the event duration ('
-                + durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+            id: statusOptionId('active-at-' + activeDurationLabel, 'active-persists-after-applier-death'),
+            assumption: statusOptionAssumption(
+              isMultiEvent
+                ? 'Simulator alternative: Burn remains active at the maximum same-response application duration ('
+                  + durationFullTurns + ' owner turns), with no longer pre-existing clock and no recipient owner-end decrement after the maximum-duration application.'
+                : 'Simulator alternative: Burn remains active at the event duration ('
+                  + durationFullTurns + ' owner turns), with no longer pre-existing clock or intervening owner-turn decrement.',
+              'Simulator alternative: Burn and its active damage penalty persist after the sole source applier is defeated, at the maximum same-response application duration ('
+                + durationFullTurns + ' owner turns). This assumes the application preceded defeat and the recipient-owned status persists; death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(durationFullTurns, true, false)]
           },
           ...(durationFullTurns > 1 ? [{
-            id: 'one-recipient-owner-turn-already-consumed',
-            assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed after the maximum-duration application, leaving '
+            id: statusOptionId(
+              'one-recipient-owner-turn-already-consumed',
+              'one-recipient-owner-turn-consumed-and-persists-after-applier-death'
+            ),
+            assumption: statusOptionAssumption(
+              'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed after the maximum-duration application, leaving '
               + (durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
+              'Simulator alternative: one recipient owner-turn tick has elapsed after application and the Burn clock persists after the sole source applier was defeated, leaving '
+                + (durationFullTurns - 1) + ' turn(s) before the final owner-start tick. Death chronology and cleanup behavior remain unestablished.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(durationFullTurns - 1, true, false)]
           }] : []),
           {
-            id: 'final-action-penalty-pending',
-            assumption: 'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
+            id: statusOptionId('final-action-penalty-pending', 'final-action-penalty-pending-after-applier-death'),
+            assumption: statusOptionAssumption(
+              'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
+              'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty remains pending after the sole source applier was defeated. Death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(1, true, true)]
           },
           {
-            id: 'outgoing-penalty-cleansed-clock-remains',
-            assumption: 'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock remains at the event duration.',
+            id: statusOptionId(
+              'outgoing-penalty-cleansed-clock-remains',
+              'outgoing-penalty-cleansed-clock-persists-after-applier-death'
+            ),
+            assumption: statusOptionAssumption(
+              'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock remains at the event duration.',
+              'Simulator alternative: the outgoing-damage penalty was cleansed while the independent Burn damage clock persists after the sole source applier was defeated. Death chronology and cleanup behavior are not established.'
+            ),
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
@@ -1690,14 +1751,18 @@ const aegisObservedLogIds = [];
         id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId
           + (isMultiEvent
             ? '-logs-' + sensitivity.events[0].logId + '-' + event.logId
-            : '-log-' + event.logId),
-        rationale: isMultiEvent
+            : '-log-' + event.logId)
+          + (applierDeadAtDecisionCursor ? '-applier-dead-at-cursor' : ''),
+        rationale: (isMultiEvent
           ? sensitivity.events.length + ' same-response ' + sensitivity.mechanic
             + ' application/refresh events bind this recipient in strictly increasing R246 log-ID order ('
             + sensitivity.events[0].logId + ' through ' + event.logId
-            + '). The maintained Engine keeps the maximum applied duration; the maximum observed event duration is therefore used only as an upper-envelope simulator world, paired with expiry and existing stack/penalty alternatives. The GET response does not reveal recipient owner-end ticks between or after events, a pre-existing longer clock, or cleanse chronology. All options remain unweighted assumptions.'
+            + '). The maintained Engine keeps the maximum applied duration; the maximum observed event duration is therefore used only as an upper-envelope simulator world, paired with expiry and existing stack/penalty alternatives. The GET response does not reveal recipient owner-end ticks between or after rows, a pre-existing longer clock, or cleanse chronology. All options remain unweighted assumptions.'
           : 'A same-response status event binds source actor ' + event.sourceActorId
-            + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
+            + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.')
+          + (applierDeadAtDecisionCursor
+            ? ' All events in this group bind the same source actor, which the current same-response roster confirms is defeated (own-data alive=false and hp=0). The event projection does not establish whether application preceded defeat or whether defeated-applier cleanup removes an existing status; the inactive and active-persistence options are unweighted alternatives.'
+            : ''),
         evidenceRefs,
         options
       });
