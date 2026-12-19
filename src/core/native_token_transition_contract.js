@@ -27,6 +27,10 @@ const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const STRING_SLICE = String.prototype.slice;
 const STRING_ENDS_WITH = String.prototype.endsWith;
 const STRING_TRIM = String.prototype.trim;
+const OBJECT_IS = Object.is;
+const TOKEN_TRANSITION_REVALIDATION_ORDER = Object.freeze([
+  'gainOnlyIfActorAlive', 'gainPhase', 'costPhase', 'max', 'gain', 'cost'
+]);
 
 function hasOwn(value, key) {
   return REFLECT_APPLY(HAS_OWN_PROPERTY, value, [key]);
@@ -256,6 +260,77 @@ function isSha256Hex(value) {
         || (code >= 97 && code <= 102))) return false;
   }
   return true;
+}
+
+function captureTokenTransitionReadSet(record, label) {
+  const values = {};
+  const descriptors = {};
+  for (let fieldIndex = 0; fieldIndex < FIELDS.length; fieldIndex += 1) {
+    const field = FIELDS[fieldIndex];
+    let descriptor;
+    try {
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    } catch (_reflectionError) {
+      tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')) {
+      tokenReadinessFailure(label + '.' + field,
+        descriptor ? 'not_own_enumerable_data' : 'missing_own_data');
+    }
+    // The descriptor callback above is caller-controlled. Populate these
+    // private maps with own data definitions so an inherited Object.prototype
+    // setter cannot intercept a later field write in this same snapshot.
+    DEFINE_PROPERTY(values, field, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    DEFINE_PROPERTY(descriptors, field, {
+      value: {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable,
+        writable: descriptor.writable
+      },
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+
+  return {
+    values,
+    revalidate() {
+      // A Proxy descriptor callback can mutate a field already checked in the
+      // current sweep. Confirm in reverse, forward, then reverse order so a
+      // mutation triggered at the end of either direction is observed by the
+      // next bounded sweep before this read set is accepted.
+      for (let pass = 0; pass < 3; pass += 1) {
+        const reverse = pass !== 1;
+        for (let index = 0; index < FIELDS.length; index += 1) {
+          const field = reverse
+            ? TOKEN_TRANSITION_REVALIDATION_ORDER[index]
+            : FIELDS[index];
+          const expected = descriptors[field];
+          let current;
+          try {
+            current = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+          } catch (_reflectionError) {
+            tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
+          }
+          if (!current || current.enumerable !== true || !hasOwn(current, 'value')
+              || !OBJECT_IS(current.value, expected.value)
+              || current.enumerable !== expected.enumerable
+              || current.configurable !== expected.configurable
+              || current.writable !== expected.writable) {
+            tokenReadinessFailure(label + '.' + field, 'source_changed_during_snapshot');
+          }
+        }
+      }
+      return true;
+    }
+  };
 }
 
 function ownEnumerableDataValue(record, field, label) {
@@ -527,9 +602,10 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   // generic Native simulator contract intentionally supports other ledgers
   // for offline experiments; do not let a caller rewrite an R244-bound action
   // into one of those simulator-only transitions after candidate admission.
-  // The StrategicPolicy caller intentionally passes only a {before,cost,
-  // afterCost} projection here, so read the full ledger from the candidate
-  // action's own-data tokenTransition record, not from that reduced argument.
+  // Consumers pass the exact normalized transition used for settlement.
+  // Compare it with the candidate's own-data ledger before applying the
+  // narrower current-viewer subset. This prevents a descriptor-backed source
+  // from presenting one ledger during preparation and another at readiness.
   const sourceTokenTransition = ownEnumerableDataValue(
     action, 'tokenTransition', 'action.tokenTransition'
   );
@@ -537,18 +613,27 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       || ARRAY_IS_ARRAY(sourceTokenTransition)) {
     tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
   }
-  const sourceGain = ownEnumerableDataValue(
-    sourceTokenTransition, 'gain', 'action.tokenTransition.gain'
+  const sourceReadSet = captureTokenTransitionReadSet(
+    sourceTokenTransition, 'action.tokenTransition'
   );
-  const sourceCostPhase = ownEnumerableDataValue(
-    sourceTokenTransition, 'costPhase', 'action.tokenTransition.costPhase'
+  const preparedReadSet = captureTokenTransitionReadSet(
+    transition, 'transition'
   );
-  const sourceGainPhase = ownEnumerableDataValue(
-    sourceTokenTransition, 'gainPhase', 'action.tokenTransition.gainPhase'
-  );
-  const sourceAliveGate = ownEnumerableDataValue(
-    sourceTokenTransition, 'gainOnlyIfActorAlive', 'action.tokenTransition.gainOnlyIfActorAlive'
-  );
+  const sourceValues = sourceReadSet.values;
+  const preparedValues = preparedReadSet.values;
+
+  for (let fieldIndex = 0; fieldIndex < FIELDS.length; fieldIndex += 1) {
+    const field = FIELDS[fieldIndex];
+    if (!OBJECT_IS(sourceValues[field], preparedValues[field])) {
+      tokenReadinessFailure('tokenTransition.' + field, 'prepared_transition_mismatch');
+    }
+  }
+
+  const sourceGain = sourceValues.gain;
+  const sourceCostPhase = sourceValues.costPhase;
+  const sourceGainPhase = sourceValues.gainPhase;
+  const sourceAliveGate = sourceValues.gainOnlyIfActorAlive;
+
   if (sourceGain !== 0) {
     tokenReadinessFailure('tokenTransition.gain', 'unsupported_current_viewer_gain');
   }
@@ -561,6 +646,12 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (sourceAliveGate !== true) {
     tokenReadinessFailure('tokenTransition.gainOnlyIfActorAlive', 'unsupported_current_viewer_alive_gate');
   }
+
+  // A later source-field descriptor callback can mutate a previously-read
+  // field. Revalidate both the candidate ledger and the detached prepared
+  // record after all comparisons and subset checks, before readiness succeeds.
+  sourceReadSet.revalidate();
+  preparedReadSet.revalidate();
   return true;
 }
 

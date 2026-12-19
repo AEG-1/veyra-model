@@ -989,7 +989,7 @@ function validateTokenTransition(
     error.code = 'STRATEGY_TOKEN_COST_UNAFFORDABLE';
     throw error;
   }
-  return {
+  return Object.freeze({
     before: prepared.before,
     afterCost: prepared.afterCost,
     costPhase: prepared.costPhase,
@@ -998,7 +998,7 @@ function validateTokenTransition(
     gain: prepared.gain,
     max: prepared.max,
     gainOnlyIfActorAlive: prepared.gainOnlyIfActorAlive
-  };
+  });
 }
 
 function applyTokenGain(actor, token) {
@@ -1897,42 +1897,6 @@ function nativeActionInputFailure(field, reason, cause = null) {
   throw error;
 }
 
-function snapshotNativeTokenTransition(transition, state) {
-  if (transition == null || typeof transition !== 'object') {
-    return snapshotNativeActionValue(transition, 'tokenTransition', state);
-  }
-  let isArray;
-  try {
-    isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition);
-  } catch (error) {
-    nativeActionInputFailure('tokenTransition', 'record_reflection_failed', error);
-  }
-  if (isArray) return snapshotNativeActionValue(transition, 'tokenTransition', state);
-  const snapshot = {};
-  for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_TRANSITION_FIELDS.length; fieldIndex += 1) {
-    const field = NATIVE_TOKEN_TRANSITION_FIELDS[fieldIndex];
-    let descriptor;
-    try {
-      descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(transition, field);
-    } catch (error) {
-      nativeActionInputFailure('tokenTransition.' + field, 'descriptor_reflection_failed', error);
-    }
-    if (!descriptor) continue;
-    if (!nativeSnapshotHasOwn(descriptor, 'value')) {
-      nativeActionInputFailure('tokenTransition.' + field, 'accessor');
-    }
-    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(snapshot, field, {
-      value: snapshotNativeActionValue(
-        descriptor.value, 'tokenTransition.' + field, state
-      ),
-      writable: true,
-      enumerable: true,
-      configurable: true
-    });
-  }
-  return snapshot;
-}
-
 const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;
 const NATIVE_ACTION_SNAPSHOT_MAX_NODES = 2048;
 const NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS = 128;
@@ -2222,7 +2186,10 @@ function snapshotNativeActionData(action) {
     if (!nativeSnapshotHasOwn(tokenDescriptor, 'value')) {
       nativeActionInputFailure('tokenTransition', 'accessor');
     }
-    tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value, nestedSnapshotState);
+    // Keep the source token record attached only until the shared transaction
+    // contract captures and confirms its six own-data fields. It is replaced
+    // with the detached validated ledger before resolver dispatch.
+    tokenTransition = tokenDescriptor.value;
   }
 
   // resourceTransition is another nested caller-owned record. Capture only
@@ -2782,6 +2749,27 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       nativeSnapshotHasOwn(action.skill, 'cost')
     );
     NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({ action, transition: token });
+
+    // The shared validator has now confirmed the original source read set
+    // against the exact normalized Native settlement. Do not let a resolver
+    // observe the caller-owned record (or its Proxy traps) after preflight.
+    const detachedActionTokenTransition = {};
+    for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_TRANSITION_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_TOKEN_TRANSITION_FIELDS[fieldIndex];
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(detachedActionTokenTransition, field, {
+        value: token[field],
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    }
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(action, 'tokenTransition', {
+      value: detachedActionTokenTransition,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
