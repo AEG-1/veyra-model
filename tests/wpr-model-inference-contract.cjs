@@ -490,23 +490,36 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 assert.equal(hostileErrorGetterCalls, 0,
   'snapshot error normalization must not execute properties on a caller-thrown object');
 
-// A Proxy reflection callback must not be able to poison an Array intrinsic
-// and have the WPR snapshot invoke it before the model trust boundary returns.
+// Proxy reflection can execute page code in this same realm. Poison an Array
+// validator, an Array iterator, and Function#call together: no untrusted mutation
+// may reach the snapshot's validation or the caller after it rejects the input.
 {
-  const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
-  let poisonedSomeCalls = 0;
+  const poisonTargets = [
+    { target: Array.prototype, key: 'some' },
+    { target: Array.prototype, key: Symbol.iterator },
+    { target: Function.prototype, key: 'call' }
+  ];
+  for (let index = 0; index < poisonTargets.length; index += 1) {
+    poisonTargets[index].original = Object.getOwnPropertyDescriptor(
+      poisonTargets[index].target, poisonTargets[index].key
+    );
+  }
+  let poisonedIntrinsicCalls = 0;
   let snapshotError = null;
   const intrinsicPoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
     ownKeys(target) {
-      Object.defineProperty(Array.prototype, 'some', {
-        value() {
-          poisonedSomeCalls += 1;
-          throw new Error('poisoned Array.prototype.some must never run');
-        },
-        enumerable: originalSome.enumerable,
-        configurable: originalSome.configurable,
-        writable: originalSome.writable
-      });
+      for (let index = 0; index < poisonTargets.length; index += 1) {
+        const entry = poisonTargets[index];
+        Object.defineProperty(entry.target, entry.key, {
+          value() {
+            poisonedIntrinsicCalls += 1;
+            throw new Error('poisoned same-realm intrinsic must never run');
+          },
+          enumerable: entry.original.enumerable,
+          configurable: entry.original.configurable,
+          writable: entry.original.writable
+        });
+      }
       return Reflect.ownKeys(target);
     }
   });
@@ -520,12 +533,15 @@ assert.equal(hostileErrorGetterCalls, 0,
   } catch (error) {
     snapshotError = error;
   } finally {
-    Object.defineProperty(Array.prototype, 'some', originalSome);
+    for (let index = 0; index < poisonTargets.length; index += 1) {
+      const entry = poisonTargets[index];
+      Object.defineProperty(entry.target, entry.key, entry.original);
+    }
   }
   assert.equal(snapshotError?.code, 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
     'intrinsic mutation during caller-owned reflection must fail closed at the snapshot boundary');
-  assert.equal(poisonedSomeCalls, 0,
-    'the snapshot and its error path must not call a same-realm intrinsic after a Proxy poisons it');
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'the snapshot and its error path must not dispatch through poisoned Array or Function intrinsics');
 }
 
 let providerOutputGetterCalls = 0;
