@@ -3799,7 +3799,7 @@ function stunStatusFailure(reason) {
   throw error;
 }
 
-function inspectStunStatus(target) {
+function inspectStunStatus(target, preflightDescriptor = null) {
   let descriptor;
   try {
     descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'stunTurns');
@@ -3811,11 +3811,19 @@ function inspectStunStatus(target) {
     stunStatusFailure('accessor');
   }
   if (descriptor.writable !== true) stunStatusFailure('not_writable');
-  const turns = descriptor.value;
+  // The Engine may supply an earlier exact own-data snapshot for a recipient
+  // whose proc can commit after other exchange effects. Do not silently adopt
+  // a later descriptor as a new Stun baseline.
+  if (preflightDescriptor !== null
+      && !sameOwnerTurnOwnDataDescriptor(descriptor, preflightDescriptor)) {
+    stunStatusFailure('source_changed_after_preflight');
+  }
+  const capturedDescriptor = preflightDescriptor ?? descriptor;
+  const turns = capturedDescriptor.value;
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     stunStatusFailure('invalid_value');
   }
-  return { turns, descriptor: { ...descriptor } };
+  return { turns, descriptor: { ...capturedDescriptor } };
 }
 
 function writeStunTurns(target, beforeDescriptor, nextTurns) {
@@ -3894,14 +3902,14 @@ function writeStunTurns(target, beforeDescriptor, nextTurns) {
   }
 }
 
-function addStun(target, turns = 1) {
+function addStun(target, turns = 1, preflightDescriptor = null) {
   assertRealCombatantTarget(target, 'Stun');
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     // Keep the existing public diagnostic and its Engine proc-preflight
     // precedence while excluding clocks that cannot be decremented exactly.
     throw new TypeError('Stun duration must be a positive integer');
   }
-  const current = inspectStunStatus(target);
+  const current = inspectStunStatus(target, preflightDescriptor);
   const nextTurns = EFFECTS_MATH_MAX(current.turns, turns);
   writeStunTurns(target, current.descriptor, nextTurns);
   return nextTurns;
