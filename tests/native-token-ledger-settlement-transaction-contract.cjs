@@ -848,28 +848,13 @@ function noMutationResolver({ state }) {
       testCase.field + ': the test must exercise initial capture and later descriptor revalidation');
   }
 
-  // A later source descriptor can mutate an earlier field during the same
-  // readiness pass. The second read of gain changes backing cost after cost
-  // was captured; the final reverse-order read-set check must reject it.
+  // A later source descriptor can mutate an earlier field during readiness,
+  // after the prepared transition and source cost were both captured. The
+  // final descriptor confirmation must reject the late cost publication.
   {
     const rawLedger = { ...supplied.tokenTransition };
-    let gainDescriptorReads = 0;
-    const crossFieldLedger = new Proxy(rawLedger, {
-      getOwnPropertyDescriptor(target, field) {
-        if (field === 'gain') {
-          gainDescriptorReads += 1;
-          if (gainDescriptorReads === 2) {
-            const currentCost = Reflect.getOwnPropertyDescriptor(target, 'cost');
-            Reflect.defineProperty(target, 'cost', { ...currentCost, value: 6 });
-          }
-        }
-        return Reflect.getOwnPropertyDescriptor(target, field);
-      }
-    });
-    const crossFieldAction = structuredClone(supplied);
-    crossFieldAction.tokenTransition = crossFieldLedger;
     const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
-      transition: crossFieldLedger,
+      transition: rawLedger,
       skillName: 'Heal',
       canonicalCost: 5,
       suppliedSkillCost: 5,
@@ -880,16 +865,32 @@ function noMutationResolver({ state }) {
     });
     assert.equal(prepared.cost, 5,
       'preparation must retain the first valid source cost before readiness rechecks it');
+    let gainDescriptorReads = 0;
+    const crossFieldLedger = new Proxy(rawLedger, {
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'gain') {
+          gainDescriptorReads += 1;
+          if (gainDescriptorReads === 1) {
+            const currentCost = Reflect.getOwnPropertyDescriptor(target, 'cost');
+            Reflect.defineProperty(target, 'cost', { ...currentCost, value: 6 });
+          }
+        }
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      }
+    });
+    const crossFieldAction = structuredClone(supplied);
+    crossFieldAction.tokenTransition = crossFieldLedger;
     assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
       action: crossFieldAction,
       transition: prepared
     }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === 'tokenTransition.cost'
-      && error.reason === 'prepared_transition_mismatch',
-    'the source/prepared transition binding rejects cost drift before read-set confirmation');
-    assert.equal(gainDescriptorReads >= 2, true,
-      'the cross-field Proxy mutation must happen during the readiness snapshot');
-
+      && error.field === 'action.tokenTransition.cost'
+      && error.reason === 'source_changed_during_snapshot',
+    'the final source descriptor confirmation rejects a cost changed during readiness');
+    assert.equal(gainDescriptorReads >= 1, true,
+      'the cost mutation must occur in the validator source-read-set traversal');
+    assert.equal(rawLedger.cost, 6,
+      'the adversarial callback must publish the changed own-data cost');
     // Native also validates its original source record before resolver dispatch.
     // The decision receipt and working actor must agree at nine tokens so the
     // cross-field mutation, not a stale-balance preflight, is the first failure.
