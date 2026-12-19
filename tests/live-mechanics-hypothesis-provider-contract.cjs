@@ -2729,8 +2729,8 @@ const repeatedPoisonEvidence = {
     logId, kind: 'status', hasDetails: true, hasFormula: true
   })),
   effectObservations: [
-    poisonObservation,
-    { ...poisonObservation, logId: 42, durationFullTurns: 5 }
+    { ...poisonObservation, durationFullTurns: 5 },
+    { ...poisonObservation, logId: 42, durationFullTurns: 2 }
   ]
 };
 const repeatedPoison = buildLiveMechanicsHypothesisSet({
@@ -2764,8 +2764,8 @@ const repeatedBleedEvidence = {
     logId, kind: 'status', hasDetails: true, hasFormula: true
   })),
   effectObservations: [
-    bleedObservation,
-    { ...bleedObservation, logId: 43, durationFullTurns: 5 }
+    { ...bleedObservation, durationFullTurns: 5 },
+    { ...bleedObservation, logId: 43, durationFullTurns: 2 }
   ]
 };
 const repeatedBleed = buildLiveMechanicsHypothesisSet({
@@ -2816,8 +2816,8 @@ const repeatedBurnEvidence = {
     logId, kind: 'status', hasDetails: true, hasFormula: true
   })),
   effectObservations: [
-    burnObservation,
-    { ...burnObservation, logId: 44, durationFullTurns: 4 }
+    { ...burnObservation, durationFullTurns: 4 },
+    { ...burnObservation, logId: 44, durationFullTurns: 2 }
   ]
 };
 const repeatedBurn = buildLiveMechanicsHypothesisSet({
@@ -2846,6 +2846,56 @@ assert.deepEqual(repeatedBurn.scenarios.map(row => ({
   { option: 'outgoing-penalty-cleansed-clock-remains', burn: [4, false, false],
     evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] }
 ], 'repeated Burn events preserve all refs and the full clock/penalty tuple envelope');
+
+
+// The multi-event upper-envelope patches remain in the maintained Engine
+// state shape. Tick damage and recipient owner-end clock movement are still
+// executed only by Effects, not by a test-only status reducer.
+{
+  const poisonWorld = repeatedPoison.scenarios.find(row =>
+    row.initialState.find(unit => unit.id === 'warrior-2').poisonTurns === 5);
+  const poisonActor = effects.makeCombatant({
+    id: 'warrior-2', side: 'ally', maxHP: 1000, hp: 1000,
+    poisonTurns: poisonWorld.initialState.find(unit => unit.id === 'warrior-2').poisonTurns
+  });
+  const poisonStart = effects.tickStartOfOwnerTurn(poisonActor);
+  assert.equal(poisonStart.find(event => event.tag === 'poison_tick')?.dealt, 10);
+  effects.advanceOwnerTurn(poisonActor);
+  assert.equal(poisonActor.poisonTurns, 4);
+
+  const bleedWorld = repeatedBleed.scenarios.find(row => {
+    const unit = row.initialState.find(candidate => candidate.id === 'warrior-2');
+    return unit.bleedStacks === 3 && unit.bleedTurns === 5;
+  });
+  const bleedState = bleedWorld.initialState.find(unit => unit.id === 'warrior-2');
+  const bleedActor = effects.makeCombatant({
+    id: 'warrior-2', side: 'ally', maxHP: 1000, hp: 1000,
+    bleedStacks: bleedState.bleedStacks, bleedTurns: bleedState.bleedTurns
+  });
+  const bleedStart = effects.tickStartOfOwnerTurn(bleedActor);
+  assert.equal(bleedStart.find(event => event.tag === 'bleed_tick')?.dealt, 30);
+  effects.advanceOwnerTurn(bleedActor);
+  assert.equal(bleedActor.bleedTurns, 4);
+  assert.equal(bleedActor.bleedStacks, 3);
+
+  const burnWorld = repeatedBurn.scenarios.find(row => {
+    const unit = row.initialState.find(candidate => candidate.id === 'warrior-2');
+    return unit.burnTurns === 4 && unit.burnDamagePenaltyActive === true
+      && unit.burnActionPending === false;
+  });
+  const burnState = burnWorld.initialState.find(unit => unit.id === 'warrior-2');
+  const burnActor = effects.makeCombatant({
+    id: 'warrior-2', side: 'ally', maxHP: 1000, hp: 1000,
+    burnTurns: burnState.burnTurns,
+    burnDamagePenaltyActive: burnState.burnDamagePenaltyActive,
+    burnActionPending: burnState.burnActionPending
+  });
+  const burnStart = effects.tickStartOfOwnerTurn(burnActor);
+  assert.equal(burnStart.find(event => event.tag === 'burn_tick')?.dealt, 10);
+  effects.advanceOwnerTurn(burnActor);
+  assert.equal(burnActor.burnTurns, 3);
+  assert.equal(burnActor.burnDamagePenaltyActive, true);
+}
 
 
 // A partial source projection is not the same as explicit absence. An own
