@@ -122,7 +122,7 @@ function assertForecastIntrinsicIntegrity() {
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && FORECAST_REFLECT_APPLY(
-    FORECAST_NUMBER_IS_FINITE, Number, [value]
+    FORECAST_NUMBER_IS_FINITE, FORECAST_GLOBAL_NUMBER, [value]
   );
 }
 
