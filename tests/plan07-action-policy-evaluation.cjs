@@ -3479,10 +3479,12 @@ try {
       source: 'pvp_battle_state.php',
       temporalScope: 'current_same_response_roster_snapshot',
       profileStage: 'current_effective_combat_channels',
-      matchId: 'private-match-id-must-not-project',
-      turnNo: 7,
-      lastLogId: 91,
-      actorUnitKey: 'private-unit-key-must-not-project',
+      matchId: Object.prototype.hasOwnProperty.call(profileOptions, 'matchId')
+        ? profileOptions.matchId : 'private-match-id-must-not-project',
+      turnNo: Object.prototype.hasOwnProperty.call(profileOptions, 'turnNo') ? profileOptions.turnNo : 7,
+      lastLogId: Object.prototype.hasOwnProperty.call(profileOptions, 'lastLogId') ? profileOptions.lastLogId : 91,
+      actorUnitKey: Object.prototype.hasOwnProperty.call(profileOptions, 'actorUnitKey')
+        ? profileOptions.actorUnitKey : 'private-unit-key-must-not-project',
       actorSide: profileActorSide,
       status: complete ? 'complete' : 'incomplete',
       combatStatChannelsComplete: complete,
@@ -3592,6 +3594,27 @@ try {
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreKnown, 0);
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreUninspectable, 1);
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreFractionOfMaxHP, 0);
+  }
+
+  // The same-response profile envelope requires a typed match, turn, log
+  // cursor and actor-row key. An incomplete/ill-typed envelope must not turn
+  // otherwise numeric sourceFieldStates into trusted owner-private features.
+  for (const invalidIdentity of [
+    { matchId: '' },
+    { turnNo: -1 },
+    { lastLogId: '91' },
+    { actorUnitKey: '' }
+  ]) {
+    const invalidIdentityObservation = makeR244Observation({}, invalidIdentity);
+    const invalidIdentityRow = invalidIdentityObservation.units.find(row =>
+      row.ref === invalidIdentityObservation.perspective.actorRef);
+    assert.equal(invalidIdentityRow.actorPrivateProfile.provenance,
+      'invalid_r244_profile_uninspectable');
+    const invalidIdentityFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      invalidIdentityObservation, r244AttackCandidate
+    );
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreKnown, 0);
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreUninspectable, 1);
   }
 
   const r244UnknownObservation = makeR244Observation({
