@@ -3936,8 +3936,17 @@ try {
       configSha256: PolicyRuntime.MODEL_SHA256
     },
     rootCount: 2,
-    selection: { attemptCount: 2 }
+    selection: {
+      attemptCount: 2,
+      selectedCount: 2,
+      observedSynchronousOutcomeCount: 2,
+      outOfSetCount: 0,
+      invalidSelectionCount: 0,
+      asyncCount: 0,
+      failureCount: 0
+    }
   };
+  syntheticResearchResult.evaluation.decisionBaselines = [pairedR455Summary];
   const syntheticResearchRun = {
     schema: OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
     featureSchema: OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
@@ -3957,6 +3966,28 @@ try {
   assert.equal(explicitPrivateRuntime.productionSubmissionEligible, false);
   assert.equal(explicitPrivateRuntime.policySelectorOptions.chooseMove, explicitPrivateRuntime.chooseMove);
   assert.equal(explicitPrivateRuntime.policy.id, 'veyra.r244.owner_private_action_value');
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: {
+        ...pairedR455Summary,
+        policy: { ...pairedR455Summary.policy, version: 'R455-stale' }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects a baseline artifact with a stale public R455 version'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: {
+        ...pairedR455Summary,
+        selection: { ...pairedR455Summary.selection, selectedCount: 1 }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects a baseline that attempted every root but did not legally select on every root'
+  );
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
     'the opt-in research runtime cannot replace the frozen public R455 model');
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
