@@ -2704,7 +2704,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.baseDamageMultiplier) skillRiderMultiplier *= riders.baseDamageMultiplier;
   if (riders.perDebuffMultiplier) {
     let countedDebuffs = Math.min(riders.maxDebuffStacks || 3, debuffCount);
-    const ownCondemn = (targetMarksByUnit.get(defender) || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
+    let ownCondemn = false;
+    const defenderTargetMarkRows = targetMarksByUnit.get(defender);
+    if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
+      for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
+        const mark = defenderTargetMarkRows[markIndex];
+        if (mark && mark.applierId === attackerRead.id && mark.source === 'Condemn') {
+          ownCondemn = true;
+          break;
+        }
+      }
+    }
     if (resolveCombatClass(attackerRead) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
     skillRiderMultiplier *= 1 + riders.perDebuffMultiplier * countedDebuffs;
   }
@@ -2731,8 +2741,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     outgoingSkillMultiplier *= 2 - hpBeforeCost / attackerRead.maxHP;
   }
 
-  const currentMarks = (targetMarksByUnit.get(defender) || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
-  const markMultiplier = currentMarks.reduce((v, m) => v * (m.multiplier || 1), 1);
+  const currentMarks = [];
+  const defenderTargetMarkRows = targetMarksByUnit.get(defender);
+  if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
+    for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
+      const mark = defenderTargetMarkRows[markIndex];
+      if (mark && mark.applierId === attackerRead.id && mark.turns > 0) {
+        currentMarks[currentMarks.length] = mark;
+      }
+    }
+  }
+  let markMultiplier = 1;
+  for (let markIndex = 0; markIndex < currentMarks.length; markIndex += 1) {
+    markMultiplier *= currentMarks[markIndex].multiplier || 1;
+  }
 
   const damage = deterministicDamage({
     targetBase: targetBaseForSkill,
@@ -3853,10 +3875,30 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   for (const u of allCombatants) {
     const targetMarkRows = targetMarksByUnit.get(u);
-    if (Array.isArray(targetMarkRows)) {
-      u.targetMarks = targetMarkRows.filter(m => m.applierId !== attackerRead.id);
+    if (ENGINE_ARRAY_IS_ARRAY(targetMarkRows)) {
+      const remainingTargetMarks = [];
+      for (let markIndex = 0; markIndex < targetMarkRows.length; markIndex += 1) {
+        const mark = targetMarkRows[markIndex];
+        if (mark.applierId !== attackerRead.id) {
+          remainingTargetMarks[remainingTargetMarks.length] = mark;
+        }
+      }
+      u.targetMarks = remainingTargetMarks;
+      targetMarksByUnit.set(u, remainingTargetMarks);
     }
   }
+  const appendDefenderTargetMark = mark => {
+    const sourceRows = targetMarksByUnit.get(defender);
+    const nextRows = [];
+    if (ENGINE_ARRAY_IS_ARRAY(sourceRows)) {
+      for (let markIndex = 0; markIndex < sourceRows.length; markIndex += 1) {
+        nextRows[nextRows.length] = sourceRows[markIndex];
+      }
+    }
+    nextRows[nextRows.length] = mark;
+    defender.targetMarks = nextRows;
+    targetMarksByUnit.set(defender, nextRows);
+  };
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
   switch (sk.name) {
     case 'Taunt': {
@@ -3954,12 +3996,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   if (riders.applyNextCasterActionMark && defender.alive) {
-    defender.targetMarks = defender.targetMarks || [];
-    defender.targetMarks.push({ applierId: attacker.id, multiplier: 1 + riders.applyNextCasterActionMark, turns: 1, source: sk.name });
+    appendDefenderTargetMark({
+      applierId: attackerRead.id,
+      multiplier: 1 + riders.applyNextCasterActionMark,
+      turns: 1,
+      source: sk.name
+    });
   }
-  if (resolveCombatClass(attacker) === 'Inquisitor' && fullResource && defender.alive) {
-    defender.targetMarks = defender.targetMarks || [];
-    defender.targetMarks.push({ applierId: attacker.id, multiplier: 1.15, turns: 1, source: 'Condemn' });
+  if (resolveCombatClass(attackerRead) === 'Inquisitor' && fullResource && defender.alive) {
+    appendDefenderTargetMark({
+      applierId: attackerRead.id,
+      multiplier: 1.15,
+      turns: 1,
+      source: 'Condemn'
+    });
   }
 
   // Track only this Engine transaction's verified Stun commits. Subsequent
