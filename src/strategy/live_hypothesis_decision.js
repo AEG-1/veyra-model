@@ -1,5 +1,7 @@
 'use strict';
 
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
+
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 
@@ -540,6 +542,8 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedScenarioTokenTransitionPolicy = new WeakMap();
 const trustedBuiltScenarioTokenTransitionPolicy = new WeakMap();
+const trustedHypothesisSetNativeDecisionKeys = new WeakMap();
+const EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS = Object.freeze([]);
 const trustedHypothesisSets = new WeakSet();
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
@@ -557,7 +561,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   return LIVE_PROVIDER_OBJECT_FREEZE(value);
 }
 
- function engineAssumptionsFromTrustedTrace(trace) {
+ function engineAssumptionsFromTrustedTrace(trace, nativeHypothesisOnlyTokenCandidates = []) {
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) {
     throw new TypeError('trusted hypothesis trace must be an array');
   }
@@ -597,8 +601,9 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         }
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
-            || Object.keys(policy).sort().join('|')
-              !== 'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+            || !['actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey']
+              .includes(Object.keys(policy).sort().join('|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
@@ -608,8 +613,34 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || !['canonical', 'free_proc'].includes(policy.costMode)
             || !['before_action', 'after_action'].includes(policy.costPhase)
             || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
-            || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
+            || typeof policy.gainOnlyIfActorAlive !== 'boolean'
+            || (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true)
+            || (policy.hypothesisOnlyCandidate === true
+              && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
+                || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true
+                || typeof policy.nativeDecisionKey !== 'string'
+                || !liveProviderStringTrim(policy.nativeDecisionKey)
+                || policy.nativeDecisionKey.length > 1024))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
+        }
+        if (policy.hypothesisOnlyCandidate === true) {
+          let exactNativeCandidateFound = false;
+          if (LIVE_EMPTY_ARRAY_IS_ARRAY(nativeHypothesisOnlyTokenCandidates)) {
+            for (let candidateIndex = 0;
+              candidateIndex < nativeHypothesisOnlyTokenCandidates.length; candidateIndex += 1) {
+              const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
+              if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+                candidate, policy.actorId, undefined, undefined, policy.canonicalCost,
+                policy.nativeDecisionKey)
+                  && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
+                exactNativeCandidateFound = true;
+                break;
+              }
+            }
+          }
+          if (!exactNativeCandidateFound) {
+            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
+          }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
           actorId: policy.actorId,
@@ -618,7 +649,11 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           costMode: policy.costMode,
           costPhase: policy.costPhase,
           gainMode: policy.gainMode,
-          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive
+          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive,
+          ...(policy.hypothesisOnlyCandidate === true ? {
+            hypothesisOnlyCandidate: true,
+            nativeDecisionKey: policy.nativeDecisionKey
+          } : {})
         });
         continue;
       }
@@ -652,6 +687,15 @@ function resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario) {
     throw new TypeError('token transition policy requires an exact scenario issued by the maintained live hypothesis scorer');
   }
   return liveProviderWeakMapGet(trustedScenarioTokenTransitionPolicy, scenario);
+}
+
+function getTrustedHypothesisSetNativeDecisionKeys(hypothesisSet) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null
+      || !liveProviderWeakMapHas(trustedHypothesisSetNativeDecisionKeys, hypothesisSet)) {
+    return EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS;
+  }
+  return liveProviderWeakMapGet(trustedHypothesisSetNativeDecisionKeys, hypothesisSet);
 }
 
 
@@ -2049,7 +2093,8 @@ function buildLiveHypothesisSet({
   sourceCursor,
   hypothesisGroups,
   unmodeledMechanics = [],
-  maxScenarioCount = 64
+  maxScenarioCount = 64,
+  nativeHypothesisOnlyTokenCandidates = []
 } = {}) {
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(matchId)) || LIVE_EMPTY_NUMBER(matchId) < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(turnNo)) || LIVE_EMPTY_NUMBER(turnNo) < 0
@@ -2256,7 +2301,9 @@ function buildLiveHypothesisSet({
       hypothesisOnly: true,
       hypothesisTrace: trace
     };
-    const engineAssumptions = engineAssumptionsFromTrustedTrace(trace);
+    const engineAssumptions = engineAssumptionsFromTrustedTrace(
+      trace, nativeHypothesisOnlyTokenCandidates
+    );
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, engineAssumptions.aegisOverkillPolicy
     );
@@ -2362,6 +2409,22 @@ function buildLiveHypothesisSet({
     },
     scenarios
   };
+  const nativeDecisionKeys = [];
+  for (let scenarioIndex = 0; scenarioIndex < scenarios.length; scenarioIndex += 1) {
+    const tokenPolicy = liveProviderWeakMapGet(
+      trustedBuiltScenarioTokenTransitionPolicy, scenarios[scenarioIndex]
+    );
+    if (tokenPolicy?.hypothesisOnlyCandidate === true
+        && !liveProviderArrayIncludes(nativeDecisionKeys, tokenPolicy.nativeDecisionKey)) {
+      nativeDecisionKeys[nativeDecisionKeys.length] = tokenPolicy.nativeDecisionKey;
+    }
+  }
+  if (nativeDecisionKeys.length > 1) {
+    throw new TypeError('one live hypothesis set cannot combine conditional Native candidates from different decisions');
+  }
+  trustedHypothesisSetNativeDecisionKeys.set(
+    hypothesisSet, LIVE_PROVIDER_OBJECT_FREEZE(nativeDecisionKeys)
+  );
   trustedHypothesisSets.add(hypothesisSet);
   return freezeHypothesisGraph(hypothesisSet);
 }
@@ -3010,6 +3073,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
   }
   const excludedSkillDispositions = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
   const excludedSkillNames = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
+  let hypothesisOnlyTokenCandidateCount = 0;
   for (let index = 0; index < dispositionCount; index += 1) {
     const reportEntry = ownArrayValue(report, index);
     if (!reportEntry.valid || !reportEntry.value || typeof reportEntry.value !== 'object'
@@ -3038,13 +3102,34 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
       && row.evidence.inventoryEvidence?.complete === true
       && row.evidence.inventoryEvidence.actorId === actorId
       && row.evidence.inventoryEvidence.decisionKey === decisionKey;
+    const actionEnvelopeBindingCount = callbacks && typeof callbacks === 'object'
+      && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
+      ? ownArrayLength(callbacks.actionEnvelopes) : null;
+    let actionEnvelopeBindingsValid = actionEnvelopeBindingCount !== null;
+    for (let bindingIndex = 0; bindingIndex < (actionEnvelopeBindingCount || 0); bindingIndex += 1) {
+      const bindingEntry = ownArrayValue(callbacks.actionEnvelopes, bindingIndex);
+      if (!bindingEntry.valid
+          || !callbackBindingIsCurrent(bindingEntry.value, 'actionEnvelopeProvider')) {
+        actionEnvelopeBindingsValid = false;
+        break;
+      }
+    }
+    const conditionalTokenCandidateDisposition = row.reasonCode === 'token_affordability_blocked'
+      && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(row.hypothesisOnlyTokenCandidateCount)
+      && row.hypothesisOnlyTokenCandidateCount > 0
+      && row.hypothesisOnlyTokenCandidateCount === row.targetCandidateCount
+      && row.evidence?.candidatePool === 'Native-issued-simulator-only; never part of the ordinary legal-action set'
+      && row.evidence?.nonTokenGates === 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+      && isEmptyArray(row.envelopeRejections)
+      && actionEnvelopeBindingCount === row.targetCandidateCount
+      && actionEnvelopeBindingsValid;
     const callbackBindingsComplete = callbacks && typeof callbacks === 'object'
       && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
       && (callbacks.availability === null
         || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
       && (callbacks.target === null
         || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-      && isEmptyArray(callbacks.actionEnvelopes);
+      && (isEmptyArray(callbacks.actionEnvelopes) || conditionalTokenCandidateDisposition);
     if (row.status !== 'excluded'
         || !isNonEmptyString(row.reasonCode)
         || !isNonEmptyString(row.reason)
@@ -3057,6 +3142,9 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
         || row.outcomeStatus === 'unresolved'
         || (!callbackBindingsComplete && !callbackFreeInventoryExclusion)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
+    }
+    if (conditionalTokenCandidateDisposition) {
+      hypothesisOnlyTokenCandidateCount += row.hypothesisOnlyTokenCandidateCount;
     }
     LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {
       value: skillName, enumerable: true, configurable: true, writable: true
@@ -3076,6 +3164,18 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     }
     if (!found) return incomplete('native_skill_disposition_inventory_mismatch');
   }
+  const declaredHypothesisOnlyTokenCandidates = ownArrayLength(metadata.hypothesisOnlyTokenCandidates);
+  // Older, ordinary Native metadata fixtures predate the opt-in sidecar field.
+  // Treat an absent declaration as an empty pool only when the independently
+  // validated disposition report also proves that no conditional candidate
+  // was retained. Any non-empty conditional disposition still requires the
+  // explicit Native-issued sidecar inventory.
+  if ((declaredHypothesisOnlyTokenCandidates === null
+        && hypothesisOnlyTokenCandidateCount !== 0)
+      || (declaredHypothesisOnlyTokenCandidates !== null
+        && declaredHypothesisOnlyTokenCandidates !== hypothesisOnlyTokenCandidateCount)) {
+    return incomplete('native_hypothesis_only_token_candidate_inventory_mismatch');
+  }
   return {
     status: 'explicit_complete_native_empty_set',
     actorId,
@@ -3088,7 +3188,8 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     dispositionCount,
     excludedSkillNames,
     excludedSkillDispositions,
-    unresolvedSkillCount: 0
+    unresolvedSkillCount: 0,
+    hypothesisOnlyTokenCandidateCount
   };
 }
 
@@ -3814,5 +3915,6 @@ module.exports = {
   candidateExecutionIdentity,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
-  resolveTrustedHypothesisScenarioTokenTransitionPolicy
+  resolveTrustedHypothesisScenarioTokenTransitionPolicy,
+  getTrustedHypothesisSetNativeDecisionKeys
 };
