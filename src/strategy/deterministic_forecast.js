@@ -10,6 +10,17 @@ const FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescrip
 const FORECAST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const FORECAST_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const FORECAST_REFLECT_APPLY = Reflect.apply;
+const FORECAST_ARRAY_MAP = Array.prototype.map;
+const FORECAST_ARRAY_FILTER = Array.prototype.filter;
+const FORECAST_ARRAY_FOR_EACH = Array.prototype.forEach;
+const FORECAST_ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
+const FORECAST_MAP_GET = Map.prototype.get;
+const FORECAST_MAP_HAS = Map.prototype.has;
+const FORECAST_MAP_SET = Map.prototype.set;
+const FORECAST_MAP_ITERATOR = Map.prototype[Symbol.iterator];
+const FORECAST_SET_ADD = Set.prototype.add;
+const FORECAST_SET_HAS = Set.prototype.has;
+const FORECAST_NUMBER_IS_FINITE = Number.isFinite;
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
 
@@ -47,8 +58,32 @@ const MECHANIC_STATE_TYPES = Object.freeze({
   burnActionPending: 'boolean'
 });
 
+function assertForecastIntrinsicIntegrity() {
+  if (Object.getOwnPropertyDescriptor !== FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+      || Object.getPrototypeOf !== FORECAST_OBJECT_GET_PROTOTYPE_OF
+      || Object.prototype.hasOwnProperty !== FORECAST_OBJECT_HAS_OWN_PROPERTY
+      || Reflect.apply !== FORECAST_REFLECT_APPLY
+      || Array.prototype.map !== FORECAST_ARRAY_MAP
+      || Array.prototype.filter !== FORECAST_ARRAY_FILTER
+      || Array.prototype.forEach !== FORECAST_ARRAY_FOR_EACH
+      || Array.prototype[Symbol.iterator] !== FORECAST_ARRAY_ITERATOR
+      || Map.prototype.get !== FORECAST_MAP_GET
+      || Map.prototype.has !== FORECAST_MAP_HAS
+      || Map.prototype.set !== FORECAST_MAP_SET
+      || Map.prototype[Symbol.iterator] !== FORECAST_MAP_ITERATOR
+      || Set.prototype.add !== FORECAST_SET_ADD
+      || Set.prototype.has !== FORECAST_SET_HAS
+      || Number.isFinite !== FORECAST_NUMBER_IS_FINITE) {
+    const error = new TypeError('Deterministic forecast caller mutated captured runtime intrinsics');
+    error.code = 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED';
+    throw error;
+  }
+}
+
 function isFiniteNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === 'number' && FORECAST_REFLECT_APPLY(
+    FORECAST_NUMBER_IS_FINITE, Number, [value]
+  );
 }
 
 function defenderOptionalInputFailure(field, reason) {
@@ -64,22 +99,31 @@ function defenderOptionalInputFailure(field, reason) {
 // primitive numbers. Do not invoke getters or consume inherited profile data.
 function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
   let descriptor;
+  assertForecastIntrinsicIntegrity();
   try {
     descriptor = FORECAST_REFLECT_APPLY(
       FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [defender, field]
     );
-  } catch (_reflectionError) {
+  } catch (reflectionError) {
+    assertForecastIntrinsicIntegrity();
+    if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
     defenderOptionalInputFailure(field, 'reflection_failure');
   }
+  // The receiver can be a Proxy. Check global intrinsic identity immediately
+  // after its descriptor trap and before subsequent forecast/Engine work.
+  assertForecastIntrinsicIntegrity();
   if (descriptor === undefined) {
     let prototype;
     try {
       prototype = FORECAST_REFLECT_APPLY(
         FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [defender]
       );
-    } catch (_reflectionError) {
+    } catch (reflectionError) {
+      assertForecastIntrinsicIntegrity();
+      if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
       defenderOptionalInputFailure(field, 'reflection_failure');
     }
+    assertForecastIntrinsicIntegrity();
     let depth = 0;
     while (prototype !== null) {
       if (depth >= 32) defenderOptionalInputFailure(field, 'prototype_chain_unbounded');
@@ -88,17 +132,23 @@ function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
         inherited = FORECAST_REFLECT_APPLY(
           FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [prototype, field]
         );
-      } catch (_reflectionError) {
+      } catch (reflectionError) {
+        assertForecastIntrinsicIntegrity();
+        if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
         defenderOptionalInputFailure(field, 'reflection_failure');
       }
+      assertForecastIntrinsicIntegrity();
       if (inherited !== undefined) defenderOptionalInputFailure(field, 'inherited_value');
       try {
         prototype = FORECAST_REFLECT_APPLY(
           FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [prototype]
         );
-      } catch (_reflectionError) {
+      } catch (reflectionError) {
+        assertForecastIntrinsicIntegrity();
+        if (reflectionError?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED') throw reflectionError;
         defenderOptionalInputFailure(field, 'reflection_failure');
       }
+      assertForecastIntrinsicIntegrity();
       depth += 1;
     }
     return { present: false, value: undefined };
@@ -404,6 +454,7 @@ function resolveDeterministicAttackPreview({
   const defenderResourceSnapshot = readOptionalDefenderNumber(defender, 'resource', { min: 0 });
   const defenderEvadeChance = defenderEvadeSnapshot.value;
   const defenderResource = defenderResourceSnapshot.value;
+  assertForecastIntrinsicIntegrity();
   const sk = getSkill(skill.name, skill);
   // Defender resource is consumed only by the Assassin default-evade formula.
   // Other classes, and Assassins with an own-data explicit evadeChance,
