@@ -5571,4 +5571,78 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   'each Engine settlement alternative must retain its exact same-response actor ledger reference');
 }
  
+// A source log row may be a Proxy. Its descriptor trap must not be able to
+// replace the page realm's hasOwnProperty/Number.isSafeInteger operations
+// before the provider decides whether the returned descriptor is data-backed.
+// An accessor logId is not an absent log row: the entire response batch is
+// withheld so action/status events cannot disappear from the evidence join.
+{
+  const originalHasOwn = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const originalSafeInteger = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  let poisonedHasOwnCalls = 0;
+  let poisonedSafeIntegerCalls = 0;
+  let logIdGetterCalls = 0;
+  const sourceLogRow = { kind: 'status', hasDetails: true, hasFormula: false };
+  Object.defineProperty(sourceLogRow, 'logId', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      logIdGetterCalls += 1;
+      return 54;
+    }
+  });
+  const hostileSourceLogRow = new Proxy(sourceLogRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'logId') {
+        Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+          ...originalHasOwn,
+          value() {
+            poisonedHasOwnCalls += 1;
+            return true;
+          }
+        });
+        Object.defineProperty(Number, 'isSafeInteger', {
+          ...originalSafeInteger,
+          value() {
+            poisonedSafeIntegerCalls += 1;
+            return true;
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...eventEvidence,
+        cursor: { ...eventEvidence.cursor, lastLogId: 54 },
+        logRows: [hostileSourceLogRow],
+        attackObservations: [],
+        effectObservations: [],
+        supportObservations: []
+      }
+    });
+  } finally {
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', originalHasOwn);
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeInteger);
+  }
+  assert.equal(result, null,
+    'an accessor-backed source log identity invalidates the batch instead of being silently dropped');
+  assert.equal(logIdGetterCalls, 0,
+    'source log descriptor validation must never invoke the accessor-backed logId');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'own-data validation must call the module-captured hasOwnProperty function');
+  assert.equal(poisonedSafeIntegerCalls, 0,
+    'source-log indexing must call the module-captured Number.isSafeInteger function');
+  assert.equal(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty').value,
+    originalHasOwn.value,
+    'the test restores the exact original hasOwnProperty function');
+  assert.equal(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger').value,
+    originalSafeInteger.value,
+    'the test restores the exact original Number.isSafeInteger function');
+}
+
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
