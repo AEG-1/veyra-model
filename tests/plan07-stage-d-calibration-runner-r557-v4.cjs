@@ -559,7 +559,7 @@ error => error.code === 'R495_V4_FOLD_ASSIGNMENT_INVALID');
 const metricRows = [];
 for (let cluster = 0; cluster < 12; cluster += 1) {
   for (let index = 0; index < 10; index += 1) {
-    const y = index < 2 + (cluster % 5) ? 1 : 0;
+    const y = index % 2;
     const p = [0.1, 0.2, 0.5, 0.9][(cluster + index) % 4];
     metricRows.push({ cluster: 'metric-root-' + cluster, y, p });
   }
@@ -595,8 +595,16 @@ assert.ok(separatedBootstrap.validReplicates >= 64);
 assert.equal(separatedBootstrap.intervals.calibrationIntercept, null);
 assert.equal(separatedBootstrap.intervals.calibrationSlope, null);
 
-const bootstrapA = Runner.clusterBootstrapIntervals(metricRows, 80);
-const bootstrapB = Runner.clusterBootstrapIntervals(metricRows, 80);
+const variedPrevalenceRows = [];
+for (let cluster = 0; cluster < 12; cluster += 1) {
+  for (let index = 0; index < 10; index += 1) {
+    const y = index < 2 + (cluster % 5) ? 1 : 0;
+    const p = [0.1, 0.2, 0.5, 0.9][(cluster + index) % 4];
+    variedPrevalenceRows.push({ cluster: 'varying-prevalence-root-' + cluster, y, p });
+  }
+}
+const bootstrapA = Runner.clusterBootstrapIntervals(variedPrevalenceRows, 80);
+const bootstrapB = Runner.clusterBootstrapIntervals(variedPrevalenceRows, 80);
 assert.deepEqual(bootstrapA, bootstrapB, 'cluster bootstrap must be deterministic');
 assert.equal(bootstrapA.requestedReplicates, 80);
 assert.ok(bootstrapA.validReplicates >= 64);
