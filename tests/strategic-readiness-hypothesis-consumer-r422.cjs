@@ -539,21 +539,68 @@ assert.deepEqual(noKnownBlockAny.blockedCandidateHandles, []);
 assert.equal(noKnownBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
 
 // The public DecisionKernel also exposes every surviving candidate in each
-// readiness interpretation, not only the unique winner. These are the same
-// robust mechanics-world scores, filtered by the unweighted readiness overlay.
-const rankedNoCooldownAction = {
+// readiness interpretation, not only the unique winner. Use two distinct but
+// state-equivalent ally recipients so the Heal execution keys are different
+// while the resulting mechanics-world scores are exactly tied.
+const tieBaselineState = baselineState.map(unit => ({ ...unit }));
+const matchingRecipient = tieBaselineState.find(unit => unit.id === 'recipient');
+tieBaselineState.push({
+  ...matchingRecipient,
+  id: 'recipient-2',
+  position: 3
+});
+const tieHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82501,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState: tieBaselineState,
+  sourceCursor: {
+    sinceLogId: 40,
+    lastLogId: 41,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [{
+    id: 'enemy-poison-clock',
+    rationale: 'The current response cursor does not expose the enemy poison duration.',
+    evidenceRefs: ['live-response:82501:log:41'],
+    options: [
+      {
+        id: 'no-poison',
+        assumption: 'No poison duration remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0 }]
+      },
+      {
+        id: 'one-turn',
+        assumption: 'One poison turn remains.',
+        evidenceClass: 'cross_source_inference',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1 }]
+      },
+      {
+        id: 'three-turns',
+        assumption: 'Three poison turns remain.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 3 }]
+      }
+    ]
+  }]
+});
+const rankedRecipientOne = {
   ...availableDescriptor,
-  // Keep the exact same Heal target/effect/cost while giving the second
-  // candidate a distinct execution identity. Readiness metadata is deliberately
-  // observational in descriptor_ignored, so these two rows must tie.
-  actionId: 'readiness-heal-self-equivalent'
+  actionId: 'readiness-heal-recipient-one',
+  targetId: 'recipient'
+};
+const rankedRecipientTwo = {
+  ...availableDescriptor,
+  actionId: 'readiness-heal-recipient-two',
+  targetId: 'recipient-2'
 };
 const rankingResult = Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings({
-  hypothesisSet,
+  hypothesisSet: tieHypothesisSet,
   actorId: 'actor',
-  legalActions: [positiveCooldown, rankedNoCooldownAction],
+  legalActions: [rankedRecipientOne, rankedRecipientTwo],
   candidateSetProvider: () => ({
-    legalActions: [positiveCooldown, rankedNoCooldownAction],
+    legalActions: [rankedRecipientOne, rankedRecipientTwo],
     complete: true
   }),
   policyOptions
