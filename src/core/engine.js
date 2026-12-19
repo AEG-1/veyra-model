@@ -67,10 +67,16 @@ function finalWishBurstWithAegis(target, protector, {
     return { ...finalWishBurst(target, { evaded, maxHPValue }),
       aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
   }
-  const resolvedMaxHP = maxHPValue === undefined ? target.maxHP : maxHPValue;
-  const incomingDamage = Number(resolvedMaxHP) * 0.02;
-  if (!Number.isFinite(incomingDamage) || incomingDamage < 0
-      || !Number.isFinite(Number(target.hp)) || !Number.isFinite(Number(protector.hp))
+  if (maxHPValue === undefined) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'missing_preflight_snapshot');
+  }
+  if (typeof maxHPValue !== 'number'
+      || !ENGINE_NUMBER_IS_FINITE(maxHPValue) || maxHPValue <= 0) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+  }
+  const incomingDamage = maxHPValue * 0.02;
+  if (!ENGINE_NUMBER_IS_FINITE(incomingDamage) || incomingDamage < 0
+      || !ENGINE_NUMBER_IS_FINITE(Number(target.hp)) || !ENGINE_NUMBER_IS_FINITE(Number(protector.hp))
       || target.hp < 0 || protector.hp < 0) {
     const error = new Error('Final Wish Aegis burst requires finite target HP and max-HP inputs');
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_STATE_INVALID';
