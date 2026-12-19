@@ -1307,7 +1307,243 @@ function normalizeWorldInventoryCoverage(value) {
   });
 }
 
-function candidateRowsForMatrix(evaluation, candidateCount) {
+function pairedTerminalPolicyKey(identity) {
+  return JSON.stringify([identity.id, identity.version, identity.configSha256.toLowerCase()]);
+}
+
+function buildPairedPolicyTerminalOutcomeComparisons({
+  cellSummaries,
+  expectedCellCount,
+  gridComplete,
+  receiptGridComplete,
+  candidateCount
+}) {
+  const policyByKey = new R824_CAPTURED_MAP();
+  const cellsByWorld = new R824_CAPTURED_MAP();
+  for (let index = 0; index < cellSummaries.length; index += 1) {
+    const cell = cellSummaries[index];
+    const identity = cell.opponentPolicyIdentity;
+    if (!identity) continue;
+    const policyKey = pairedTerminalPolicyKey(identity);
+    if (!policyByKey.has(policyKey)) {
+      policyByKey.set(policyKey, {
+        id: identity.id,
+        version: identity.version,
+        configSha256: identity.configSha256
+      });
+    }
+    let worldCells = cellsByWorld.get(cell.worldId);
+    if (!worldCells) {
+      worldCells = new R824_CAPTURED_MAP();
+      cellsByWorld.set(cell.worldId, worldCells);
+    }
+    if (worldCells.has(policyKey)) {
+      fail('STRATEGIC_R824_POLICY_OUTCOME_CELL_DUPLICATE',
+        'paired outcome comparison received duplicate cells for one world/policy identity');
+    }
+    worldCells.set(policyKey, cell);
+  }
+
+  const policyKeys = [];
+  for (const key of policyByKey.keys()) r824ArrayWrite(policyKeys, policyKeys.length, key);
+  const policyIdentities = [];
+  for (let index = 0; index < policyKeys.length; index += 1) {
+    r824ArrayWrite(policyIdentities, index, policyByKey.get(policyKeys[index]));
+  }
+  const policiesPerWorld = policyKeys.length;
+  const expectedWorldCount = policiesPerWorld > 0 && Number.isSafeInteger(expectedCellCount)
+    && expectedCellCount % policiesPerWorld === 0
+    ? expectedCellCount / policiesPerWorld : null;
+  const policyPairCount = policiesPerWorld * (policiesPerWorld - 1) / 2;
+  const expectedComparisonCount = expectedWorldCount === null
+    ? null : expectedWorldCount * policyPairCount;
+  const comparisons = [];
+  let completeComparisonCount = 0;
+
+  for (const [worldId, worldCells] of cellsByWorld.entries()) {
+    for (let leftIndex = 0; leftIndex < policyKeys.length; leftIndex += 1) {
+      for (let rightIndex = leftIndex + 1; rightIndex < policyKeys.length; rightIndex += 1) {
+        const policyA = policyIdentities[leftIndex];
+        const policyB = policyIdentities[rightIndex];
+        const cellA = worldCells.get(policyKeys[leftIndex]) || null;
+        const cellB = worldCells.get(policyKeys[rightIndex]) || null;
+        const comparison = {
+          schema: 'veyra.r824.paired_policy_terminal_outcome_comparison.v1',
+          worldId,
+          policyA,
+          policyB,
+          pairingRule: 'same_world_state_same_knownness_same_scenario_seed_same_root_candidate_same_simulator_same_utility_evaluator_same_horizon',
+          expectedCandidateCount: candidateCount,
+          matchedCandidateCount: 0,
+          unmatchedCandidateCount: candidateCount,
+          utilityImprovedCount: 0,
+          utilityRegressedCount: 0,
+          utilityUnchangedCount: 0,
+          terminalOutcomeChangedCount: 0,
+          terminalStateChangedCount: 0,
+          trajectoryChangedCount: 0,
+          utilityDeltaMin: null,
+          utilityDeltaMax: null,
+          terminalOutcomeTransitions: [],
+          changedCandidateExamples: [],
+          omittedChangedCandidateCount: 0,
+          evidenceClass: 'simulator_assumption',
+          probabilitiesAssigned: false,
+          qualification: 'paired_engine_terminal_outcomes_across_simulated_response_policies_only_not_observed_opponent_behavior_or_policy_quality_or_wpr'
+        };
+        if (!cellA || !cellB || cellA.status !== 'complete' || cellB.status !== 'complete') {
+          comparison.status = 'incomplete';
+          comparison.incompleteReason = !cellA || !cellB
+            ? 'missing_world_policy_cell' : 'candidate_receipt_coverage_incomplete';
+          comparison.missingPolicyCellCount = Number(!cellA) + Number(!cellB);
+          r824ArrayWrite(comparisons, comparisons.length, comparison);
+          continue;
+        }
+
+        const identityFields = [
+          ['worldStateSha256', cellA.worldStateSha256, cellB.worldStateSha256],
+          ['knownnessSha256', cellA.knownnessSha256, cellB.knownnessSha256],
+          ['scenarioSha256', cellA.scenarioSha256, cellB.scenarioSha256],
+          ['scenarioMaterializationIdentitySha256',
+            cellA.scenarioMaterializationIdentitySha256, cellB.scenarioMaterializationIdentitySha256],
+          ['simulatorIdentitySha256', cellA.simulatorIdentitySha256, cellB.simulatorIdentitySha256],
+          ['utilityEvaluatorIdentitySha256',
+            cellA.utilityEvaluatorIdentitySha256, cellB.utilityEvaluatorIdentitySha256],
+          ['rolloutConfigurationSha256', cellA.rolloutConfigurationSha256, cellB.rolloutConfigurationSha256],
+          ['horizonPlies', cellA.horizonPlies, cellB.horizonPlies]
+        ];
+        for (let identityIndex = 0; identityIndex < identityFields.length; identityIndex += 1) {
+          const [field, valueA, valueB] = identityFields[identityIndex];
+          if (valueA !== valueB) {
+            fail('STRATEGIC_R824_POLICY_OUTCOME_PAIRING_IDENTITY_MISMATCH',
+              'paired response-policy cells disagree on ' + field + ' for world ' + worldId);
+          }
+        }
+        if (cellA.candidateOutcomes.length !== candidateCount
+            || cellB.candidateOutcomes.length !== candidateCount) {
+          comparison.status = 'incomplete';
+          comparison.incompleteReason = 'candidate_rows_incomplete';
+          comparison.missingPolicyCellCount = 0;
+          r824ArrayWrite(comparisons, comparisons.length, comparison);
+          continue;
+        }
+
+        let minimumDelta = Infinity;
+        let maximumDelta = -Infinity;
+        const transitionCounts = new R824_CAPTURED_MAP();
+        for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+          const rowA = cellA.candidateOutcomes[candidateIndex];
+          const rowB = cellB.candidateOutcomes[candidateIndex];
+          if (rowA.candidateIndex !== candidateIndex || rowB.candidateIndex !== candidateIndex
+              || rowA.candidateHandle !== 'candidate:' + String(candidateIndex)
+              || rowB.candidateHandle !== rowA.candidateHandle
+              || typeof rowA.candidateExecutionIdentitySha256 !== 'string'
+              || rowA.candidateExecutionIdentitySha256 !== rowB.candidateExecutionIdentitySha256
+              || !rowA.terminalOutcome || !rowB.terminalOutcome
+              || typeof rowA.finalStateSha256 !== 'string'
+              || typeof rowB.finalStateSha256 !== 'string'
+              || typeof rowA.trajectorySha256 !== 'string'
+              || typeof rowB.trajectorySha256 !== 'string') {
+            fail('STRATEGIC_R824_POLICY_OUTCOME_CANDIDATE_PAIRING_MISMATCH',
+              'paired policies do not retain the same verified root candidate and terminal receipts at index '
+                + String(candidateIndex));
+          }
+          const utilityDelta = rowB.utility - rowA.utility;
+          comparison.matchedCandidateCount += 1;
+          if (utilityDelta > 0) comparison.utilityImprovedCount += 1;
+          else if (utilityDelta < 0) comparison.utilityRegressedCount += 1;
+          else comparison.utilityUnchangedCount += 1;
+          if (utilityDelta < minimumDelta) minimumDelta = utilityDelta;
+          if (utilityDelta > maximumDelta) maximumDelta = utilityDelta;
+
+          const outcomeA = rowA.terminalOutcome.outcome;
+          const outcomeB = rowB.terminalOutcome.outcome;
+          const outcomeChanged = outcomeA !== outcomeB
+            || rowA.terminalOutcome.winnerSide !== rowB.terminalOutcome.winnerSide;
+          const terminalStateChanged = rowA.finalStateSha256 !== rowB.finalStateSha256;
+          const trajectoryChanged = rowA.trajectorySha256 !== rowB.trajectorySha256;
+          if (outcomeChanged) comparison.terminalOutcomeChangedCount += 1;
+          if (terminalStateChanged) comparison.terminalStateChangedCount += 1;
+          if (trajectoryChanged) comparison.trajectoryChangedCount += 1;
+
+          const transitionKey = JSON.stringify([outcomeA, outcomeB]);
+          const transitionCount = transitionCounts.get(transitionKey) || {
+            policyAOutcome: outcomeA,
+            policyBOutcome: outcomeB,
+            count: 0
+          };
+          transitionCount.count += 1;
+          transitionCounts.set(transitionKey, transitionCount);
+
+          if (utilityDelta !== 0 || outcomeChanged || terminalStateChanged || trajectoryChanged) {
+            if (comparison.changedCandidateExamples.length < 8) {
+              r824ArrayWrite(comparison.changedCandidateExamples,
+                comparison.changedCandidateExamples.length, {
+                  candidateIndex,
+                  candidateHandle: rowA.candidateHandle,
+                  candidateExecutionIdentitySha256: rowA.candidateExecutionIdentitySha256,
+                  policyAUtility: rowA.utility,
+                  policyBUtility: rowB.utility,
+                  utilityDelta,
+                  policyAOutcome: outcomeA,
+                  policyBOutcome: outcomeB,
+                  terminalOutcomeChanged: outcomeChanged,
+                  terminalStateChanged,
+                  trajectoryChanged,
+                  policyACompletedPlies: rowA.completedPlies,
+                  policyBCompletedPlies: rowB.completedPlies
+                });
+            } else {
+              comparison.omittedChangedCandidateCount += 1;
+            }
+          }
+        }
+        comparison.unmatchedCandidateCount = candidateCount - comparison.matchedCandidateCount;
+        comparison.utilityDeltaMin = Number.isFinite(minimumDelta) ? minimumDelta : null;
+        comparison.utilityDeltaMax = Number.isFinite(maximumDelta) ? maximumDelta : null;
+        for (const transition of transitionCounts.values()) {
+          r824ArrayWrite(comparison.terminalOutcomeTransitions,
+            comparison.terminalOutcomeTransitions.length, transition);
+        }
+        comparison.status = comparison.matchedCandidateCount === candidateCount
+          ? 'complete' : 'incomplete';
+        comparison.missingPolicyCellCount = 0;
+        if (comparison.status === 'complete') completeComparisonCount += 1;
+        r824ArrayWrite(comparisons, comparisons.length, comparison);
+      }
+    }
+  }
+
+  const observedComparisonCount = comparisons.length;
+  const incompleteComparisonCount = expectedComparisonCount === null
+    ? comparisons.length - completeComparisonCount
+    : Math.max(0, expectedComparisonCount - completeComparisonCount);
+  const coverageComplete = gridComplete && receiptGridComplete
+    && expectedComparisonCount !== null
+    && observedComparisonCount === expectedComparisonCount
+    && completeComparisonCount === expectedComparisonCount;
+  return {
+    schema: 'veyra.r824.paired_policy_terminal_outcome_comparison_matrix.v1',
+    status: coverageComplete ? 'complete' : 'incomplete',
+    pairingRule: 'same_world_state_same_knownness_same_scenario_seed_same_root_candidate_same_simulator_same_utility_evaluator_same_horizon',
+    expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
+    observedCellCount: cellSummaries.length,
+    expectedWorldCount,
+    expectedPolicyCount: policiesPerWorld,
+    expectedComparisonCount,
+    observedComparisonCount,
+    completeComparisonCount,
+    incompleteComparisonCount,
+    gridComplete,
+    receiptGridComplete,
+    comparisons,
+    evidenceClass: 'simulator_assumption',
+    probabilitiesAssigned: false,
+    qualification: 'paired_simulator_engine_terminal_outcome_deltas_only_not_observed_opponent_behavior_or_policy_quality_or_wpr'
+  };
+}
+
+function candidateRowsForMatrix(evaluation, candidateCount, candidateBindingReceipt, worldProvenance, rolloutConfiguration, rolloutConfigurationSha256) {
   const worldInventoryCoverage = normalizeWorldInventoryCoverage(evaluation?.worldInventory);
   const cells = R824_CAPTURED_ARRAY_IS_ARRAY(evaluation?.worldCells) ? evaluation.worldCells : [];
   const expectedCellCount = evaluation?.coverage?.expectedCellCount;
@@ -1396,6 +1632,17 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
   for (let index = 0; index < candidateCount; index += 1) {
     r824ArrayWrite(perCandidate, index, []);
   }
+  const provenanceByWorldId = new R824_CAPTURED_MAP();
+  if (R824_CAPTURED_ARRAY_IS_ARRAY(worldProvenance)) {
+    for (let index = 0; index < worldProvenance.length; index += 1) {
+      const provenance = worldProvenance[index];
+      if (provenance && typeof provenance.worldId === 'string') {
+        provenanceByWorldId.set(provenance.worldId, provenance);
+      }
+    }
+  }
+  const bindingCells = R824_CAPTURED_ARRAY_IS_ARRAY(candidateBindingReceipt?.cells)
+    ? candidateBindingReceipt.cells : [];
   const cellSummaries = [];
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
     const cell = cells[cellIndex];
@@ -1413,25 +1660,90 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     }
     const candidateCells = new R824_CAPTURED_ARRAY(candidateCount);
     let allReceiptsAvailable = true;
+    const bindingCell = bindingCells[cellIndex];
+    const provenance = provenanceByWorldId.get(cell.worldId);
+    if (!bindingCell || bindingCell.worldId !== cell.worldId
+        || Runner.hashJson(bindingCell.opponentPolicyIdentity) !== Runner.hashJson(cell.opponentPolicyIdentity)
+        || !R824_CAPTURED_ARRAY_IS_ARRAY(bindingCell.candidateRows)
+        || bindingCell.candidateRows.length !== candidateCount
+        || !provenance
+        || provenance.worldStateSha256 !== cell.worldStateSha256
+        || provenance.knownnessSha256 !== cell.knownnessSha256) {
+      fail('STRATEGIC_R824_POLICY_OUTCOME_BINDING_MISMATCH',
+        'candidate outcome cells must bind the matching producer-issued candidate rows and source scenario provenance');
+    }
+    const sourceWorldIdentity = {
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: cell.knownnessSha256,
+      evidenceClass: cell.evidenceClass,
+      evidenceRef: cell.evidenceRef,
+      evidenceSha256: cell.evidenceSha256,
+      beliefProviderIdentity: cell.beliefProviderIdentity,
+      scenarioMaterializationIdentity: provenance.scenarioMaterializationIdentity,
+      scenarioSha256: provenance.scenarioSha256
+    };
     for (let index = 0; index < candidateCount; index += 1) {
       const row = rows[index];
       const receipt = row?.continuationReceipt;
-      const valid = row?.candidateHandle === 'candidate:' + String(index)
+      const bindingRow = bindingCell.candidateRows[index];
+      let validatedReceipt = null;
+      let candidateExecutionIdentitySha256 = null;
+      let valid = row?.candidateHandle === 'candidate:' + String(index)
         && row.complete === true
         && row.terminal === true
         && Number.isFinite(row.utility) && row.utility >= 0 && row.utility <= 1
         && row.continuationReceiptStatus === 'issued'
-        && Ensemble.isSimulatorCreatedContinuationReceipt(receipt);
+        && Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
+        && bindingRow?.candidateIndex === index
+        && bindingRow?.candidateHandle === row.candidateHandle
+        && typeof bindingRow?.candidateExecutionIdentitySha256 === 'string'
+        && /^[a-f0-9]{64}$/i.test(bindingRow.candidateExecutionIdentitySha256);
+      if (valid) {
+        try {
+          validatedReceipt = Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+            candidateHandle: row.candidateHandle,
+            sourceWorldId: cell.worldId,
+            sourceWorldStateSha256: cell.worldStateSha256,
+            knownnessSha256: cell.knownnessSha256,
+            sourceWorldIdentity,
+            opponentPolicyIdentity: cell.opponentPolicyIdentity,
+            simulatorIdentity: cell.simulatorIdentity,
+            rolloutConfiguration,
+            rolloutConfigurationSha256,
+            utilityEvaluatorIdentity: cell.utilityEvaluatorIdentity,
+            trajectorySha256: row.trajectorySha256,
+            terminalStateSha256: row.finalStateSha256
+          });
+          candidateExecutionIdentitySha256 = bindingRow.candidateExecutionIdentitySha256;
+          const expectedExecutionIdentitySha256 = Runner.hashJson({
+            schema: 'veyra.r824.root_candidate_execution_identity.v1',
+            executionKey: validatedReceipt.rootCandidate.executionKey
+          });
+          if (candidateExecutionIdentitySha256 !== expectedExecutionIdentitySha256
+              || validatedReceipt.terminalOutcome?.terminalStateSha256 !== row.finalStateSha256) {
+            valid = false;
+          }
+        } catch (_receiptValidationError) {
+          valid = false;
+        }
+      }
       if (valid) {
         r824ArrayWrite(perCandidate[index], perCandidate[index].length, row);
       } else {
         allReceiptsAvailable = false;
+        candidateExecutionIdentitySha256 = null;
+        validatedReceipt = null;
       }
       r824ArrayWrite(candidateCells, index, {
         candidateIndex: index,
         candidateHandle: row?.candidateHandle ?? null,
+        candidateExecutionIdentitySha256,
         utility: Number.isFinite(row?.utility) ? row.utility : null,
         completedPlies: Number.isSafeInteger(row?.completedPlies) ? row.completedPlies : null,
+        terminalOutcome: validatedReceipt?.terminalOutcome ?? null,
+        finalStateSha256: validatedReceipt?.terminalStateSha256 ?? null,
+        trajectorySha256: validatedReceipt?.trajectorySha256 ?? null,
         continuationReceiptStatus: row?.continuationReceiptStatus ?? 'missing',
         receiptAvailable: valid,
         continuationReceipt: receipt ?? null
@@ -1441,11 +1753,24 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
       worldId: cell.worldId,
       worldStateSha256: cell.worldStateSha256,
       knownnessSha256: cell.knownnessSha256,
+      scenarioSha256: provenance.scenarioSha256,
+      scenarioMaterializationIdentitySha256: Runner.hashJson(provenance.scenarioMaterializationIdentity),
+      simulatorIdentitySha256: Runner.hashJson(cell.simulatorIdentity),
+      utilityEvaluatorIdentitySha256: Runner.hashJson(cell.utilityEvaluatorIdentity),
+      rolloutConfigurationSha256,
+      horizonPlies: cell.horizonPlies,
       opponentPolicyIdentity: cell.opponentPolicyIdentity,
       status: allReceiptsAvailable ? 'complete' : 'receipt_or_outcome_incomplete',
       candidateOutcomes: candidateCells
     });
   }
+  const pairedPolicyTerminalOutcomeComparisons = buildPairedPolicyTerminalOutcomeComparisons({
+    cellSummaries,
+    expectedCellCount,
+    gridComplete,
+    receiptGridComplete,
+    candidateCount
+  });
   const candidates = new R824_CAPTURED_ARRAY(candidateCount);
   for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
     const rows = perCandidate[candidateIndex];
@@ -1483,6 +1808,7 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
     expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
     completedCellCount: cells.length,
     continuationReceiptCoverage: receiptCoverage ?? null,
+    pairedPolicyTerminalOutcomeComparisons,
     worldPolicyDiversity: {
       stateWorldCount: stateWorldIdentityKeys.size,
       worldIdCount: worldIdentityById.size,
@@ -1568,7 +1894,14 @@ function evaluateMechanicsWorldWithR824({
     fail('STRATEGIC_R824_EVALUATION_SCHEMA_INVALID',
       'R824 producer did not return its maintained evaluation schema');
   }
-  const candidateMatrix = candidateRowsForMatrix(evaluation, preflight.legalActions.length);
+  const candidateMatrix = candidateRowsForMatrix(
+    evaluation,
+    preflight.legalActions.length,
+    rolloutResult.receipt,
+    rolloutResult.output?.diagnostics?.worldProvenance,
+    rolloutResult.output?.diagnostics?.rolloutConfiguration,
+    rolloutResult.output?.diagnostics?.rolloutConfigurationSha256
+  );
   const rankedActions = new R824_CAPTURED_ARRAY(legalActions.length);
   for (let candidateIndex = 0; candidateIndex < legalActions.length; candidateIndex += 1) {
     const action = legalActions[candidateIndex];
