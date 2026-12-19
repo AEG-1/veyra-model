@@ -2486,16 +2486,20 @@ function buildLiveHypothesisSet({
         }
       }
     }
-    const trace = liveProviderArrayMap(selected, row => ({
-      groupId: row.group.id,
-      optionId: row.option.id,
-      assumption: row.option.assumption,
-      evidenceClass: row.option.evidenceClass,
-      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
-      ...(row.option.engineAssumptions ? {
-        engineAssumptions: clone(row.option.engineAssumptions)
-      } : {})
-    }));
+    const trace = liveProviderArrayMap(selected, row => {
+      const rateEvidence = copyHypothesisRateEvidence(row.option.rateEvidence);
+      return {
+        groupId: row.group.id,
+        optionId: row.option.id,
+        assumption: row.option.assumption,
+        evidenceClass: row.option.evidenceClass,
+        ...(rateEvidence ? { rateEvidence } : {}),
+        evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
+        ...(row.option.engineAssumptions ? {
+          engineAssumptions: clone(row.option.engineAssumptions)
+        } : {})
+      };
+    });
     const scenario = {
       scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),

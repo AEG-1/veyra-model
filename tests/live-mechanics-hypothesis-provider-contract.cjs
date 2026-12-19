@@ -5037,15 +5037,19 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(result.coverage.mechanicCoverageComplete, false);
   assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
 
-  const group = result.hypothesisGroups[0];
-  assert.equal(group.options.length, 21);
-  assert.match(group.rationale, /138 event-rate matches to the subtractive recipient-damage denominator/);
-  assert.match(group.rationale, /138 match count does not apply to it/);
-  assert.match(group.rationale, /neither is promoted to a source formula/);
-  const direct = group.options.find(option =>
-    option.id === 'active-historical-rate-600-aegis-target-damage-recipient-local');
-  const subtract = group.options.find(option =>
-    option.id === 'active-historical-rate-600-aegis-target-damage-includes-protector-share');
+  const frostfireGroupId = 'frostfire-recipient-warrior-2-log-47';
+  const frostfireOptionIds = result.coverage.optionCoverageByGroup[frostfireGroupId];
+  assert.equal(frostfireOptionIds.length, 21,
+    'the public hypothesis contract exposes the complete option inventory through coverage');
+  const traceForOption = optionId => {
+    const scenario = result.scenarios.find(candidate =>
+      candidate.hypothesisTrace.some(row =>
+        row.groupId === frostfireGroupId && row.optionId === optionId));
+    return scenario?.hypothesisTrace.find(row =>
+      row.groupId === frostfireGroupId && row.optionId === optionId) ?? null;
+  };
+  const direct = traceForOption('active-historical-rate-600-aegis-target-damage-recipient-local');
+  const subtract = traceForOption('active-historical-rate-600-aegis-target-damage-includes-protector-share');
   assert.ok(direct && subtract);
   assert.equal(direct.evidenceClass, 'simulator_assumption');
   assert.equal(subtract.evidenceClass, 'simulator_assumption');
@@ -5064,14 +5068,27 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.match(subtract.assumption, /138 of 138 Aegis event-rate matches/);
   assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#applicationFormula'));
   assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisRecipientDamageFormula'));
-  assert.equal(direct.patches[0].value[0].totalDamage, 60);
-  assert.equal(subtract.patches[0].value[0].totalDamage, 45);
+  assert.equal(direct.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'), true);
+  assert.ok(direct.evidenceRefs.includes('live-response:7001:log:47#formula.target_damage_dealt'));
+  assert.ok(direct.evidenceRefs.includes(
+    'live-response:7001:log:47#formula.aegis_redirected_protector_post_shield_hp_damage'));
+  const directScenario = result.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === frostfireGroupId
+      && row.optionId === 'active-historical-rate-600-aegis-target-damage-recipient-local'));
+  const subtractScenario = result.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === frostfireGroupId
+      && row.optionId === 'active-historical-rate-600-aegis-target-damage-includes-protector-share'));
+  assert.equal(directScenario.initialState.find(unit => unit.id === 'warrior-2')
+    .frostfireEffects[0].totalDamage, 60);
+  assert.equal(subtractScenario.initialState.find(unit => unit.id === 'warrior-2')
+    .frostfireEffects[0].totalDamage, 45);
   assert.match(direct.assumption, /target_damage_dealt as recipient-local/);
   assert.match(subtract.assumption, /subtract aegis_redirected_protector_post_shield_hp_damage/);
-  assert.equal(group.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'), true);
-  assert.equal(group.evidenceRefs.includes('live-response:7001:log:47#formula.target_damage_dealt'), true);
-  assert.equal(group.evidenceRefs.includes(
-    'live-response:7001:log:47#formula.aegis_redirected_protector_post_shield_hp_damage'), true);
+  assert.ok(frostfireOptionIds.includes('expired-before-decision-cursor'));
+  assert.ok(result.hiddenStateSet.evidenceRefs.includes(
+    'data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'));
 
   const activeWorlds = result.scenarios.filter(scenario => {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
@@ -5130,14 +5147,18 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     row.rateEvidence?.disposition === 'matched_historical_sensitivity'
       && row.rateEvidence.matchedApplicationCount === 138));
 
-  assert.ok(group.options
-    .filter(option => option.id.includes('aegis-target-damage-recipient-local'))
-    .every(option => option.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
-      && option.rateEvidence.matchedApplicationCount === null));
-  assert.ok(group.options
-    .filter(option => option.id.includes('aegis-target-damage-includes-protector-share'))
-    .every(option => option.rateEvidence.disposition === 'matched_historical_sensitivity'
-      && option.rateEvidence.matchedApplicationCount === 138));
+  const directOptionIds = frostfireOptionIds.filter(optionId =>
+    optionId.includes('aegis-target-damage-recipient-local'));
+  const subtractOptionIds = frostfireOptionIds.filter(optionId =>
+    optionId.includes('aegis-target-damage-includes-protector-share'));
+  assert.equal(directOptionIds.length, 10);
+  assert.equal(subtractOptionIds.length, 10);
+  assert.ok(directOptionIds.every(optionId =>
+    traceForOption(optionId)?.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && traceForOption(optionId)?.rateEvidence.matchedApplicationCount === null));
+  assert.ok(subtractOptionIds.every(optionId =>
+    traceForOption(optionId)?.rateEvidence.disposition === 'matched_historical_sensitivity'
+      && traceForOption(optionId)?.rateEvidence.matchedApplicationCount === 138));
   assert.deepEqual([...new Set(activeWorlds.map(scenario =>
     scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
   ))].sort((a, b) => a - b), [45, 60, 75, 80, 90, 100, 112, 120, 150]);
