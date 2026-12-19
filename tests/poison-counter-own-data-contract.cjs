@@ -356,9 +356,9 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.armorPenBuff, 30);
 }
 
-// The Oath cooldown decrement is part of the same verified write set as
-// Party AP. Rejecting that final write must roll back the already-applied
-// DoT/phase prelude and every Party AP field, rather than fail after commit.
+// The Oath cooldown decrement is the first staged write in the shared
+// transaction. Rejecting it must roll back the already-applied DoT/phase
+// prelude before any Party AP field is allowed to commit.
 {
   const target = makeTarget('owner-turn-cooldown-write-transaction', {
     poisonTurns: 1,
@@ -405,6 +405,55 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
   assert.equal(target.armorPenBuff, 30,
     'a failed cooldown write must restore the aggregate armor penetration');
+}
+
+// The cooldown write must precede Party AP writes. If a later Party AP
+// defineProperty callback changes the cooldown, the transaction must detect
+// it and roll back both the cooldown and the Party AP ledger.
+{
+  const target = makeTarget('owner-turn-cooldown-party-ap-cross-write', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-applier',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownMutated = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && !cooldownMutated) {
+        cooldownMutated = true;
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...cooldownDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownMutated, true,
+    'the Party AP writer must run after the cooldown has been staged');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the transaction must restore cooldown after a later Party AP callback mutates it');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the Party AP clock must roll back with the cooldown');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-applier');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison decrement must roll back with the Party AP transaction');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
 // Blessed Recovery consumes the same pair transaction when its named
