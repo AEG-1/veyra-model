@@ -440,6 +440,47 @@ assertMeteorTargetShieldAccessor({nested:true});
  assert.equal(queued.owner.meteorQueue.length,0,'the consumed queue is drained exactly once');
 }
 
+// A queued row's descriptor callback runs before targetId validation. Keep
+// the non-empty check on the module-captured String#trim implementation.
+{
+ const queued=cast({seed:53536,resource:0});
+ const originalQueue=queued.owner.meteorQueue;
+ const originalTrim=Object.getOwnPropertyDescriptor(String.prototype,'trim');
+ let poisonInstalled=false,poisonedTrimCalls=0,failure=null,events=null;
+ const hostileRow=new Proxy(originalQueue[0],{
+  getOwnPropertyDescriptor(target,key){
+   if(key==='targetId'&&!poisonInstalled){
+    poisonInstalled=true;
+    Object.defineProperty(String.prototype,'trim',{
+     ...originalTrim,
+     value(){poisonedTrimCalls+=1;throw new Error('page-owned String#trim must not run after queue-row callbacks');}
+    });
+   }
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  }
+ });
+ queued.owner.meteorQueue=[hostileRow];
+ const originalHp=queued.target.hp;
+ try{
+  events=api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]);
+ }catch(error){
+  failure=error;
+ }finally{
+  if(poisonInstalled)Object.defineProperty(String.prototype,'trim',originalTrim);
+ }
+ assert.equal(poisonInstalled,true,
+  'the queued targetId own-descriptor callback must poison String#trim');
+ assert.equal(failure,null,
+  'Meteor row validation must continue through the captured trim implementation');
+ assert.equal(poisonedTrimCalls,0,
+  'Meteor queue targetId validation must not dispatch page-owned String#trim');
+ assert.equal(events.length,1);
+ assert.ok(queued.target.hp<originalHp,
+  'the valid queued target still receives the ordinary delayed Meteor event');
+ assert.equal(queued.owner.meteorQueue.length,0);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype,'trim'),originalTrim);
+}
+
 // Direct Effects resolution must not coerce a caller-owned truthy string
 // into a live target. Native preflight already requires Boolean liveness; the
 // lower-level delayed queue boundary must enforce the same contract.
