@@ -4224,6 +4224,11 @@ function createNativeLegalActionProvider({
             } : {})
           }
         };
+        if (currentViewerSkillDescriptor) {
+          currentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
+            currentViewerSkillDescriptor, action
+          );
+        }
         if (legal.length + hypothesisOnlyTokenCandidates.length >= maxActions) {
           fail('STRATEGY_LEGAL_ACTION_LIMIT', `native candidate count exceeds configured limit ${maxActions}`);
         }

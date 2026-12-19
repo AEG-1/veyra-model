@@ -2001,6 +2001,9 @@ try {
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+  const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
+  const CurrentViewerSkillDescriptorMetadata =
+    require('../src/actions/current_viewer_skill_descriptor_metadata.js');
   const makePublicUnit = (id, side, overrides = {}) => {
     const values = {
       hp: 80, maxHP: 100, alive: true, shield: 20,
@@ -3521,7 +3524,11 @@ try {
       ply: 1
     }).observation;
   }
-  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null, engineMaxHpOverride = undefined) {
+  const R420_SOURCE_SKILLS_BY_OBSERVATION = new WeakMap();
+  const R420_SOURCE_CONTEXT_BY_OBSERVATION = new WeakMap();
+  function makeSourceBoundR244TrainingObservation(
+    attackCore, mutateProfile = null, engineMaxHpOverride = undefined, readinessOverrides = null
+  ) {
     const payload = {
       ok: true,
       match_id: 7001,
@@ -3529,7 +3536,8 @@ try {
       me: {
         user_id: 'u-1', in_match: true, alive: true,
         skills: [{ id: 'live-skill-1', name: 'Slash', target: 'enemy',
-          cost: 0, resource_cost: 0, requires_full_resource: 0 }]
+          cost: 0, resource_cost: 0, requires_full_resource: 0,
+          cooldown_remaining: 2, charges_remaining: 0, available: false }]
       },
       turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
       teams: {
@@ -3553,10 +3561,63 @@ try {
       last_log_id: 12,
       new_logs: []
     };
+    if (readinessOverrides && typeof readinessOverrides === 'object') {
+      const skillRow = payload.me.skills[0];
+      if (readinessOverrides.omitReadiness === true) {
+        delete skillRow.cooldown_remaining;
+        delete skillRow.charges_remaining;
+        delete skillRow.available;
+      }
+      const readinessValues = readinessOverrides.values || null;
+      if (readinessValues) Object.assign(skillRow, readinessValues);
+      for (const field of readinessOverrides.nonEnumerableFields || []) {
+        const value = skillRow[field];
+        delete skillRow[field];
+        Object.defineProperty(skillRow, field, {
+          configurable: true, enumerable: false, writable: true, value
+        });
+      }
+      if (readinessOverrides.inheritedFields) {
+        const inherited = Object.create(Object.getPrototypeOf(skillRow));
+        for (const [field, value] of Object.entries(readinessOverrides.inheritedFields)) {
+          delete skillRow[field];
+          Object.defineProperty(inherited, field, {
+            configurable: true, enumerable: true, writable: true, value
+          });
+        }
+        Object.setPrototypeOf(skillRow, inherited);
+      }
+    }
+    // Mirror the production transport's trusted pre-callback snapshot
+    // sequence. This exact normalized object is the only same-response state
+    // allowed to mint R420 readiness after Native/page callbacks begin.
+    const registeredNormalizedState = GameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    if (readinessOverrides && readinessOverrides.sourceStateOverrides) {
+      const metadata = registeredNormalizedState.me.skills[0].descriptorMetadata;
+      for (const [field, sourceState] of Object.entries(readinessOverrides.sourceStateOverrides)) {
+        metadata.readinessSourceStates[field] = sourceState;
+      }
+    }
+    GameClientState.freezeNormalizedR244State(registeredNormalizedState);
+    assert.equal(
+      SourceResponseIdentity.registerPreCallbackNormalizedR244State(
+        registeredNormalizedState, payload
+      ),
+      true,
+      'the transport registers exactly one frozen pre-callback snapshot per response object'
+    );
     const engineInput = GameClientState.buildGameClientNativeEngineInput({
-      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+      payload, pageUserId: 'u-1', myBattleSide: 'ally',
+      normalizedState: registeredNormalizedState
     });
     const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    const nativeProfileCapability = GameClientState.readNativeR244CurrentViewerProfileBinding(
+      engineActor, engineActor.currentCombatProfile
+    );
+    assert.ok(nativeProfileCapability && nativeProfileCapability.sourceResponseIdentity,
+      'the Native adapter must mint an opaque same-response profile capability before observation projection');
     assert.equal(engineActor.shield, 0,
       'same-response Native profile fixture retains the explicit aggregate shield input');
     const sourceBoundActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
@@ -3578,10 +3639,130 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
+    const transferDiagnostics =
+      StrategicObservation.getActorObservableR244ProfileBindingTransferDiagnostics(observation);
+    if (typeof mutateProfile === 'function') {
+      assert.deepEqual(transferDiagnostics, {
+        adapterCapabilityPresent: true,
+        safeUnitCapabilityPresent: true,
+        selectorActorIdentityMatches: true,
+        projectedUnitCapabilityPresent: true,
+        actorRowProfilePresent: true,
+        actorProfileProvenance: 'invalid_r244_profile_uninspectable',
+        actorProfileValidationFailure: 'profile_identity_binding',
+        actorSourceSideMatchesBinding: true,
+        actorRowCapabilityPresent: false
+      }, 'identity-mutated profiles retain a diagnostic trace but cannot retain actor-row capability');
+      assert.equal(StrategicObservation.getActorObservableR244ProfileBinding(observation), null,
+        'a changed profile identity must fail the final capability check');
+    } else {
+      assert.deepEqual(transferDiagnostics, {
+        adapterCapabilityPresent: true,
+        safeUnitCapabilityPresent: true,
+        selectorActorIdentityMatches: true,
+        projectedUnitCapabilityPresent: true,
+        actorRowProfilePresent: true,
+        actorProfileProvenance: 'r244_same_response_declared',
+        actorProfileValidationFailure: null,
+        actorSourceSideMatchesBinding: true,
+        actorRowCapabilityPresent: true
+      }, 'the exact adapter capability must survive each private roster/actor projection stage without exposing its token');
+      assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
+        'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
+    }
+    // Retain the original current-response skill row for R420 test binding;
+    // readiness is not fabricated from the candidate or from another actor.
+    R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
+    R420_SOURCE_CONTEXT_BY_OBSERVATION.set(observation, {
+      payload, engineInput, normalizedState: registeredNormalizedState
+    });
     const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
     assert.equal(actorRow.public.shield, 0,
       'same-response actor observation retains the explicit aggregate shield input');
     return observation;
+  }
+  function makeR420ReadinessCandidate(observation, baseCandidate, {
+    skillNameOverride = null,
+    normalizedStateOverride = null,
+    expectCapability = true
+  } = {}) {
+    const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
+    assert.ok(responseBinding,
+      'R420 fixture requires the validated current-viewer R244 actor binding');
+    assert.equal(Object.prototype.hasOwnProperty.call(responseBinding, 'sourceResponseIdentity'), false,
+      'the opaque SourceResponseIdentity token never leaves the observation module');
+    const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(observation);
+    assert.ok(sourceContext, 'R420 candidate must retain the Native response context');
+    const normalizedState = normalizedStateOverride || sourceContext.normalizedState;
+    assert.ok(normalizedState, 'candidate resolver must receive the captured normalized source state');
+    const rootConstruction = {
+      matchId: String(normalizedState.match.matchId),
+      lastLogId: normalizedState.stream.lastLogId,
+      turnNo: normalizedState.match.turnNo,
+      actorBattleKey: normalizedState.turn.key,
+      viewerUserId: normalizedState.me.userId,
+      viewerSide: normalizedState.turn.side
+    };
+    const descriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      pageUserId: 'u-1',
+      pageUserIdType: 'string',
+      skills: normalizedState.me.skills
+    });
+    const decisionContext = {
+      rootConstruction,
+      gameClientNormalizedState: normalizedState,
+      gameClientState: sourceContext.payload,
+      gameClientActorId: sourceContext.engineInput.actorId,
+      gameClientActorBattleKey: sourceContext.engineInput.actorBattleKey,
+      gameClientActorUserId: 'u-1',
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1',
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    };
+    const resolvedBinding =
+      CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+        decisionContext, sourceContext.engineInput.actorId, 'Slash'
+      );
+    const candidate = {
+      ...baseCandidate,
+      actorId: sourceContext.engineInput.actorId,
+      skill: skillNameOverride || baseCandidate.skill,
+      currentViewerSkillDescriptor: resolvedBinding,
+      legalityEvidence: {
+        ...(baseCandidate.legalityEvidence || {}),
+        currentViewerSkillDescriptor: {
+          source: resolvedBinding.source,
+          identity: { ...resolvedBinding.identity },
+          descriptorSchema: resolvedBinding.descriptor.descriptorMetadata.descriptorSchema,
+          sourceFieldsPresent: resolvedBinding.descriptor.descriptorMetadata.sourceFieldsPresent
+        }
+      }
+    };
+    // This mirrors the NativeActionCatalog handoff after it clones the
+    // resolver-owned descriptor into the immutable action candidate.
+    assert.equal(
+      CurrentViewerSkillDescriptorMetadata.copyCurrentViewerSkillReadinessCapability(
+        resolvedBinding, candidate
+      ),
+      expectCapability,
+      expectCapability
+        ? 'the transport-registered snapshot issues a resolver-owned response capability'
+        : 'a re-normalized same-payload state cannot mint a response capability'
+    );
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: sourceContext.engineInput.roster,
+      actorId: sourceContext.engineInput.actorId,
+      legalActions: [candidate],
+      perspectiveSide: 'ally',
+      ply: 1
+    });
+    const projectedCandidate = selectorInput.candidates[0];
+    assert.equal(Object.prototype.hasOwnProperty.call(projectedCandidate, 'currentViewerSkillDescriptor'), false,
+      'raw current-viewer descriptor metadata is stripped before model feature callbacks');
+    assert.equal(Object.prototype.hasOwnProperty.call(projectedCandidate, 'legalityEvidence'), false,
+      'raw legality descriptor evidence is stripped before model feature callbacks');
+    return projectedCandidate;
   }
 
   let r244AccessorCalls = 0;
@@ -3610,7 +3791,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v2');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v3');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -3915,10 +4096,10 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v2');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 129);
+    'veyra.owner_private_action_features.r244.v3');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 168);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 195);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 234);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
@@ -3941,6 +4122,286 @@ try {
   assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 0);
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleMissing, 0);
+
+  const boundReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  const boundReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, boundReadinessCandidate
+  );
+  assert.equal(boundReadinessFeatures.actorPrivateR420_readinessBindingBound, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_readinessBindingMissing, 0);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 2);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1,
+    'observed zero charges remain known rather than becoming missing');
+  assert.equal(boundReadinessFeatures.actorPrivateR420_availableFalse, 1);
+  assert.equal(boundReadinessFeatures.actorPrivateR420_availableTrue, 0,
+    'explicit false availability remains distinct from missing');
+  assert.equal(boundReadinessFeatures.isAttack, 1,
+    'an observed false availability flag is not converted into a candidate-legality filter');
+
+  // The feature callback receives only the projected candidate. The raw
+  // R420 descriptor and legality echo are stripped; readiness arrives solely
+  // through the private capability sidecar.
+  assert.equal(Object.prototype.hasOwnProperty.call(boundReadinessCandidate,
+    'currentViewerSkillDescriptor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(boundReadinessCandidate,
+    'legalityEvidence'), false);
+
+  const noReadinessCandidate = (() => {
+    const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(boundObservation);
+    const enemy = sourceContext.engineInput.roster.find(unit => unit.side === 'enemy');
+    return StrategicObservation.buildActorObservableSelectorInput({
+      roster: sourceContext.engineInput.roster,
+      actorId: sourceContext.engineInput.actorId,
+      legalActions: [{
+        actorId: sourceContext.engineInput.actorId,
+        targetId: enemy.id,
+        skill: 'Slash',
+        kind: 'attack',
+        targetCount: 1
+      }],
+      perspectiveSide: 'ally',
+      ply: 1
+    }).candidates[0];
+  })();
+  const noReadinessDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, noReadinessCandidate
+  );
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_readinessBindingUninspectable, 1,
+    'a model candidate without the Native source capability is not confused with an absent wire field');
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+
+  // Re-normalizing the same raw payload after mutating readiness reuses its
+  // SourceResponseIdentity token, but it is not the transport-registered
+  // pre-callback state and must not mint a readiness capability.
+  const samePayloadObservation = makeSourceBoundR244TrainingObservation(200);
+  const samePayloadContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(samePayloadObservation);
+  const registeredSnapshot = samePayloadContext.normalizedState;
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+    registeredSnapshot, samePayloadContext.payload
+  ), true);
+  samePayloadContext.payload.me.skills[0].cooldown_remaining = 9;
+  const reNormalizedAfterMutation = GameClientState.normalizeGameClientBattleState(
+    samePayloadContext.payload, { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+    reNormalizedAfterMutation, samePayloadContext.payload
+  ), false,
+  'later normalization of the same payload object cannot replace its first trusted snapshot');
+  const reNormalizedReadinessCandidate = makeR420ReadinessCandidate(
+    samePayloadObservation, r244AttackCandidate, {
+      normalizedStateOverride: reNormalizedAfterMutation,
+      expectCapability: false
+    }
+  );
+  const reNormalizedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    samePayloadObservation, reNormalizedReadinessCandidate
+  );
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_readinessBindingBound, 0);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_readinessBindingUninspectable, 1);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0,
+    'mutated readiness from an unregistered re-normalization never enters action features');
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+
+  // Same visible watermarks do not make two different polls interchangeable.
+  // A candidate projected from the second payload must not be paired with the
+  // first observation to import the second poll's readiness values.
+  const secondPollObservation = makeSourceBoundR244TrainingObservation(200);
+  const firstPollBinding = StrategicObservation.getActorObservableR244ProfileBinding(boundObservation);
+  const secondPollBinding = StrategicObservation.getActorObservableR244ProfileBinding(secondPollObservation);
+  assert.equal(firstPollBinding.matchId, secondPollBinding.matchId);
+  assert.equal(firstPollBinding.turnNo, secondPollBinding.turnNo);
+  assert.equal(firstPollBinding.lastLogId, secondPollBinding.lastLogId);
+  const staleReadinessCandidate = makeR420ReadinessCandidate(
+    secondPollObservation, r244AttackCandidate
+  );
+  const staleReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, staleReadinessCandidate
+  );
+  assert.equal(staleReadinessFeatures.actorPrivateR420_readinessBindingBound, 0);
+  assert.equal(staleReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0,
+    'same-watermark readiness from another response must not enter action features');
+
+  const mismatchedSkillCandidate = makeR420ReadinessCandidate(
+    boundObservation, r244AttackCandidate, { skillNameOverride: 'Heal' }
+  );
+  const mismatchedSkillFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, mismatchedSkillCandidate
+  );
+  assert.equal(mismatchedSkillFeatures.actorPrivateR420_readinessBindingSkillMismatch, 1);
+  assert.equal(mismatchedSkillFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+
+  const nullObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    values: { cooldown_remaining: null, charges_remaining: null, available: null }
+  });
+  const nullReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    nullObservation, makeR420ReadinessCandidate(nullObservation, r244AttackCandidate)
+  );
+  assert.equal(nullReadinessFeatures.actorPrivateR420_cooldownRemainingNull, 1);
+  assert.equal(nullReadinessFeatures.actorPrivateR420_chargesRemainingNull, 1);
+  assert.equal(nullReadinessFeatures.actorPrivateR420_availableNull, 1);
+
+  const missingObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    omitReadiness: true
+  });
+  const missingReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    missingObservation, makeR420ReadinessCandidate(missingObservation, r244AttackCandidate)
+  );
+  assert.equal(missingReadinessFeatures.actorPrivateR420_cooldownRemainingMissing, 1);
+  assert.equal(missingReadinessFeatures.actorPrivateR420_chargesRemainingMissing, 1);
+  assert.equal(missingReadinessFeatures.actorPrivateR420_availableMissing, 1);
+
+  const numericStringObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    values: { cooldown_remaining: '3', charges_remaining: '0', available: '1' }
+  });
+  const numericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    numericStringObservation,
+    makeR420ReadinessCandidate(numericStringObservation, r244AttackCandidate)
+  );
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
+  assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
+
+  // A caller-shaped descriptor binding cannot relabel the normalizer's
+  // raw JSON value type. The resolver compares the caller-provided metadata
+  // with the registered inventory snapshot and rejects a disagreement before
+  // issuing the private candidate capability or producing model features.
+  const numericWireMislabelObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      sourceStateOverrides: { cooldownRemaining: 'numeric_string_positive' }
+    }
+  );
+  assert.throws(
+    () => makeR420ReadinessCandidate(numericWireMislabelObservation, r244AttackCandidate),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'state.skillDescriptorMetadata',
+    'a numeric source value cannot be relabelled as numeric-string readiness'
+  );
+
+  const stringWireMislabelObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '3' },
+      sourceStateOverrides: { cooldownRemaining: 'number_positive' }
+    }
+  );
+  assert.throws(
+    () => makeR420ReadinessCandidate(stringWireMislabelObservation, r244AttackCandidate),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'state.skillDescriptorMetadata',
+    'a numeric-string source value cannot be relabelled as numeric readiness'
+  );
+
+  const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: 100000, charges_remaining: 100000 }
+    }
+  );
+  const maximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    maximumNumericReadinessObservation,
+    makeR420ReadinessCandidate(maximumNumericReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
+
+  const overMaximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: 100001, charges_remaining: 100001 }
+    }
+  );
+  const overMaximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    overMaximumNumericReadinessObservation,
+    makeR420ReadinessCandidate(overMaximumNumericReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1,
+    'finite non-negative readiness values follow the R422 normalizer rather than a policy-only cap');
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100001);
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100001);
+
+  const maximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '100000', charges_remaining: '100000' }
+    }
+  );
+  const maximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    maximumNumericStringReadinessObservation,
+    makeR420ReadinessCandidate(maximumNumericStringReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 1);
+  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
+
+  const overMaximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '100001', charges_remaining: '100001' }
+    }
+  );
+  const overMaximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    overMaximumNumericStringReadinessObservation,
+    makeR420ReadinessCandidate(overMaximumNumericStringReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100001);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 1);
+  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100001);
+
+  const multipleAliasObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    values: { cooldownRemaining: 2 }
+  });
+  const multipleAliasReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    multipleAliasObservation,
+    makeR420ReadinessCandidate(multipleAliasObservation, r244AttackCandidate)
+  );
+  assert.equal(multipleAliasReadinessFeatures.actorPrivateR420_cooldownRemainingMultipleAliases, 1);
+
+  const nonEnumerableObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    nonEnumerableFields: ['cooldown_remaining']
+  });
+  const nonEnumerableReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    nonEnumerableObservation,
+    makeR420ReadinessCandidate(nonEnumerableObservation, r244AttackCandidate)
+  );
+  assert.equal(nonEnumerableReadinessFeatures.actorPrivateR420_cooldownRemainingNonEnumerable, 1);
+
+  const malformedObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    values: { cooldown_remaining: undefined }
+  });
+  const malformedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    malformedObservation,
+    makeR420ReadinessCandidate(malformedObservation, r244AttackCandidate)
+  );
+  assert.equal(malformedReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+
+  const inheritedObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
+    inheritedFields: { cooldown_remaining: 2 }
+  });
+  const inheritedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    inheritedObservation,
+    makeR420ReadinessCandidate(inheritedObservation, r244AttackCandidate)
+  );
+  assert.equal(inheritedReadinessFeatures.actorPrivateR420_cooldownRemainingInherited, 1,
+    'inherited readiness values never become observed features');
+
+  let readinessGetterCalls = 0;
+  const accessorDescriptor = {};
+  Object.defineProperty(accessorDescriptor, 'cooldown_remaining', {
+    configurable: true, enumerable: true, get() {
+      readinessGetterCalls += 1;
+      return 5;
+    }
+  });
+  assert.throws(
+    () => CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(accessorDescriptor, 0),
+    error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+  );
+  assert.equal(readinessGetterCalls, 0,
+    'R420 source accessors are rejected without invoking their getters');
 
   const differentEngineScaleObservation = makeSourceBoundR244TrainingObservation(200, null, 200);
   const differentEngineActor = differentEngineScaleObservation.units.find(row =>
@@ -3987,8 +4448,11 @@ try {
       : makeR244Observation({ attackCore: { value: attackCore } }, {
         omitProfile: true, omitSourceLedger: provenance === 'engine_state'
       });
+    const attackCandidate = provenance === 'r244'
+      ? makeR420ReadinessCandidate(observation, r244AttackCandidate)
+      : r244AttackCandidate;
     const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-      observation, r244AttackCandidate
+      observation, attackCandidate
     );
     const nativeFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244NativeCandidate
@@ -3999,6 +4463,13 @@ try {
     const nativeUtility = attackPreferred ? 0 : 10;
     row.actions[0].features = attackFeatures;
     row.actions[1].features = nativeFeatures;
+    if (provenance === 'r244') {
+      assert.equal(attackFeatures.actorPrivateR420_readinessBindingBound, 1,
+        'same-response R420 readiness features reach the paired action model row');
+      assert.equal(attackFeatures.actorPrivateR420_cooldownRemainingValue, 2);
+      assert.equal(attackFeatures.actorPrivateR420_chargesRemainingZero, 1);
+      assert.equal(attackFeatures.actorPrivateR420_availableFalse, 1);
+    }
     row.actions[0].meanUtility = attackUtility;
     row.actions[1].meanUtility = nativeUtility;
     row.actions[0].scenarioUtilities = row.actions[0].scenarioUtilities.map(item => ({
