@@ -789,7 +789,7 @@ export function mountVeyraStatusPanel({
     if (!isDisplayRecord(value)) return null;
     const status = displayEnum(value, 'status', ['accepted', 'exact_replay_idempotent']);
     if (status === null
-        || displayBoolean(value, 'accepted') === null
+        || displayBoolean(value, 'accepted') !== true
         || displayBoolean(value, 'observationOnly') !== true
         || boundedDisplayInteger(ownDataValue(value, 'extraNetworkRequests'), 0, 0) !== 0
         || displayBoolean(value, 'fullMatchHistoryCertified') !== false
