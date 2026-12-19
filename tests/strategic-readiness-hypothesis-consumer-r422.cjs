@@ -543,8 +543,10 @@ assert.equal(noKnownBlockResult.recommendation.status, 'withheld_incomplete_read
 // robust mechanics-world scores, filtered by the unweighted readiness overlay.
 const rankedNoCooldownAction = {
   ...availableDescriptor,
-  actionId: 'readiness-heal-recipient',
-  targetId: 'recipient'
+  // Keep the exact same Heal target/effect/cost while giving the second
+  // candidate a distinct execution identity. Readiness metadata is deliberately
+  // observational in descriptor_ignored, so these two rows must tie.
+  actionId: 'readiness-heal-self-equivalent'
 };
 const rankingResult = Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings({
   hypothesisSet,
@@ -563,6 +565,14 @@ assert.equal(rankingResult.readinessRankings.length, 5);
 const ignoredRanking = rankingResult.readinessRankings.find(row => row.id === 'descriptor_ignored');
 assert.equal(ignoredRanking.candidateRankings.length, 2);
 assert.equal(ignoredRanking.candidateRankings.length, ignoredRanking.candidateCount);
+assert.equal(ignoredRanking.candidateRankings[0].worstCaseScore,
+  ignoredRanking.candidateRankings[1].worstCaseScore,
+  'two distinct action identities with identical Heal execution inputs must produce a deterministic score tie');
+assert.deepEqual(ignoredRanking.candidateRankings.map(row => row.rank), [1, 1],
+  'equal maximin scores share the same competition rank');
+assert.deepEqual(ignoredRanking.candidateRankings.map(row => row.candidateHandle),
+  rankingResult.baselineAnalysis.ranking.rankedCandidates.map(row => row.candidateHandle),
+  'a tied score preserves the baseline candidate source order');
 assert.equal(ignoredRanking.rankingMetric,
   'highest_worst_case_policy_score_across_mechanics_worlds');
 assert.ok(ignoredRanking.candidateRankings.every(row =>
