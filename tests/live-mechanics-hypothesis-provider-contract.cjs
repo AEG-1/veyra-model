@@ -3806,6 +3806,53 @@ assert.deepEqual(roster[1].effects, [],
   assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
     /exact atomic 0\.85\/1\.20 two-applier-action pair/,
     'both riders must share one applier-owned action clock');
+  // The paired-row own-descriptor trap runs before the exact-key projection.
+  // Poisoning page Array#join there must not affect decision validation or the
+  // immutable scenario trace; the later structuredClone boundary is expected
+  // to reject the Proxy itself, after the captured join path has completed.
+  {
+    const originalJoin = Object.getOwnPropertyDescriptor(Array.prototype, 'join');
+    let joinPoisonInstalled = false;
+    let poisonedJoinCalls = 0;
+    const poisonRow = new Proxy({
+      key: 'outgoing_damage',
+      multiplier: 0.85,
+      turns: 2,
+      source: 'Elemental Dominion',
+      applierId: 'paladin-1'
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (!joinPoisonInstalled) {
+          joinPoisonInstalled = true;
+          Object.defineProperty(Array.prototype, 'join', {
+            ...originalJoin,
+            value() {
+              poisonedJoinCalls += 1;
+              throw new Error('page Array.prototype.join must not run after row descriptors');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const poisonedJoinGroup = structuredClone(elementalDominionDecisionGroup);
+    poisonedJoinGroup.options[1].patches[0].value[0] = poisonRow;
+    let failure = null;
+    try {
+      buildElementalDominionDecision(poisonedJoinGroup);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Array.prototype, 'join', originalJoin);
+    }
+    assert.equal(joinPoisonInstalled, true,
+      'the hostile paired-row descriptor callback must execute during validation');
+    assert.equal(poisonedJoinCalls, 0,
+      'the decision validator must use its captured Array#join after caller descriptors');
+    assert.ok(failure && failure.name === 'DataCloneError',
+      'the only expected rejection is the later immutable-copy boundary refusing a Proxy value');
+  }
+
 }
 
 // A candidate can be forecast after the applier is defeated only when the
