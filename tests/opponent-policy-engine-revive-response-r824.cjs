@@ -421,14 +421,14 @@ assert.notEqual(revivePolicy.configSha256, attackValueRevivePolicy.configSha256,
   'the R394 declared-attack Revive policy must have a distinct immutable identity');
 assert.equal(attackValueRevivePolicy.version,
   Ensemble.R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION);
-assert.notEqual(
+assert.ok(
   scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackCore
     + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackEquipment
-    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).petAttackContribution,
-  scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackCore
-    + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackEquipment
-    + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
-  'the lower-maxHP fallen candidate deliberately has the greater declared attack-channel sum');
+    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).petAttackContribution
+    > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackCore
+      + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackEquipment
+      + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
+  'the lower-maxHP fallen candidate must have a strictly greater declared attack-channel sum');
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
@@ -479,6 +479,14 @@ function makeR394ReviveSelectorInput() {
     'R394 chooses the lower-maxHP target with the greater own-data attack channel sum');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
+  const maxHpOnlyInput = makeR394ReviveSelectorInput();
+  for (const unit of maxHpOnlyInput.observation.units.filter(row => row.ref !== 'self:1')) {
+    delete unit.public.attackCore;
+    delete unit.public.attackEquipment;
+    delete unit.public.petAttackContribution;
+  }
+  assert.equal(revivePolicy.createPolicy().selectAction(maxHpOnlyInput), 'candidate:1',
+    'the existing max-HP alternative does not require the new R394 attack-channel read set');
 }
 for (const [label, mutate, expectedField] of [
   ['accessor-backed attack channel', public => {
@@ -507,7 +515,13 @@ for (const [label, mutate, expectedField] of [
   ['nonfinite attack channel', public => {
     public.attackEquipment = Infinity;
     return () => {};
-  }, 'attackEquipment']
+  }, 'attackEquipment'],
+  ['overflowing attack-channel sum', public => {
+    public.attackCore = Number.MAX_VALUE;
+    public.attackEquipment = Number.MAX_VALUE;
+    public.petAttackContribution = 0;
+    return () => {};
+  }, null]
 ]) {
   const input = makeR394ReviveSelectorInput();
   const targetPublic = input.observation.units.find(unit => unit.ref === 'self:2').public;
@@ -516,7 +530,7 @@ for (const [label, mutate, expectedField] of [
   const before = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
     error?.code === 'R394_REVIVE_ATTACK_OBSERVATION_INVALID'
-      && (error.field == null || error.field === expectedField),
+      && (expectedField === null ? error.field == null : error.field == null || error.field === expectedField),
     label + ' must fail closed rather than selecting from incomplete attack evidence');
   verify();
   assert.deepEqual(policy.snapshotState(), before,
