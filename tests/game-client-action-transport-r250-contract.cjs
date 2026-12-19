@@ -6035,7 +6035,7 @@ async function main() {
     'stale mode hints must not be compared with current roster mode');
 
   assert.equal(StrategicPolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v7');
+    'veyra.owner_private_action_features.r244.v8');
   for (const featureName of [
     'actorPrivateR422_pageAllowedModesIncludesSolo',
     'actorPrivateR422_pageAllowedModesIncludesTeam',
