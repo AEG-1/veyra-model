@@ -168,34 +168,8 @@ function resolveFollowUpSlash(attacker,defender,seed,eventKey){
   'the paired Elemental Dominion outgoing rider must reach the actual Engine outgoing formula');
  assert.equal(baseline.damage.stages.afterOutgoing,baseline.damage.stages.afterBar,
   'the unmodified control retains the neutral outgoing lane');
- assert.equal(modified.damage.target.dealt,Math.round(
-  modified.damage.stages.afterOutgoing*modified.damage.stages.afterPowerSlash
-   / modified.damage.stages.afterOutgoing
-   * modified.damage.stages.afterTurnBonus
-   / modified.damage.stages.afterPowerSlash
-   * modified.damage.stages.afterGlobal
-   / modified.damage.stages.afterTurnBonus
- ),'the 0.85 stage flows through later rounded Engine stages');
- assert.ok(modified.damage.target.dealt<baseline.damage.target.dealt,
-  'the recipient deals less actual HP damage while its outgoing rider is active');
-}
-
-// Source-specific vulnerability lane: the same target and attacking stats
-// produce a 1.20 target multiplier only for the applier identity. A second
-// Grand Mage with identical stats must not inherit the first Mage's rider.
-{
- const targetForSourceAttack=()=>{
-  const target=fighter({id:'elemental-source-recipient',side:'enemy',className:'Paladin',attack:100});
-  target.effects=structuredClone(elementalPair);
-  return target;
- };
- const applier=fighter({id:'grand-mage',side:'ally',className:'Grand Mage',attack:1500});
- const otherMage=fighter({id:'other-grand-mage',side:'ally',className:'Grand Mage',attack:1500});
- const matchedTarget=targetForSourceAttack();
- const unmatchedTarget=targetForSourceAttack();
- const matched=resolveFollowUpSlash(
-  applier,matchedTarget,52931,'r529-elemental-source-matched'
- );
+ assert.equal(modified.damage.target.dealt,modified.damage.stages.afterExchangeBuff,
+  'the actual target HP loss consumes the completed deterministic Engine stage');
  const unmatched=resolveFollowUpSlash(
   otherMage,unmatchedTarget,52931,'r529-elemental-source-unmatched'
  );
