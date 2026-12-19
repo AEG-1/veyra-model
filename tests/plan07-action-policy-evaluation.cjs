@@ -4052,7 +4052,8 @@ try {
 
   const mismatchedSkillCandidate = makeR420ReadinessCandidate(
     boundObservation, r244AttackCandidate,
-    { cooldown_remaining: 4, charges_remaining: 1, available: true }, 'Heal'
+    { readinessValues: { cooldown_remaining: 4, charges_remaining: 1, available: true },
+      descriptorSkillName: 'Heal' }
   );
   const mismatchedSkillFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, mismatchedSkillCandidate
@@ -4061,7 +4062,7 @@ try {
   assert.equal(mismatchedSkillFeatures.actorPrivateR420_cooldownRemainingValue, 0);
 
   const nullReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
-    cooldown_remaining: null, charges_remaining: null, available: null
+    readinessValues: { cooldown_remaining: null, charges_remaining: null, available: null }
   });
   const nullReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, nullReadinessCandidate
@@ -4081,7 +4082,7 @@ try {
   assert.equal(missingReadinessFeatures.actorPrivateR420_availableMissing, 1);
 
   const numericStringReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
-    cooldown_remaining: '3', charges_remaining: '0', available: '1'
+    readinessValues: { cooldown_remaining: '3', charges_remaining: '0', available: '1' }
   });
   const numericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, numericStringReadinessCandidate
