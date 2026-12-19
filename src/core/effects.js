@@ -13,6 +13,7 @@ const EFFECTS_WEAKMAP_CONSTRUCTOR = WeakMap;
 const EFFECTS_WEAKMAP_GET = WeakMap.prototype.get;
 const EFFECTS_WEAKMAP_SET = WeakMap.prototype.set;
 const EFFECTS_WEAKMAP_DELETE = WeakMap.prototype.delete;
+const FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES = new EFFECTS_WEAKMAP_CONSTRUCTOR();
 const EFFECTS_REFLECT_APPLY = Reflect.apply;
 const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
@@ -5860,8 +5861,10 @@ function tickBurnWhenDueWithSnapshot(unit, {
   const turnsRemainingAtTick = burnStatus.turns;
   // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
   // trap cannot change Burn damage after the descriptor read-set was checked.
-  const resolvedDamageAmount = damageAmount === undefined
-    ? jsRound(unit.maxHP * 0.01) : damageAmount;
+  if (damageAmount === undefined) {
+    burnStatusFailure('missing_read_set', 'maxHP');
+  }
+  const resolvedDamageAmount = damageAmount;
   const e = applyDamage(unit, resolvedDamageAmount, { source: 'burn', tag: 'burn_tick' });
   // R338: this duration remains active through the upcoming action.
   const outgoingPenaltyActive = burnStatus.outgoingDamagePenaltyActive;
@@ -5874,6 +5877,46 @@ function tickBurnWhenDueWithSnapshot(unit, {
     outgoingDamagePenaltyActive: outgoingPenaltyActive };
 }
 
+// The standalone Burn helper has no outer owner-start read set to bind
+// damage to. Capture maxHP as own data before its rollback snapshot, then
+// revalidate the exact descriptor after every callback-capable snapshot/tick
+// boundary. The computed scalar is passed into the private helper so no
+// caller-owned maxHP getter can change the damage after preflight.
+function snapshotStandaloneBurnDamageAmount(unit) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP');
+  } catch (_reflectionError) {
+    burnStatusFailure('reflection_failure', 'maxHP');
+  }
+  if (!descriptor) burnStatusFailure('missing_own_data', 'maxHP');
+  if (!burnStatusHasOwn(descriptor, 'value')) {
+    burnStatusFailure('accessor', 'maxHP');
+  }
+  const maxHP = descriptor.value;
+  if (typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0) {
+    burnStatusFailure('invalid_value', 'maxHP');
+  }
+  return { descriptor, damageAmount: jsRound(maxHP * 0.01) };
+}
+
+function assertStandaloneBurnDamageAmountUnchanged(unit, snapshot) {
+  let actual;
+  try {
+    actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP') || null;
+  } catch (_reflectionError) {
+    dotOwnerStartStateFailure('maxHP', 'reflection_failure');
+  }
+  if (!sameDotOwnerStartDescriptor(actual, snapshot.descriptor)) {
+    dotOwnerStartStateFailure(
+      'maxHP',
+      'read_set_changed_after_preflight',
+      'Standalone Burn maxHP changed while binding to its transaction snapshot',
+      actual
+    );
+  }
+}
+
 // The private snapshot path is used only by the owner-start transaction.
 // External Effects callers cannot forge a validated Burn duration/penalty
 // tuple; the public helper always inspects the actual target descriptors.
@@ -5884,6 +5927,7 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const aliveSnapshot = readOwnerStartAliveOwnData(unit, (field, reason) =>
     burnStatusFailure(reason, field));
   if (!aliveSnapshot || statusSnapshot.turns <= 0) return null;
+  const damageSnapshot = snapshotStandaloneBurnDamageAmount(unit);
 
   // The standalone helper has the same damage-before-final-action-latch order
   // as the private owner-start path, but it is not called inside that outer
@@ -5892,20 +5936,107 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
     const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
     if (!snapshotAlive || statusSnapshot.turns <= 0) return null;
-    return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot: snapshotAlive, hasAliveSnapshot: true
+    const event = tickBurnWhenDueWithSnapshot(unit, {
+      outgoingPenaltyForAction,
+      statusSnapshot,
+      damageAmount: damageSnapshot.damageAmount,
+      aliveSnapshot: snapshotAlive,
+      hasAliveSnapshot: true
     });
+    // Shield/HP and Burn-latch Proxy callbacks occur during the tick. A newer
+    // maxHP descriptor invalidates the old scalar and causes the surrounding
+    // transaction to restore only the tick's HP/shield writes.
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
+    return event;
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);
     throw burnError;
   }
 }
 
+function captureFinalWishMaxHPSnapshot(target) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor) finalWishMaxHPFailure('missing_own_data');
+  if (!burnStatusHasOwn(descriptor, 'value')) finalWishMaxHPFailure('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(value) || value <= 0) {
+    finalWishMaxHPFailure('invalid_value');
+  }
+  const capability = EFFECTS_OBJECT_FREEZE(EFFECTS_OBJECT_CREATE(null));
+  effectsWeakMapSet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability, {
+    target,
+    value,
+    writable: descriptor.writable === true,
+    enumerable: descriptor.enumerable === true,
+    configurable: descriptor.configurable === true
+  });
+  return capability;
+}
+
+function consumeFinalWishMaxHPSnapshot(target, capability) {
+  const captured = effectsWeakMapGet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  if (!captured || captured.target !== target) {
+    finalWishMaxHPFailure('snapshot_capability_invalid');
+  }
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor || !burnStatusHasOwn(descriptor, 'value')
+      || descriptor.value !== captured.value
+      || (descriptor.writable === true) !== captured.writable
+      || (descriptor.enumerable === true) !== captured.enumerable
+      || (descriptor.configurable === true) !== captured.configurable) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('source_changed');
+  }
+  effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  return captured.value;
+}
+
+function finalWishMaxHPFailure(reason) {
+  const error = new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR(
+    'Final Wish requires a finite positive own-data maxHP snapshot');
+  error.code = 'STRATEGY_FINAL_WISH_STATE_INVALID';
+  error.field = 'maxHP';
+  error.reason = reason;
+  throw error;
+}
+
+function snapshotFinalWishMaxHP(target) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor) finalWishMaxHPFailure('missing_own_data');
+  if (!burnStatusHasOwn(descriptor, 'value')) finalWishMaxHPFailure('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(value) || value <= 0) {
+    finalWishMaxHPFailure('invalid_value');
+  }
+  return value;
+}
+
 function finalWishBurst(target, { evaded = false } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
   if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
-  return { triggered: true, ...applyDamage(target, target.maxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
+  // The public Effects API always derives damage from the target's own-data
+  // maxHP. Engine callers use a separate opaque, target-bound capability when
+  // they must carry a pre-hit snapshot across preview and commit.
+  const resolvedMaxHP = snapshotFinalWishMaxHP(target);
+  return { triggered: true, ...applyDamage(target, resolvedMaxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
 }
 
 // Meteor stores its chosen target and resolves its base from the caster's current
@@ -14597,7 +14728,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
-  finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
+  finalWishBurst, captureFinalWishMaxHPSnapshot, consumeFinalWishMaxHPSnapshot, meteorCast, resolveMeteorAtTurnStart,
   snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData,
   snapshotMeteorQueueRowOwnData, confirmMeteorQueueRowOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,

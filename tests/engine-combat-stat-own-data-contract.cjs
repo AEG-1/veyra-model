@@ -34,11 +34,11 @@ function fighter(id, side) {
   });
 }
 
-function resolve(attacker, defender) {
+function resolve(attacker, defender, skillName = 'Slash') {
   return api.engine.resolveAttack({
     attacker,
     defender,
-    skill: { name: 'Slash' },
+    skill: { name: skillName },
     rng: new api.triggers.RandomStream(90172),
     eventKey: 'combat-stat-own-data-contract',
     procConfig: [],
@@ -351,6 +351,184 @@ expectInheritedStatRejected(true);
   const result = resolve(attacker, defender);
   assert.ok(result && typeof result === 'object',
     'missing/null channels retain the existing zero-default behavior');
+}
+
+// Final Wish's post-hit Poison burst must bind maxHP before any preview or
+// live damage. An accessor is rejected at the combat-stat boundary without
+// executing its getter or allowing the primary attack to partially commit.
+{
+  const attacker = fighter('final-wish-maxhp-attacker', 'ally');
+  const defender = fighter('final-wish-maxhp-defender', 'enemy');
+  api.effects.addPoison(defender, 2);
+  let maxHPGetterCalls = 0;
+  Object.defineProperty(defender, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      maxHPGetterCalls += 1;
+      return 100;
+    }
+  });
+  const before = unchangedState(attacker, defender);
+  let failure;
+  try {
+    resolve(attacker, defender, 'Final Wish');
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'Final Wish must reject an accessor-backed recipient maxHP');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'defender');
+  assert.equal(failure.field, 'maxHP');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(maxHPGetterCalls, 0,
+    'Final Wish must use own-data maxHP without executing the accessor');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'invalid Final Wish maxHP must reject before primary or post-hit participant mutation');
+}
+
+// A valid own-data maxHP is shared by the preview and committed Final Wish
+// burst, preserving the existing 2%-of-recipient-maxHP damage formula.
+{
+  const attacker = fighter('final-wish-snapshot-attacker', 'ally');
+  const defender = fighter('final-wish-snapshot-defender', 'enemy');
+  attacker.attackCore = 100;
+  defender.hp = 10000;
+  defender.maxHP = 10000;
+  api.effects.addPoison(defender, 2);
+  const result = resolve(attacker, defender, 'Final Wish');
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst && burst.triggered, 'poisoned Final Wish must retain its post-hit burst');
+  assert.equal(burst.input, 200,
+    'the burst amount must remain 2% of the captured own-data maxHP');
+  assert.equal(defender.hp, burst.hpAfter,
+    'the post-hit burst must be present in the committed recipient HP result');
+}
+
+// The same opaque maxHP capability drives the Engine's Final Wish Aegis
+// split; the recipient and protector shares are both derived from 2% of the
+// captured pre-hit recipient maxHP, not from a later ambient read or caller
+// supplied numeric option.
+{
+  const attacker = fighter('final-wish-aegis-attacker', 'ally');
+  const defender = fighter('final-wish-aegis-recipient', 'enemy');
+  const protector = fighter('final-wish-aegis-protector', 'enemy');
+  attacker.attackCore = 100;
+  defender.hp = 10000;
+  defender.maxHP = 10000;
+  protector.hp = 10000;
+  protector.maxHP = 10000;
+  api.effects.addPoison(defender, 2);
+  api.effects.applyAegisProtectionToRecipients([defender], protector);
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Final Wish' },
+    rng: new api.triggers.RandomStream(90172),
+    eventKey: 'final-wish-maxhp-aegis-capability',
+    procConfig: [],
+    combatants: [attacker, defender, protector],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst?.triggered, 'poisoned Final Wish must execute through the Engine Aegis recipient path');
+  assert.equal(burst.input, 200,
+    'the Aegis split uses 2% of the Effects-issued pre-hit maxHP snapshot');
+  assert.equal(burst.aegisPostHitDisposition, 'split_recipient_floor_protector_remainder');
+  assert.equal(burst.aegisRedirect.recipientShare, 100);
+  assert.equal(burst.aegisRedirect.protectorShare, 100);
+  assert.equal(burst.aegisRedirect.recipientResult.dealt, 100);
+  assert.equal(burst.aegisRedirect.protectorResult.dealt, 100);
+  assert.equal(burst.aegisRedirect.dealtTotal, 200);
+  assert.equal(burst.aegisRedirect.wastedDamage, 0);
+}
+
+// Direct callers of the exported Effects helper receive the same own-data
+// boundary as Engine callers; a recipient maxHP accessor is never executed.
+{
+  const defender = fighter('final-wish-direct-api-accessor', 'enemy');
+  api.effects.addPoison(defender, 2);
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('direct Final Wish must not execute maxHP accessors');
+    }
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(defender, 'hp');
+  assert.throws(() => api.effects.finalWishBurst(defender), error =>
+    error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.field === 'maxHP' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(defender, 'hp'), beforeHp);
+  assert.equal(defender.poisonTurns, 2);
+}
+
+// A direct own-data Effects call keeps the 2%-maxHP formula and ignores shield.
+{
+  const defender = fighter('final-wish-direct-api-own-data', 'enemy');
+  defender.hp = 10000;
+  defender.maxHP = 10000;
+  defender.shield = 10;
+  api.effects.addPoison(defender, 2);
+  // A caller-supplied numeric property is ignored; the public Effects API
+  // always takes its own descriptor-bound maxHP snapshot.
+  const event = api.effects.finalWishBurst(defender, { maxHPValue: 1 });
+  assert.equal(event.input, 200);
+  assert.equal(event.dealt, 200);
+  assert.equal(defender.hp, 9800);
+  assert.equal(defender.shield, 10);
+}
+
+// Effects-issued Final Wish capabilities are opaque, bound to the exact target,
+// single-use, and reconciled against the original own-data descriptor.
+{
+  const defender = fighter('final-wish-capability-target', 'enemy');
+  defender.maxHP = 1000;
+  const capability = api.effects.captureFinalWishMaxHPSnapshot(defender);
+  assert.equal(typeof capability, 'object');
+  assert.equal(Object.getPrototypeOf(capability), null);
+  assert.equal(Object.isFrozen(capability), true);
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(
+    fighter('final-wish-wrong-capability-target', 'enemy'), capability
+  ), error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+    && error.reason === 'snapshot_capability_invalid',
+  'a capability cannot be replayed against a different recipient');
+  assert.equal(api.effects.consumeFinalWishMaxHPSnapshot(defender, capability), 1000);
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'the capability is consumed exactly once');
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, {}),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'a caller cannot forge a plain-object snapshot capability');
+}
+
+// If maxHP changes after Effects issues the capability, consumption rejects
+// before an Engine transaction can begin with a stale post-hit amount.
+{
+  const defender = fighter('final-wish-capability-drift-target', 'enemy');
+  defender.maxHP = 1000;
+  const capability = api.effects.captureFinalWishMaxHPSnapshot(defender);
+  Object.defineProperty(defender, 'maxHP', {
+    value: 2000, enumerable: true, writable: true, configurable: true
+  });
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'source_changed',
+    'descriptor drift invalidates the stale capability');
+  assert.equal(defender.maxHP, 2000,
+    'the caller published maxHP change remains untouched by the failed capability consume');
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'a drifted capability is discarded and cannot be retried');
 }
 
 console.log('Combat stat own-data contract passed: malformed numeric channels reject before coercion or participant mutation; missing/null defaults remain compatible.');
