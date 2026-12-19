@@ -1348,6 +1348,49 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   }
 }
 
+// The selected per-scenario lifecycle assumption participates in paired
+// runner configuration identity. Replaying the exact same source-root identity,
+// initial state and seed under the alternate assumption must not collide with
+// a prior baseline/search cache or receipt namespace.
+{
+  const discardScenario = structuredClone(pairedScenarios[0]);
+  const retainScenario = structuredClone(discardScenario);
+  retainScenario.manaShieldResidualExpiryPolicy = 'retain_as_generic_shield';
+  assert.equal(discardScenario.scenarioId, retainScenario.scenarioId);
+  assert.equal(discardScenario.randomSeed, retainScenario.randomSeed);
+  assert.deepEqual(discardScenario.initialState, retainScenario.initialState);
+
+  const runWithPolicy = scenario => Runner.runPairedCounterfactualSimulations({
+    scenarios: [scenario],
+    legalActionsProvider: standardProvider,
+    opponentPolicy: lowTargetPolicy,
+    opponentPolicyId: lowTargetPolicy.id,
+    opponentPolicyVersion: lowTargetPolicy.version,
+    opponentPolicyConfigHash: DIGEST('f'),
+    legalActionProviderId: 'r824-mana-residual-paired-legal-actions',
+    legalActionProviderConfigHash: DIGEST('e'),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 24,
+    weights: {}
+  });
+
+  const discardRun = runWithPolicy(discardScenario);
+  const retainRun = runWithPolicy(retainScenario);
+  const rowFor = (run, arm) => run.rows.find(row => row.policyArm === arm);
+  for (const arm of ['material_baseline', 'search_policy']) {
+    const discardRow = rowFor(discardRun, arm);
+    const retainRow = rowFor(retainRun, arm);
+    assert.ok(discardRow && retainRow, arm + ' paired rows must exist in both hypothesis runs');
+    assert.equal(discardRow.scenarioId, retainRow.scenarioId);
+    assert.equal(discardRow.pairId, retainRow.pairId,
+      'the controlled pair identity remains fixed for the same source-root and seed');
+    assert.notEqual(discardRow.policyConfigHash, retainRow.policyConfigHash,
+      'the lifecycle assumption must partition the ' + arm + ' config/receipt identity');
+  }
+}
+
 const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
   matchId: 824,
   turnNo: 4,
