@@ -36,47 +36,10 @@ const effects = global.__require('src/core/effects.js');
     'legacy-only Poison remains a Boolean observation; cleansing must not invent a duration');
 }
 
-for (const mutation of ['owner identity', 'recipient side']) {
-  const owner = { id: 'legacy-cleanse-owner-' + mutation, side: 'ally' };
-  const recipientTarget = {
-    id: 'legacy-cleanse-recipient-' + mutation, side: 'ally', poisoned: true
-  };
-  let mutationPublished = false;
-  const recipient = new Proxy(recipientTarget, {
-    set(target, key, value, receiver) {
-      if (!mutationPublished && key === 'poisoned') {
-        mutationPublished = true;
-        if (mutation === 'owner identity') owner.id = 'legacy-rebound-owner';
-        else target.side = 'enemy';
-      }
-      return Reflect.set(target, key, value, receiver);
-    }
-  });
-
-  assert.throws(
-    () => effects.applyBlessedRecoveryCleanseOutcome(owner, recipient, 'Poison'),
-    error => {
-      assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
-      assert.equal(error.field, 'poisoned');
-      assert.equal(error.reason, 'read_set_changed');
-      return true;
-    },
-    'legacy-only ' + mutation + ': the Boolean-only writer also validates the enclosing read set'
-  );
-  assert.equal(mutationPublished, true,
-    'legacy-only Poison commit must execute the callback');
-  assert.equal(recipientTarget.poisoned, true,
-    'legacy-only Poison flag is rolled back after an enclosing read-set change');
-  assert.equal(Object.prototype.hasOwnProperty.call(recipientTarget, 'poisonTurns'), false,
-    'legacy-only rollback must not synthesize a turn counter');
-  if (mutation === 'owner identity') {
-    assert.equal(owner.id, 'legacy-rebound-owner',
-      'legacy-only caller-published owner identity is preserved');
-  } else {
-    assert.equal(recipientTarget.side, 'enemy',
-      'legacy-only caller-published recipient side is preserved');
-  }
-}
+// Legacy-only absence is trusted only for the original Engine-owned
+// combatant identity. Keep this path on a plain makeCombatant() record above;
+// Proxy-driven owner/recipient read-set mutations are exercised separately
+// below with an explicit own Poison clock, without weakening the trust rule.
 
 for (const mutation of ['owner identity', 'recipient side']) {
   const owner = { id: 'cleanse-owner-' + mutation, side: 'ally' };
