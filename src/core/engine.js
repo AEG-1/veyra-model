@@ -1544,7 +1544,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // caller Proxy in the structuredClone preview graph.
   const attackerRead = requiresShieldFormulaSnapshot
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
-    : runicIdentityUnknown ? attackerFormulaSnapshot : attacker;
+    : runicIdentityUnknown ? cloneCombatantSnapshot(attackerFormulaSnapshot) : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
