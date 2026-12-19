@@ -75,25 +75,6 @@ assert.ok(selectionRunnerSource.slice(selectionIntegrityStart, selectionIntegrit
   'runtime.Learning.digest(core) !== requireSha(plan.planSha256, \'planSha256\')'
 ), 'the plan-integrity verifier must reproduce the canonical selection digest');
 
-{
-  const planCore = {
-    schema: selectionRunner.PLAN_SCHEMA,
-    modelSelectionSeeds: [{ seedId: 'selection-a', seed: 11 }],
-    cells: [{ policies: ['candidate-a'] }]
-  };
-  const issuedPlanShape = Object.freeze({
-    ...planCore,
-    planSha256: runtime.Learning.digest(planCore)
-  });
-  assert.equal(selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime), true,
-    'the issued-plan integrity validator admits an unchanged nested plan');
-  issuedPlanShape.cells[0].policies[0] = 'mutated-candidate';
-  assert.throws(
-    () => selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime),
-    error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
-    'mutating a nested plan value after shallow freeze invalidates the issued selection plan'
-  );
-}
 
 assert.ok(selectionRunnerSource.includes(
   'getR557V4SelectionTrainingAuthorization(plan, runtime)'
@@ -214,6 +195,27 @@ const lock = trainingRunner.createTrainingRunLock(api);
 const runtime = selectionRunner.loadModules();
 assert.strictEqual(runtime.RootSource, rootSource,
   'the selection runner must receive the guarded RootSource module in PR validation');
+
+{
+  const planCore = {
+    schema: selectionRunner.PLAN_SCHEMA,
+    modelSelectionSeeds: [{ seedId: 'selection-a', seed: 11 }],
+    cells: [{ policies: ['candidate-a'] }]
+  };
+  const issuedPlanShape = Object.freeze({
+    ...planCore,
+    planSha256: runtime.Learning.digest(planCore)
+  });
+  assert.equal(selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime), true,
+    'the issued-plan integrity validator admits an unchanged nested plan');
+  issuedPlanShape.cells[0].policies[0] = 'mutated-candidate';
+  assert.throws(
+    () => selectionRunner.verifyR557V4SelectionPlanIntegrity(issuedPlanShape, runtime),
+    error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH',
+    'mutating a nested plan value after shallow freeze invalidates the issued selection plan'
+  );
+}
+
 
 {
   // Exported R557.4 reservation helpers accept only the exact frozen plan
