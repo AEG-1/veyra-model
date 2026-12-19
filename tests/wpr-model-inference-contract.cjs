@@ -315,6 +315,46 @@ const evaluatorV2 = inference.createPopulationBoundWprEvaluator({
   id: 'r419-wpr-v7-identity-bound-evaluator'
 });
 
+// A real page can replace Array iteration before the WPR module is loaded.
+// Reload the public module in that same realm, then exercise the bound-model
+// verifier and evaluator constructor before restoring the exact page descriptor.
+// This covers bootstrap and first-call behavior together, not only a preloaded
+// module whose intrinsic snapshot predates the page mutation.
+{
+  const iteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const wprModulePath = require.resolve('../src/strategy/wpr_model_inference.js');
+  const previouslyCachedModule = require.cache[wprModulePath];
+  let pageIteratorCalls = 0;
+  Object.defineProperty(Array.prototype, Symbol.iterator, {
+    value() {
+      pageIteratorCalls += 1;
+      throw new Error('page replaced Array.prototype iterator before WPR module load');
+    },
+    enumerable: iteratorDescriptor.enumerable,
+    configurable: iteratorDescriptor.configurable,
+    writable: iteratorDescriptor.writable
+  });
+  delete require.cache[wprModulePath];
+  try {
+    const pageContextInference = global.__require('src/strategy/wpr_model_inference.js');
+    const pageContextEvaluator = pageContextInference.createPopulationBoundWprEvaluator({
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256,
+      id: 'r558-page-iterator-preloaded-evaluator'
+    });
+    assert.equal(typeof pageContextEvaluator.evaluate, 'function',
+      'a fresh WPR module must construct a usable evaluator with the page iterator already replaced');
+    assert.equal(pageIteratorCalls, 0,
+      'WPR module bootstrap and bound-model verification must not dispatch the page Array iterator');
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, iteratorDescriptor);
+    if (previouslyCachedModule) require.cache[wprModulePath] = previouslyCachedModule;
+    else delete require.cache[wprModulePath];
+  }
+}
+
 const observations = new Map([
   [worldA.worldId, {
     worldIdentity: worldA,
