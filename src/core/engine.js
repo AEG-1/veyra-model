@@ -511,12 +511,13 @@ function snapshotStatusProcConfig(procConfig) {
       });
     }
     if (invalidStunFields.length) {
-      STATUS_PROC_INVALID_FIELDS.set(snapshot, Object.freeze(invalidStunFields));
+      STATUS_PROC_INVALID_FIELDS.set(snapshot, ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [invalidStunFields]));
     }
 
     // Mark the exact immutable record so downstream arrays can be assembled
     // without losing descriptor-validation metadata.
-    Object.freeze(snapshot);
+    ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshot]);
     STATUS_PROC_RECORD_SNAPSHOTS.add(snapshot);
 
     // Validate every helper-bound value before the first HP, shield, status or
@@ -610,7 +611,7 @@ function snapshotStatusProcConfig(procConfig) {
     }
     snapshots.push(snapshot);
   }
-  const result = Object.freeze(snapshots);
+  const result = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshots]);
   STATUS_PROC_CONFIG_SNAPSHOTS.add(result);
   return result;
 }
@@ -742,7 +743,7 @@ function snapshotSkillRiders(value) {
       configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  return ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, ENGINE_OBJECT_CONSTRUCTOR, [snapshot]);
 }
 
 // getSkill() derives noBarBonus, pierce and fullBarMultiplier before it returns
