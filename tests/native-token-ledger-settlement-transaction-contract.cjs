@@ -245,6 +245,44 @@ function noMutationResolver({ state }) {
     gainPhase: 'after_action',
     gainOnlyIfActorAlive: true
   };
+  const descriptorSource = 'test-fixture/current-viewer-descriptor';
+  const descriptorIdentity = {
+    matchId: 'policy-token-readiness',
+    lastLogId: 12,
+    turnNo: 4,
+    actorBattleKey: 'ally:1',
+    viewerSide: 'ally'
+  };
+  const descriptorSourceFields = [
+    'cost', 'id', 'name', 'requires_full_resource', 'resource_cost', 'target'
+  ];
+  supplied.currentViewerSkillDescriptor = {
+    schema: 'veyra.current_viewer_skill_descriptor_binding.r420.v1',
+    source: descriptorSource,
+    identity: structuredClone(descriptorIdentity),
+    descriptor: {
+      id: 'token-readiness-heal',
+      name: 'Heal',
+      targetType: 'ally_alive',
+      tokenCost: null,
+      resourceCost: 0,
+      requiresFullResource: false,
+      descriptorMetadata: {
+        schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
+        descriptorSchema: 'legacy',
+        sourceFieldsPresent: descriptorSourceFields.slice(),
+        rawDescriptor: {
+          id: 'token-readiness-heal',
+          name: 'Heal',
+          target: 'ally_alive',
+          cost: 5,
+          resource_cost: 0,
+          requires_full_resource: 0
+        }
+      }
+    },
+    limitations: []
+  };
   supplied.legalityEvidence = {
     runtimeDecisionBinding: {
       decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',
@@ -254,14 +292,10 @@ function noMutationResolver({ state }) {
       providerConfigSha256: 'b'.repeat(64)
     },
     currentViewerSkillDescriptor: {
-      source: 'test-fixture/current-viewer-descriptor',
-      identity: {
-        matchId: 'policy-token-readiness',
-        lastLogId: 12,
-        turnNo: 4,
-        actorBattleKey: 'ally:1',
-        viewerSide: 'ally'
-      }
+      source: descriptorSource,
+      identity: structuredClone(descriptorIdentity),
+      descriptorSchema: 'legacy',
+      sourceFieldsPresent: descriptorSourceFields.slice()
     },
     tokenCost: {
       source: 'data/skill_book.json',
@@ -394,6 +428,58 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10,
     'identity-only partial binding must leave the policy input roster unchanged');
 
+  // Removing the complete own legalityEvidence envelope must not downgrade a
+  // candidate that still carries a top-level current-viewer identity into an
+  // ordinary simulator action. Both trusted consumers must reject the partial
+  // pair before any resolver call or caller-owned roster mutation.
+  const missingLegalityEvidence = structuredClone(supplied);
+  delete missingLegalityEvidence.legalityEvidence;
+  assert.ok(missingLegalityEvidence.currentViewerSkillDescriptor?.identity,
+    'the top-level current-viewer identity remains present in this regression');
+
+  const missingEvidenceNativeRoster = makeRoster();
+  missingEvidenceNativeRoster[0].tokens = 9;
+  const missingEvidenceNativeBefore = structuredClone(missingEvidenceNativeRoster);
+  let missingEvidenceNativeResolverCalls = 0;
+  assert.throws(() => transitionWith(args => {
+    missingEvidenceNativeResolverCalls += 1;
+    return noMutationResolver(args);
+  })(missingEvidenceNativeRoster, missingLegalityEvidence, {
+    rng: new RandomStream(735),
+    eventKey: 'native-token-missing-legality-evidence'
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'Native must reject a top-level current-viewer identity without the own legalityEvidence envelope');
+  assert.equal(missingEvidenceNativeResolverCalls, 0,
+    'Native must reject the missing legalityEvidence pair before resolver execution');
+  assert.deepEqual(missingEvidenceNativeRoster, missingEvidenceNativeBefore,
+    'Native must preserve the exact actor/roster after missing legalityEvidence');
+
+  const missingEvidencePolicyRoster = makeRoster();
+  missingEvidencePolicyRoster[0].tokens = 9;
+  const missingEvidencePolicyBefore = structuredClone(missingEvidencePolicyRoster);
+  let missingEvidencePolicyResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: missingEvidencePolicyRoster },
+    actorId: 'token-ledger-owner',
+    legalActions: [missingLegalityEvidence],
+    actionResolvers: {
+      Heal(args) {
+        missingEvidencePolicyResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'StrategicPolicy must reject a top-level current-viewer identity without the own legalityEvidence envelope');
+  assert.equal(missingEvidencePolicyResolverCalls, 0,
+    'StrategicPolicy must reject missing legalityEvidence before resolver execution');
+  assert.deepEqual(missingEvidencePolicyRoster, missingEvidencePolicyBefore,
+    'StrategicPolicy must preserve the exact actor/roster after missing legalityEvidence');
+
   const bindingOnlyWithoutLedger = structuredClone(supplied);
   bindingOnlyWithoutLedger.tokenTransition = null;
   delete bindingOnlyWithoutLedger.legalityEvidence.currentViewerSkillDescriptor.identity;
@@ -430,7 +516,374 @@ function noMutationResolver({ state }) {
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: true
     }
-  }), true, 'the exact decision key must validate for the actor that generated the R244 candidate');
+  }), true, 'the exact decision key and full same-response cost descriptor validate for the R244 candidate');
+
+  // Prepared transition readiness is compared only against the captured
+  // own-data values. A Proxy may report canonical descriptors while lying
+  // through [[Get]]; the validator must not invoke those getters or accept
+  // their different before/cost/afterCost values.
+  {
+    let transitionGetCalls = 0;
+    const plainPreparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: supplied.tokenTransition,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    const preparedWithLyingGets = new Proxy(plainPreparedTransition, {
+      get(target, field, receiver) {
+        if (field === 'before' || field === 'cost' || field === 'afterCost') {
+          transitionGetCalls += 1;
+          if (field === 'before') return 8;
+          if (field === 'cost') return 6;
+          return 3;
+        }
+        return Reflect.get(target, field, receiver);
+      }
+    });
+    assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action: structuredClone(supplied),
+      transition: preparedWithLyingGets
+    }), true,
+    'the prepared own-data snapshot, not Proxy [[Get]] results, controls readiness balance comparison');
+    assert.equal(transitionGetCalls, 0,
+      'prepared before/cost/afterCost are read from the captured descriptor snapshot without invoking [[Get]]');
+  }
+
+  // The sourceFieldsPresent array is caller-controlled descriptor data. Its
+  // length reflection can replace the page's global String constructor before
+  // the validator converts numeric index keys. The contract must use its
+  // module-captured constructor and never invoke that replacement.
+  {
+    const poisonedAction = structuredClone(supplied);
+    const metadata = poisonedAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+    const originalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+    const nativeDefineProperty = Object.defineProperty;
+    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    let globalStringReplaced = false;
+    let replacementStringCalls = 0;
+    const sourceFields = metadata.sourceFieldsPresent;
+    metadata.sourceFieldsPresent = new Proxy(sourceFields, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'length' && !globalStringReplaced) {
+          globalStringReplaced = true;
+          nativeDefineProperty(globalThis, 'String', {
+            configurable: originalStringDescriptor.configurable,
+            enumerable: originalStringDescriptor.enumerable,
+            writable: originalStringDescriptor.writable,
+            value() {
+              replacementStringCalls += 1;
+              throw new Error('ambient String replacement must not run during token descriptor validation');
+            }
+          });
+        }
+        return nativeGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: poisonedAction.tokenTransition,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    let validationResult = null;
+    let validationFailure = null;
+    try {
+      validationResult = NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+        action: poisonedAction,
+        transition: prepared
+      });
+    } catch (error) {
+      validationFailure = error;
+    } finally {
+      nativeDefineProperty(globalThis, 'String', originalStringDescriptor);
+    }
+    assert.equal(globalStringReplaced, true,
+      'the source-field array length reflection must replace global String before indexed traversal');
+    assert.equal(validationFailure, null,
+      'descriptor validation must use its captured String constructor after the Proxy callback');
+    assert.equal(validationResult, true);
+    assert.equal(replacementStringCalls, 0,
+      'no token read-set key conversion may invoke the replacement String constructor');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'), originalStringDescriptor,
+      'restore the exact original global String descriptor after the regression');
+  }
+
+  // Exercise the shared Native validator directly. The public Native transition
+  // path snapshots the candidate graph before it calls this validator, so a
+  // caller Proxy on the original action cannot reach the final read-set sweep
+  // through transitionWith(). Keep end-to-end transition tests separate below.
+  function makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost }) {
+    const candidate = structuredClone(supplied);
+    const before = structuredClone(candidate);
+    const originalBinding = candidate.currentViewerSkillDescriptor;
+    const metadata = originalBinding.descriptor.descriptorMetadata;
+    const sourceFields = metadata.sourceFieldsPresent;
+    const evidenceIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+    const topLevelIdentity = originalBinding.identity;
+    const rawDescriptor = metadata.rawDescriptor;
+    const originalMatchId = evidenceIdentity.matchId;
+    const originalTopLevelMatchId = topLevelIdentity.matchId;
+    const originalRawCost = rawDescriptor.cost;
+    const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+    let pushPoisoned = false;
+    let identityMutationTriggered = false;
+    let costMutationTriggered = false;
+    let sourceFieldsIndexZeroReads = 0;
+
+    metadata.sourceFieldsPresent = new Proxy(sourceFields, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === '0') {
+          sourceFieldsIndexZeroReads += 1;
+          // The first index-0 read is the own-string-array snapshot. The
+          // second is its first confirmation sweep, after canonical raw,
+          // action-skill and ledger costs have all been compared.
+          if (sourceFieldsIndexZeroReads === 2) {
+            if (mutateIdentity) {
+              identityMutationTriggered = true;
+              evidenceIdentity.matchId = '82502';
+              topLevelIdentity.matchId = '82502';
+            }
+            if (mutateCost) {
+              costMutationTriggered = true;
+              rawDescriptor.cost = 6;
+            }
+          }
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    candidate.currentViewerSkillDescriptor = new Proxy(originalBinding, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'identity' && !pushPoisoned) {
+          pushPoisoned = true;
+          Object.defineProperty(Array.prototype, 'push', {
+            ...originalPushDescriptor,
+            value() { return this.length; }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+
+    return {
+      candidate,
+      before,
+      originalPushDescriptor,
+      wasPushPoisoned: () => pushPoisoned,
+      wasIdentityMutationTriggered: () => identityMutationTriggered,
+      wasCostMutationTriggered: () => costMutationTriggered,
+      sourceFieldsIndexZeroReads: () => sourceFieldsIndexZeroReads,
+      restore() {
+        Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+        metadata.sourceFieldsPresent = sourceFields;
+        evidenceIdentity.matchId = originalMatchId;
+        topLevelIdentity.matchId = originalTopLevelMatchId;
+        rawDescriptor.cost = originalRawCost;
+        candidate.currentViewerSkillDescriptor = originalBinding;
+      }
+    };
+  }
+
+  function runDescriptorReadSetDriftCase({ mutateIdentity, mutateCost, expectedField, expectedReason }) {
+    const setup = makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost });
+    let failure = null;
+    try {
+      const candidate = setup.candidate;
+      const transition = NativeTokenTransitionContract.prepareNativeTokenTransition({
+        transition: candidate.tokenTransition,
+        skillName: candidate.skill.name,
+        canonicalCost: candidate.skill.cost,
+        suppliedSkillCost: candidate.skill.cost,
+        suppliedSkillCostDeclared: true,
+        actorTokens: 9,
+        actorTokensMaxPresent: true,
+        actorTokensMaxValue: 40
+      });
+      NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+        action: candidate,
+        transition
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      setup.restore();
+    }
+
+    assert.equal(setup.wasPushPoisoned(), true,
+      'the descriptor Proxy must poison ambient Array.prototype.push before read-set publication');
+    if (mutateIdentity) {
+      assert.equal(setup.wasIdentityMutationTriggered(), true,
+        'identity mutation must occur on the second own index descriptor inspection');
+    }
+    if (mutateCost) {
+      assert.equal(setup.wasCostMutationTriggered(), true,
+        'raw cost must change on the second own index descriptor inspection during confirmation');
+    }
+    assert.ok(setup.sourceFieldsIndexZeroReads() >= 2,
+      'the index-0 descriptor must be inspected once during capture and again during confirmation');
+    assert.ok(failure, 'descriptor read-set drift must reject before Native settlement proceeds');
+    assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
+    assert.equal(failure.field, expectedField);
+    assert.equal(failure.reason, expectedReason);
+    assert.deepEqual(setup.candidate, setup.before,
+      'restore the exact caller-owned candidate graph after the adversarial callback');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'push'),
+      setup.originalPushDescriptor,
+      'restore the exact Array.prototype.push descriptor after the adversarial callback');
+  }
+
+  runDescriptorReadSetDriftCase({
+    mutateIdentity: true,
+    mutateCost: false,
+    expectedField: 'action.currentViewerSkillDescriptor.identity.matchId',
+    expectedReason: 'source_changed_during_snapshot'
+  });
+  runDescriptorReadSetDriftCase({
+    mutateIdentity: false,
+    mutateCost: true,
+    expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
+    expectedReason: 'source_changed_during_snapshot'
+  });
+
+  // A candidate can be admitted by the current-viewer provider and then have
+  // its detached descriptor graph changed before Engine execution. Recheck
+  // the exact source cost at both maintained consumers, before resolver work
+  // or any caller-owned mutation.
+  for (const testCase of [
+    {
+      label: 'source cost changed after candidate admission',
+      reason: 'canonical_skill_cost_mismatch',
+      mutate(candidate) {
+        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = 6;
+      }
+    },
+    {
+      label: 'full descriptor identity removed after candidate admission',
+      reason: 'missing_own_data',
+      mutate(candidate) {
+        delete candidate.currentViewerSkillDescriptor.identity;
+      },
+      field: 'currentViewerSkillDescriptor.identity'
+    },
+    {
+      label: 'source cost removed after candidate admission',
+      reason: 'missing_own_data',
+      mutate(candidate) {
+        delete candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost;
+      },
+      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
+    },
+    {
+      label: 'source cost changed to null after candidate admission',
+      reason: 'not_nonnegative_safe_integer',
+      mutate(candidate) {
+        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = null;
+      },
+      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
+    },
+    {
+      label: 'source cost changed to false after candidate admission',
+      reason: 'not_nonnegative_safe_integer',
+      mutate(candidate) {
+        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = false;
+      },
+      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
+    }
+  ]) {
+    const alteredCandidate = structuredClone(supplied);
+    testCase.mutate(alteredCandidate);
+    const nativeRoster = makeRoster();
+    nativeRoster[0].tokens = 9;
+    const nativeBefore = structuredClone(nativeRoster);
+    let nativeResolverCalls = 0;
+    assert.throws(() => transitionWith(args => {
+      nativeResolverCalls += 1;
+      return noMutationResolver(args);
+    })(nativeRoster, alteredCandidate, {
+      rng: new RandomStream(733), eventKey: 'native-r244-descriptor-cost-' + testCase.label
+    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === (testCase.field
+        || 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost')
+      && error.reason === testCase.reason,
+    testCase.label + ': Native execution must reject changed source cost before the resolver');
+    assert.equal(nativeResolverCalls, 0,
+      testCase.label + ': Native must not resolve an action after descriptor-cost drift');
+    assert.deepEqual(nativeRoster, nativeBefore,
+      testCase.label + ': Native must preserve the exact pre-state after descriptor-cost drift');
+
+    const policyRoster = makeRoster();
+    policyRoster[0].tokens = 9;
+    const policyBefore = structuredClone(policyRoster);
+    let policyResolverCalls = 0;
+    assert.throws(() => StrategicPolicy.chooseStrategicMove({
+      state: { combatants: policyRoster },
+      actorId: 'token-ledger-owner',
+      legalActions: [alteredCandidate],
+      actionResolvers: {
+        Heal(args) {
+          policyResolverCalls += 1;
+          return noMutationResolver(args);
+        }
+      },
+      luckSamples: 0
+    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === (testCase.field
+        || 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost')
+      && error.reason === testCase.reason,
+    testCase.label + ': StrategicPolicy must reject changed source cost before scoring');
+    assert.equal(policyResolverCalls, 0,
+      testCase.label + ': StrategicPolicy must not score a descriptor-cost-drifted action');
+    assert.deepEqual(policyRoster, policyBefore,
+      testCase.label + ': StrategicPolicy must preserve its exact input roster on rejection');
+  }
+
+  // A zero-token-cost skill is valid data, not a missing-value sentinel.
+  // Exercise the exact same boundary with Slash to preserve the zero case.
+  {
+    const zeroCostAction = structuredClone(supplied);
+    zeroCostAction.skill = skillRules.getSkill('Slash');
+    zeroCostAction.tokenTransition = {
+      cost: 0, gain: 0, max: 40, costPhase: 'before_action',
+      gainPhase: 'after_action', gainOnlyIfActorAlive: true
+    };
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.id = 'token-readiness-slash';
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.name = 'Slash';
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.targetType = 'enemy';
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.tokenCost = 0;
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata.sourceFieldsPresent =
+      ['cost', 'id', 'name', 'target'];
+    zeroCostAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor = {
+      id: 'token-readiness-slash', name: 'Slash', target: 'enemy', cost: 0
+    };
+    zeroCostAction.legalityEvidence.currentViewerSkillDescriptor.descriptorSchema = 'legacy';
+    zeroCostAction.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent =
+      ['cost', 'id', 'name', 'target'];
+    zeroCostAction.legalityEvidence.tokenCost.readiness.requiredTokens = 0;
+    zeroCostAction.legalityEvidence.tokenCost.readiness.remainingAfterCost = 9;
+    const zeroCostPrepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: zeroCostAction.tokenTransition,
+      skillName: 'Slash',
+      canonicalCost: 0,
+      suppliedSkillCost: 0,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action: zeroCostAction,
+      transition: zeroCostPrepared
+    }), true, 'an exact source-backed zero cost must remain admissible');
+  }
 
   // The source descriptor is read once for the normalized settlement and
   // again for the current-viewer check. Those views must be identical: a
@@ -479,15 +932,27 @@ function noMutationResolver({ state }) {
       && error.field === 'tokenTransition.' + testCase.field
       && error.reason === 'prepared_transition_mismatch',
     testCase.field + ': a later source view must not authorize a different settlement');
-    assert.equal(descriptorReads, 2,
-      testCase.field + ': the test must exercise both independent descriptor reads');
+    assert.ok(descriptorReads >= 2,
+      testCase.field + ': the test must exercise initial capture and later descriptor revalidation');
   }
 
-  // A later source descriptor can mutate an earlier field during the same
-  // readiness pass. The second read of gain changes backing cost after cost
-  // was captured; the final reverse-order read-set check must reject it.
+  // A later source descriptor can mutate an earlier field during readiness,
+  // after the prepared transition and source cost were both captured. The
+  // final descriptor confirmation must reject the late cost publication.
   {
     const rawLedger = { ...supplied.tokenTransition };
+    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: rawLedger,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    assert.equal(prepared.cost, 5,
+      'preparation must retain the first valid source cost before readiness rechecks it');
     let gainDescriptorReads = 0;
     const crossFieldLedger = new Proxy(rawLedger, {
       getOwnPropertyDescriptor(target, field) {
@@ -503,28 +968,17 @@ function noMutationResolver({ state }) {
     });
     const crossFieldAction = structuredClone(supplied);
     crossFieldAction.tokenTransition = crossFieldLedger;
-    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
-      transition: crossFieldLedger,
-      skillName: 'Heal',
-      canonicalCost: 5,
-      suppliedSkillCost: 5,
-      suppliedSkillCostDeclared: true,
-      actorTokens: 9,
-      actorTokensMaxPresent: true,
-      actorTokensMaxValue: 40
-    });
-    assert.equal(prepared.cost, 5,
-      'preparation must retain the first valid source cost before readiness rechecks it');
     assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
       action: crossFieldAction,
       transition: prepared
     }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
       && error.field === 'action.tokenTransition.cost'
       && error.reason === 'source_changed_during_snapshot',
-    'a gain descriptor callback cannot rewrite the already-read cost during readiness');
+    'the final source-ledger confirmation rejects a cross-field cost mutation');
     assert.equal(gainDescriptorReads >= 2, true,
-      'the cross-field Proxy mutation must happen during the readiness snapshot');
-
+      'the second gain descriptor inspection must occur during final read-set confirmation');
+    assert.equal(rawLedger.cost, 6,
+      'the adversarial callback must publish the changed own-data cost');
     // Native also validates its original source record before resolver dispatch.
     // The decision receipt and working actor must agree at nine tokens so the
     // cross-field mutation, not a stale-balance preflight, is the first failure.
@@ -555,9 +1009,9 @@ function noMutationResolver({ state }) {
         rng: new RandomStream(732),
         eventKey: 'native-token-cross-field-readiness-drift'
       }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-        && error.field === 'action.tokenTransition.cost'
-        && error.reason === 'source_changed_during_snapshot',
-      'Native must reject a source cost changed by a later descriptor during readiness');
+        && error.field === 'tokenTransition.cost'
+        && error.reason === 'prepared_transition_mismatch',
+      'Native must reject a source/prepared cost mismatch before resolver execution');
       assert.equal(nativeGainReads >= 2, true,
         'Native must reach the cross-field mutation on the readiness read set');
       assert.equal(nativeResolverCalls, 0,
@@ -691,16 +1145,32 @@ function noMutationResolver({ state }) {
 
   // A callback on the last field of the reverse confirmation sweep must not
   // be able to mutate a field that was already checked in that same sweep.
-  // The following forward sweep must observe the drift before readiness passes.
+  // The next alternating sweep must observe the drift before readiness passes.
   {
     const rawLedger = { ...supplied.tokenTransition };
+    // Preparation must consume the plain source record. Otherwise a Proxy
+    // callback could fire in the preparation path and produce the earlier
+    // prepared_transition_mismatch diagnostic rather than testing readiness.
+    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: rawLedger,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    assert.equal(prepared.gainOnlyIfActorAlive, true,
+      'the prepared ledger snapshots the original alive gate');
     let costDescriptorReads = 0;
     const driftingLedger = new Proxy(rawLedger, {
       getOwnPropertyDescriptor(target, field) {
         if (field === 'cost') {
           costDescriptorReads += 1;
-          // Preparation and readiness capture are reads one and two. Read
-          // three is the final cost read in the reverse confirmation sweep.
+          // The inner source-validator and outer source-read-set captures
+          // read cost first and second. The third cost read belongs to final
+          // descriptor confirmation, after source/prepared equality passed.
           if (costDescriptorReads === 3) {
             const aliveGate = Reflect.getOwnPropertyDescriptor(target, 'gainOnlyIfActorAlive');
             Reflect.defineProperty(target, 'gainOnlyIfActorAlive', {
@@ -714,16 +1184,6 @@ function noMutationResolver({ state }) {
     });
     const action = structuredClone(supplied);
     action.tokenTransition = driftingLedger;
-    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
-      transition: driftingLedger,
-      skillName: 'Heal',
-      canonicalCost: 5,
-      suppliedSkillCost: 5,
-      suppliedSkillCostDeclared: true,
-      actorTokens: 9,
-      actorTokensMaxPresent: true,
-      actorTokensMaxValue: 40
-    });
     assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
       action,
       transition: prepared
@@ -731,9 +1191,12 @@ function noMutationResolver({ state }) {
       && error.field === 'action.tokenTransition.gainOnlyIfActorAlive'
       && error.reason === 'source_changed_during_snapshot',
     'a final reverse-sweep callback cannot mutate the already-confirmed source alive gate');
-    assert.equal(costDescriptorReads, 4,
-      'the forward confirmation sweep must run after the final reverse-sweep descriptor callback');
+    assert.ok(costDescriptorReads >= 3,
+      'the cost callback must fire after preparation and both readiness snapshots');
+    assert.equal(rawLedger.gainOnlyIfActorAlive, false,
+      'the callback must publish the changed source own-data alive gate');
   }
+
 
   // Apply the same bidirectional confirmation to the supplied prepared record.
   // A caller cannot mutate a field already checked in reverse order and still
@@ -750,9 +1213,10 @@ function noMutationResolver({ state }) {
       getOwnPropertyDescriptor(target, field) {
         if (field === 'cost') {
           costDescriptorReads += 1;
-          // The initial prepared snapshot is read one; read two is the final
-          // cost descriptor in its reverse confirmation sweep.
-          if (costDescriptorReads === 2) {
+          // Descriptor-cost binding reads first and the initial prepared
+          // snapshot reads second; the third cost read is the final descriptor
+          // in the reverse confirmation sweep.
+          if (costDescriptorReads === 3) {
             const aliveGate = Reflect.getOwnPropertyDescriptor(target, 'gainOnlyIfActorAlive');
             Reflect.defineProperty(target, 'gainOnlyIfActorAlive', {
               ...aliveGate,
@@ -770,8 +1234,10 @@ function noMutationResolver({ state }) {
       && error.field === 'transition.gainOnlyIfActorAlive'
       && error.reason === 'source_changed_during_snapshot',
     'a final reverse-sweep callback cannot mutate the already-confirmed prepared alive gate');
-    assert.equal(costDescriptorReads, 3,
-      'the prepared-record forward confirmation sweep must observe the callback mutation');
+    assert.ok(costDescriptorReads >= 3,
+      'the prepared-record final confirmation must inspect the cost descriptor after both snapshots');
+    assert.equal(rawPrepared.gainOnlyIfActorAlive, false,
+      'the adversarial callback must publish the changed prepared own-data gate');
   }
 
   const reboundActorAction = structuredClone(supplied);

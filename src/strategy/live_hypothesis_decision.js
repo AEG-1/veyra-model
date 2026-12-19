@@ -561,7 +561,25 @@ const EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS = Object.freeze([]);
 const trustedScenarioActionRiderOutcomes = new WeakMap();
 const trustedBuiltScenarioActionRiderOutcomes = new WeakMap();
 const trustedHypothesisOutcomeCandidates = new LIVE_PROVIDER_WEAK_SET();
+// Full same-response token descriptor provenance stays outside the mechanics-only action graph.
+const currentViewerTokenDescriptorSidecars = new LIVE_PROVIDER_WEAK_MAP();
 const trustedHypothesisSets = new WeakSet();
+
+function copyCurrentViewerTokenDescriptorSidecar(source, target) {
+  if (!source || typeof source !== 'object' || !target || typeof target !== 'object') return false;
+  if (!liveProviderWeakMapHas(currentViewerTokenDescriptorSidecars, source)) return false;
+  liveProviderWeakMapSet(
+    currentViewerTokenDescriptorSidecars,
+    target,
+    liveProviderWeakMapGet(currentViewerTokenDescriptorSidecars, source)
+  );
+  return true;
+}
+function getCurrentViewerTokenDescriptorForSettlement(candidate) {
+  if (!candidate || typeof candidate !== 'object'
+      || !liveProviderWeakMapHas(currentViewerTokenDescriptorSidecars, candidate)) return null;
+  return liveProviderWeakMapGet(currentViewerTokenDescriptorSidecars, candidate);
+}
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   if (!value || typeof value !== 'object' || liveProviderWeakSetHas(seen, value)) return value;
@@ -809,6 +827,134 @@ function snapshotHypothesisPatchEnvelope(value) {
 function clone(value) {
   return structuredClone(value);
 }
+function ownScoringDataField(descriptors, field, label) {
+  const descriptor = descriptors && descriptors[field];
+  if (!descriptor) return { present: false, value: undefined };
+  if (descriptor.enumerable !== true
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + field + ' must be an own enumerable data property');
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function snapshotScoringDataFields(recordValue, fields, label) {
+  if (!recordValue || typeof recordValue !== 'object'
+      || LIVE_EMPTY_ARRAY_IS_ARRAY(recordValue)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be an own-data record');
+  }
+  const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(recordValue);
+  const snapshot = {};
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const observed = ownScoringDataField(descriptors, field, label);
+    if (!observed.present) continue;
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(snapshot, field, {
+      value: observed.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return snapshot;
+}
+
+function snapshotScoringSourceFieldList(value) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('current-viewer sourceFieldsPresent must be an array');
+  }
+  const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+  const lengthDescriptor = descriptors.length;
+  const length = lengthDescriptor
+    && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+    ? lengthDescriptor.value : null;
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(length) || length < 1 || length > 256) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('current-viewer sourceFieldsPresent must have a bounded own length');
+  }
+  const snapshot = new LIVE_PROVIDER_ARRAY(length);
+  for (let index = 0; index < length; index += 1) {
+    const key = LIVE_PROVIDER_STRING(index);
+    const field = ownScoringDataField(descriptors, key, 'currentViewerSkillDescriptor.sourceFieldsPresent');
+    if (!field.present || typeof field.value !== 'string' || !liveProviderStringTrim(field.value)) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('current-viewer sourceFieldsPresent entries must be own nonempty strings');
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(snapshot, key, {
+      value: field.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return snapshot;
+}
+
+// The descriptor is excluded from candidate identity, but it is not disposable:
+// the Native/StrategicPolicy transaction boundary revalidates the same-response
+// raw cost immediately before settlement. Carry only the small own-data
+// provenance projection needed by that boundary. Readiness observations remain
+// on the original candidate for the R422 analysis and accessor-backed optional
+// fields are deliberately not traversed here.
+function snapshotScoringCurrentViewerTokenDescriptor(actionDescriptors) {
+  const topLevel = ownScoringDataField(
+    actionDescriptors, 'currentViewerSkillDescriptor', 'candidate action'
+  );
+  if (!topLevel.present || topLevel.value == null) return null;
+  const binding = topLevel.value;
+  const bindingDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(binding);
+  const schema = ownScoringDataField(bindingDescriptors, 'schema', 'currentViewerSkillDescriptor');
+  const source = ownScoringDataField(bindingDescriptors, 'source', 'currentViewerSkillDescriptor');
+  const identity = ownScoringDataField(bindingDescriptors, 'identity', 'currentViewerSkillDescriptor');
+  const descriptor = ownScoringDataField(bindingDescriptors, 'descriptor', 'currentViewerSkillDescriptor');
+
+  const safeBinding = {};
+  if (schema.present) safeBinding.schema = schema.value;
+  if (source.present) safeBinding.source = source.value;
+  if (identity.present) {
+    safeBinding.identity = snapshotScoringDataFields(identity.value, [
+      'matchId', 'lastLogId', 'turnNo', 'actorBattleKey',
+      'viewerUserId', 'viewerSide', 'pageUserId', 'pageUserIdType'
+    ], 'currentViewerSkillDescriptor.identity');
+  }
+  if (descriptor.present) {
+    const descriptorSnapshot = snapshotScoringDataFields(descriptor.value, [
+      'id', 'name', 'targetType', 'tokenCost', 'resourceCost', 'requiresFullResource'
+    ], 'currentViewerSkillDescriptor.descriptor');
+    const descriptorValue = descriptor.value;
+    const descriptorDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(descriptorValue);
+    const metadataField = ownScoringDataField(
+      descriptorDescriptors, 'descriptorMetadata', 'currentViewerSkillDescriptor.descriptor'
+    );
+    if (metadataField.present) {
+      const metadataDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(metadataField.value);
+      const metadataSnapshot = {};
+      for (const field of ['schema', 'descriptorSchema']) {
+        const observed = ownScoringDataField(
+          metadataDescriptors, field, 'currentViewerSkillDescriptor.descriptor.descriptorMetadata'
+        );
+        if (observed.present) metadataSnapshot[field] = observed.value;
+      }
+      const sourceFields = ownScoringDataField(
+        metadataDescriptors, 'sourceFieldsPresent',
+        'currentViewerSkillDescriptor.descriptor.descriptorMetadata'
+      );
+      if (sourceFields.present) metadataSnapshot.sourceFieldsPresent =
+        snapshotScoringSourceFieldList(sourceFields.value);
+      const rawDescriptor = ownScoringDataField(
+        metadataDescriptors, 'rawDescriptor',
+        'currentViewerSkillDescriptor.descriptor.descriptorMetadata'
+      );
+      if (rawDescriptor.present) {
+        metadataSnapshot.rawDescriptor = snapshotScoringDataFields(
+          rawDescriptor.value, ['name', 'cost'],
+          'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor'
+        );
+      }
+      descriptorSnapshot.descriptorMetadata = metadataSnapshot;
+    }
+    safeBinding.descriptor = descriptorSnapshot;
+  }
+  return safeBinding;
+}
+
 function cloneCandidateActionForScoring(action) {
   record(action, 'candidate action');
   const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
@@ -820,7 +966,7 @@ function cloneCandidateActionForScoring(action) {
     const descriptor = descriptors[key];
     if (!descriptor || descriptor.enumerable !== true) continue;
     if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-      throw new TypeError('candidate action enumerable properties must be own data before policy scoring');
+      throw new LIVE_PROVIDER_TYPE_ERROR('candidate action enumerable properties must be own data before policy scoring');
     }
     LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeAction, key, {
       value: descriptor.value,
@@ -829,7 +975,43 @@ function cloneCandidateActionForScoring(action) {
       writable: true
     });
   }
+  const tokenTransition = ownScoringDataField(descriptors, 'tokenTransition', 'candidate action');
+  const legalityEvidence = ownScoringDataField(descriptors, 'legalityEvidence', 'candidate action');
+  let currentViewerDescriptor = null;
+  let carriesCompleteCurrentViewerTokenBinding = false;
+  if (tokenTransition.present && tokenTransition.value
+      && typeof tokenTransition.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(tokenTransition.value)
+      && legalityEvidence.present && legalityEvidence.value
+      && typeof legalityEvidence.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(legalityEvidence.value)) {
+    const evidenceDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(legalityEvidence.value);
+    const decisionBinding = ownScoringDataField(
+      evidenceDescriptors, 'runtimeDecisionBinding', 'candidate legalityEvidence'
+    );
+    const nestedDescriptor = ownScoringDataField(
+      evidenceDescriptors, 'currentViewerSkillDescriptor', 'candidate legalityEvidence'
+    );
+    if (decisionBinding.present && decisionBinding.value
+        && typeof decisionBinding.value === 'object'
+        && !LIVE_EMPTY_ARRAY_IS_ARRAY(decisionBinding.value)
+        && nestedDescriptor.present && nestedDescriptor.value
+        && typeof nestedDescriptor.value === 'object'
+        && !LIVE_EMPTY_ARRAY_IS_ARRAY(nestedDescriptor.value)) {
+      // Only complete R244 token-bound candidates need settlement provenance;
+      // ordinary descriptor-only readiness candidates stay mechanics-only.
+      currentViewerDescriptor = snapshotScoringCurrentViewerTokenDescriptor(descriptors);
+      carriesCompleteCurrentViewerTokenBinding = currentViewerDescriptor !== null;
+    }
+  }
   const clonedAction = clone(safeAction);
+  if (carriesCompleteCurrentViewerTokenBinding) {
+    // This detached same-response proof is private metadata. It must never
+    // appear in candidate identity, policy scoring input, reports or UI rows.
+    liveProviderWeakMapSet(
+      currentViewerTokenDescriptorSidecars, clonedAction, currentViewerDescriptor
+    );
+  }
   if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)) {
     liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, clonedAction);
   }
@@ -4536,6 +4718,8 @@ module.exports = {
   scoreLiveCandidatesAcrossHypotheses,
   candidateContractIdentity,
   candidateExecutionIdentity,
+  copyCurrentViewerTokenDescriptorSidecar,
+  getCurrentViewerTokenDescriptorForSettlement,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy,
