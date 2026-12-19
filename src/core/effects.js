@@ -57,6 +57,10 @@ function effectsWeakSetDelete(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, value, [item]);
 }
 const EFFECTS_DOT_OWNER_START_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
+// Owner-end consumes recipient-owned clocks and shields in one lifecycle
+// boundary. Reject a Proxy callback that re-enters the same boundary before
+// the first descriptor read can publish any phase marker.
+const EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 function effectsSetHas(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_SET_HAS, value, [item]);
 }
@@ -9766,7 +9770,36 @@ function writeDotOwnerStartPhaseMarker(unit, status) {
   verify(expected, 'postcondition_mismatch');
   verify(expected, 'postcondition_mismatch');
 }
+function ownerTurnAdvanceReentryFailure() {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Owner-turn advancement is already executing for this combatant'
+  );
+  // This rejection can occur from inside a caller-owned Proxy callback.
+  // Publish typed metadata as own data rather than using inherited setters.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_OWNER_TURN_ADVANCE_REENTRANT',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: 'ownerTurnAdvance',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: 'in_progress',
+    writable: true, enumerable: true, configurable: true
+  });
+  throw error;
+}
 function advanceOwnerTurn(unit) {
+  const canTrackOwnerTurnAdvance = unit !== null
+    && (typeof unit === 'object' || typeof unit === 'function');
+  if (canTrackOwnerTurnAdvance) {
+    if (effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)) {
+      ownerTurnAdvanceReentryFailure();
+    }
+    effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
+  }
+  try {
   const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
@@ -9964,6 +9997,11 @@ function advanceOwnerTurn(unit) {
     tauntSkipNextOwnerEnd: tauntStateAfter.skip,
     tauntSource: tauntStateAfter.source,
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
+  } finally {
+    if (canTrackOwnerTurnAdvance) {
+      effectsWeakSetDelete(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
+    }
+  }
 }
 function isValidTimedModifierApplierId(value) {
   return (typeof value === 'string'
