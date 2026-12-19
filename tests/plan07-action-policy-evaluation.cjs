@@ -3597,6 +3597,7 @@ try {
       projectedUnitCapabilityPresent: true,
       actorRowProfilePresent: true,
       actorProfileProvenance: 'invalid_r244_profile_uninspectable',
+      actorProfileValidationFailure: 'profile_identity_binding',
       actorSourceSideMatchesBinding: true,
       actorRowCapabilityPresent: false
     } : {
@@ -3606,6 +3607,7 @@ try {
       projectedUnitCapabilityPresent: true,
       actorRowProfilePresent: true,
       actorProfileProvenance: 'r244_same_response_declared',
+      actorProfileValidationFailure: null,
       actorSourceSideMatchesBinding: true,
       actorRowCapabilityPresent: true
     };
