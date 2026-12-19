@@ -727,7 +727,7 @@ function freshManaResidualExpiryOwner(id) {
        if (key !== 'shield' || !descriptor
            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return descriptor;
        shieldDescriptorReads += 1;
-       return shieldDescriptorReads === 1
+       return shieldDescriptorReads <= 4
          ? descriptor : { ...descriptor, value: descriptor.value + 1000 };
      }
    });
