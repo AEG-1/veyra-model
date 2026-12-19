@@ -4007,6 +4007,42 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(accessorReads, 0,
     'the pre-scorer outcome expansion rejects accessor-backed candidates without invoking them');
 
+  // A per-world provider can add candidates that were not present in the
+  // baseline legalActions array. Until those provider-owned candidates join
+  // the outcome-expansion union, they must be explicitly reported as
+  // unsupported rather than silently falling through to the generic
+  // unresolved-outcome path.
+  const providerOnlyCalls = [];
+  const providerOnlyAction = spellbreakerCandidate(riderTargetA.id, 101);
+  const providerOnlyDecision = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: riderHypothesisSet,
+    actorId: riderActor.id,
+    legalActions: [],
+    candidateSetProvider({ worldIndex }) {
+      providerOnlyCalls.push(worldIndex);
+      return { complete: true, legalActions: [providerOnlyAction] };
+    }
+  });
+  assert.deepEqual(providerOnlyCalls, [0, 1],
+    'the provider-only candidate is checked in every existing mechanics world');
+  assert.equal(providerOnlyDecision.candidateOutcomeExpansion.status,
+    'provider_produced_spellbreaker_candidate_not_expanded');
+  assert.equal(providerOnlyDecision.candidateOutcomeExpansion.providerUnsupportedCandidateCount, 1);
+  assert.deepEqual(providerOnlyDecision.candidateOutcomeExpansion.providerAffectedWorldIndexes, [0, 1]);
+  assert.equal(providerOnlyDecision.ranking.providerOutcomeExpansion.status,
+    'provider_produced_spellbreaker_candidate_not_expanded');
+  assert.equal(providerOnlyDecision.ranking.recommendation.status,
+    'withheld_provider_produced_spellbreaker_outcome_not_expanded');
+  assert.equal(providerOnlyDecision.ranking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(providerOnlyDecision.ranking.candidateSetCoverage.allWorlds.every(row =>
+    row.candidateCount === 1 && row.scoreableCandidateCount === 0
+      && row.outcomeUnresolvedCandidateCount === 1), true);
+  assert.equal(providerOnlyDecision.worldPolicyEvaluations.every(row =>
+    row.status === 'abstained_unresolved_action_outcome'
+      && row.candidateCount === 1 && row.scoreableCandidateCount === 0), true);
+  assert.equal(providerOnlyDecision.probabilitiesAssigned, false);
+  assert.equal(providerOnlyDecision.liveSubmissionAuthorized, false);
+
   const overBudgetActions = Array.from({ length: 9 }, (_, index) =>
     spellbreakerCandidate('r267-budget-target-' + index, index));
   const overBudget = LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
