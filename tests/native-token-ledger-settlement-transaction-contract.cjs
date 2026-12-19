@@ -541,8 +541,10 @@ function noMutationResolver({ state }) {
     const metadata = originalBinding.descriptor.descriptorMetadata;
     const sourceFields = metadata.sourceFieldsPresent;
     const evidenceIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+    const topLevelIdentity = originalBinding.identity;
     const rawDescriptor = metadata.rawDescriptor;
     const originalMatchId = evidenceIdentity.matchId;
+    const originalTopLevelMatchId = topLevelIdentity.matchId;
     const originalRawCost = rawDescriptor.cost;
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
@@ -552,7 +554,13 @@ function noMutationResolver({ state }) {
       getOwnPropertyDescriptor(target, key) {
         if (key === 'length' && !sourceFieldsTrapTriggered) {
           sourceFieldsTrapTriggered = true;
-          if (mutateIdentity) evidenceIdentity.matchId = '82502';
+          if (mutateIdentity) {
+            // Keep the top-level and nested identity values mutually bound so
+            // the earlier cross-binding guard passes; the final descriptor
+            // read-set sweep must catch both already-captured copies.
+            evidenceIdentity.matchId = '82502';
+            topLevelIdentity.matchId = '82502';
+          }
           if (mutateCost) rawDescriptor.cost = 6;
         }
         return Reflect.getOwnPropertyDescriptor(target, key);
@@ -581,6 +589,7 @@ function noMutationResolver({ state }) {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
         metadata.sourceFieldsPresent = sourceFields;
         evidenceIdentity.matchId = originalMatchId;
+        topLevelIdentity.matchId = originalTopLevelMatchId;
         rawDescriptor.cost = originalRawCost;
         candidate.currentViewerSkillDescriptor = originalBinding;
       }
@@ -621,8 +630,7 @@ function noMutationResolver({ state }) {
       // The same-response pair check may reject this earlier than the final
       // descriptor sweep. Both outcomes are fail-closed; the cost-only case
       // below must reach and prove the raw-cost descriptor confirmation path.
-      expectedField: 'decisionSourceBinding',
-      expectedReason: 'current_viewer_identity_mismatch'
+      expectedField: 'action.currentViewerSkillDescriptor.identity.matchId'
     },
     {
       mutateIdentity: false,
