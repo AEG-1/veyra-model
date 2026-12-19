@@ -8,6 +8,7 @@
 const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
 const PolicyRuntime = __require("src/strategy/policy_runtime.js");
+const NativeActionCatalog = __require("src/actions/native_action_catalog.js");
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -350,12 +351,56 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     rankingEligibleCandidateCount: 0
   }));
   const scoreRowsByWorld = safeArrayMap(hypothesisSet.scenarios, () => []);
+  const nativeDecisionMetadata =
+    NativeActionCatalog.getNativeDecisionMetadataForIssuedActionSet(legalActions);
+  const hypothesisOnlyTokenCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(legalActions);
+  const hypothesisNativeDecisionKeys =
+    LiveHypothesis.getTrustedHypothesisSetNativeDecisionKeys(hypothesisSet);
+  if (hypothesisNativeDecisionKeys.length > 0) {
+    if (hypothesisNativeDecisionKeys.length !== 1
+        || !nativeDecisionMetadata
+        || nativeDecisionMetadata.decisionKey !== hypothesisNativeDecisionKeys[0]
+        || hypothesisOnlyTokenCandidates.length === 0) {
+      fail('STRATEGIC_HYPOTHESIS_NATIVE_DECISION_MISMATCH',
+        'the conditional hypothesis set and supplied Native action set must share one exact decision before scoring begins');
+    }
+  }
+  const perWorldCandidateSetProvider = candidateSetProvider == null ? null : worldInput => {
+    const tokenTransitionPolicy =
+      LiveHypothesis.resolveTrustedHypothesisScenarioTokenTransitionPolicy(worldInput.scenario);
+    let candidateMatches = [];
+    if (tokenTransitionPolicy?.hypothesisOnlyCandidate === true) {
+      if (!nativeDecisionMetadata
+          || typeof nativeDecisionMetadata.decisionKey !== 'string'
+          || !safeStringTrim(nativeDecisionMetadata.decisionKey)
+          || tokenTransitionPolicy.nativeDecisionKey !== nativeDecisionMetadata.decisionKey) {
+        fail('STRATEGIC_HYPOTHESIS_NATIVE_DECISION_MISMATCH',
+          'conditional token hypothesis and Native candidate set must come from the exact same decision');
+      }
+      candidateMatches = safeArrayFilter(hypothesisOnlyTokenCandidates, candidate =>
+        NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+          candidate, tokenTransitionPolicy.actorId, undefined, undefined,
+          tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey)
+        && LiveHypothesis.candidateExecutionIdentity(candidate)
+          === tokenTransitionPolicy.candidateExecutionIdentity);
+      if (candidateMatches.length !== 1) {
+        fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
+          'conditional token hypothesis must resolve to exactly one candidate from its issuing Native decision');
+      }
+    }
+    return candidateSetProvider({
+      ...worldInput,
+      hypothesisOnlyTokenCandidates: candidateMatches,
+      tokenTransitionPolicy
+    });
+  };
 
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet,
     actorId,
     legalActions,
-    candidateSetProvider,
+    candidateSetProvider: perWorldCandidateSetProvider,
     scoreScenario({ initialState, legalActions: worldActions, scenario, worldIndex }) {
       if (!SAFE_NUMBER_IS_SAFE_INTEGER(worldIndex) || worldIndex < 0
           || worldIndex >= worldDiagnostics.length
@@ -494,6 +539,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       mode: candidateSetProvider
         ? 'caller_supplied_per_mechanics_world_provider'
         : 'caller_verified_baseline_action_set',
+      nativeHypothesisOnlyTokenCandidateCount: hypothesisOnlyTokenCandidates.length,
+      conditionalTokenCandidateAdmission: candidateSetProvider
+        ? 'caller_revalidates_each_candidate_in_each_world; only exact native candidate and free-proc hypothesis are exposed'
+        : 'not_admitted_without_a_per_world_candidate_provider',
       provenanceAuthenticatedByAdapter: false,
       worldsWithDispositionMetadata: safeArrayFilter(ranking.candidateSetCoverage.allWorlds,
         world => world.dispositionsAvailable).length,
