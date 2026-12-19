@@ -219,4 +219,24 @@ for (const scenario of [
   assert.equal(policy.selectAction(input), 'candidate:0',
     'an explicitly supplied Miracle Thread cut must affect the shared applied-heal calculation');
 }
+
+// An inherited Miracle Thread value is not an absent source field. It must
+// not be collapsed into the documented simulator-zero fallback for omission.
+{
+  const fixture = makeFixture();
+  const input = structuredClone(fixture.input);
+  const clean = input.observation.units.find(unit => unit.ref === 'self:3');
+  clean.public = Object.assign(
+    Object.create({ miracleThreadHealCut: 1 }),
+    clean.public
+  );
+  const policy = descriptor.createPolicy();
+  const before = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R391_HEAL_OBSERVATION_INVALID',
+  'an inherited Miracle Thread value must remain unknown rather than be treated as absent zero');
+  assert.deepEqual(policy.snapshotState(), before,
+    'an inherited status field cannot advance the R391 rotation policy');
+}
+
 console.log('R824 R391 applied-Heal response passed: exact shared Engine heal scoring, per-decision multiplier binding, fail-closed modifier/Poison handling, state rollback, and explicit Miracle Thread assumption.');
