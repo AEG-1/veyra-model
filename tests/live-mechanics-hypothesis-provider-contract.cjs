@@ -2133,15 +2133,33 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
       actor: proxiedActor
     }]
   };
+  let restoredBeforeDecision = false;
+  const tauntDecisionBoundary = {
+    buildLiveHypothesisSet(options) {
+      // This regression isolates the provider's candidate-event publication.
+      // Restore the deliberately poisoned page intrinsic at the provider /
+      // consumer seam; the shared decision module has its own integrity
+      // boundary and should not be forced to construct roster arrays inside
+      // the adversarial realm.
+      if (originalIndexZero) defineProperty(Array.prototype, '0', originalIndexZero);
+      else delete Array.prototype[0];
+      restoredBeforeDecision = true;
+      return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+    }
+  };
   let projected;
   try {
     projected = buildLiveMechanicsHypothesisSet({
-      ...tauntInput, eventEvidence: poisonedAttackEvidence
+      ...tauntInput,
+      eventEvidence: poisonedAttackEvidence,
+      decisionModule: tauntDecisionBoundary
     });
   } finally {
     if (originalIndexZero) defineProperty(Array.prototype, '0', originalIndexZero);
     else delete Array.prototype[0];
   }
+  assert.equal(restoredBeforeDecision, true,
+    'the provider must complete event projection and reach the consumer handoff');
   assert.equal(inheritedSetterCalls, 0,
     'the attack-observation candidate append must not dispatch an inherited numeric setter');
   assert.equal(projected.coverage.hypothesisGroupCount, 1,
