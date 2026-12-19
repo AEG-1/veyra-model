@@ -153,6 +153,23 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
     'a Condemn alternative that creates a tie must withhold a policy override');
 }
 
+// Match Engine.resolveAttack's cap-before-Condemn order. With counts 2 and
+// 4, a mark on the four-debuff target reduces its capped rider count to 2,
+// tying the other target. Because one admissible state is tied, the policy
+// must not claim a robust unique winner or override R376.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 2 },
+      { hp: 10000, debuffCount: 4 }
+    ]
+  });
+  const baseline = makeR376Control().selectAction(input);
+  assert.equal(baseline, 'candidate:0');
+  assert.equal(makeR392Policy().createPolicy().selectAction(input), baseline,
+    'a possible own Condemn mark on a target above maxDebuffStacks must subtract after the Engine cap and preserve a tie');
+}
+
 // Candidate variants for one structural recipient remain correlated with the
 // same single Inquisitor-owned Condemn mark alternative.
 {
