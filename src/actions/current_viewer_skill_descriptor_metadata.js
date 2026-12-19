@@ -958,6 +958,56 @@
     return true;
   }
 
+  // The R244 inventory freezer deliberately serializes enumerable descriptor
+  // fields only. Copy this separately typed, non-enumerable source-state
+  // sidecar across that one trusted snapshot boundary without widening the
+  // serialized R422 descriptor schema.
+  function copyCurrentViewerTokenDescriptorSourceStates(source, target) {
+    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') {
+      return false;
+    }
+    const sourceStatesDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
+      source, 'tokenDescriptorSourceStates'
+    );
+    if (!sourceStatesDescriptor) return false;
+    if (!own(sourceStatesDescriptor, 'value')
+        || sourceStatesDescriptor.enumerable !== false
+        || sourceStatesDescriptor.configurable !== false
+        || sourceStatesDescriptor.writable !== false
+        || !sourceStatesDescriptor.value
+        || typeof sourceStatesDescriptor.value !== 'object'
+        || R420_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+      return false;
+    }
+    const sourceStates = sourceStatesDescriptor.value;
+    const copiedStates = {};
+    const fields = ['freeTokenChance', 'freeTokenChanceMode'];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceStates, field);
+      if (!valueDescriptor || !own(valueDescriptor, 'value')
+          || valueDescriptor.enumerable !== true
+          || valueDescriptor.configurable !== false
+          || valueDescriptor.writable !== false
+          || typeof valueDescriptor.value !== 'string') {
+        return false;
+      }
+      R420_DEFINE_PROPERTY(copiedStates, field, {
+        value: valueDescriptor.value,
+        enumerable: true,
+        configurable: false,
+        writable: false
+      });
+    }
+    R420_DEFINE_PROPERTY(target, 'tokenDescriptorSourceStates', {
+      value: Object.freeze(copiedStates),
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    return true;
+  }
+
   function readinessRawWireValue(metadata, field) {
     const firstAlias = field === 'cooldownRemaining' ? 'cooldown_remaining'
       : field === 'chargesRemaining' ? 'charges_remaining' : 'available';
@@ -1346,6 +1396,7 @@
     resolveCurrentViewerSkillDescriptorBinding,
     assertCurrentViewerSkillInventoryBinding,
     copyCurrentViewerSkillReadinessCapability,
+    copyCurrentViewerTokenDescriptorSourceStates,
     readBoundCurrentViewerSkillReadiness,
     readBoundCurrentViewerTokenDescriptorObservations
   };
