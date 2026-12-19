@@ -3,7 +3,6 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
 function fighter(id, side) {
