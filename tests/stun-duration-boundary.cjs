@@ -867,6 +867,87 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(actor.dotOwnerStartTicksApplied, true);
 }
 
+// A Proxy trap receives the raw backing target as its first argument. A
+// guard keyed only by the outer Proxy wrapper can therefore be bypassed by
+// re-entering either public lifecycle phase with that raw identity.
+{
+  const actor = effects.makeCombatant({
+    id: 'raw-target-owner-turn-advance-reentrant',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 2
+  });
+  actor.miracleThreadHealCut = 2;
+  actor.oathShieldCooldown = 2;
+  const firstEvents = effects.tickStartOfOwnerTurn(actor);
+  assert.equal(firstEvents.length, 1);
+  assert.equal(firstEvents[0].tag, 'poison_tick');
+  assert.equal(actor.hp, 990);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+
+  let attemptedNestedCalls = false;
+  let nestedEndReturned = false;
+  let nestedStartReturned = false;
+  let nestedEndError = null;
+  let nestedStartError = null;
+  let descriptorReads = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads += 1;
+      if (!attemptedNestedCalls) {
+        attemptedNestedCalls = true;
+        // Do not pass the Proxy wrapper: use the raw target supplied by the
+        // JavaScript Proxy protocol, which defeats a wrapper-keyed WeakSet.
+        try {
+          effects.advanceOwnerTurn(target);
+          nestedEndReturned = true;
+        } catch (error) {
+          nestedEndError = error;
+        }
+        try {
+          effects.tickStartOfOwnerTurn(target);
+          nestedStartReturned = true;
+        } catch (error) {
+          nestedStartError = error;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  const result = effects.advanceOwnerTurn(proxy);
+  assert.ok(result);
+  assert.equal(attemptedNestedCalls, true,
+    'the outer first descriptor trap must attempt both raw-target nested phases');
+  assert.equal(nestedEndReturned, false,
+    'raw-target owner-end must reject before it can consume clocks a second time');
+  assert.equal(nestedEndError?.code, 'STRATEGY_OWNER_TURN_ADVANCE_REENTRANT');
+  assert.equal(nestedEndError?.field, 'ownerTurnAdvance');
+  assert.equal(nestedEndError?.reason, 'in_progress');
+  assert.equal(nestedStartReturned, false,
+    'raw-target owner-start must reject before it can apply a second DoT tick');
+  assert.equal(nestedStartError?.code, 'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+  assert.equal(nestedStartError?.field, 'dotOwnerStartTicksApplied');
+  assert.equal(nestedStartError?.reason, 'in_progress');
+  assert.ok(descriptorReads > 0,
+    'the outer transition must complete through the caller Proxy');
+  assert.equal(actor.hp, 990,
+    'the raw-target nested calls must not apply a second Poison tick');
+  assert.equal(actor.poisonTurns, 1,
+    'the outer owner-end must consume the Poison clock exactly once');
+  assert.equal(actor.dotOwnerStartTicksApplied, false,
+    'the successful owner-end must release the phase marker');
+  assert.equal(actor.miracleThreadHealCut, 1,
+    'the raw-target alias cannot consume Miracle Thread twice');
+  assert.equal(actor.oathShieldCooldown, 1,
+    'the raw-target alias cannot consume cooldown twice');
+  assert.doesNotThrow(() => effects.tickStartOfOwnerTurn(actor),
+    'the synchronous context guard must be released after the outer call');
+  assert.equal(actor.hp, 980,
+    'the next ordinary owner-start remains available after guard release');
+}
+
 // Owner-end is also blocked while owner-start is ticking. A descriptor
 // callback cannot finalize the same recipient clocks halfway through the
 // owner-start transaction and let the outer tick use stale phase inputs.
