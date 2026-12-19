@@ -1140,8 +1140,13 @@ function validateTargetMarks(unit, index) {
   for (let keyIndex = 0; keyIndex < arrayKeys.length; keyIndex += 1) {
     const key = arrayKeys[keyIndex];
     if (key === 'length') continue;
-    if (typeof key !== 'string' || !/^(?:0|[1-9]\\d*)$/.test(key)
-        || R824_NUMBER_CONSTRUCTOR(key) >= length) {
+    let expectedIndex = false;
+    if (typeof key === 'string') {
+      for (let markIndex = 0; markIndex < length; markIndex += 1) {
+        if (key === `${markIndex}`) expectedIndex = true;
+      }
+    }
+    if (!expectedIndex) {
       throw new R824_TYPE_ERROR(`${label} must contain only dense numeric own keys`);
     }
   }
