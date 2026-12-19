@@ -320,16 +320,6 @@ function readOwnDataValue(value, field) {
 // descriptor explicitly; never consume a synthetic top-level discriminator or
 // invoke a caller-owned skill getter during candidate classification.
 function readObservedSkillName(row) {
-  const projectedTauntSkill = readOwnDataValue(row, 'tauntSkill');
-  if (projectedTauntSkill.present) {
-    if (!projectedTauntSkill.valid) return projectedTauntSkill;
-    if (projectedTauntSkill.value == null) return { valid: true, present: false };
-    if (projectedTauntSkill.value === 'Taunt'
-        || projectedTauntSkill.value === 'Rampage Howl') {
-      return { valid: true, present: true, value: projectedTauntSkill.value };
-    }
-    return { valid: false, present: true };
-  }
   const skillField = readOwnDataValue(row, 'skill');
   if (!skillField.present) return { valid: true, present: false };
   if (!skillField.valid) return skillField;
@@ -345,6 +335,20 @@ function readObservedSkillName(row) {
     return { valid: false, present: true };
   }
   return nameField;
+}
+
+// Only Taunt effect rows may consume the transport's minimized Taunt
+// discriminator. Keep the general skill reader independent so a similarly
+// named skill on Poison/Bleed/other events cannot become Taunt identity.
+function readObservedTauntSkillName(row) {
+  const projected = readOwnDataValue(row, 'tauntSkill');
+  if (!projected.present) return readObservedSkillName(row);
+  if (!projected.valid) return projected;
+  if (projected.value == null) return { valid: true, present: false };
+  if (projected.value === 'Taunt' || projected.value === 'Rampage Howl') {
+    return { valid: true, present: true, value: projected.value };
+  }
+  return { valid: false, present: true };
 }
 function readOwnNonemptyText(value, field) {
   const result = readOwnDataValue(value, field);
@@ -1353,7 +1357,7 @@ const aegisObservedLogIds = [];
       lastTauntEffectObservationLogId = row.logId;
       if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
       liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
-      const skillNameField = readObservedSkillName(row);
+      const skillNameField = readObservedTauntSkillName(row);
       const isExplicitTauntSkill = skillNameField.valid && skillNameField.present
         && (skillNameField.value === 'Taunt' || skillNameField.value === 'Rampage Howl');
       if (!isExplicitTauntSkill) {
