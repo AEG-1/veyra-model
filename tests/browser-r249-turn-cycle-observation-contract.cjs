@@ -302,6 +302,30 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
       'browser diagnostics do not expose raw account, actor, target, skill or client inventory values: ' + privateValue);
   }
 
+  // The host must not retain a previous successful sequence after the next
+  // response fails R246 sequence validation. This prevents stale evidence from
+  // being displayed as if it were bound to the most recent poll.
+  payload.new_logs[2].id = payload.new_logs[1].id;
+  assert.equal(host.tickNow(), true,
+    'the installed Shadow poller accepts a refresh after the first response');
+  let rejectedSequenceCleared = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const afterRejectedObservation = host.getStatus();
+    if (afterRejectedObservation.responseEventSequence === null
+        && afterRejectedObservation.turnCycleObservationError?.status === 'rejected_observation_only') {
+      rejectedSequenceCleared = true;
+      break;
+    }
+    await nextTurn();
+  }
+  assert.equal(rejectedSequenceCleared, true,
+    'a rejected next-response sequence clears the previous sanitized response summary');
+  const rejectedStatus = host.getStatus();
+  assert.equal(rejectedStatus.requestSent, false);
+  assert.equal(rejectedStatus.strategicDecisionAuthorized, false);
+  assert.equal(requests.length, 2,
+    'one rejected refresh performs only its ordinary state GET');
+
   assert.equal(host.stop(), true);
   assert.equal(host.getStatus().killSwitchEngaged, true);
   assert.equal(host.getStatus().requestSent, false);
