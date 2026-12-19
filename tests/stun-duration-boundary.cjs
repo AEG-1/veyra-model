@@ -541,6 +541,46 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(owner.oathShieldCooldown, 3);
 }
 
+// A callback during the layer write must not republish the recipient identity
+// and leave a grant/cooldown committed under the previous receipt identity.
+{
+  const owner = fighter('oathshield-identity-drift-owner', 'ally');
+  const rawRecipient = fighter('oathshield-identity-drift-recipient', 'ally');
+  const originalId = Object.getOwnPropertyDescriptor(rawRecipient, 'id');
+  const shieldBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'shield');
+  const layerBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer');
+  const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
+  let republished = false;
+  const recipient = new Proxy(rawRecipient, {
+    set(target, key, value, receiver) {
+      const accepted = Reflect.set(target, key, value, receiver);
+      if (key === 'oathShieldLayer' && accepted && !republished) {
+        republished = true;
+        Object.defineProperty(target, 'id', {
+          ...originalId,
+          value: 'oathshield-identity-drift-republished'
+        });
+      }
+      return accepted;
+    }
+  });
+
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID'
+      && error.field === 'id'
+      && error.reason === 'identity_changed_after_preflight');
+  assert.equal(republished, true,
+    'the competing identity publication must occur inside the real layer write');
+  assert.equal(rawRecipient.id, 'oathshield-identity-drift-republished',
+    'rollback preserves the caller-published identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'shield'), shieldBefore,
+    'the aggregate shield grant is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer'), layerBefore,
+    'the Oathshield layer grant is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore,
+    'the applier cooldown is rolled back');
+}
+
 // Accessor-backed recipient identity is not a valid receipt binding. Do
 // not invoke it, and leave both the shield recipient and cooldown owner intact.
 {
