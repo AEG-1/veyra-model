@@ -1155,6 +1155,10 @@ export function createVeyraBrowserShadowHost({
   const TURN_CYCLE_STATUSES = hostCreateSet([
     'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
   ]);
+  const RESPONSE_EVENT_CURSOR_STATUSES = hostCreateSet([
+    'contiguous_response_batch_only',
+    'response_batch_has_cursor_gaps'
+  ]);
   const TURN_CYCLE_ERROR_PHASES = hostCreateSet([
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
     'observation_callback', 'observation_callback_async'
@@ -1210,6 +1214,142 @@ export function createVeyraBrowserShadowHost({
     });
   }
 
+  // R246/R248 event evidence is reduced again at the browser boundary. Keep
+  // roster joins and event identities private: publish only bounded counts and
+  // fixed readiness flags, never match/log IDs, actor refs, skills or raw text.
+  function summarizeResponseEventSequence(observation) {
+    const frame = ownDataValue(observation, 'frame');
+    const evidence = ownDataValue(frame, 'eventEvidence');
+    const sequence = ownDataValue(evidence, 'responseEventSequence');
+    if (!sequence || typeof sequence !== 'object' || hostArrayIsArray(sequence)
+        || ownDataValue(sequence, 'schema') !== 'veyra.live_response_event_sequence.r246.v1'
+        || ownDataValue(sequence, 'source') !== 'pvp_battle_state.php'
+        || ownDataValue(sequence, 'sourcePath') !== 'new_logs') return null;
+
+    const sourceResponse = ownDataValue(sequence, 'sourceResponse');
+    const responseCursor = ownDataValue(sequence, 'responseCursor');
+    const ordering = ownDataValue(sequence, 'ordering');
+    const decisionCursor = ownDataValue(sequence, 'decisionCursor');
+    const readiness = ownDataValue(sequence, 'readiness');
+    const sourceMatchId = ownDataValue(sourceResponse, 'matchId');
+    const sourceTurnNo = ownDataValue(sourceResponse, 'turnNo');
+    const sourceLastLogId = ownDataValue(sourceResponse, 'lastLogId');
+    const frameMatchId = ownDataValue(frame, 'matchId');
+    const pinnedMatchId = pinned ? ownDataValue(pinned, 'matchId') : null;
+    const frameCurrentObservation = ownDataValue(frame, 'currentObservation');
+    const frameTurnNo = ownDataValue(frameCurrentObservation, 'turnNo');
+    const frameLastLogId = ownDataValue(frameCurrentObservation, 'lastLogId');
+    const sinceLogId = ownDataValue(responseCursor, 'sinceLogId');
+    const cursorLastLogId = ownDataValue(responseCursor, 'lastLogId');
+    const cursorStatus = ownDataValue(responseCursor, 'status');
+    const events = ownDataValue(sequence, 'events');
+    const eventCount = hostArrayIsArray(events)
+      ? boundedDiagnosticInteger(ownDataValue(events, 'length'), 0, 100000) : null;
+
+    const matchIdValid = (typeof sourceMatchId === 'string' && sourceMatchId.length > 0)
+      || (hostNumberIsSafeInteger(sourceMatchId) && sourceMatchId >= 1);
+    const frameMatchIdValid = (typeof frameMatchId === 'string' && frameMatchId.length > 0)
+      || (hostNumberIsSafeInteger(frameMatchId) && frameMatchId >= 1);
+    const pinnedMatchIdValid = (typeof pinnedMatchId === 'string' && pinnedMatchId.length > 0)
+      || (hostNumberIsSafeInteger(pinnedMatchId) && pinnedMatchId >= 1);
+    const samePinnedMatch = matchIdValid && frameMatchIdValid && pinnedMatchIdValid
+      && HOST_STRING(sourceMatchId) === HOST_STRING(frameMatchId)
+      && HOST_STRING(sourceMatchId) === HOST_STRING(pinnedMatchId);
+    if (ownDataValue(sourceResponse, 'identityKnownness') !== 'same_exact_response_as_r244_snapshot'
+        || !samePinnedMatch
+        || !hostNumberIsSafeInteger(sourceTurnNo) || sourceTurnNo < 0
+        || frameTurnNo !== sourceTurnNo
+        || !hostNumberIsSafeInteger(sourceLastLogId) || sourceLastLogId < 0
+        || frameLastLogId !== sourceLastLogId
+        || !hostNumberIsSafeInteger(sinceLogId) || sinceLogId < 0
+        || cursorLastLogId !== sourceLastLogId
+        || !hostSetHas(RESPONSE_EVENT_CURSOR_STATUSES, cursorStatus)
+        || ownDataValue(responseCursor, 'assessed') !== true
+        || ownDataValue(ordering, 'ordinalField') !== 'responseOrdinal'
+        || ownDataValue(ordering, 'ordinalBase') !== 0
+        || ownDataValue(ordering, 'ordinalSource') !== 'new_logs_array_position'
+        || ownDataValue(ordering, 'actionChronologyAuthenticated') !== false
+        || ownDataValue(decisionCursor, 'turnNo') !== sourceTurnNo
+        || ownDataValue(decisionCursor, 'actionIndex') !== null
+        || ownDataValue(decisionCursor, 'eventOrder') !== null
+        || ownDataValue(readiness, 'decisionPointReady') !== false
+        || ownDataValue(readiness, 'wprReady') !== false
+        || ownDataValue(readiness, 'likelihoodsAssigned') !== false
+        || eventCount === null
+        || ownDataValue(ownDataValue(sequence, 'coverage'), 'eventCount') !== eventCount) return null;
+
+    let supportedEventKindCount = 0;
+    let unrecognizedEventKindCount = 0;
+    let unresolvedEventKindCount = 0;
+    let actorRosterBoundCount = 0;
+    let actorIdentityUnresolvedCount = 0;
+    let targetRosterBoundCount = 0;
+    let targetIdentityUnresolvedCount = 0;
+    let previousLogId = sinceLogId;
+    for (let index = 0; index < eventCount; index += 1) {
+      const event = ownDataValue(events, HOST_STRING(index));
+      if (!event || typeof event !== 'object' || hostArrayIsArray(event)
+          || ownDataValue(event, 'responseOrdinal') !== index
+          || ownDataValue(event, 'actionIndex') !== null
+          || ownDataValue(event, 'eventOrder') !== null
+          || ownDataValue(event, 'decisionEligible') !== false) return null;
+      const logId = ownDataValue(event, 'logId');
+      if (!hostNumberIsSafeInteger(logId) || logId < 1 || logId > sourceLastLogId
+          || (previousLogId !== null && logId <= previousLogId)) return null;
+      previousLogId = logId;
+
+      const kindKnownness = ownDataValue(event, 'eventKindKnownness');
+      if (kindKnownness === 'observed_supported_kind') supportedEventKindCount += 1;
+      else if (kindKnownness === 'observed_unrecognized_kind') unrecognizedEventKindCount += 1;
+      else if (kindKnownness === 'untyped_or_no_details'
+          || kindKnownness === 'details_present_kind_absent'
+          || kindKnownness === 'details_kind_accessor_unread'
+          || kindKnownness === 'observed_explicit_null'
+          || kindKnownness === 'observed_explicit_undefined') unresolvedEventKindCount += 1;
+      else return null;
+
+      const actorRef = ownDataValue(event, 'actorRef');
+      const actorKnownness = ownDataValue(event, 'actorIdentityKnownness');
+      if (actorKnownness === 'observed_same_response_roster_identity'
+          && typeof actorRef === 'string' && actorRef.length > 0) actorRosterBoundCount += 1;
+      else if (actorRef === null && actorKnownness !== 'observed_same_response_roster_identity') {
+        actorIdentityUnresolvedCount += 1;
+      } else return null;
+
+      const targetRef = ownDataValue(event, 'targetRef');
+      const targetKnownness = ownDataValue(event, 'targetIdentityKnownness');
+      if (targetKnownness === 'observed_same_response_roster_identity'
+          && typeof targetRef === 'string' && targetRef.length > 0) targetRosterBoundCount += 1;
+      else if (targetRef === null && targetKnownness !== 'observed_same_response_roster_identity') {
+        targetIdentityUnresolvedCount += 1;
+      } else return null;
+    }
+
+    return HOST_OBJECT_FREEZE({
+      status: 'observed',
+      sameResponseBound: true,
+      responseCursorStatus: cursorStatus,
+      eventCount,
+      supportedEventKindCount,
+      unrecognizedEventKindCount,
+      unresolvedEventKindCount,
+      actorRosterBoundCount,
+      actorIdentityUnresolvedCount,
+      targetRosterBoundCount,
+      targetIdentityUnresolvedCount,
+      actionChronologyAuthenticated: false,
+      decisionPointReady: false,
+      wprReady: false,
+      likelihoodsAssigned: false,
+      observationOnly: true,
+      extraNetworkRequests: 0,
+      strategicDecisionAuthorized: false,
+      fullMatchHistoryCertified: false,
+      trainingEligible: false,
+      realMatchQualified: false
+    });
+  }
+
   function summarizeTurnCycleObservationError(value) {
     return HOST_OBJECT_FREEZE({
       status: 'rejected_observation_only',
@@ -1239,6 +1379,7 @@ export function createVeyraBrowserShadowHost({
   let lastReconciliation = null;
   let lastTurnCycleObservation = null;
   let lastTurnCycleObservationError = null;
+  let lastResponseEventSequence = null;
 
   function engageActiveKillSwitch(reason) {
     const control = activeKillSwitch;
@@ -2208,10 +2349,12 @@ export function createVeyraBrowserShadowHost({
           isSoloBattle: context.isSoloBattle,
           onObservation: observation => {
             lastTurnCycleObservation = summarizeTurnCycleObservation(observation);
+            lastResponseEventSequence = summarizeResponseEventSequence(observation);
             lastTurnCycleObservationError = null;
           },
           onObservationError: observationError => {
             lastTurnCycleObservationError = summarizeTurnCycleObservationError(observationError);
+            lastResponseEventSequence = null;
           }
         }) : transport;
       if (!observationTransport || typeof observationTransport.readBattleState !== 'function'
@@ -2254,6 +2397,7 @@ export function createVeyraBrowserShadowHost({
       lastReconciliation = null;
       lastTurnCycleObservation = null;
       lastTurnCycleObservationError = null;
+      lastResponseEventSequence = null;
       // Set host state before start(): test adapters and already-resolved
       // provider paths may invoke the input provider synchronously.
       running = true;
@@ -2354,6 +2498,7 @@ export function createVeyraBrowserShadowHost({
         lastReconciliation,
         turnCycleObservation: lastTurnCycleObservation,
         turnCycleObservationError: lastTurnCycleObservationError,
+        responseEventSequence: lastResponseEventSequence,
         lastResult: projectLastResultForCurrentFreshness(),
         lastError
       });

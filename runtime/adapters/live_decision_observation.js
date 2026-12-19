@@ -12,7 +12,10 @@
 
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const { normalizeGameClientBattleState, resolveGameClientMatchIdentity } = gameClientState;
-const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
+const {
+  extractLiveCombatStatObservationsResearch246,
+  projectResponseEventSequenceR246
+} = __require("runtime/adapters/live_combat_stat_observation.js");
 const EFFECT_MEMBER_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 
 function fail(code, message, details = {}) {
@@ -157,6 +160,25 @@ function buildLiveDecisionObservationResearch248(payload, {
       stateLastLogId: state.stream.lastLogId, eventLastLogId: eventEvidence.lastLogId
     });
   }
+  // Publish the same exact-response event projection that the maintained
+  // opponent belief consumes. The R244 normalized snapshot is supplied as the
+  // identity witness; response-array ordinals remain distinct from authenticated
+  // actionIndex/eventOrder and therefore cannot make this frame decision-ready.
+  const responseEventSequence = projectResponseEventSequenceR246(eventEvidence, state);
+  if (!responseEventSequence
+      || responseEventSequence.schema !== 'veyra.live_response_event_sequence.r246.v1'
+      || responseEventSequence.sourceResponse?.identityKnownness !== 'same_exact_response_as_r244_snapshot'
+      || String(responseEventSequence.sourceResponse?.matchId) !== String(matchId)
+      || responseEventSequence.sourceResponse?.turnNo !== state.match.turnNo
+      || responseEventSequence.sourceResponse?.lastLogId !== state.stream.lastLogId
+      || responseEventSequence.decisionCursor?.actionIndex !== null
+      || responseEventSequence.decisionCursor?.eventOrder !== null
+      || responseEventSequence.readiness?.decisionPointReady !== false
+      || responseEventSequence.readiness?.wprReady !== false
+      || responseEventSequence.readiness?.likelihoodsAssigned !== false) {
+    fail('R248_RESPONSE_EVENT_SEQUENCE_INVALID',
+      'R246 response events must remain tied to this exact R244 snapshot with chronology and readiness unresolved');
+  }
   if (expectedTurnNo != null && Number(expectedTurnNo) !== state.match.turnNo) {
     fail('R248_TURN_CHANGED', 'current state turn differs from the caller expected turn', {
       expectedTurnNo: Number(expectedTurnNo), actualTurnNo: state.match.turnNo
@@ -286,7 +308,7 @@ function buildLiveDecisionObservationResearch248(payload, {
   if (unmatchedNonAttackEventRefs) blockers.push('some_detailed_event_actor_or_target_keys_do_not_match_the_current_roster');
 
   return {
-    schemaVersion: '1.1.0',
+    schemaVersion: '1.2.0',
     source: 'shared_live_decision_observation_research248',
     matchId,
     matchIdentity,
@@ -332,6 +354,7 @@ function buildLiveDecisionObservationResearch248(payload, {
       effectObservations: eventEvidence.effectObservations,
       resourceObservations: eventEvidence.resourceObservations,
       supportObservations: eventEvidence.supportObservations,
+      responseEventSequence,
       matchedFormulaRoles,
       unmatchedFormulaRoles,
       matchedNonAttackEventRefs,
@@ -342,6 +365,10 @@ function buildLiveDecisionObservationResearch248(payload, {
       viewerPerspectiveResolved: true,
       responseBatchContiguous,
       responseBatchOnly: true,
+      responseEventSequenceBoundToExactR244Response: true,
+      actionChronologyAuthenticated: false,
+      decisionPointReady: false,
+      wprReady: false,
       fullMatchHistoryCertified: false,
       currentCombatantBaseStatsComplete: false,
       sourceOwnedEffectAndShieldLifecycleComplete: false,
@@ -356,6 +383,7 @@ function buildLiveDecisionObservationResearch248(payload, {
       rosterEffects: 'same-response_actor-bound_member_field_states_only_not_engine_ledger_state',
       aggregateShield: 'current_observed_aggregate_only_not_source_owned_layer_ledger',
       formulaEvidence: 'per-exchange_evidence_only_no_current_stat_promotion',
+      responseEventSequence: 'exact_R244_R246_response_binding_with_new_logs_array_ordinal_only_not_authenticated_action_or_gameplay_order',
       historicalR247Loadouts: 'not_imported_into_live_decision_frame',
       enemySkillInventory: 'not_visible_through_current_me.skills_contract',
       actionCandidates: 'page_button_affordances_only_not_server_legality'

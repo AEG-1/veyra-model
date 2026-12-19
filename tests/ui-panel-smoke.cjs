@@ -148,6 +148,29 @@ const turnCycleSummary = {
   trainingEligible:false,
   realMatchQualified:false
 };
+const responseEventSequenceSummary = {
+  status:'observed',
+  sameResponseBound:true,
+  responseCursorStatus:'contiguous_response_batch_only',
+  eventCount:3,
+  supportedEventKindCount:1,
+  unrecognizedEventKindCount:0,
+  unresolvedEventKindCount:2,
+  actorRosterBoundCount:1,
+  actorIdentityUnresolvedCount:2,
+  targetRosterBoundCount:1,
+  targetIdentityUnresolvedCount:2,
+  actionChronologyAuthenticated:false,
+  decisionPointReady:false,
+  wprReady:false,
+  likelihoodsAssigned:false,
+  observationOnly:true,
+  extraNetworkRequests:0,
+  strategicDecisionAuthorized:false,
+  fullMatchHistoryCertified:false,
+  trainingEligible:false,
+  realMatchQualified:false
+};
 status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRunning:true,
   productionSubmissionEnabled:false,modelAccepted:false,killSwitchEngaged:true,requestSent:false,
   localStateReadAgeMs:175,
@@ -159,6 +182,7 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   lastReconciliation:{status:'no_pending_submission'},
   turnCycleObservation:turnCycleSummary,
   turnCycleObservationError:null,
+  responseEventSequence:responseEventSequenceSummary,
   // These are the already-sanitized host diagnostics. The panel should make
   // their important distinctions visible without inventing server evidence.
   lastResult:{
@@ -454,10 +478,24 @@ for (const expected of [
   'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips; 0 unassigned events.',
   'Observed turn classifications: 1 timeout-associated AI action.',
   'History coverage: the observed batch begins at log zero; complete match history is not certified.',
-  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
+  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.',
+  'Response-event observations (R246/R248; same-response only): 3 events; 1 supported kind; 0 unrecognized kinds; 2 kinds unresolved; actor roster joins 1 bound / 2 unresolved; target roster joins 1 bound / 2 unresolved; cursor contiguous response batch only.',
+  'Response ordering boundary: new_logs array position is response-local only; authenticated action/gameplay order, decision-point readiness, WPR readiness and likelihoods are not established.'
 ]) {
   assert.ok(readablePreview.includes(expected), 'human preview surfaces only bounded R439 aggregate evidence: ' + expected);
 }
+
+// A response-event summary claiming chronology or readiness must be withheld.
+const acceptedResponseEventSummary = status.responseEventSequence;
+status = {
+  ...status,
+  responseEventSequence: { ...responseEventSequenceSummary, actionChronologyAuthenticated: true }
+};
+panel.refresh();
+assert.doesNotMatch(decisionPreviewText.textContent, /Response-event observations \(R246\/R248/,
+  'the panel must not render a sequence that claims authenticated action chronology');
+status = { ...status, responseEventSequence: acceptedResponseEventSummary };
+panel.refresh();
 
 // Turn-cycle evidence is independent from a decision result: an observation can
 // be useful even when the current response has no actor-bound decision preview.
@@ -466,6 +504,9 @@ status = { ...status, lastResult: null };
 panel.refresh();
 assert.match(decisionPreviewText.textContent, /Turn-cycle observations \(R439; log segments only\): 1 owner-turn segment;/);
 assert.match(decisionPreviewText.textContent, /No decision preview yet/);
+assert.match(decisionPreviewText.textContent,
+  /Response-event observations \(R246\/R248; same-response only\): 3 events;/,
+  'response-event evidence remains visible without a decision result');
 
 // A summary that claims scheduler authority is not a valid observation-only
 // projection and must not be rendered as if it came from the R439 host contract.

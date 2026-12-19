@@ -144,6 +144,31 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
       + '; frameLogCount=' + String(observations[0].frame?.eventEvidence?.logRows?.length ?? 'not-exposed'));
   assert.equal(observations[0].turnCycleObservation.ledger.ownerTurns[0].classification,
     'timeout_ai_action_observed');
+  const responseSequence = observations[0].frame?.eventEvidence?.responseEventSequence;
+  assert.ok(responseSequence,
+    'R249 must surface the same-response R246 event sequence through its R248 frame');
+  assert.equal(responseSequence.sourceResponse.identityKnownness,
+    'same_exact_response_as_r244_snapshot');
+  assert.deepEqual(responseSequence.events.map(event => ({
+    logId: event.logId,
+    responseOrdinal: event.responseOrdinal,
+    eventKind: event.eventKind,
+    actorRef: event.actorRef,
+    targetRef: event.targetRef,
+    actionIndex: event.actionIndex,
+    eventOrder: event.eventOrder,
+    decisionEligible: event.decisionEligible
+  })), [
+    { logId: 1, responseOrdinal: 0, eventKind: null, actorRef: null, targetRef: null,
+      actionIndex: null, eventOrder: null, decisionEligible: false },
+    { logId: 2, responseOrdinal: 1, eventKind: null, actorRef: null, targetRef: null,
+      actionIndex: null, eventOrder: null, decisionEligible: false },
+    { logId: 3, responseOrdinal: 2, eventKind: 'attack', actorRef: 'ally:1', targetRef: 'enemy:1',
+      actionIndex: null, eventOrder: null, decisionEligible: false }
+  ], 'R249 event evidence must preserve response-local position and roster binding without inventing chronology');
+  assert.equal(responseSequence.ordering.actionChronologyAuthenticated, false);
+  assert.equal(responseSequence.readiness.decisionPointReady, false);
+  assert.equal(responseSequence.readiness.wprReady, false);
   assert.equal(observations[0].qualification.extraNetworkRequests, 0);
   assert.equal(observations[0].qualification.transportPayloadReturnedUnchanged, true);
   assert.equal(observations[0].qualification.strategicDecisionAuthorized, false);
@@ -240,16 +265,72 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   assert.equal(status.turnCycleObservation.classificationCounts.timeout_ai_action_observed, 1,
     'the sanitized summary is exposed at host status, independently of the decision result');
 
+  assert.deepEqual(status.responseEventSequence, {
+    status: 'observed',
+    sameResponseBound: true,
+    responseCursorStatus: 'contiguous_response_batch_only',
+    eventCount: 3,
+    supportedEventKindCount: 1,
+    unrecognizedEventKindCount: 0,
+    unresolvedEventKindCount: 2,
+    actorRosterBoundCount: 1,
+    actorIdentityUnresolvedCount: 2,
+    targetRosterBoundCount: 1,
+    targetIdentityUnresolvedCount: 2,
+    actionChronologyAuthenticated: false,
+    decisionPointReady: false,
+    wprReady: false,
+    likelihoodsAssigned: false,
+    observationOnly: true,
+    extraNetworkRequests: 0,
+    strategicDecisionAuthorized: false,
+    fullMatchHistoryCertified: false,
+    trainingEligible: false,
+    realMatchQualified: false
+  }, 'Shadow status publishes only bounded response-event counts and explicit non-readiness');
+  assert.equal(Object.isFrozen(status.responseEventSequence), true);
+  const publicEventSummary = JSON.stringify(status.responseEventSequence);
+  for (const privateValue of ['7001', 'live-response:', 'ally:1', 'enemy:1',
+    'Hero Alpha', 'Hero Beta', 'Slash', 'live-skill-0']) {
+    assert.equal(publicEventSummary.includes(privateValue), false,
+      'response-event browser summary excludes IDs, actor/target refs, names and skill identities: ' + privateValue);
+  }
+
   const publicStatus = JSON.stringify(status);
   for (const privateValue of ['u-1', 'ally:1', 'enemy:1', 'Hero Alpha', 'Hero Beta', 'Slash', 'live-skill-0']) {
     assert.equal(publicStatus.includes(privateValue), false,
       'browser diagnostics do not expose raw account, actor, target, skill or client inventory values: ' + privateValue);
   }
 
+  // The host must not retain a previous successful sequence after the next
+  // response fails R246 sequence validation. This prevents stale evidence from
+  // being displayed as if it were bound to the most recent poll.
+  payload.new_logs[2].id = payload.new_logs[1].id;
+  assert.equal(host.tickNow(), true,
+    'the installed Shadow poller accepts a refresh after the first response');
+  let rejectedSequenceCleared = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const afterRejectedObservation = host.getStatus();
+    if (afterRejectedObservation.responseEventSequence === null
+        && afterRejectedObservation.turnCycleObservationError?.status === 'rejected_observation_only') {
+      rejectedSequenceCleared = true;
+      break;
+    }
+    await nextTurn();
+  }
+  assert.equal(rejectedSequenceCleared, true,
+    'a rejected next-response sequence clears the previous sanitized response summary');
+  const rejectedStatus = host.getStatus();
+  assert.equal(rejectedStatus.requestSent, false);
+  assert.equal(rejectedStatus.productionSubmissionEnabled, false);
+  assert.equal(rejectedStatus.modelAccepted, false);
+  assert.equal(requests.length, 2,
+    'one rejected refresh performs only its ordinary state GET');
+
   assert.equal(host.stop(), true);
   assert.equal(host.getStatus().killSwitchEngaged, true);
   assert.equal(host.getStatus().requestSent, false);
-  assert.equal(requests.length, 1,
+  assert.equal(requests.length, 2,
     'Stop does not trigger a follow-up read or action request');
 }
 

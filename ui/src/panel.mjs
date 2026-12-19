@@ -785,6 +785,85 @@ export function mountVeyraStatusPanel({
     observation_callback_async: 'asynchronous observation callback'
   });
 
+  const RESPONSE_EVENT_CURSOR_STATUS_LABELS = Object.freeze({
+    contiguous_response_batch_only: 'contiguous response batch only',
+    response_batch_has_cursor_gaps: 'response batch contains cursor gaps',
+    unassessed_no_since_log_id: 'response cursor not assessed'
+  });
+
+  function projectDiagnosticResponseEventSequence(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'status') !== 'observed'
+        || ownDataValue(value, 'sameResponseBound') !== true
+        || ownDataValue(value, 'observationOnly') !== true
+        || boundedDisplayInteger(ownDataValue(value, 'extraNetworkRequests'), 0, 0) !== 0
+        || ownDataValue(value, 'actionChronologyAuthenticated') !== false
+        || ownDataValue(value, 'decisionPointReady') !== false
+        || ownDataValue(value, 'wprReady') !== false
+        || ownDataValue(value, 'likelihoodsAssigned') !== false
+        || ownDataValue(value, 'strategicDecisionAuthorized') !== false
+        || ownDataValue(value, 'fullMatchHistoryCertified') !== false
+        || ownDataValue(value, 'trainingEligible') !== false
+        || ownDataValue(value, 'realMatchQualified') !== false) return null;
+
+    const eventCount = boundedDisplayInteger(ownDataValue(value, 'eventCount'), 0, 100000);
+    const supportedEventKindCount = boundedDisplayInteger(
+      ownDataValue(value, 'supportedEventKindCount'), 0, 100000);
+    const unrecognizedEventKindCount = boundedDisplayInteger(
+      ownDataValue(value, 'unrecognizedEventKindCount'), 0, 100000);
+    const unresolvedEventKindCount = boundedDisplayInteger(
+      ownDataValue(value, 'unresolvedEventKindCount'), 0, 100000);
+    const actorRosterBoundCount = boundedDisplayInteger(
+      ownDataValue(value, 'actorRosterBoundCount'), 0, 100000);
+    const actorIdentityUnresolvedCount = boundedDisplayInteger(
+      ownDataValue(value, 'actorIdentityUnresolvedCount'), 0, 100000);
+    const targetRosterBoundCount = boundedDisplayInteger(
+      ownDataValue(value, 'targetRosterBoundCount'), 0, 100000);
+    const targetIdentityUnresolvedCount = boundedDisplayInteger(
+      ownDataValue(value, 'targetIdentityUnresolvedCount'), 0, 100000);
+    const cursorStatus = displayEnum(
+      value, 'responseCursorStatus', Object.keys(RESPONSE_EVENT_CURSOR_STATUS_LABELS));
+    if (eventCount === null || supportedEventKindCount === null
+        || unrecognizedEventKindCount === null || unresolvedEventKindCount === null
+        || actorRosterBoundCount === null || actorIdentityUnresolvedCount === null
+        || targetRosterBoundCount === null || targetIdentityUnresolvedCount === null
+        || cursorStatus === null
+        || supportedEventKindCount + unrecognizedEventKindCount + unresolvedEventKindCount !== eventCount
+        || actorRosterBoundCount + actorIdentityUnresolvedCount !== eventCount
+        || targetRosterBoundCount + targetIdentityUnresolvedCount !== eventCount) return null;
+
+    return {
+      eventCount,
+      supportedEventKindCount,
+      unrecognizedEventKindCount,
+      unresolvedEventKindCount,
+      actorRosterBoundCount,
+      actorIdentityUnresolvedCount,
+      targetRosterBoundCount,
+      targetIdentityUnresolvedCount,
+      cursorStatus
+    };
+  }
+
+  function appendResponseEventSequenceDiagnostics(lines, snapshot) {
+    const sequence = projectDiagnosticResponseEventSequence(
+      ownDataValue(snapshot, 'responseEventSequence'));
+    if (!sequence) return;
+    const pluralize = (count, singular, plural) =>
+      String(count) + ' ' + (count === 1 ? singular : plural);
+    lines.push('Response-event observations (R246/R248; same-response only): '
+      + pluralize(sequence.eventCount, 'event', 'events') + '; '
+      + pluralize(sequence.supportedEventKindCount, 'supported kind', 'supported kinds') + '; '
+      + pluralize(sequence.unrecognizedEventKindCount, 'unrecognized kind', 'unrecognized kinds') + '; '
+      + pluralize(sequence.unresolvedEventKindCount, 'kind unresolved', 'kinds unresolved') + '; '
+      + 'actor roster joins ' + String(sequence.actorRosterBoundCount) + ' bound / '
+      + String(sequence.actorIdentityUnresolvedCount) + ' unresolved; target roster joins '
+      + String(sequence.targetRosterBoundCount) + ' bound / '
+      + String(sequence.targetIdentityUnresolvedCount) + ' unresolved; cursor '
+      + RESPONSE_EVENT_CURSOR_STATUS_LABELS[sequence.cursorStatus] + '.');
+    lines.push('Response ordering boundary: new_logs array position is response-local only; authenticated action/gameplay order, decision-point readiness, WPR readiness and likelihoods are not established.');
+  }
+
   function projectDiagnosticTurnCycleObservation(value) {
     if (!isDisplayRecord(value)) return null;
     const status = displayEnum(value, 'status', ['accepted', 'exact_replay_idempotent']);
@@ -899,6 +978,7 @@ export function mountVeyraStatusPanel({
 
   function renderDecisionPreview(snapshot) {
     const lines = [];
+    appendResponseEventSequenceDiagnostics(lines, snapshot);
     appendTurnCycleDiagnostics(lines, snapshot);
     const result = ownDataValue(snapshot, 'lastResult');
     if (!isDisplayRecord(result)) {
