@@ -2769,16 +2769,19 @@ const tokenTransitionHypothesisGroups = [];
         throw new TypeError('current Native token candidate does not bind a canonical cost and fixed R244 ledger');
       }
 
+      let tokenLifecycleFieldNames = [];
+      let hypothesisOnlyCandidateKind = null;
       if (source.hypothesisOnly) {
         if (!candidateIssuerBinding
             || typeof candidateIssuerBinding.decisionKey !== 'string'
             || !candidateIssuerBinding.decisionKey.trim()
+            || !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(candidateIssuerBinding.candidateKind)
             || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
               action, actorId, actorTokens.value, actorTokensMax.value, cost.value,
-              candidateIssuerBinding.decisionKey)
-            || actorTokens.value >= cost.value) {
-          throw new TypeError('hypothesis-only token candidate lost its exact Native affordability-blocked issuer binding');
+              candidateIssuerBinding.decisionKey, candidateIssuerBinding.candidateKind)) {
+          throw new TypeError('hypothesis-only token candidate lost its exact Native issuer binding');
         }
+        hypothesisOnlyCandidateKind = candidateIssuerBinding.candidateKind;
         const legalityEvidence = readOwnDataValue(action, 'legalityEvidence');
         const tokenCostEvidence = legalityEvidence.valid
           ? readOwnDataValue(legalityEvidence.value, 'tokenCost') : { valid: false };
@@ -2792,11 +2795,56 @@ const tokenTransitionHypothesisGroups = [];
           ? readOwnDataValue(readiness.value, 'requiredTokens') : { valid: false };
         const readinessAfterCost = readiness.valid
           ? readOwnDataValue(readiness.value, 'remainingAfterCost') : { valid: false };
-        if (!readinessStatus.valid || readinessStatus.value !== 'blocked'
-            || !readinessTokens.valid || readinessTokens.value !== actorTokens.value
-            || !readinessCost.valid || readinessCost.value !== cost.value
-            || !readinessAfterCost.valid || readinessAfterCost.value !== null) {
-          throw new TypeError('hypothesis-only token candidate must retain exact blocked Native readiness evidence');
+        if (!readinessTokens.valid || readinessTokens.value !== actorTokens.value
+            || !readinessCost.valid || readinessCost.value !== cost.value) {
+          throw new TypeError('hypothesis-only token candidate must retain exact Native readiness balances');
+        }
+        if (hypothesisOnlyCandidateKind === 'token_affordability_blocked') {
+          if (actorTokens.value >= cost.value
+              || !readinessStatus.valid || readinessStatus.value !== 'blocked'
+              || !readinessAfterCost.valid || readinessAfterCost.value !== null) {
+            throw new TypeError('affordability-blocked token candidate must retain exact blocked Native readiness evidence');
+          }
+        } else {
+          if (actorTokens.value < cost.value
+              || !readinessStatus.valid || readinessStatus.value !== 'satisfied'
+              || !readinessAfterCost.valid || readinessAfterCost.value !== actorTokens.value - cost.value) {
+            throw new TypeError('lifecycle-only token candidate must retain exact satisfied Native readiness evidence');
+          }
+          const observationField = legalityEvidence.valid
+            ? readOwnDataValue(legalityEvidence.value, 'tokenLifecycleObservation') : { valid: false };
+          const observation = observationField.valid ? observationField.value : null;
+          const observationSchema = observation && readOwnDataValue(observation, 'schema');
+          const observationStatus = observation && readOwnDataValue(observation, 'status');
+          const observationSource = observation && readOwnDataValue(observation, 'source');
+          const observationAuthority = observation && readOwnDataValue(observation, 'authority');
+          const probabilitiesAssigned = observation && readOwnDataValue(observation, 'probabilitiesAssigned');
+          const observedFields = observation && readOwnDataValue(observation, 'fields');
+          if (!observation || !observationSchema?.valid
+              || observationSchema.value !== 'veyra.current_viewer_token_lifecycle_observation.v1'
+              || !observationStatus?.valid || observationStatus.value !== 'observed_unmodeled'
+              || !observationSource?.valid || observationSource.value !== 'same_response_me_skills'
+              || !observationAuthority?.valid
+              || observationAuthority.value !== 'field_presence_and_type_only_not_settlement_authority'
+              || !probabilitiesAssigned?.valid || probabilitiesAssigned.value !== false
+              || !observedFields?.valid || !LIVE_MECHANICS_ARRAY_IS_ARRAY(observedFields.value)
+              || observedFields.value.length < 1 || observedFields.value.length > 12) {
+            throw new TypeError('lifecycle-only token candidate must retain its exact unweighted source observation');
+          }
+          for (let fieldIndex = 0; fieldIndex < observedFields.value.length; fieldIndex += 1) {
+            const field = readOwnDataValue(observedFields.value, String(fieldIndex));
+            if (!field.valid || !field.value || typeof field.value !== 'object') {
+              throw new TypeError('lifecycle-only token observation fields must be dense own-data records');
+            }
+            const name = readOwnDataValue(field.value, 'name');
+            const valueState = readOwnDataValue(field.value, 'valueState');
+            if (!name.valid || typeof name.value !== 'string' || !name.value
+                || !valueState.valid || typeof valueState.value !== 'string' || !valueState.value
+                || tokenLifecycleFieldNames.includes(name.value)) {
+              throw new TypeError('lifecycle-only token observation field identity/type-state is invalid');
+            }
+            tokenLifecycleFieldNames.push(name.value);
+          }
         }
       } else if (actorTokens.value < cost.value) {
         throw new TypeError('ordinary Native token candidate is no longer affordable at the current actor cursor');
@@ -2820,7 +2868,11 @@ const tokenTransitionHypothesisGroups = [];
         declaredGain: gain.value,
         skillName: skillName.value,
         hypothesisOnly: source.hypothesisOnly,
-        ...(source.hypothesisOnly ? { nativeDecisionKey: candidateIssuerBinding.decisionKey } : {})
+        ...(source.hypothesisOnly ? {
+          hypothesisOnlyCandidateKind,
+          nativeDecisionKey: candidateIssuerBinding.decisionKey,
+          tokenLifecycleFieldNames
+        } : {})
       });
     }
   }
@@ -2896,7 +2948,21 @@ const tokenTransitionHypothesisGroups = [];
       const candidate = tokenCandidateBindings[candidateIndex];
       for (let alternativeIndex = 0; alternativeIndex < settlementAlternatives.length; alternativeIndex += 1) {
         const alternative = settlementAlternatives[alternativeIndex];
-        if (candidate.hypothesisOnly && alternative.id !== 'eligible-free-proc-no-debit') continue;
+        if (candidate.hypothesisOnly) {
+          if (candidate.hypothesisOnlyCandidateKind === 'token_affordability_blocked'
+              && alternative.id !== 'eligible-free-proc-no-debit') continue;
+          if (candidate.hypothesisOnlyCandidateKind === 'token_lifecycle_unresolved') {
+            const hasFreeProcField = candidate.tokenLifecycleFieldNames.some(name =>
+              ['freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+                'freeTokenChanceMode', 'free_token_chance_mode'].includes(name));
+            const hasRefundField = candidate.tokenLifecycleFieldNames.some(name =>
+              ['tokenRefund', 'token_refund'].includes(name));
+            if (alternative.id === 'eligible-free-proc-no-debit' && !hasFreeProcField) continue;
+            if ((alternative.id === 'full-cost-refund-only-if-actor-alive'
+                || alternative.id === 'full-cost-refund-even-if-actor-dies') && !hasRefundField) continue;
+            if (alternative.id === 'eligible-declared-gain-only-if-actor-alive') continue;
+          }
+        }
         if (alternative.requiresDeclaredGain && candidate.declaredGain <= 0) continue;
         liveMechanicsArrayAppend(tokenOptions, {
           id: 'candidate-' + candidateIndex + '-' + alternative.id,
@@ -2917,6 +2983,7 @@ const tokenTransitionHypothesisGroups = [];
               gainOnlyIfActorAlive: alternative.policy.gainOnlyIfActorAlive,
               ...(candidate.hypothesisOnly ? {
                 hypothesisOnlyCandidate: true,
+                hypothesisOnlyCandidateKind: candidate.hypothesisOnlyCandidateKind,
                 nativeDecisionKey: candidate.nativeDecisionKey
               } : {})
             }
@@ -2927,7 +2994,7 @@ const tokenTransitionHypothesisGroups = [];
 
     liveMechanicsArrayAppend(tokenTransitionHypothesisGroups, {
       id: 'native-token-settlement-actor-' + actorId,
-      rationale: 'Candidate-bound token transitions remain separate and unweighted. A source-bound Native candidate that passed all non-token gates but failed only token affordability receives a single simulator-only free-proc alternative; it never enters ordinary legal actions or live submission.',
+      rationale: 'Candidate-bound token transitions remain separate and unweighted. Affordability-blocked Native candidates retain only the existing free-proc sensitivity; candidates with same-response lifecycle declarations and satisfied ordinary readiness remain simulator-only and receive only field-family-compatible alternatives. Neither kind enters ordinary legal actions or live submission.',
       evidenceRefs: tokenEvidenceRefs,
       options: tokenOptions
     });
