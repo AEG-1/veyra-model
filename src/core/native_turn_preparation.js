@@ -2235,6 +2235,18 @@ function createNativeTurnLifecycle({
       }
     );
 
+    // A Stun skip finalizes the owner turn inside this preparation call. If
+    // Mana Shield has a positive residual on its final turn and no expiry
+    // policy is selected, reject before the owner-start transaction can tick
+    // DoTs or consume Stun. Ordinary action turns keep the decision at
+    // finalizeActorTurn(), after their action has run.
+    if (stunTurnsBefore > 0) {
+      const manaShieldAtStart = effects.validateManaShieldLayerState(actor, { allowAbsent: false });
+      effects.assertManaShieldResidualExpiryResolved(
+        actor, manaShieldAtStart, manaShieldResidualExpiryPolicy
+      );
+    }
+
     const {
       radiantGuardExpiry,
       supportBundleExpiry,
