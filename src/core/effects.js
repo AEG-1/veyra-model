@@ -10576,6 +10576,7 @@ function advanceOwnerTurn(unit) {
     dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
   );
   let ownerTurnStatusAfterDescriptors = null;
+  let ownerTurnStatusAfterPartyApDescriptors = null;
   const validateOwnerTurnStatusBefore = () =>
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusBeforeDescriptors);
   const validateOwnerTurnStatusAfter = () => {
@@ -10584,6 +10585,12 @@ function advanceOwnerTurn(unit) {
     }
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterDescriptors);
   };
+  const validateOwnerTurnStatusAfterPartyAp = () => {
+    if (!ownerTurnStatusAfterPartyApDescriptors) {
+      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_party_ap_snapshot');
+    }
+    assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterPartyApDescriptors);
+  };
   const validateOwnerTurnShieldAndStatusBefore = () => {
     validateOwnerTurnShieldBefore();
     validateOwnerTurnStatusBefore();
@@ -10591,6 +10598,10 @@ function advanceOwnerTurn(unit) {
   const validateOwnerTurnShieldAndStatusAfter = () => {
     validateOwnerTurnShieldAfter();
     validateOwnerTurnStatusAfter();
+  };
+  const validateOwnerTurnShieldAndStatusAfterPartyAp = () => {
+    validateOwnerTurnShieldAfter();
+    validateOwnerTurnStatusAfterPartyAp();
   };
 
   let partyArmorPenTurnAfter = null;
@@ -10605,7 +10616,7 @@ function advanceOwnerTurn(unit) {
         () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
         miracleThreadHealCutAfter],
       ['ownerTurnShieldTransition', { descriptor: null, value: undefined }, null,
-        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAndStatusAfter]
+        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAndStatusAfterPartyAp]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10636,16 +10647,22 @@ function advanceOwnerTurn(unit) {
     ownerTurnStatusAfterDescriptors = captureOwnerTurnStatusDescriptorEntries(
       unit, ownerTurnStatusBeforeDescriptors
     );
-    // Oath cooldown and Miracle Thread are committed by the immediately
-    // following Party AP owner-turn transaction. Record their planned
-    // post-transaction descriptors here, so its own writes are not mistaken
-    // for an external callback mutation by the after-write validator.
+    // Create a second expected set for the later Party AP commit. Its Oath
+    // cooldown and Miracle Thread source fields remain at the just-captured
+    // values through shield/timer commits, then advance atomically with Party AP.
+    ownerTurnStatusAfterPartyApDescriptors = [];
+    for (let index = 0; index < ownerTurnStatusAfterDescriptors.length; index += 1) {
+      effectsAppendArrayValue(ownerTurnStatusAfterPartyApDescriptors, [
+        ownerTurnStatusAfterDescriptors[index][0],
+        ownerTurnStatusAfterDescriptors[index][1]
+      ]);
+    }
     setOwnerTurnStatusDescriptorValue(
-      ownerTurnStatusAfterDescriptors, 'oathShieldCooldown',
+      ownerTurnStatusAfterPartyApDescriptors, 'oathShieldCooldown',
       oathShieldCooldownState.descriptor, oathShieldCooldownAfter
     );
     setOwnerTurnStatusDescriptorValue(
-      ownerTurnStatusAfterDescriptors, 'miracleThreadHealCut',
+      ownerTurnStatusAfterPartyApDescriptors, 'miracleThreadHealCut',
       miracleThreadHealCutState.descriptor, miracleThreadHealCutAfter
     );
     ownerTurnShieldCommit = commitOwnerTurnShieldTransition(ownerTurnShieldPlan);
