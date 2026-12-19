@@ -265,6 +265,37 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   assert.equal(status.turnCycleObservation.classificationCounts.timeout_ai_action_observed, 1,
     'the sanitized summary is exposed at host status, independently of the decision result');
 
+  assert.deepEqual(status.responseEventSequence, {
+    status: 'observed',
+    sameResponseBound: true,
+    responseCursorStatus: 'contiguous_response_batch_only',
+    eventCount: 3,
+    supportedEventKindCount: 1,
+    unrecognizedEventKindCount: 0,
+    unresolvedEventKindCount: 2,
+    actorRosterBoundCount: 1,
+    actorIdentityUnresolvedCount: 2,
+    targetRosterBoundCount: 1,
+    targetIdentityUnresolvedCount: 2,
+    actionChronologyAuthenticated: false,
+    decisionPointReady: false,
+    wprReady: false,
+    likelihoodsAssigned: false,
+    observationOnly: true,
+    extraNetworkRequests: 0,
+    strategicDecisionAuthorized: false,
+    fullMatchHistoryCertified: false,
+    trainingEligible: false,
+    realMatchQualified: false
+  }, 'Shadow status publishes only bounded response-event counts and explicit non-readiness');
+  assert.equal(Object.isFrozen(status.responseEventSequence), true);
+  const publicEventSummary = JSON.stringify(status.responseEventSequence);
+  for (const privateValue of ['7001', 'live-response:', 'ally:1', 'enemy:1',
+    'Hero Alpha', 'Hero Beta', 'Slash', 'live-skill-0']) {
+    assert.equal(publicEventSummary.includes(privateValue), false,
+      'response-event browser summary excludes IDs, actor/target refs, names and skill identities: ' + privateValue);
+  }
+
   const publicStatus = JSON.stringify(status);
   for (const privateValue of ['u-1', 'ally:1', 'enemy:1', 'Hero Alpha', 'Hero Beta', 'Slash', 'live-skill-0']) {
     assert.equal(publicStatus.includes(privateValue), false,
