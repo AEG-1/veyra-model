@@ -85,7 +85,7 @@ const SUPPORTED_RESOURCE_ULTIMATES = new Set([
 ]);
 const RESOURCE_ACTION_GAIN = Object.freeze({ gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
 const ALLOWED_UNIT_FIELDS = new Set([
-  ...REQUIRED_UNIT_FIELDS, 'alive', 'position', 'slotVacant',
+  ...REQUIRED_UNIT_FIELDS, 'petDefenseRaw', 'alive', 'position', 'slotVacant',
   'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier', 'evadeChance',
   'damageTakenMultiplier',
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
@@ -1191,12 +1191,58 @@ function validateFrostfireSourceFieldState(unit, index) {
   return descriptor.value;
 }
 
+function validateOptionalPetDefenseRaw(unit, index) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, 'petDefenseRaw');
+  } catch (_reflectionError) {
+    throw new TypeError(`combatants[${index}].petDefenseRaw descriptor is unreadable`);
+  }
+  if (descriptor) {
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw new TypeError(`combatants[${index}].petDefenseRaw must be an own enumerable data property when supplied`);
+    }
+    if (typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)
+        || descriptor.value < 0) {
+      throw new TypeError(`combatants[${index}].petDefenseRaw must be a finite nonnegative number when supplied`);
+    }
+    return;
+  }
+
+  // Absence remains distinct from explicit zero. An inherited descriptor is
+  // not source-owned state and must not silently satisfy the optional channel.
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(unit);
+  } catch (_reflectionError) {
+    throw new TypeError(`combatants[${index}].petDefenseRaw prototype is unreadable`);
+  }
+  const seen = new Set([unit]);
+  for (let depth = 0; prototype !== null; depth += 1) {
+    if (depth >= 64 || seen.has(prototype)) {
+      throw new TypeError(`combatants[${index}].petDefenseRaw prototype chain is invalid`);
+    }
+    seen.add(prototype);
+    let inherited;
+    try {
+      inherited = Object.getOwnPropertyDescriptor(prototype, 'petDefenseRaw');
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError(`combatants[${index}].petDefenseRaw prototype is unreadable`);
+    }
+    if (inherited) {
+      throw new TypeError(`combatants[${index}].petDefenseRaw must not be inherited`);
+    }
+  }
+}
+
 function validateCombatant(unit, index) {
   const unknownFields = Object.keys(unit || {}).filter(field => !ALLOWED_UNIT_FIELDS.has(field));
   if (unknownFields.length) {
     throw new TypeError(`combatants[${index}] contains unsupported state fields: ${unknownFields.sort().join(', ')}`);
   }
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError(`combatants[${index}] must be an object`);
+  validateOptionalPetDefenseRaw(unit, index);
   const missing = REQUIRED_UNIT_FIELDS.filter(field => !Object.hasOwn(unit, field));
   if (missing.length) throw new TypeError(`combatants[${index}] missing deterministic fields: ${missing.join(', ')}`);
   for (const field of REQUIRED_UNIT_FIELDS) {
