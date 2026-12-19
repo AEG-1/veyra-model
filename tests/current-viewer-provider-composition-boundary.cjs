@@ -195,16 +195,13 @@ assert.equal(
       return reflectOwnKeys(target);
     }
   });
+  let rejected;
   try {
-    assert.throws(
-      () => currentViewerProvider.createCurrentViewerNativeLegalActionProvider(hostile),
-      error => error?.code === 'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED'
-        && Array.isArray(error.suppliedFields)
-        && error.suppliedFields.includes('catalog'),
-      'an ownKeys trap cannot poison the allowlist and inject a replacement Native catalog'
-    );
-    assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0, error: 0, assign: 0 },
-      'configuration validation and error reporting must not dispatch through page-owned intrinsics after ownKeys');
+    try {
+      currentViewerProvider.createCurrentViewerNativeLegalActionProvider(hostile);
+    } catch (error) {
+      rejected = error;
+    }
   } finally {
     restoreMethod('filter', originalMethods.filter);
     restoreMethod('map', originalMethods.map);
@@ -212,6 +209,13 @@ assert.equal(
     defineProperty(globalThis, 'Error', originalMethods.error);
     defineProperty(Object, 'assign', originalMethods.assign);
   }
+  assert.ok(rejected
+    && rejected.code === 'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED'
+    && Array.isArray(rejected.suppliedFields)
+    && rejected.suppliedFields.includes('catalog'),
+  'an ownKeys trap cannot poison the allowlist and inject a replacement Native catalog');
+  assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0, error: 0, assign: 0 },
+    'configuration validation and error reporting must not dispatch through page-owned intrinsics after ownKeys');
 }
 
 {
