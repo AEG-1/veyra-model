@@ -49,6 +49,25 @@ assert.ok(executeCliSource.includes(
   'executeSelection(training, lock, frozenPlan, marker, args.output, api, runtime, args.training)'
 ), 'selection execution must receive that same validated plan instance');
 
+const selectionCapabilityStart = selectionRunnerSource.indexOf(
+  'function getR557V4SelectionTrainingAuthorization('
+);
+const selectionCapabilityEnd = selectionRunnerSource.indexOf(
+  'function validateSelectionPlan(', selectionCapabilityStart
+);
+assert.ok(selectionCapabilityStart >= 0 && selectionCapabilityEnd > selectionCapabilityStart,
+  'selection root authorization must remain attached to a private plan capability');
+const selectionCapabilitySource = selectionRunnerSource.slice(
+  selectionCapabilityStart, selectionCapabilityEnd
+);
+assert.ok(selectionCapabilitySource.includes(
+  'runtime.Learning.digest(core) !== requireSha(plan.planSha256, \'planSha256\')'
+), 'nested plan data must reproduce the canonical digest before its capability can disclose the selection inventory');
+assert.ok(selectionRunnerSource.includes(
+  'getR557V4SelectionTrainingAuthorization(plan, runtime)'
+), 'reservation helpers must consume the source capability through the digest-validating authorization boundary');
+
+
 
 {
   const sha = 'a'.repeat(40);
