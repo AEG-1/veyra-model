@@ -482,6 +482,78 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
    }
  }
 
+
+ // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
+ // clock. The first recipient start decrements only the layer; after that turn
+ // is finalized, the second recipient start expires the residual aggregate.
+ // Keep the remote Saint applier and recipient distinct through both Native
+ // transitions so the event's actor/applier ownership cannot collapse to self.
+ {
+   const applier = makeActor('r566-divine-barrier-two-turn-applier', 'Saint');
+   const recipient = makeActor('r566-divine-barrier-two-turn-recipient', 'Warrior');
+   effects.applyDivineBarrierShieldToRecipients([recipient], 100, { applier });
+   const layer = recipient.divineBarrierLayer;
+   const originalShield = recipient.shield;
+   const initialClock = layer.recipientOwnerTurnsRemaining;
+   assert.equal(initialClock, 2,
+     'teammate Divine Barrier begins with two recipient owner turns remaining');
+   assert.ok(originalShield > 0);
+   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+   const roster = [applier, recipient];
+
+   const first = lifecycle.prepareActorTurn(roster, recipient.id);
+   assert.equal(first.skip, false,
+     'the first recipient owner start must preserve the upcoming action');
+   assert.equal(recipient.shield, originalShield,
+     'the first teammate owner start advances only the recipient clock');
+   assert.equal(recipient.divineBarrierLayer, layer,
+     'the first teammate owner start retains the same source-owned layer');
+   assert.equal(layer.recipientOwnerTurnsRemaining, 1);
+   const clockEvent = first.events.find(event =>
+     event.phase === 'divine_barrier_recipient_turn_clock_advance');
+   assert.ok(clockEvent,
+     'the first Native recipient start emits the clock-advance event');
+   assert.equal(clockEvent.type, 'shield_duration_tick');
+   assert.equal(clockEvent.actorId, recipient.id);
+   assert.equal(clockEvent.applierId, applier.id);
+   assert.equal(clockEvent.shieldRemoved, 0);
+   assert.equal(clockEvent.shieldAfter, originalShield);
+   assert.equal(clockEvent.recipientOwnerTurnsRemaining, 1);
+   assert.equal(clockEvent.expiryClock, 'recipient_owner_turn_start');
+
+   const finalized = lifecycle.finalizeActorTurn(roster, recipient.id);
+   assert.equal(finalized.finalized, true,
+     'the recipient action/skip must consume the first owner turn before the next start');
+   assert.equal(recipient.dotOwnerStartTicksApplied, false,
+     'finalizing the first recipient turn re-arms the next owner-start phase');
+   assert.equal(recipient.divineBarrierLayer, layer);
+   assert.equal(layer.recipientOwnerTurnsRemaining, 1);
+
+   const second = lifecycle.prepareActorTurn(roster, recipient.id);
+   assert.equal(second.skip, false,
+     'the second recipient owner start must preserve the upcoming action');
+   assert.equal(recipient.shield, 0,
+     'the second teammate owner start expires the residual Divine Barrier aggregate');
+   assert.equal(recipient.divineBarrierLayer, null,
+     'the second teammate owner start clears the source-owned layer atomically');
+   assert.equal(applier.shield, 0,
+     'expiring the recipient layer cannot mutate the remote applier');
+   const expiry = second.events.find(event =>
+     event.phase === 'divine_barrier_owner_turn_start_expiry');
+   assert.ok(expiry,
+     'the second Native recipient start emits the canonical Divine Barrier expiry');
+   assert.equal(expiry.type, 'shield_expiry');
+   assert.equal(expiry.actorId, recipient.id);
+   assert.equal(expiry.applierId, applier.id,
+     'the expiry receipt must retain the distinct remote grant owner');
+   assert.equal(expiry.shieldRemoved, originalShield);
+   assert.equal(expiry.shieldAfter, 0);
+   assert.equal(expiry.expiryClock, 'recipient_owner_turn_start');
+   assert.ok(second.statusPhaseOrder.indexOf('divine_barrier_owner_turn_start_expiry')
+     < second.statusPhaseOrder.indexOf('target_owned_dots'),
+   'the second-start shield expiry precedes target-owned DOT processing');
+ }
+
 {
   const actor = makeActor('r526-rg-readonly-layer');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
