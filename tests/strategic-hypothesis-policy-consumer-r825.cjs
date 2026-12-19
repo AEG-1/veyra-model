@@ -4114,7 +4114,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     assert.equal(changedContractDecision.candidateOutcomeExpansion.providerUnsupportedCandidateCount, 1);
     assert.deepEqual(changedContractDecision.candidateOutcomeExpansion.providerAffectedWorldIndexes,
       [0, 1, 2, 3, 4, 5, 6, 7]);
-    assert.equal(changedContractDecision.worldPolicyEvaluations.every(row =>
+    assert.ok(changedContractDecision.worldPolicyEvaluations.every(row =>
       row.status === 'abstained_unresolved_action_outcome'
         && row.candidateCount === 1 && row.scoreableCandidateCount === 0
         && row.rankingEligibleCandidateCount === 0),
