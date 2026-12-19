@@ -3602,6 +3602,432 @@ assert.deepEqual(activeSealState.find(unit => unit.id === 'warrior-2').effects, 
 assert.deepEqual(roster[1].effects, [],
   'provider hypotheses must not mutate the source Engine ledger');
 
+// Elemental Dominion is an atomic pair of target-side Engine riders.
+// An attack row does not prove that the cast connected, so retain only
+// unweighted inactive/paired-active worlds when the recipient's current
+// effects projection is explicitly missing and this is the unique final event.
+{
+  const elementalDominionRoster = structuredClone(input.currentRoster);
+  const elementalDominionApplier = elementalDominionRoster.find(unit => unit.id === 'paladin-1');
+  const elementalDominionRecipient = elementalDominionRoster.find(unit => unit.id === 'rogue-1');
+  elementalDominionApplier.class = 'Grand Mage';
+  elementalDominionApplier.advancedResourceName = 'Arcane Charge';
+  elementalDominionApplier.sourceFieldStates = {
+    ...(elementalDominionApplier.sourceFieldStates || {}),
+    alive: 'boolean_true',
+    hp: 'number_positive'
+  };
+  elementalDominionRecipient.effects = [];
+  elementalDominionRecipient.effectsFieldPresent = false;
+  elementalDominionRecipient.effectsFieldState = 'missing';
+  elementalDominionRecipient.sourceFieldStates = {
+    ...(elementalDominionRecipient.sourceFieldStates || {}),
+    alive: 'boolean_true',
+    hp: 'number_positive'
+  };
+  const elementalDominionAttackObservation = {
+    source: 'pvp_battle_state.php',
+    observationKind: 'attack_exchange_formula_snapshot',
+    temporalScope: 'this_exchange_only',
+    matchId: 7001,
+    logId: 44,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    skill: { name: 'Elemental Dominion' },
+    formulaFieldsPresent: ['damage', 'evasion']
+  };
+  const elementalDominionEvidence = {
+    ...eventEvidence,
+    cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+    attackObservations: [elementalDominionAttackObservation],
+    supportObservations: [],
+    effectObservations: []
+  };
+  const elementalDominionSensitivity = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: elementalDominionRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(elementalDominionSensitivity.coverage.hypothesisGroupCount, 1);
+  assert.equal(elementalDominionSensitivity.coverage.generatedScenarioCount, 2);
+  assert.equal(elementalDominionSensitivity.coverage.optionCoverageComplete, true);
+  assert.equal(elementalDominionSensitivity.coverage.mechanicCoverageComplete, false,
+    'a source attack row does not prove a connected cast or an observed two-applier-action clock');
+  assert.deepEqual(elementalDominionSensitivity.scenarios.map(scenario => ({
+    option: scenario.hypothesisTrace[0].optionId,
+    effects: scenario.initialState.find(unit => unit.id === 'rogue-1').effects,
+    evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+    evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+  })), [
+    {
+      option: 'no-active-paired-riders-at-current-cursor',
+      effects: [],
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:44']
+    },
+    {
+      option: 'active-paired-riders-two-applier-actions',
+      effects: [
+        {
+          key: 'outgoing_damage', multiplier: 0.85, turns: 2,
+          source: 'Elemental Dominion', applierId: 'paladin-1'
+        },
+        {
+          key: 'source_damage_taken', multiplier: 1.20, turns: 2,
+          source: 'Elemental Dominion', applierId: 'paladin-1'
+        }
+      ],
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:44']
+    }
+  ]);
+  assert.ok(elementalDominionSensitivity.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Elemental Dominion'
+      && row.sourceActorId === 'paladin-1'
+      && row.recipientId === 'rogue-1'
+      && row.disposition === 'application_and_paired_applier_owned_clock_unresolved'
+      && row.eventLogIds.includes(44)),
+  'paired-rider sensitivities must retain unresolved application and applier-clock coverage');
+  const elementalDominionActiveState = structuredClone(elementalDominionSensitivity.scenarios[1].initialState);
+  const elementalDominionTarget = elementalDominionActiveState.find(unit => unit.id === 'rogue-1');
+  assert.equal(effects.activeOutgoingDamageModifier(elementalDominionTarget), 0.85);
+  assert.equal(effects.activeModifierFrom(elementalDominionTarget, 'source_damage_taken', 'paladin-1'), 1.20);
+  assert.equal(effects.activeModifierFrom(elementalDominionTarget, 'source_damage_taken', 'other-applier'), 1);
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionActiveState, 'rogue-1'), [],
+    'recipient actions must not consume either Elemental Dominion applier-owned clock');
+  assert.ok(elementalDominionTarget.effects.every(row => row.turns === 2));
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionActiveState, 'paladin-1'), []);
+  assert.ok(elementalDominionTarget.effects.every(row => row.turns === 1));
+  const expiredElementalDominion = effects.advanceApplierAction(elementalDominionActiveState, 'paladin-1');
+  assert.deepEqual(expiredElementalDominion.map(row => [row.targetId, row.source, row.key]), [
+    ['rogue-1', 'Elemental Dominion', 'outgoing_damage'],
+    ['rogue-1', 'Elemental Dominion', 'source_damage_taken']
+  ]);
+  assert.deepEqual(elementalDominionTarget.effects, []);
+  assert.deepEqual(elementalDominionRoster.find(unit => unit.id === 'rogue-1').effects, [],
+    'materialized sensitivity alternatives must not mutate the source current roster');
+
+  // A known active Burn penalty is an independent outgoing-status
+  // competitor. Elemental Dominion does not multiply it: its stronger 0.85
+  // lane wins while the paired source-bound vulnerability remains active.
+  const elementalDominionBurnRoster = structuredClone(elementalDominionRoster);
+  const elementalDominionBurnRecipient = elementalDominionBurnRoster.find(unit => unit.id === 'rogue-1');
+  elementalDominionBurnRecipient.burnTurns = 3;
+  elementalDominionBurnRecipient.burnDamagePenaltyActive = true;
+  elementalDominionBurnRecipient.burnActionPending = false;
+  elementalDominionBurnRecipient.sourceFieldStates = {
+    ...(elementalDominionBurnRecipient.sourceFieldStates || {}),
+    burnTurns: 'number_positive',
+    burnDamagePenaltyActive: 'boolean_true',
+    burnActionPending: 'boolean_false'
+  };
+  const elementalDominionBurnSensitivity = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: elementalDominionBurnRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(elementalDominionBurnSensitivity.coverage.hypothesisGroupCount, 1,
+    'a source-known active Burn tuple composes with the unresolved Elemental Dominion pair');
+  assert.equal(elementalDominionBurnSensitivity.coverage.generatedScenarioCount, 2);
+  const elementalDominionBurnBaseline = structuredClone(elementalDominionBurnSensitivity.scenarios[0].initialState);
+  const elementalDominionBurnPaired = structuredClone(elementalDominionBurnSensitivity.scenarios[1].initialState);
+  const burnBaselineTarget = elementalDominionBurnBaseline.find(unit => unit.id === 'rogue-1');
+  const burnPairedTarget = elementalDominionBurnPaired.find(unit => unit.id === 'rogue-1');
+  assert.equal(effects.activeOutgoingDamageModifier(burnBaselineTarget), 0.9,
+    'the inactive Elemental Dominion world retains the active Burn 0.90 outgoing lane');
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.85,
+    'the paired Elemental Dominion 0.85 lane takes precedence over Burn rather than multiplying to 0.765');
+  assert.equal(effects.activeModifierFrom(burnPairedTarget, 'source_damage_taken', 'paladin-1'), 1.20,
+    'the paired source-bound vulnerability remains independent of the outgoing-status competition');
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionBurnPaired, 'paladin-1'), []);
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.85);
+  effects.advanceApplierAction(elementalDominionBurnPaired, 'paladin-1');
+  assert.deepEqual(burnPairedTarget.effects, []);
+  assert.deepEqual([
+    burnPairedTarget.burnTurns,
+    burnPairedTarget.burnDamagePenaltyActive,
+    burnPairedTarget.burnActionPending
+  ], [3, true, false],
+  'Elemental Dominion applier-action expiry must not consume or clear Burn owner-turn state');
+  assert.equal(effects.activeOutgoingDamageModifier(burnPairedTarget), 0.9,
+    'after the pair expires the independent Burn outgoing penalty remains active');
+
+  const sourcePresentRoster = structuredClone(elementalDominionRoster);
+  const sourcePresentRecipient = sourcePresentRoster.find(unit => unit.id === 'rogue-1');
+  sourcePresentRecipient.effectsFieldPresent = true;
+  sourcePresentRecipient.effectsFieldState = 'present';
+  sourcePresentRecipient.effects = [{
+    key: 'damage_taken', multiplier: 1.1, turns: 1,
+    source: 'Existing effect', applierId: 'other-applier'
+  }];
+  const sourcePresent = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: sourcePresentRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(sourcePresent.coverage.hypothesisGroupCount, 0,
+    'a source-present effects ledger must never be replaced by an Elemental Dominion sensitivity');
+
+  const multipleElementalDominionCandidates = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: {
+      ...elementalDominionEvidence,
+      cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+      logRows: [
+        { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true },
+        { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
+      ],
+      attackObservations: [
+        elementalDominionAttackObservation,
+        { ...elementalDominionAttackObservation, logId: 45 }
+      ]
+    }
+  });
+  assert.equal(multipleElementalDominionCandidates.coverage.hypothesisGroupCount, 0,
+    'multiple same-response Elemental Dominion candidates must not select a final event by position');
+
+  const nonFinalEvidence = {
+    ...elementalDominionEvidence,
+    cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true },
+      { logId: 45, kind: 'support', hasDetails: true, hasFormula: true }
+    ]
+  };
+  const nonFinal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: nonFinalEvidence
+  });
+  assert.equal(nonFinal.coverage.hypothesisGroupCount, 0,
+    'an earlier Elemental Dominion attack is not projected across a later same-response action');
+
+  const competingStatusEvidence = {
+    ...elementalDominionEvidence,
+    cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [{
+      source: 'pvp_battle_state.php',
+      kind: 'status',
+      matchId: 7001,
+      logId: 43,
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer',
+      actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'enemy:1', side: 'enemy' },
+      effect: 'Elemental Dominion',
+      effectSource: { status: 'single_field', field: 'effect', fieldState: 'nonempty_string' }
+    }]
+  };
+  const competingStatus = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: competingStatusEvidence
+  });
+  assert.equal(competingStatus.coverage.hypothesisGroupCount, 0,
+    'a same-response Elemental Dominion status row must block a guessed patch over unknown paired-rider state');
+
+  // Exercise the downstream patch contract directly: the effects validator
+  // accepts the exact pair, but rejects a one-sided or cross-applier pair.
+  const elementalDominionDecisionGroup = {
+    id: 'elemental-dominion-validator-contract',
+    rationale: 'The paired Engine rows are an unweighted simulator alternative.',
+    evidenceRefs: ['live-response:7001:log:44'],
+    options: [
+      {
+        id: 'inactive',
+        assumption: 'No active paired riders.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['live-response:7001:log:44'],
+        patches: [{ unitId: 'rogue-1', path: ['effects'], op: 'set', value: [] }]
+      },
+      {
+        id: 'active-pair',
+        assumption: 'Both Elemental Dominion riders are active.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['live-response:7001:log:44'],
+        patches: [{
+          unitId: 'rogue-1',
+          path: ['effects'],
+          op: 'set',
+          value: [
+            {
+              key: 'outgoing_damage', multiplier: 0.85, turns: 2,
+              source: 'Elemental Dominion', applierId: 'paladin-1'
+            },
+            {
+              key: 'source_damage_taken', multiplier: 1.20, turns: 2,
+              source: 'Elemental Dominion', applierId: 'paladin-1'
+            }
+          ]
+        }]
+      }
+    ]
+  };
+  const buildElementalDominionDecision = group => LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'paladin-1',
+    baselineState: elementalDominionRoster,
+    sourceCursor: elementalDominionEvidence.cursor,
+    hypothesisGroups: [group],
+    unmodeledMechanics: []
+  });
+  assert.doesNotThrow(() => buildElementalDominionDecision(elementalDominionDecisionGroup),
+    'the shared decision consumer must accept the exact atomic Elemental Dominion pair');
+  const sparseElementalDominionPair = structuredClone(elementalDominionDecisionGroup);
+  delete sparseElementalDominionPair.options[1].patches[0].value[0];
+  assert.throws(
+    () => buildElementalDominionDecision(sparseElementalDominionPair),
+    /dense pair of Engine rows/,
+    'the Elemental Dominion pair must not contain a sparse row slot'
+  );
+  const extraArrayPropertyElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  extraArrayPropertyElementalDominion.options[1].patches[0].value.extra = true;
+  assert.throws(
+    () => buildElementalDominionDecision(extraArrayPropertyElementalDominion),
+    /dense pair of Engine rows/,
+    'the Elemental Dominion pair array must not carry unrecognized own properties'
+  );
+  const extraRowFieldElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  extraRowFieldElementalDominion.options[1].patches[0].value[0].unexpected = true;
+  assert.throws(
+    () => buildElementalDominionDecision(extraRowFieldElementalDominion),
+    /exactly five own data fields/,
+    'each paired Engine row must contain exactly its five supported fields'
+  );
+  const oneSidedElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  oneSidedElementalDominion.options[1].patches[0].value[1].multiplier = 1.19;
+  assert.throws(() => buildElementalDominionDecision(oneSidedElementalDominion),
+    /exact atomic 0\.85\/1\.20 two-applier-action pair/,
+    'the decision consumer must not materialize a changed/one-sided rider pair');
+  const crossApplierElementalDominion = structuredClone(elementalDominionDecisionGroup);
+  crossApplierElementalDominion.options[1].patches[0].value[1].applierId = 'other-applier';
+  assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
+    /exact atomic 0\.85\/1\.20 two-applier-action pair/,
+    'both riders must share one applier-owned action clock');
+  const duplicateElementalDominionRows = structuredClone(elementalDominionDecisionGroup);
+  const duplicatedRow = duplicateElementalDominionRows.options[1].patches[0].value[0];
+  duplicateElementalDominionRows.options[1].patches[0].value[1] = duplicatedRow;
+  assert.throws(
+    () => buildElementalDominionDecision(duplicateElementalDominionRows),
+    /Elemental Dominion effects must contain two distinct row records/,
+    'the two atomic riders must originate from two distinct own-data row records'
+  );
+
+  // Caller-owned effect rows may be Proxies too. A failing prototype or
+  // descriptor trap must become a bounded validation failure rather than
+  // escaping the decision consumer as a raw caller exception.
+  for (const [label, traps] of [
+    ['prototype', {
+      getPrototypeOf() {
+        throw new Error('caller row prototype trap must not escape pair validation');
+      }
+    }],
+    ['descriptors', {
+      getOwnPropertyDescriptor() {
+        throw new Error('caller row descriptor trap must not escape pair validation');
+      }
+    }]
+  ]) {
+    const hostileGroup = structuredClone(elementalDominionDecisionGroup);
+    const rowTarget = {
+      key: 'outgoing_damage',
+      multiplier: 0.85,
+      turns: 2,
+      source: 'Elemental Dominion',
+      applierId: 'paladin-1'
+    };
+    hostileGroup.options[1].patches[0].value[0] = new Proxy(rowTarget, traps);
+    assert.throws(
+      () => buildElementalDominionDecision(hostileGroup),
+      /Elemental Dominion effect rows must be safely readable own-data records/,
+      'a throwing row ' + label + ' trap must fail closed before immutable publication'
+    );
+  }
+
+  // The effects-array descriptor callback runs before its dense-key checks.
+  // Poison includes there, then poison the remaining Array operations from a
+  // nested row descriptor callback before source identity projection begins.
+  {
+    const originalJoin = Object.getOwnPropertyDescriptor(Array.prototype, 'join');
+    const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+    const originalPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+    const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
+    const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+    let includesPoisonInstalled = false;
+    let rowPoisonInstalled = false;
+    let poisonedCalls = 0;
+    const poison = () => {
+      poisonedCalls += 1;
+      throw new Error('page Array intrinsics must not run after paired-effect descriptors');
+    };
+    const poisonIncludes = () => {
+      if (includesPoisonInstalled) return;
+      includesPoisonInstalled = true;
+      Object.defineProperty(Array.prototype, 'includes', { ...originalIncludes, value: poison });
+    };
+    const poisonRow = new Proxy({
+      key: 'outgoing_damage',
+      multiplier: 0.85,
+      turns: 2,
+      source: 'Elemental Dominion',
+      applierId: 'paladin-1'
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (!rowPoisonInstalled) {
+          rowPoisonInstalled = true;
+          Object.defineProperty(Array.prototype, 'join', { ...originalJoin, value: poison });
+          Object.defineProperty(Array.prototype, 'push', { ...originalPush, value: poison });
+          Object.defineProperty(Array.prototype, 'some', { ...originalSome, value: poison });
+          Object.defineProperty(Array, 'isArray', { ...originalArrayIsArray, value: poison });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const poisonedGroup = structuredClone(elementalDominionDecisionGroup);
+    const rows = poisonedGroup.options[1].patches[0].value;
+    const poisonedRows = new Proxy([poisonRow, rows[1]], {
+      getOwnPropertyDescriptor(target, key) {
+        poisonIncludes();
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    poisonedGroup.options[1].patches[0].value = poisonedRows;
+    let failure = null;
+    try {
+      buildElementalDominionDecision(poisonedGroup);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Array.prototype, 'join', originalJoin);
+      Object.defineProperty(Array.prototype, 'includes', originalIncludes);
+      Object.defineProperty(Array.prototype, 'push', originalPush);
+      Object.defineProperty(Array.prototype, 'some', originalSome);
+      Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    }
+    assert.equal(includesPoisonInstalled, true,
+      'the hostile effects-array descriptor callback must execute before dense-key validation');
+    assert.equal(rowPoisonInstalled, true,
+      'the hostile paired-row descriptor callback must execute during validation');
+    assert.equal(poisonedCalls, 0,
+      'dense-key, normalization, pair validation and source projection must use captured Array intrinsics');
+    assert.ok(failure && failure.name === 'DataCloneError',
+      'the validated but uncloneable Proxy alternative must be rejected before an immutable decision is published');
+  }
+
+}
+
 // A candidate can be forecast after the applier is defeated only when the
 // same-response roster preserves a fully typed false/zero life tuple. The
 // worlds distinguish inactive (not applied or cleared on death) from a

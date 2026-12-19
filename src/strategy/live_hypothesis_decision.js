@@ -82,6 +82,7 @@ const LIVE_PROVIDER_ARRAY_SLICE = Array.prototype.slice;
 const LIVE_PROVIDER_ARRAY_PUSH = Array.prototype.push;
 const LIVE_PROVIDER_ARRAY_SORT = Array.prototype.sort;
 const LIVE_PROVIDER_ARRAY_INCLUDES = Array.prototype.includes;
+const LIVE_PROVIDER_ARRAY_JOIN = Array.prototype.join;
 const LIVE_PROVIDER_SET = Set;
 const LIVE_PROVIDER_SET_HAS = Set.prototype.has;
 const LIVE_PROVIDER_SET_ADD = Set.prototype.add;
@@ -131,6 +132,10 @@ function liveProviderArraySort(array, compare) {
 }
 function liveProviderArrayIncludes(array, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_INCLUDES, array, [value]);
+}
+function liveProviderArrayJoin(array, separator) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_JOIN, array,
+    separator === undefined ? [] : [separator]);
 }
 function liveProviderUniqueArray(values) {
   const seen = new LIVE_PROVIDER_SET();
@@ -636,10 +641,11 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         }
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
-            || ![
+            || !liveProviderArrayIncludes([
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
-            ].includes(Object.keys(policy).sort().join('|'))
+            ], liveProviderArrayJoin(liveProviderArraySort(
+              liveProviderArraySlice(Object.keys(policy), 0)), '|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
@@ -1380,7 +1386,8 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   const expectedKeys = ['remainingDamage', 'totalDamage', 'turns', 'turnsRemaining'];
   if (recordKeys.length !== expectedKeys.length
       || recordKeys.some(key => typeof key !== 'string')
-      || recordKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+      || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(recordKeys, 0)), '|')
+        !== liveProviderArrayJoin(expectedKeys, '|')) {
     throw new TypeError('Frostfire effect requires exactly remainingDamage, totalDamage, turns and turnsRemaining');
   }
   const effect = {};
@@ -1437,11 +1444,14 @@ function hasSourceBoundDeadLifeState(unit) {
 }
 
 function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
+  const hasOwnValue = descriptor => descriptor != null
+    && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Judgment Seal hypotheses may only set the complete top-level effects array');
   }
-  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
+  const recipient = liveProviderArrayFind(roster,
+    unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Judgment Seal patch requires an existing recipient');
 
   let engineEffects;
@@ -1451,9 +1461,9 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     const effectsDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effects');
     const presentDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effectsFieldPresent');
     const stateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effectsFieldState');
-    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
-        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
-        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')) {
+    if (!hasOwnValue(effectsDescriptor)
+        || !hasOwnValue(presentDescriptor)
+        || !hasOwnValue(stateDescriptor)) {
       fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
         'Judgment Seal patches require the adapter effects projection provenance');
     }
@@ -1475,11 +1485,11 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   } catch (_reflectionError) {
     throw new TypeError('Engine effects ledger must be a safely readable own-data array');
   }
-  const engineEffectKeys = Reflect.ownKeys(engineEffectDescriptors);
+  const engineEffectKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(engineEffectDescriptors);
   const engineEffectLength = engineEffectDescriptors.length;
-  if (!engineEffectLength || !Object.prototype.hasOwnProperty.call(engineEffectLength, 'value')
+  if (!hasOwnValue(engineEffectLength)
       || engineEffectLength.enumerable !== false || engineEffectLength.value !== 0
-      || engineEffectKeys.length !== 1 || !engineEffectKeys.includes('length')) {
+      || engineEffectKeys.length !== 1 || !liveProviderArrayIncludes(engineEffectKeys, 'length')) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Judgment Seal hypothesis may only populate an empty Engine effects ledger');
   }
@@ -1491,26 +1501,151 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   } catch (_reflectionError) {
     throw new TypeError('Judgment Seal effects patch must be a safely readable own-data array');
   }
-  const arrayKeys = Reflect.ownKeys(arrayDescriptors);
+  const arrayKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(arrayDescriptors);
   const lengthDescriptor = arrayDescriptors.length;
-  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+  if (!hasOwnValue(lengthDescriptor)
       || lengthDescriptor.enumerable !== false) {
     throw new TypeError('Judgment Seal effects patch array length is malformed');
   }
   const length = lengthDescriptor.value;
   if (length === 0) {
-    if (arrayKeys.length !== 1 || !arrayKeys.includes('length')) {
+    if (arrayKeys.length !== 1 || !liveProviderArrayIncludes(arrayKeys, 'length')) {
       throw new TypeError('empty Judgment Seal effects alternative must contain no effect rows');
     }
     return;
   }
+  if (length === 2) {
+    if (arrayKeys.length !== 3 || !liveProviderArrayIncludes(arrayKeys, '0')
+        || !liveProviderArrayIncludes(arrayKeys, '1')
+        || !liveProviderArrayIncludes(arrayKeys, 'length')) {
+      throw new TypeError('Elemental Dominion effects alternative must be a dense pair of Engine rows');
+    }
+    const pair = [];
+    const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
+    let priorRowValue = null;
+    for (let index = 0; index < 2; index += 1) {
+      const rowDescriptor = arrayDescriptors[index];
+      if (!hasOwnValue(rowDescriptor) || !rowDescriptor.enumerable
+          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object') {
+        throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
+      }
+      if (rowDescriptor.value === priorRowValue) {
+        throw new TypeError('Elemental Dominion effects must contain two distinct row records');
+      }
+      priorRowValue = rowDescriptor.value;
+      let rowIsArray;
+      let rowPrototype;
+      try {
+        rowIsArray = LIVE_EMPTY_ARRAY_IS_ARRAY(rowDescriptor.value);
+        if (!rowIsArray) rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(rowDescriptor.value);
+      } catch (_reflectionError) {
+        throw new TypeError('Elemental Dominion effect rows must be safely readable own-data records');
+      }
+      if (rowIsArray) {
+        throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
+      }
+      if (rowPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && rowPrototype !== null) {
+        throw new TypeError('Elemental Dominion effect rows must be plain own-data records');
+      }
+      let descriptors;
+      try {
+        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(rowDescriptor.value);
+      } catch (_reflectionError) {
+        throw new TypeError('Elemental Dominion effect rows must be safely readable own-data records');
+      }
+      const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+      if (keys.length !== expectedKeys.length) {
+        throw new TypeError('Elemental Dominion effect rows require exactly five own data fields');
+      }
+      for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+        let found = false;
+        for (let descriptorIndex = 0; descriptorIndex < keys.length; descriptorIndex += 1) {
+          if (keys[descriptorIndex] === expectedKeys[keyIndex]) found = true;
+        }
+        if (!found) throw new TypeError('Elemental Dominion effect row fields are incomplete');
+      }
+      const normalized = {};
+      for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+        const key = expectedKeys[keyIndex];
+        const descriptor = descriptors[key];
+        if (!hasOwnValue(descriptor) || !descriptor.enumerable) {
+          throw new TypeError('Elemental Dominion effect row fields must be enumerable own data properties');
+        }
+        normalized[key] = descriptor.value;
+      }
+      liveProviderArrayPush(pair, normalized);
+    }
+    const outgoing = pair[0].key === 'outgoing_damage' ? pair[0]
+      : pair[1].key === 'outgoing_damage' ? pair[1] : null;
+    const sourceTaken = pair[0].key === 'source_damage_taken' ? pair[0]
+      : pair[1].key === 'source_damage_taken' ? pair[1] : null;
+    const applierId = pair[0].applierId;
+    if (!outgoing || !sourceTaken || outgoing === sourceTaken
+        || liveProviderArraySome(pair, row => row.source !== 'Elemental Dominion'
+          || row.turns !== 2 || typeof row.applierId !== 'string'
+          || !liveProviderStringTrim(row.applierId) || row.applierId !== applierId)
+        || outgoing.multiplier !== 0.85 || sourceTaken.multiplier !== 1.20) {
+      throw new TypeError('Elemental Dominion effects must be the exact atomic 0.85/1.20 two-applier-action pair');
+    }
+
+    function inspectLiveSourceUnit(unit) {
+      try {
+        if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return null;
+        const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
+        const id = descriptors.id;
+        const side = descriptors.side;
+        const alive = descriptors.alive;
+        const hp = descriptors.hp;
+        const states = descriptors.sourceFieldStates;
+        if (!hasOwnValue(id) || !id.enumerable
+            || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
+            || !hasOwnValue(side) || !side.enumerable
+            || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
+            || !hasOwnValue(alive) || !alive.enumerable || alive.value !== true
+            || !hasOwnValue(hp) || !hp.enumerable
+            || typeof hp.value !== 'number' || hp.value !== hp.value
+            || hp.value === Infinity || hp.value === -Infinity || hp.value <= 0
+            || !hasOwnValue(states) || !states.enumerable
+            || !states.value || typeof states.value !== 'object'
+            || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
+        const statesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(states.value);
+        if (statesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && statesPrototype !== null) return null;
+        const stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
+        const aliveState = stateDescriptors.alive;
+        const hpState = stateDescriptors.hp;
+        if (!hasOwnValue(aliveState) || !aliveState.enumerable || aliveState.value !== 'boolean_true'
+            || !hasOwnValue(hpState) || !hpState.enumerable || hpState.value !== 'number_positive') return null;
+        return { id: id.value, side: side.value };
+      } catch (_reflectionError) {
+        // Proxy descriptor/prototype traps are untrusted source evidence. An
+        // unreadable participant is not a living source-bound identity.
+        return null;
+      }
+    }
+
+    let applier = null;
+    for (let index = 0; index < roster.length; index += 1) {
+      const identity = inspectLiveSourceUnit(roster[index]);
+      if (identity && identity.id === applierId) {
+        applier = identity;
+        break;
+      }
+    }
+    const recipientIdentity = inspectLiveSourceUnit(recipient);
+    if (!applier || !recipientIdentity
+        || applier.id === recipientIdentity.id
+        || applier.side === recipientIdentity.side
+        || recipientIdentity.id !== LIVE_EMPTY_STRING(unitId)) {
+      throw new TypeError('Elemental Dominion paired effects require distinct, source-living opposing applier and recipient units');
+    }
+    return;
+  }
   if (length !== 1 || arrayKeys.length !== 2
-      || !arrayKeys.includes('0') || !arrayKeys.includes('length')) {
+      || !liveProviderArrayIncludes(arrayKeys, '0') || !liveProviderArrayIncludes(arrayKeys, 'length')) {
     throw new TypeError('Judgment Seal effects alternative must contain at most one dense effect row');
   }
   const effectDescriptor = arrayDescriptors[0];
-  if (!effectDescriptor || !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')
-      || !effectDescriptor.enumerable) {
+  if (!hasOwnValue(effectDescriptor) || !effectDescriptor.enumerable) {
     throw new TypeError('Judgment Seal effect must be an enumerable own-data record');
   }
   const effect = effectDescriptor.value;
@@ -1524,23 +1659,24 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Judgment Seal effect descriptors must be safely readable');
   }
   const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
-  const effectKeys = Reflect.ownKeys(effectDescriptors);
+  const effectKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(effectDescriptors);
   if (effectKeys.length !== expectedKeys.length
-      || effectKeys.some(key => typeof key !== 'string')
-      || effectKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+      || liveProviderArraySome(effectKeys, key => typeof key !== 'string')
+      || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(effectKeys, 0)), '|')
+        !== liveProviderArrayJoin(expectedKeys, '|')) {
     throw new TypeError('Judgment Seal effect requires exactly applierId, key, multiplier, source and turns');
   }
   const normalized = {};
   for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
     const key = expectedKeys[keyIndex];
     const descriptor = effectDescriptors[key];
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || !descriptor.enumerable) {
+    if (!hasOwnValue(descriptor) || !descriptor.enumerable) {
       throw new TypeError('Judgment Seal effect fields must be enumerable own data properties');
     }
     normalized[key] = descriptor.value;
   }
-  const applier = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(normalized.applierId));
+  const applier = liveProviderArrayFind(roster,
+    unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(normalized.applierId));
   const applierAlive = applier?.alive === true
     && LIVE_PROVIDER_NUMBER_IS_FINITE(applier.hp) && applier.hp > 0;
   const applierDead = hasSourceBoundDeadLifeState(applier);
@@ -1714,6 +1850,7 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
     );
   }
 }
+
 function validateHypothesisPatch(patch) {
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 3
       && patch.path[0] === 'tauntTurnsRemaining'
@@ -2501,7 +2638,8 @@ function buildLiveHypothesisSet({
       };
     });
     const scenario = {
-      scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
+      scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':'
+        + liveProviderArrayJoin(liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId), '+'),
       sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),
       sourceMatchStartedAtMs: 0,
       sourceMatchFinalAtMs: 0,
@@ -4245,8 +4383,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       });
     }
 
-    const worldSetKey = liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
-      (left, right) => left.localeCompare(right)).join('\n');
+    const worldSetKey = liveProviderArrayJoin(
+      liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
+        (left, right) => left.localeCompare(right)),
+      '\n');
     liveProviderArrayPush(worldCandidateMetadata, worldMetadata);
     reportStage('per_world_native_empty_disposition_summary');
     let emptySetSummary = null;
