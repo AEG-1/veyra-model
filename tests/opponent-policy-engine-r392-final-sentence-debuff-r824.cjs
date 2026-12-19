@@ -134,7 +134,8 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
   assert.equal(policy.selectAction(input), 'candidate:1');
   assert.equal(policy.describe().probabilitiesAssigned, false);
   assert.equal(policy.describe().liveSubmissionAuthorized, false);
-  assert.match(policy.describe().finalSentenceOwnCondemnHandling, /without_probabilities/);
+  assert.match(policy.describe().finalSentenceOwnCondemnHandling,
+    /one_Condemn_mark_on_one_candidate_recipient_without_probabilities/);
 }
 
 // If the 3-debuff recipient is Condemn-marked and the 2-debuff recipient is
