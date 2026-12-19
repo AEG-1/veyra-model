@@ -9253,7 +9253,7 @@ function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
  * this plan only makes its coupled writes atomic with respect to the rest of
  * advanceOwnerTurn().
  */
-function preparePartyArmorPenOwnerTurnPlan(unit) {
+function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = []) {
   // This planner runs on every owner turn, including units with no Party AP
   // grant. Capture descriptor operations before the first participant read so
   // its staged destinations use the same hostile-Proxy boundary as grants.
@@ -9285,12 +9285,20 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     ['partyArmorPenSkipNextOwnerEnd', skipNextOwnerEnd, false],
     ['armorPenBuff', armorPenBuff, 0]
   ];
+  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
+    sourceSnapshots[sourceSnapshots.length] = additionalSourceSnapshots[additionalIndex];
+  }
   const validateSourceSnapshots = () => {
     for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
       const sourceSnapshot = sourceSnapshots[snapshotIndex];
       const field = sourceSnapshot[0];
       const snapshot = sourceSnapshot[1];
       const fallback = sourceSnapshot[2];
+      const customValidation = sourceSnapshot[3];
+      if (typeof customValidation === 'function') {
+        customValidation();
+        continue;
+      }
       const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
       const expected = snapshot.descriptor;
       const actual = current.descriptor;
@@ -9527,6 +9535,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
             rollbackFailure.cause || null
           );
         }
+        if (writeFailure.write.field === 'oathShieldCooldown') {
+          ownerTurnOathShieldCooldownFailure(
+            writeFailure.reason === 'post_write_reflection_failed'
+              ? 'reflection_failure' : 'source_changed_during_snapshot'
+          );
+        }
         throw partyArmorPenTransactionError(
           'STRATEGY_PARTY_AP_WRITE_FAILED',
           writeFailure.write,
@@ -9743,7 +9757,8 @@ function sameOwnerTurnOwnDataDescriptor(actual, expected) {
 }
 
 function restoreOwnerTurnStatusDescriptors(
-  unit, tauntState, bleedStatus, poisonStatus, burnStatus, dotOwnerPhase, cause
+  unit, tauntState, bleedStatus, poisonStatus, burnStatus,
+  dotOwnerPhase, oathShieldCooldownState, cause
 ) {
   let rollbackFailureField = null;
   const originalDescriptors = [
@@ -9757,7 +9772,8 @@ function restoreOwnerTurnStatusDescriptors(
     ['burnTurns', burnStatus.descriptors.burnTurns],
     ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
     ['burnActionPending', burnStatus.descriptors.burnActionPending],
-    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor]
+    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
+    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
   ];
   const restore = (field, descriptor) => {
     try {
@@ -9882,7 +9898,6 @@ function advanceOwnerTurn(unit) {
     effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
   }
   try {
-  const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
@@ -9992,7 +10007,6 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
-  assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState);
   // The owner-turn DoT / Taunt / Bleed / Party AP prelude is one failure
   // boundary. Each existing writer keeps its own source validation and timing;
   // if a later tuple or Party AP reflection pass rejects, restore every exact
@@ -10007,6 +10021,10 @@ function advanceOwnerTurn(unit) {
   }
   let partyArmorPenTurnAfter = null;
   try {
+    const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
+      ['oathShieldCooldown', oathShieldCooldownState, null,
+        () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState)]
+    ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
     }
@@ -10036,7 +10054,7 @@ function advanceOwnerTurn(unit) {
   } catch (ownerTurnCommitError) {
     restoreOwnerTurnStatusDescriptors(
       unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-      dotOwnerPhase, ownerTurnCommitError
+      dotOwnerPhase, oathShieldCooldownState, ownerTurnCommitError
     );
     throw ownerTurnCommitError;
   }
@@ -10116,7 +10134,9 @@ function advanceOwnerTurn(unit) {
     manaShieldLayer: manaShieldLayerAfter,
     oathShieldExpired, reviveShieldExpired,
     oathShieldLayer: oathShieldLayerAfter,
-    burnActionPending: unit.burnActionPending,
+    // Use the Burn tuple's committed snapshot; its dedicated regression and
+    // lifecycle receipt fix are consolidated here from the narrow Burn PR.
+    burnActionPending: burnUpdates.burnActionPending,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
     dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
     partyArmorPenTurns: partyArmorPenTurnAfter.partyArmorPenTurns,
