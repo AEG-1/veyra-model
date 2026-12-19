@@ -56,8 +56,8 @@ for (const mutation of ['owner identity', 'recipient side']) {
   assert.throws(
     () => effects.applyBlessedRecoveryCleanseOutcome(owner, recipient, 'Poison'),
     error => {
-      assert.equal(error.code, 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
-      assert.equal(error.field, 'poisonTurns|poisoned');
+      assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+      assert.equal(error.field, 'poisoned');
       assert.equal(error.reason, 'read_set_changed');
       return true;
     },
