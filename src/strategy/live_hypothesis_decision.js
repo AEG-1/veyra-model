@@ -540,6 +540,9 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedScenarioTokenTransitionPolicy = new WeakMap();
 const trustedBuiltScenarioTokenTransitionPolicy = new WeakMap();
+const trustedScenarioActionRiderOutcomes = new WeakMap();
+const trustedBuiltScenarioActionRiderOutcomes = new WeakMap();
+const trustedHypothesisOutcomeCandidates = new LIVE_PROVIDER_WEAK_SET();
 const trustedHypothesisSets = new WeakSet();
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
@@ -767,7 +770,11 @@ function cloneCandidateActionForScoring(action) {
       writable: true
     });
   }
-  return clone(safeAction);
+  const clonedAction = clone(safeAction);
+  if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)) {
+    liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, clonedAction);
+  }
+  return clonedAction;
 }
 function stableValue(value) {
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return liveProviderArrayMap(value, stableValue);
@@ -2269,6 +2276,7 @@ function buildLiveHypothesisSet({
     trustedBuiltScenarioTokenTransitionPolicy.set(
       scenario, scenarioTokenTransitionPolicy
     );
+    trustedBuiltScenarioActionRiderOutcomes.set(scenario, LIVE_PROVIDER_OBJECT_FREEZE([]));
     liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
   }
   function visit(index) {
@@ -2377,6 +2385,8 @@ function candidateContractIdentity(action) {
   const identityInput = {};
   for (let index = 0; index < actionKeys.length; index += 1) {
     const key = actionKeys[index];
+    if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)
+        && (key === 'riderOutcomes' || key === 'hypothesisOutcome')) continue;
     if (key === 'actionId' || key === 'legalityEvidence'
         || key === 'tokenTransitionEvidence' || key === 'currentViewerSkillDescriptor'
         || key === 'providerCallbackBinding' || key === 'decisionBinding'
