@@ -270,13 +270,16 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  const layerParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
  let injected=false;
  const proxyLayer=new Proxy(rawLayer,{
-  defineProperty(inner,key,descriptor){
+  set(inner,key,value){
    if(key==='remaining'&&!injected){
     injected=true;
-    Reflect.defineProperty(inner,key,descriptor);
+    // Apply the caller-visible backing mutation, then reject. The production
+    // shield consumer uses [[Set]] for this nested decrement; exercise that
+    // exact write boundary so the transaction must restore a partial commit.
+    Reflect.set(inner,key,value,inner);
     throw new Error('injected Black Sky second-target shield write failure');
    }
-   return Reflect.defineProperty(inner,key,descriptor);
+   return Reflect.set(inner,key,value,inner);
   }
  });
  Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{
