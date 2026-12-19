@@ -868,14 +868,15 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'neither preflight nor post-drain resolution may use target.alive [[Get]]');
 }
 
-// A queue-drain callback cannot delete a previously prepared live target's
-// own alive field and have the post-drain helper downgrade it to "dead".
+// A target descriptor callback immediately after the Meteor queue drain
+// removes the prepared own alive field. The post-drain read must preserve the
+// unresolved receipt instead of downgrading that previously-live target to dead.
 {
   const actor = makeActor('r570-meteor-post-drain-alive-owner', 'Warrior');
   actor.attackCore = 1000;
   actor.attackEquipment = 200;
   actor.petAttackContribution = 0;
-  const target = effects.makeCombatant({
+  const rawTarget = effects.makeCombatant({
     id: 'r570-meteor-post-drain-alive-target',
     side: 'enemy',
     class: 'Warrior',
@@ -886,26 +887,34 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     defenseEquipment: 40,
     petDefenseContribution: 0
   });
-  effects.meteorCast(actor, target, false);
-  const targetHpBefore = target.hp;
-  let queueDrainCallback = false;
+  effects.meteorCast(actor, rawTarget, false);
+  const targetHpBefore = rawTarget.hp;
+  let aliveDescriptorReads = 0;
   let deleteSucceeded = false;
-  const queue = actor.meteorQueue;
-  actor.meteorQueue = new Proxy(queue, {
-    set(inner, key, value, receiver) {
-      if (key === 'length' && value === 0 && !queueDrainCallback) {
-        queueDrainCallback = true;
-        deleteSucceeded = Reflect.deleteProperty(target, 'alive');
+  let deletionObservedAfterDrain = false;
+  const target = new Proxy(rawTarget, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'alive') {
+        aliveDescriptorReads += 1;
+        // One initial capture + three Native confirmation passes, three
+        // support-transaction confirmation passes, then three Effects pre-drain
+        // reads. The next descriptor callback is the first post-drain check.
+        if (aliveDescriptorReads === 11) {
+          deletionObservedAfterDrain = actor.meteorQueue.length === 0;
+          deleteSucceeded = Reflect.deleteProperty(inner, 'alive');
+        }
       }
-      return Reflect.set(inner, key, value, receiver);
+      return Reflect.getOwnPropertyDescriptor(inner, key);
     }
   });
 
   const result = prepare(actor, [actor, target]);
-  assert.equal(queueDrainCallback, true,
-    'the callback must occur at the actual Effects Meteor queue drain boundary');
+  assert.equal(aliveDescriptorReads, 11,
+    'the target callback must fire on the first Effects post-drain liveness read');
+  assert.equal(deletionObservedAfterDrain, true,
+    'the own alive descriptor is removed only after the queue has drained');
   assert.equal(deleteSucceeded, true,
-    'the adversarial queue callback must remove the previously prepared own alive descriptor');
+    'the post-drain callback removes the previously prepared own alive descriptor');
   assert.equal(result.status, 'unresolved');
   assert.equal(result.skip, true);
   assert.equal(result.skipReason, 'meteor_target_liveness_unresolved');
@@ -916,9 +925,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   assert.equal(result.reason, 'post_drain_liveness_unverified');
   assert.ok(result.events.some(event =>
     event.status === 'unresolved_target_liveness'
-      && event.targetId === target.id
+      && event.targetId === rawTarget.id
       && event.errorCode === 'STRATEGY_METEOR_TARGET_STATE_INVALID'));
-  assert.equal(target.hp, targetHpBefore,
+  assert.equal(rawTarget.hp, targetHpBefore,
     'a target whose prepared liveness descriptor disappears must receive no delayed damage');
   assert.equal(actor.meteorQueue.length, 0,
     'the already-drained queue is represented by an explicit unresolved receipt');
