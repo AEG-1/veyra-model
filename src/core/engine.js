@@ -1093,12 +1093,20 @@ const ATTACKER_AEGIS_ROW_FIELDS = Object.freeze([
   'protectorId', 'actionsRemaining', 'sacredOathExtended', 'source'
 ]);
 
-function attackCombatantSnapshotFailure(field, reason, unitId = null) {
+function attackCombatantSnapshotFailure(field, reason, unitId = null, integrityDetail = null) {
   const error = new ENGINE_TYPE_ERROR('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
   ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
   ENGINE_OBJECT_DEFINE_PROPERTY(error, 'field', { value: field, enumerable: true, writable: true, configurable: true });
   ENGINE_OBJECT_DEFINE_PROPERTY(error, 'reason', { value: reason, enumerable: true, writable: true, configurable: true });
   if (unitId != null) ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unitId', { value: unitId, enumerable: true, writable: true, configurable: true });
+  // Preserve the private intrinsic guard's Engine-authored mismatch category
+  // for diagnostics. It contains only a bounded prototype/constructor/global
+  // label and property ordinal/name, never caller-owned values.
+  if (typeof integrityDetail === 'string') {
+    ENGINE_OBJECT_DEFINE_PROPERTY(error, 'integrityDetail', {
+      value: integrityDetail, enumerable: true, writable: true, configurable: true
+    });
+  }
   throw error;
 }
 
@@ -1106,7 +1114,9 @@ function assertAttackSnapshotIntrinsicsUnchanged(field, unitId = null) {
   try {
     assertRiderSnapshotIntrinsicsUnchanged();
   } catch (_integrityError) {
-    attackCombatantSnapshotFailure(field, 'intrinsic_mutation', unitId);
+    attackCombatantSnapshotFailure(
+      field, 'intrinsic_mutation', unitId, RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL
+    );
   }
 }
 
