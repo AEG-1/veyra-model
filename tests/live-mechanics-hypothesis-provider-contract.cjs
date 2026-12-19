@@ -5945,9 +5945,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 }
 
 
-// A fully joined Frostfire status is an independent Engine mechanic. Even
-// though its own total damage/rate is unresolved, it must not suppress a
-// separate final Judgment Seal candidate for the same recipient.
+// A fully joined Frostfire status is an independent Engine mechanic.
+// Its Aegis damage hypotheses compose with the final Judgment Seal candidate
+// for the same recipient even though the effects projection is missing.
 {
   const frostfireWithSealEvidence = {
     ...judgmentSealCompetingStatusEvidence,
@@ -5957,8 +5957,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       effect: 'Frostfire',
       actor: { key: 'enemy:1', side: 'enemy' },
       target: { key: 'ally:2', side: 'ally' },
-      // This cross-mechanic isolation fixture keeps Frostfire explicitly
-      // unmodeled now that only non-Aegis rows may seed rate sensitivities.
       formula: {
         target_damage_dealt: 1000,
         aegis_redirected_protector_post_shield_hp_damage: 250
@@ -5969,9 +5967,22 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...input,
     eventEvidence: frostfireWithSealEvidence
   });
-  assert.equal(frostfireWithSeal.coverage.hypothesisGroupCount, 1,
-    'a classified Frostfire event remains distinct from the missing Judgment Seal effects projection');
-  assert.equal(frostfireWithSeal.coverage.generatedScenarioCount, 2);
+  const frostfireGroupId = 'frostfire-recipient-warrior-2-log-43';
+  const sealGroupId = 'judgment-seal-recipient-warrior-2-44';
+  assert.equal(frostfireWithSeal.coverage.hypothesisGroupCount, 2,
+    'the independent Frostfire and missing-effects Judgment Seal sensitivities both remain represented');
+  assert.equal(frostfireWithSeal.coverage.generatedScenarioCount, 42,
+    'the 21 unweighted Frostfire worlds compose with both Seal alternatives');
+  assert.equal(frostfireWithSeal.coverage.optionCoverageComplete, true);
+  assert.equal(frostfireWithSeal.coverage.optionCoverageByGroup[frostfireGroupId].length, 21);
+  assert.deepEqual(frostfireWithSeal.coverage.optionCoverageByGroup[sealGroupId], [
+    'no-active-modifier-at-current-cursor',
+    'active-applier-owned-one-action-clock'
+  ]);
+  assert.ok(frostfireWithSeal.scenarios.every(scenario =>
+    scenario.hypothesisTrace.some(row => row.groupId === frostfireGroupId)
+      && scenario.hypothesisTrace.some(row => row.groupId === sealGroupId)),
+  'every complete world retains both independent mechanic choices');
   assert.ok(frostfireWithSeal.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.recipientId === 'warrior-2'
