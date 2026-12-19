@@ -43,6 +43,7 @@ const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   arraySort: Array.prototype.sort,
   arrayValues: Array.prototype.values,
   arrayIterator: Array.prototype[Symbol.iterator],
+  arraySpeciesDescriptor: Object.getOwnPropertyDescriptor(Array, Symbol.species),
   functionConstructor: Function,
   functionPrototype: Function.prototype,
   functionCall: Function.prototype.call,
@@ -87,6 +88,7 @@ const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   stringTrim: String.prototype.trim,
   regexpConstructor: RegExp,
   regexpTest: RegExp.prototype.test,
+  regexpExec: RegExp.prototype.exec,
   mathObject: Math,
   mathExp: Math.exp,
   mathLog: Math.log,
@@ -114,6 +116,7 @@ const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
   [globalThis, 'Symbol', Symbol],
   [Array, 'prototype', Array.prototype],
   [Array, 'isArray', Array.isArray],
+  [Array.prototype, 'constructor', Array],
   [Array.prototype, 'every', Array.prototype.every],
   [Array.prototype, 'filter', Array.prototype.filter],
   [Array.prototype, 'includes', Array.prototype.includes],
@@ -167,6 +170,7 @@ const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
   [String.prototype, 'trim', String.prototype.trim],
   [RegExp, 'prototype', RegExp.prototype],
   [RegExp.prototype, 'test', RegExp.prototype.test],
+  [RegExp.prototype, 'exec', RegExp.prototype.exec],
   [Math, 'exp', Math.exp],
   [Math, 'log', Math.log],
   [Math, 'max', Math.max],
@@ -200,6 +204,25 @@ function wprSnapshotIntrinsicsIntact() {
     if (!descriptor || !wprSnapshotHasOwn(descriptor, 'value')
         || descriptor.value !== check[2]) return false;
   }
+  // Array#map/filter/slice and related species-creating methods consult the
+  // constructor's @@species accessor. Verify its descriptor too, not merely
+  // Array's global binding and Array.prototype methods.
+  let arraySpeciesDescriptor;
+  try {
+    arraySpeciesDescriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      WPR_SNAPSHOT_INTRINSICS.arrayConstructor,
+      WPR_SNAPSHOT_INTRINSICS.symbolSpecies
+    );
+  } catch (_reflectionError) {
+    return false;
+  }
+  const expectedSpeciesDescriptor = WPR_SNAPSHOT_INTRINSICS.arraySpeciesDescriptor;
+  if (!arraySpeciesDescriptor || !expectedSpeciesDescriptor
+      || wprSnapshotHasOwn(arraySpeciesDescriptor, 'value')
+      || arraySpeciesDescriptor.get !== expectedSpeciesDescriptor.get
+      || arraySpeciesDescriptor.set !== expectedSpeciesDescriptor.set
+      || arraySpeciesDescriptor.enumerable !== expectedSpeciesDescriptor.enumerable
+      || arraySpeciesDescriptor.configurable !== expectedSpeciesDescriptor.configurable) return false;
   return true;
 }
 
