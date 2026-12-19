@@ -777,6 +777,16 @@ const ATTACK_MODIFIER_FIELDS = Object.freeze([
   'targetGuardMultiplier',
   'retaliationPostGlobalMultiplier'
 ]);
+// These fields retain legacy truthy-fallback semantics. An explicit false
+// therefore has the same established meaning as an omitted value; it is the
+// only non-number primitive accepted by the own-data preflight.
+const ATTACK_MODIFIER_FALSE_DEFAULT_FIELDS = Object.freeze([
+  'armorPenBuff',
+  'barMultiplier',
+  'postGlobalTargetMultiplier',
+  'targetGuardMultiplier',
+  'retaliationPostGlobalMultiplier'
+]);
 
 function rejectAttackModifier(field) {
   const error = new TypeError('Attack modifier ' + field + ' must be an own finite numeric data value');
@@ -820,7 +830,9 @@ function snapshotAttackModifiers(modifiers) {
     // absent retain their existing per-field defaults; present values must be
     // primitive finite numbers before defaulting or arithmetic can coerce
     // or silently replace an invalid primitive.
-    if (value !== null && value !== undefined
+    const isLegacyFalseDefault = value === false
+      && ATTACK_MODIFIER_FALSE_DEFAULT_FIELDS.includes(field);
+    if (value !== null && value !== undefined && !isLegacyFalseDefault
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       rejectAttackModifier(field);
     }
