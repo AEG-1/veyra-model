@@ -1311,7 +1311,10 @@ function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
     snapshot = cloneCombatantsPreservingExistingOwnership(value);
     if (snapshot === null) {
       const sanitizedInput = snapshotAttackAegisEngineOwnedInput(value, unitId);
-      snapshot = cloneCombatantSnapshot(sanitizedInput);
+      // Reuse the Effects bounded own-data graph snapshotter after the
+      // top-level combatant projection. structuredClone would still execute
+      // getters nested inside otherwise own-data fields such as effect rows.
+      snapshot = cloneAegisEngineOwnedCombatants(sanitizedInput);
     } else {
       // The ownership-preserving clone is descriptor-only too, but retain the
       // same explicit Aegis semantics check for a caller-replaced ledger.
