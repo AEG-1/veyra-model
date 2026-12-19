@@ -5503,7 +5503,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   const arrayMethodNames = [
     'includes', 'some', 'every', 'find', 'map', 'filter', 'flatMap', 'sort', 'slice'
   ];
-  const mapMethodNames = ['get', 'set', 'has', 'forEach', 'values', 'entries', Symbol.iterator];
+  const mapMethodNames = ['get', 'set', 'has', 'delete', 'forEach', 'values', 'entries', Symbol.iterator];
   const savedDefineProperty = Object.defineProperty;
   const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalArrayDescriptors = {};
@@ -5591,8 +5591,33 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...input,
     decisionModule: captureDecision
   });
+  const controlSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  controlSession(input);
+  const controlSupersessionRoster = structuredClone(roster);
+  controlSupersessionRoster[1].aegisProtections = [];
+  const supersessionEvidence = {
+    ...eventEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    attackObservations: [],
+    supportObservations: []
+  };
+  const controlSupersessionOutput = controlSession({
+    ...input,
+    turnNo: 5,
+    currentRoster: controlSupersessionRoster,
+    eventEvidence: supersessionEvidence
+  });
+  assert.equal(controlSupersessionOutput, null,
+    'the ordinary source-ledger supersession control removes its retained Aegis relation');
+  assert.equal(controlSession.getStatus().activeRecipientCount, 0);
   let result = null;
   let failure = null;
+  let hostileSession = null;
+  let hostileSessionOutput = undefined;
+  let hostileSessionFailure = null;
   try {
     result = buildLiveMechanicsHypothesisSet({
       ...input,
@@ -5607,6 +5632,35 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       },
       decisionModule: captureDecision
     });
+
+    // The same descriptor callback that poisons the collection methods also
+    // precedes a real retained-session removal. A source-owned Aegis ledger on
+    // the current recipient supersedes the saved hypothesis; Map.delete must
+    // go through the captured wrapper, and the output/status must match the
+    // unpoisoned control above.
+    hostileSession = createLiveMechanicsHypothesisSession({
+      decisionModule: LiveHypothesisDecision
+    });
+    hostileSession(input);
+    const hostileSupersessionRoster = structuredClone(roster);
+    hostileSupersessionRoster[1].aegisProtections = [];
+    const hostileRecipient = new Proxy(hostileSupersessionRoster[1], {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'aegisProtections') installPoison();
+        return savedGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    hostileSupersessionRoster[1] = hostileRecipient;
+    try {
+      hostileSessionOutput = hostileSession({
+        ...input,
+        turnNo: 5,
+        currentRoster: hostileSupersessionRoster,
+        eventEvidence: supersessionEvidence
+      });
+    } catch (error) {
+      hostileSessionFailure = error;
+    }
   } catch (error) {
     failure = error;
   } finally {
@@ -5644,6 +5698,14 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, name), originalMapDescriptors[name],
       'Map.prototype.' + String(name) + ' is restored with its exact descriptor');
   }
+  assert.equal(poisonedCalls['Map.delete'], 0,
+    'Aegis session supersession must use its captured Map.prototype.delete operation');
+  assert.equal(hostileSessionFailure, null,
+    'captured Map.delete keeps source-ledger supersession on the valid session path');
+  assert.equal(hostileSessionOutput, controlSupersessionOutput,
+    'hostile and ordinary source-ledger supersession return the same hypothesis result');
+  assert.equal(hostileSession.getStatus().activeRecipientCount, 0,
+    'captured Map.delete must retire the retained Aegis relation');
   assert.equal(poisonedCalls.objectEntries, 0,
     'live mechanics must use its captured Object.entries implementation');
   assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'entries'), originalObjectEntriesDescriptor,
