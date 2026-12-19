@@ -202,6 +202,35 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   );
 }
 
+// The owner-end receipt must use the validated Poison snapshot. Reading
+// poisonTurns back through a caller Proxy after the lifecycle commit can throw
+// after the counter and one-shot owner-start marker have already advanced.
+{
+  const target = makeTarget('poison-owner-end-receipt-snapshot', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let poisonTurnsGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'poisonTurns') {
+        poisonTurnsGetCalls += 1;
+        throw new Error('owner-end receipt must not reread the caller Poison counter');
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const result = api.effects.advanceOwnerTurn(proxy);
+  assert.equal(poisonTurnsGetCalls, 0,
+    'owner-end validation, commit and receipt must not invoke Proxy [[Get]] for Poison duration');
+  assert.equal(result.dotDurationBefore.poisonTurns, 1);
+  assert.equal(result.dotDurationAfter.poisonTurns, 0);
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'poisonTurns').value, 0);
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'poisoned').value, false);
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied').value, false);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
