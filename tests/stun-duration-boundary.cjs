@@ -810,6 +810,59 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
 }
 
 
+// The public Effects entrypoint enforces the same one-owner-start-per-turn
+// phase boundary as Native preparation. Repeated direct calls must not replay
+// Poison/Frostfire/Burn/Bleed damage before owner-turn finalization resets it.
+{
+  const actor = effects.makeCombatant({
+    id: 'direct-dot-owner-start-one-shot',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1
+  });
+  const firstEvents = effects.tickStartOfOwnerTurn(actor);
+  assert.equal(firstEvents.length, 1);
+  assert.equal(firstEvents[0].tag, 'poison_tick');
+  assert.equal(actor.hp, 990);
+  assert.equal(actor.poisonTurns, 1,
+    'owner-start applies damage while the owner-turn duration remains until owner-end');
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+
+  const beforeDuplicate = {
+    hp: Object.getOwnPropertyDescriptor(actor, 'hp'),
+    poisonTurns: Object.getOwnPropertyDescriptor(actor, 'poisonTurns'),
+    burnTurns: Object.getOwnPropertyDescriptor(actor, 'burnTurns'),
+    bleedStacks: Object.getOwnPropertyDescriptor(actor, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(actor, 'bleedTurns'),
+    frostfireEffects: Object.getOwnPropertyDescriptor(actor, 'frostfireEffects'),
+    phase: Object.getOwnPropertyDescriptor(actor, 'dotOwnerStartTicksApplied')
+  };
+  assert.throws(() => effects.tickStartOfOwnerTurn(actor), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'dotOwnerStartTicksApplied'
+      && error.reason === 'already_applied');
+  assert.deepEqual({
+    hp: Object.getOwnPropertyDescriptor(actor, 'hp'),
+    poisonTurns: Object.getOwnPropertyDescriptor(actor, 'poisonTurns'),
+    burnTurns: Object.getOwnPropertyDescriptor(actor, 'burnTurns'),
+    bleedStacks: Object.getOwnPropertyDescriptor(actor, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(actor, 'bleedTurns'),
+    frostfireEffects: Object.getOwnPropertyDescriptor(actor, 'frostfireEffects'),
+    phase: Object.getOwnPropertyDescriptor(actor, 'dotOwnerStartTicksApplied')
+  }, beforeDuplicate, 'duplicate direct owner-start must reject without any state mutation');
+
+  effects.advanceOwnerTurn(actor);
+  assert.equal(actor.poisonTurns, 0);
+  assert.equal(actor.dotOwnerStartTicksApplied, false,
+    'owner-turn finalization releases the one-shot owner-start phase');
+  const nextTurnEvents = effects.tickStartOfOwnerTurn(actor);
+  assert.deepEqual(nextTurnEvents, [],
+    'the next owner-start proceeds after the duration clock is consumed');
+  assert.equal(actor.hp, 990);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
 // Owner-turn consumption preflights a positive writable counter before any
 // owner-start DoT work and then consumes the same descriptor-captured value.
 {
