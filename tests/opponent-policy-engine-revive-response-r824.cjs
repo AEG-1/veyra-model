@@ -639,6 +639,68 @@ for (const [label, mutate] of [
     'the fixture began with the intended own-data resource maximum');
 }
 
+// A recipient Proxy cannot replace the reflection primitive used to
+// validate an own-data resource descriptor. The underlying resource is an
+// accessor; the poisoned global would forge it as a data field if any later
+// read-set stage trusted the mutable global.
+{
+  const input = makeR394ReviveSelectorInput();
+  const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
+  let getterCalls = 0;
+  Object.defineProperty(publicState, 'resource', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 75; }
+  });
+
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let proxy;
+  let poisoningTrapTriggered = false;
+  let thrown = null;
+  proxy = new Proxy(publicState, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resource' && !poisoningTrapTriggered) {
+        poisoningTrapTriggered = true;
+        Object.getOwnPropertyDescriptor = function poisonedGetOwnPropertyDescriptor(value, field) {
+          if (value === proxy && field === 'resource') {
+            return {
+              value: 75,
+              writable: true,
+              enumerable: true,
+              configurable: true
+            };
+          }
+          return originalGetOwnPropertyDescriptor(value, field);
+        };
+      }
+      return originalGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  input.observation.units.find(unit => unit.ref === 'self:2').public = proxy;
+
+  const policy = resourceFractionRevivePolicy.createPolicy();
+  const before = policy.snapshotState();
+  try {
+    policy.selectAction(input);
+  } catch (error) {
+    thrown = error;
+  } finally {
+    // Restore the global before asserting or inspecting any state.
+    Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
+  }
+
+  assert.equal(poisoningTrapTriggered, true,
+    'R394 must exercise the caller Proxy descriptor callback');
+  assert.equal(thrown?.code, 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'a Proxy that poisons global reflection must fail closed before a resource fraction is accepted');
+  assert.equal(getterCalls, 0,
+    'captured own-data reflection must never invoke the underlying resource accessor');
+  assert.deepEqual(policy.snapshotState(), before,
+    'rejected reflection poisoning must not advance the Revive actor rotation');
+  assert.equal(Object.getOwnPropertyDescriptor, originalGetOwnPropertyDescriptor,
+    'the poisoned global reflection intrinsic must be restored after the test');
+}
+
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
 let evaluation;
