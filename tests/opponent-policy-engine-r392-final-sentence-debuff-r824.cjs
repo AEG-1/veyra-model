@@ -381,7 +381,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       defenseCore, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
       critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
       retaliationCritMultiplier: 1, evadeChance: 0,
-      poisonTurns: 0, poisoned: false
+      poisonTurns: 0, poisoned: false, exploitTrait: false
     });
     unit.position = position;
     unit.poisonTurns = 0;
