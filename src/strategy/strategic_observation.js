@@ -663,6 +663,7 @@ const ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE = new ACTOR_OBSERVATION_W
 const ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -2027,6 +2028,17 @@ function projectLegalActions(
           allowedModesObservation
         })]
       );
+      const resourceDescriptorObservations =
+        CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerSkillResourceDescriptorObservations(
+          action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
+        );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION,
+        [projected, Object.freeze({
+          sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
+          resourceDescriptorObservations
+        })]
+      );
     }
     return projected;
   });
@@ -2249,6 +2261,24 @@ function readCurrentViewerSkillAllowedModes(action, observation) {
   return binding.allowedModesObservation;
 }
 
+function readCurrentViewerSkillResourceDescriptorObservations(action, observation) {
+  if (!action || typeof action !== 'object') return null;
+  const ownerProfileBinding = resolveActorObservableR244ProfileBinding(observation);
+  if (!ownerProfileBinding) return null;
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION, [action]
+  );
+  if (!binding || !binding.sourceResponseIdentity) return null;
+  if (binding.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity) {
+    return {
+      bindingStatus: 'stale',
+      descriptorResourceCost: { category: 'uninspectable', value: 0, sourceState: 'not_reported' },
+      requiresFullResource: { category: 'uninspectable', value: 0, sourceState: 'not_reported' }
+    };
+  }
+  return binding.resourceDescriptorObservations;
+}
+
 function deepFreezeSelectorInput(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -2331,6 +2361,17 @@ function cloneActorObservableLegalAction(action) {
     ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION,
       [safe, allowedModesBinding]
+    );
+  }
+  // Carry the resource-cost/full-resource observations through the exact R266
+  // action clone; their response token is rechecked at feature consumption.
+  const resourceDescriptorBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION, [action]
+  );
+  if (resourceDescriptorBinding) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_RESOURCE_DESCRIPTOR_BY_ACTION,
+      [safe, resourceDescriptorBinding]
     );
   }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
@@ -2714,6 +2755,7 @@ module.exports = {
   readCurrentViewerSkillReadiness,
   readCurrentViewerTokenDescriptorObservations,
   readCurrentViewerSkillAllowedModes,
+  readCurrentViewerSkillResourceDescriptorObservations,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
