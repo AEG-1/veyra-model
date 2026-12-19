@@ -299,6 +299,49 @@ assert.equal(valid.defender.stunTurns, 4);
     'invalid attacker Stun state must leave the opposing combatant untouched');
 }
 
+// The Engine keeps the early attacker-recipient descriptor as the commit
+// baseline. A later caller Proxy callback that publishes a different valid
+// value must be rejected before the exchange mutates HP, shield or riders.
+{
+  const attackerTarget = fighter('stun-attacker-recipient-drift-attacker', 'ally');
+  const defender = fighter('stun-attacker-recipient-drift-defender', 'enemy');
+  const attackerBefore = structuredClone(attackerTarget);
+  const defenderBefore = structuredClone(defender);
+  const originalDescriptor = Object.getOwnPropertyDescriptor(attackerTarget, 'stunTurns');
+  let stunDescriptorReads = 0;
+  const attacker = new Proxy(attackerTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'stunTurns') {
+        stunDescriptorReads += 1;
+        if (stunDescriptorReads === 2) {
+          Reflect.defineProperty(target, key, { ...originalDescriptor, value: 4 });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'stun-attacker-recipient-drift',
+    rng: new api.triggers.RandomStream(55006),
+    procConfig: [{
+      name: 'stun-attacker-recipient-drift', chance: 1, effect: 'stun',
+      duration: 3, recipient: 'attacker'
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns'
+      && error.reason === 'source_changed_after_preflight'
+      && error.unitRole === 'attacker');
+  assert.ok(stunDescriptorReads >= 2,
+    'the early snapshot and pre-commit descriptor verification both inspect the attacker clock');
+  assert.deepEqual(attackerTarget, { ...attackerBefore, stunTurns: 4 },
+    'the caller-published Stun descriptor is preserved and no other attacker field is committed');
+  assert.deepEqual(defender, defenderBefore,
+    'a recipient descriptor conflict is detected before the defender exchange is mutated');
+}
+
 // A triggered Stun proc may explicitly target the attacker. Its destination
 // counter is validated against the live recipient before the Engine begins
 // the exchange commit; invalid input must not leave HP, shields, resources or
