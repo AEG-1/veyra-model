@@ -424,7 +424,7 @@ assert.notEqual(revivePolicy.configSha256, resourceFractionRevivePolicy.configSh
   'the R394 resource-fraction Revive policy must have a distinct immutable identity');
 assert.equal(resourceFractionRevivePolicy.version,
   Ensemble.R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION);
-assert.equal(Ensemble.createR394ReviveResourceFractionPolicyDescriptor().id,
+assert.equal(GameAI.createR394ReviveResourceFractionPolicyDescriptor().id,
   'veyra-r394-revive-resource-fraction-policy',
   'the default R394 descriptor identity must name the resource-fraction rule');
 assert.ok(
