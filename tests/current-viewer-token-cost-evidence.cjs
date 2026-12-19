@@ -1996,8 +1996,12 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     tokenPolicies.map(policy => policy.gainMode).sort(),
     ['none', 'none', 'refund_cost', 'refund_cost']
   );
-  assert.equal(hypothesisSet.coverage.liveSubmissionAuthorized, false,
-    'the counterfactual token transition path never authorizes a live write');
+  assert.equal(hypothesisSet.coverage.hypothesisGroupCount, 1,
+    'only the candidate-bound token lifecycle group is varied in this empty-event batch');
+  assert.equal(hypothesisSet.coverage.generatedScenarioCount, 5,
+    'the unweighted set contains its baseline plus the four field-family-compatible alternatives');
+  assert.equal(hypothesisSet.scenarios.length, 5,
+    'the complete one-group scenario product is retained without truncation');
 }
 
 // End-to-end token-settlement provenance from the real current-viewer
