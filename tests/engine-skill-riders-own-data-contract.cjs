@@ -433,7 +433,6 @@ for (const field of [
     },
     eventKey: 'null-attack-modifier-control',
     rng: new api.triggers.RandomStream(55839),
-    combatants: [],
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
