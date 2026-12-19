@@ -1018,6 +1018,155 @@ function projectPoisonStatusKnownness(unit) {
   return knownness;
 }
 
+function actorObservationReadOwnDataField(record, field) {
+  if (record == null || (typeof record !== 'object' && typeof record !== 'function')) return { status: 'missing', value: undefined };
+  let descriptor;
+  try { descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field); }
+  catch (_reflectionError) { return { status: 'reflection_error', value: undefined }; }
+  if (!descriptor) return { status: 'missing', value: undefined };
+  if (!actorObservationHasOwn(descriptor, 'value')) return { status: 'accessor', value: undefined };
+  return { status: 'data', value: descriptor.value };
+}
+
+function actorObservationClassifyCombatProfileValue(read) {
+  if (read.status !== 'data') return read.status === 'missing' ? 'absent' : read.status;
+  const value = read.value;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value !== 'number') return 'malformed_type';
+  if (!ACTOR_OBSERVATION_NUMBER_IS_FINITE(value)) return 'non_finite_number';
+  if (value < 0) return 'number_negative';
+  return value === 0 ? 'number_zero' : 'number_positive';
+}
+
+function actorObservationCombatProfileStateCategory(state) {
+  if (state === 'number_zero' || state === 'number_positive') return 'known';
+  if (state === 'absent' || state === 'missing') return 'missing';
+  if (state === 'null') return 'null';
+  if (state === 'accessor' || state === 'inherited' || state === 'reflection_error'
+      || state === 'source_state_accessor' || state === 'source_state_uninspectable'
+      || state === 'source_state_missing' || state === 'source_state_malformed'
+      || state === 'source_state_reflection_error') return 'uninspectable';
+  return 'malformed';
+}
+
+function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates) {
+  const profileRead = actorObservationReadOwnDataField(unit, 'currentCombatProfile');
+  if (profileRead.status !== 'data' || !profileRead.value || typeof profileRead.value !== 'object'
+      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(profileRead.value)) return null;
+  const profile = profileRead.value;
+  const read = field => actorObservationReadOwnDataField(profile, field);
+  const schema = read('schema');
+  const source = read('source');
+  const temporalScope = read('temporalScope');
+  const profileStage = read('profileStage');
+  const status = read('status');
+  const completeFlag = read('combatStatChannelsComplete');
+  const actorSide = read('actorSide');
+  const fieldsRead = read('fields');
+  const side = actorObservationReadOwnDataField(unit, 'side');
+  const position = actorObservationReadOwnDataField(unit, 'position');
+  if (schema.status !== 'data' || schema.value !== 'veyra.current_viewer_combat_profile.r244.v1'
+      || source.status !== 'data' || source.value !== 'pvp_battle_state.php'
+      || temporalScope.status !== 'data' || temporalScope.value !== 'current_same_response_roster_snapshot'
+      || profileStage.status !== 'data' || profileStage.value !== 'current_effective_combat_channels'
+      || status.status !== 'data' || !['complete', 'incomplete'].includes(status.value)
+      || completeFlag.status !== 'data' || typeof completeFlag.value !== 'boolean'
+      || actorSide.status !== 'data' || side.status !== 'data' || actorSide.value !== side.value
+      || !['ally', 'enemy'].includes(String(side.value))
+      || position.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(position.value)
+      || position.value < 1 || position.value > 5
+      || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)
+      || sourceStatesRead.status !== 'data' || !sourceStates || typeof sourceStates !== 'object'
+      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStates)) return null;
+  const length = actorObservationReadOwnDataField(fieldsRead.value, 'length');
+  if (length.status !== 'data' || length.value !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return null;
+  const fieldProofs = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  const seen = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  let allNumericKnown = true;
+  for (let index = 0; index < R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length; index += 1) {
+    const slot = actorObservationReadOwnDataField(fieldsRead.value, String(index));
+    if (slot.status !== 'data' || !slot.value || typeof slot.value !== 'object'
+        || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(slot.value)) return null;
+    const spec = R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
+    const engineField = actorObservationReadOwnDataField(slot.value, 'engineField');
+    const sourceField = actorObservationReadOwnDataField(slot.value, 'sourceField');
+    const sourcePath = actorObservationReadOwnDataField(slot.value, 'sourcePath');
+    const state = actorObservationReadOwnDataField(slot.value, 'state');
+    if (engineField.status !== 'data' || engineField.value !== spec.engineField
+        || sourceField.status !== 'data' || sourceField.value !== spec.sourceField
+        || sourcePath.status !== 'data'
+        || sourcePath.value !== 'teams.' + side.value + '.players_by_num.' + position.value + '.' + spec.sourceField
+        || state.status !== 'data' || typeof state.value !== 'string'
+        || actorObservationHasOwn(seen, spec.sourceField)) return null;
+    const capturedState = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
+    if (capturedState.status !== 'data' || capturedState.value !== state.value) return null;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, spec.engineField, {
+      configurable: false, enumerable: true, writable: false,
+      value: Object.freeze({ sourcePath: sourcePath.value, state: state.value })
+    });
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(seen, spec.sourceField, {
+      configurable: false, enumerable: true, writable: false, value: true
+    });
+    if (state.value !== 'number_zero' && state.value !== 'number_positive') allNumericKnown = false;
+  }
+  if (status.value !== (allNumericKnown ? 'complete' : 'incomplete')
+      || completeFlag.value !== allNumericKnown) return null;
+  return fieldProofs;
+}
+
+function projectActorPrivateCombatProfile(unit) {
+  const sourceStatesRead = actorObservationReadOwnDataField(unit, 'sourceFieldStates');
+  const sourceStates = sourceStatesRead.status === 'data' && sourceStatesRead.value
+      && typeof sourceStatesRead.value === 'object' && !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStatesRead.value)
+    ? sourceStatesRead.value : null;
+  const r244Proofs = actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates);
+  const channels = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  let knownCount = 0;
+  for (let index = 0; index < R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length; index += 1) {
+    const spec = R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
+    const valueRead = actorObservationReadOwnDataField(unit, spec.engineField);
+    let state;
+    if (sourceStatesRead.status === 'data' && sourceStates) {
+      const sourceStateRead = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
+      state = sourceStateRead.status === 'data' && typeof sourceStateRead.value === 'string'
+        ? sourceStateRead.value
+        : sourceStateRead.status === 'missing' ? 'source_state_missing'
+          : sourceStateRead.status === 'accessor' ? 'source_state_accessor' : 'source_state_reflection_error';
+    } else if (sourceStatesRead.status !== 'missing') {
+      state = sourceStatesRead.status === 'accessor' ? 'source_state_accessor' : 'source_state_reflection_error';
+    } else {
+      state = actorObservationClassifyCombatProfileValue(valueRead);
+    }
+    let value;
+    if (state === 'number_zero' || state === 'number_positive') {
+      const validNumericValue = valueRead.status === 'data' && typeof valueRead.value === 'number'
+        && ACTOR_OBSERVATION_NUMBER_IS_FINITE(valueRead.value) && valueRead.value >= 0
+        && (state === 'number_zero' ? valueRead.value === 0 : valueRead.value > 0);
+      if (!validNumericValue) state = 'source_value_mismatch';
+      else { value = valueRead.value; knownCount += 1; }
+    }
+    const proof = r244Proofs && actorObservationHasOwn(r244Proofs, spec.engineField)
+      ? r244Proofs[spec.engineField] : null;
+    const provenance = proof ? 'r244_same_response_declared'
+      : sourceStates ? 'source_field_state_projection' : 'engine_state_projection';
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(channels, spec.engineField, {
+      configurable: false, enumerable: true, writable: false,
+      value: Object.freeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
+        state, stateCategory: actorObservationCombatProfileStateCategory(state), provenance,
+        ...(value === undefined ? {} : { value }) })
+    });
+  }
+  return Object.freeze({
+    schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
+    provenance: r244Proofs ? 'r244_same_response_declared'
+      : sourceStates ? 'source_field_state_projection' : 'engine_state_projection',
+    status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
+    knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
+    channels: Object.freeze(channels)
+  });
+}
+
 function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
   const output = {
     ref: refs.get(String(unit.id)),
