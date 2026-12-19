@@ -1047,6 +1047,133 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     'reverse-pass cross-row drift must not advance or mutate support policy state');
 }
 
+// Exercise R391 through the actual R824 ensemble, not just the standalone
+// actor-observable selector. One recipient is explicitly Poisoned, and a
+// second recipient has enough max-HP headroom that it remains the unique
+// applied-Heal winner even when its own omitted Miracle Thread cut is positive
+// and every other recipient receives the no-cut alternative.
+{
+  const r391Scenarios = [
+    makeScenario('r824-r391-applied-heal-standard', 0),
+    makeScenario('r824-r391-applied-heal-higher-attack', 200)
+  ];
+  const poisonCompetingTargetId = 'r824-heal-enemy-paladin-2';
+  const robustHealTargetId = 'r824-heal-enemy-paladin-3';
+  for (const scenario of r391Scenarios) {
+    const root = scenario.initialState.find(unit => String(unit.id) === ROOT_ID);
+    const poisonTarget = scenario.initialState.find(unit => String(unit.id) === poisonCompetingTargetId);
+    const robustTarget = scenario.initialState.find(unit => String(unit.id) === robustHealTargetId);
+    assert.ok(root && poisonTarget && robustTarget);
+    // The forced root action must leave every response recipient alive.
+    root.attackCore = 1;
+    api.effects.addPoison(poisonTarget, 1);
+    robustTarget.maxHP = 300000;
+    assert.equal(robustTarget.hp, scaledScenarioHp(30000),
+      'the response fixture retains the shared 0.75 HP scale before the max-HP Heal override');
+  }
+
+  const r391RootProvided = legalActionsProvider(
+    structuredClone(r391Scenarios[0].initialState),
+    ROOT_ID,
+    { scenarioId: r391Scenarios[0].scenarioId, phase: 'r824_r391_root_preflight', ply: 0 }
+  );
+  const r391RootCandidates = runner.validateActionSet(
+    r391Scenarios[0].initialState, ROOT_ID, r391RootProvided
+  );
+  assert.equal(r391RootCandidates.length, 5);
+  const r391DecisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(r391Scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(r391RootCandidates),
+    candidateCount: r391RootCandidates.length
+  };
+  const r391Policy = GameAI.createR391AppliedHealValuePolicyDescriptor({
+    id: 'r824-opponent-cleric-r391-applied-heal-value',
+    seed: 39182,
+    defaultProfile: { rotationSlots: ['Heal'] }
+  });
+  const r391CapturedRuns = [];
+  const originalR391Comparison = runner.runCounterfactualActionComparison;
+  let r391Evaluation;
+  try {
+    runner.runCounterfactualActionComparison = args => {
+      const comparison = originalR391Comparison(args);
+      r391CapturedRuns.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    r391Evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: r391Scenarios.map((scenario, index) => ({
+        worldId: index === 0
+          ? 'r824-r391-applied-heal-world-standard'
+          : 'r824-r391-applied-heal-world-higher-attack',
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824-r391-applied-heal-world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: [r391Policy, healPolicy],
+      legalActionsProvider,
+      verifiedRootLegalActions: r391RootCandidates,
+      verifiedRootCandidateSetSha256: r391DecisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity: r391DecisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 5,
+      maxCells: 4,
+      maxTotalBranches: 20
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalR391Comparison;
+  }
+
+  assert.deepEqual(r391Evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R391 R824 ensemble fixture must complete both worlds for both response policies');
+  assert.equal(r391Evaluation.evaluation.worldCells.length, 4);
+  assert.equal(r391CapturedRuns.length, 4);
+  for (const cell of r391Evaluation.evaluation.worldCells) {
+    const scenario = cell.worldId.endsWith('standard')
+      ? r391Scenarios[0] : r391Scenarios[1];
+    const run = r391CapturedRuns.find(row =>
+      row.scenarioId === scenario.scenarioId && row.policyId === cell.opponentPolicyIdentity.id);
+    assert.ok(run, 'each R391 comparison cell must retain its exact underlying R173 run');
+    assert.equal(run.comparison.metadata.syntheticOnly, true);
+    assert.equal(run.comparison.decisions.length, 1);
+    assert.equal(run.comparison.traces.length, 5);
+
+    for (const trace of run.comparison.traces) {
+      const healEvent = trace.events.find(event => event.type === 'native_action'
+        && event.actorId === HEALER_ID && event.skill === 'Heal');
+      assert.ok(healEvent,
+        'both the R391 applied-Heal and R376 first-legal policies must execute an Engine Heal response');
+      assert.ok(healEvent.targetStateBefore && healEvent.targetStateAfter);
+      if (cell.opponentPolicyIdentity.id === r391Policy.id) {
+        assert.equal(healEvent.targetId, robustHealTargetId,
+          'R391 must prefer the recipient with a robustly greater actually applied Heal despite Poison on the nominal competitor and unknown Miracle Thread cuts');
+        assert.equal(healEvent.targetStateAfter.hp - healEvent.targetStateBefore.hp, 15000,
+          'the selected robust recipient must receive the maintained Engine 5% Heal amount');
+      } else {
+        assert.equal(cell.opponentPolicyIdentity.id, healPolicy.id);
+        assert.equal(healEvent.targetId, 'r824-heal-enemy-paladin-4',
+          'R376 first-legal control must preserve the legacy first-candidate choice rather than inherit R391 target scoring');
+      }
+    }
+  }
+}
+
 assert.ok(r380DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 assert.ok(r390DistinguishedEngineTargets > 0,
