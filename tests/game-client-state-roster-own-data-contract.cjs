@@ -2870,6 +2870,41 @@ function addCombatProfile(row, values = {}) {
     'defender.petDefenseRaw'));
   assert.equal(partialTarget.sourceFieldStates.pet_defense_raw_total, 'absent');
 
+  // The current actor's raw pet-defense total is not an input to its outgoing
+  // Slash exchange. Keep that source field absent (and the full profile
+  // explicitly incomplete), but allow the exact attack forecast to proceed.
+  const partialActorPayload = battlePayload();
+  partialActorPayload.teams.ally.players_by_num['1'].shield = 0;
+  partialActorPayload.teams.enemy.players_by_num['1'].shield = 0;
+  const partialActorRow = addCombatProfile(partialActorPayload.teams.ally.players_by_num['1']);
+  delete partialActorRow.pet_defense_raw_total;
+  addCombatProfile(partialActorPayload.teams.enemy.players_by_num['1']);
+  const partialActorBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: partialActorPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const partialActor = partialActorBridge.roster.find(unit => unit.id === partialActorBridge.actorId);
+  const completeTarget = partialActorBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(partialActor.currentCombatProfile.status, 'incomplete',
+    'unused actor defense knownness must not be promoted to a complete profile');
+  assert.equal(partialActor.sourceFieldStates.pet_defense_raw_total, 'absent');
+  assert.equal(Object.hasOwn(partialActor, 'petDefenseRaw'), false,
+    'the absent actor pet-defense value remains missing rather than becoming zero');
+  const partialActorDecision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: partialActorBridge.roster },
+    actorId: partialActorBridge.actorId,
+    legalActions: [{
+      actorId: partialActorBridge.actorId,
+      targetId: completeTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(partialActorDecision.rankedActions.length, 1);
+  assert.equal(partialActorDecision.rankedActions[0].rankingEligible, true,
+    'an exact outgoing attack is rankable when only the acting row raw pet-defense total is absent');
+  assert.notEqual(partialActorDecision.rankedActions[0].deterministic.status, 'outcome_unresolved');
+
   // A present sidecar with inherited-only knownness must not be mistaken for
   // a legacy roster with no R244 profile. Keep every Engine channel numeric,
   // but move one actor attack tag and one target defense tag onto custom
