@@ -641,7 +641,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         }
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
-            || ![
+            || !liveProviderArrayIncludes([
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
             ], liveProviderArrayJoin(liveProviderArraySort(
