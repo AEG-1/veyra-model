@@ -428,6 +428,58 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10,
     'identity-only partial binding must leave the policy input roster unchanged');
 
+  // Removing the complete own legalityEvidence envelope must not downgrade a
+  // candidate that still carries a top-level current-viewer identity into an
+  // ordinary simulator action. Both trusted consumers must reject the partial
+  // pair before any resolver call or caller-owned roster mutation.
+  const missingLegalityEvidence = structuredClone(supplied);
+  delete missingLegalityEvidence.legalityEvidence;
+  assert.ok(missingLegalityEvidence.currentViewerSkillDescriptor?.identity,
+    'the top-level current-viewer identity remains present in this regression');
+
+  const missingEvidenceNativeRoster = makeRoster();
+  missingEvidenceNativeRoster[0].tokens = 9;
+  const missingEvidenceNativeBefore = structuredClone(missingEvidenceNativeRoster);
+  let missingEvidenceNativeResolverCalls = 0;
+  assert.throws(() => transitionWith(args => {
+    missingEvidenceNativeResolverCalls += 1;
+    return noMutationResolver(args);
+  })(missingEvidenceNativeRoster, missingLegalityEvidence, {
+    rng: new RandomStream(735),
+    eventKey: 'native-token-missing-legality-evidence'
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'Native must reject a top-level current-viewer identity without the own legalityEvidence envelope');
+  assert.equal(missingEvidenceNativeResolverCalls, 0,
+    'Native must reject the missing legalityEvidence pair before resolver execution');
+  assert.deepEqual(missingEvidenceNativeRoster, missingEvidenceNativeBefore,
+    'Native must preserve the exact actor/roster after missing legalityEvidence');
+
+  const missingEvidencePolicyRoster = makeRoster();
+  missingEvidencePolicyRoster[0].tokens = 9;
+  const missingEvidencePolicyBefore = structuredClone(missingEvidencePolicyRoster);
+  let missingEvidencePolicyResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: missingEvidencePolicyRoster },
+    actorId: 'token-ledger-owner',
+    legalActions: [missingLegalityEvidence],
+    actionResolvers: {
+      Heal(args) {
+        missingEvidencePolicyResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'StrategicPolicy must reject a top-level current-viewer identity without the own legalityEvidence envelope');
+  assert.equal(missingEvidencePolicyResolverCalls, 0,
+    'StrategicPolicy must reject missing legalityEvidence before resolver execution');
+  assert.deepEqual(missingEvidencePolicyRoster, missingEvidencePolicyBefore,
+    'StrategicPolicy must preserve the exact actor/roster after missing legalityEvidence');
+
   const bindingOnlyWithoutLedger = structuredClone(supplied);
   bindingOnlyWithoutLedger.tokenTransition = null;
   delete bindingOnlyWithoutLedger.legalityEvidence.currentViewerSkillDescriptor.identity;
