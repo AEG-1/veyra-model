@@ -82,6 +82,7 @@ const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES = new WeakMap();
 const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
 
 function freezeNormalizedSnapshot(value) {
@@ -933,7 +934,7 @@ function normalizeSkill(skill, index) {
   };
 }
 
-function normalizeClientUnitMap(rawMap, side) {
+function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
   const mapPath = `teams.${side}.players_by_num`;
   objectAt(rawMap, mapPath);
   const slots = safeEnumerableObjectKeys(rawMap, mapPath);
@@ -987,6 +988,21 @@ function normalizeClientUnitMap(rawMap, side) {
     }
     const keyPath = rowPath + '.key';
     const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
+    // The current GET receipt exposes a numeric roster-row user_id. Capture
+    // only the exact turn-key row for the page account's candidate own turn;
+    // never use a teammate/opponent row as an identity fallback.
+    let currentTurnRowIdentity = null;
+    if (currentTurnKey !== null && key === currentTurnKey) {
+      const rowUserId = readOwnClientStateField(raw, 'user_id', rowPath + '.user_id');
+      const identitySource = rowUserId.present
+        ? clientStateObjectFromEntries([['user_id', rowUserId.value]]) : Object.create(null);
+      currentTurnRowIdentity = Object.freeze({
+        sourcePath: rowPath + '.user_id',
+        sourceState: classifySourceFieldState(identitySource, 'user_id'),
+        present: rowUserId.present,
+        value: rowUserId.present ? rowUserId.value : undefined
+      });
+    }
     if (!reads.alive.present) {
       fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING',
         `unit ${key} requires an alive field consumed by the client`, { side, slot });
@@ -1099,6 +1115,9 @@ function normalizeClientUnitMap(rawMap, side) {
       effectsFieldState
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
+    if (currentTurnRowIdentity !== null) {
+      R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES.set(normalizedUnit, currentTurnRowIdentity);
+    }
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
     const nativeStatusFieldSnapshots = NATIVE_STATUS_SOURCE_FIELDS.map(field => [
       field, Object.freeze({ ...nativeStatusSourceFields[field] })
@@ -1230,8 +1249,19 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const enemyRaw = objectAt(teamsSource.enemy, 'teams.enemy');
   const allyPlayers = readOwnClientStateField(allyRaw, 'players_by_num', 'teams.ally.players_by_num');
   const enemyPlayers = readOwnClientStateField(enemyRaw, 'players_by_num', 'teams.enemy.players_by_num');
-  const ally = normalizeClientUnitMap(allyPlayers.value, 'ally');
-  const enemy = normalizeClientUnitMap(enemyPlayers.value, 'enemy');
+  const canCheckCurrentTurnRosterIdentity = meSource.in_match === true
+    && meSource.user_id === pageUserId
+    && turnSource.user_id === pageUserId
+    && turnSide === myBattleSide
+    && matchSource.ended === false;
+  const ally = normalizeClientUnitMap(
+    allyPlayers.value, 'ally',
+    canCheckCurrentTurnRosterIdentity && turnSide === 'ally' ? turnKey : null
+  );
+  const enemy = normalizeClientUnitMap(
+    enemyPlayers.value, 'enemy',
+    canCheckCurrentTurnRosterIdentity && turnSide === 'enemy' ? turnKey : null
+  );
   const skillInventory = includeSkillInventory
     ? readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill) : [];
   if (includeSkillInventory) {
@@ -1260,11 +1290,32 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // viewer using the captured source value and the page pin with strict type
   // equality. A text-identical string/number pair is not one account binding.
   const meUserIdMatchesPageUserId = meSource.user_id === pageUserId;
-  const isViewerTurn = meSource.in_match === true
+  const isViewerTurnIdentity = meSource.in_match === true
     && meUserIdMatchesPageUserId
     && turnSource.user_id === pageUserId
     && turnSide === myBattleSide
     && matchEnded === false;
+  // Resolve only the exact row named by this candidate own turn. A row's
+  // explicit owner ID is an additional consistency check, not a fallback
+  // identity source; absent/null/undefined remain unavailable.
+  const currentTurnUnit = isViewerTurnIdentity
+    ? (myBattleSide === 'ally' ? ally : enemy).find(unit => unit.key === turnKey) || null
+    : null;
+  if (isViewerTurnIdentity && !currentTurnUnit) {
+    fail('GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER', 'turn.key must identify a unit in the viewer side players_by_num roster', {
+      turnKey, myBattleSide
+    });
+  }
+  const currentTurnRowIdentity = currentTurnUnit
+    ? R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES.get(currentTurnUnit) || null : null;
+  const currentTurnRowUserIdKnown = currentTurnRowIdentity !== null
+    && currentTurnRowIdentity.present === true
+    && currentTurnRowIdentity.value !== null
+    && currentTurnRowIdentity.value !== undefined;
+  const currentTurnRowUserIdMatchesPageUserId = currentTurnRowUserIdKnown
+    ? currentTurnRowIdentity.value === pageUserId : null;
+  const isViewerTurn = isViewerTurnIdentity
+    && currentTurnRowUserIdMatchesPageUserId !== false;
   const autoPlayEnabled = booleanOrNull(matchSource.auto_play);
   // Personal character actions are limited to this account's fresh living turn.
   // Party leadership and can_toggle_auto belong to separate team-wide controls;
@@ -1293,12 +1344,6 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const soloAutoSelectedEnemy = isSoloBattle === true
     ? unitsBySide[opponentSide].find(unit => unit.alive && unit.key)
     : null;
-  const currentTurnUnit = unitsBySide[myBattleSide].find(unit => unit.key === turnKey) || null;
-  if (isViewerTurn && !currentTurnUnit) {
-    fail('GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER', 'turn.key must identify a unit in the viewer side players_by_num roster', {
-      turnKey, myBattleSide
-    });
-  }
   if (isViewerTurn && currentTurnUnit && currentTurnUnit.alive !== Boolean(meSource.alive)) {
     fail('GAME_CLIENT_ACTOR_ALIVE_MISMATCH', 'me.alive must agree with the current turn unit alive state', {
       meAlive: meSource.alive, unitAlive: currentTurnUnit.alive, turnKey
@@ -1359,7 +1404,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     actorBindingStatus: isViewerTurn && currentTurnUnit
       ? 'verified_current_viewer_turn' : 'not_verified_current_viewer_turn',
     actorUnitKey: isViewerTurn && currentTurnUnit ? currentTurnUnit.key : null,
-    actorSide: isViewerTurn && currentTurnUnit ? myBattleSide : null
+    actorSide: isViewerTurn && currentTurnUnit ? myBattleSide : null,
+    rosterUserIdSourcePath: currentTurnRowIdentity?.sourcePath || null,
+    rosterUserIdSourceState: currentTurnRowIdentity?.sourceState || 'not_observed',
+    rosterUserIdMatchesPageUserId: currentTurnRowUserIdMatchesPageUserId
   });
   const uiResourceInputEvidence = Object.freeze({
     schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
@@ -1519,7 +1567,14 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
           : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
             : meSource.alive === false ? 'viewer_not_alive'
               : turnSource.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
-                : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
+                : turnSide !== myBattleSide ? 'turn_side_mismatch'
+                  : currentTurnRowUserIdMatchesPageUserId === false
+                    ? 'turn_roster_user_id_mismatch' : null,
+      currentTurnRowUserId: {
+        sourcePath: currentTurnRowIdentity?.sourcePath || null,
+        sourceState: currentTurnRowIdentity?.sourceState || 'not_observed',
+        matchesPageUserId: currentTurnRowUserIdMatchesPageUserId
+      },
       requestBlockMessage: !meUserIdMatchesPageUserId
         ? 'The account identity in this state response does not match the page account. No action will be submitted.'
         : !canSubmitServerRequest
