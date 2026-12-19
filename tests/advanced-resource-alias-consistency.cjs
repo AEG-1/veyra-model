@@ -1705,4 +1705,32 @@ assert.throws(
       && error.unknownFields.includes('advancedResourceName'));
 }
 
+{
+  const field = 'advancedResourceName';
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, field);
+  let inheritedSetterCalls = 0;
+  Object.defineProperty(Object.prototype, field, {
+    configurable: true,
+    set() {
+      inheritedSetterCalls += 1;
+      throw new Error('resource identity diagnostics must not use Object.prototype setters');
+    }
+  });
+  try {
+    assert.throws(
+      () => readAdvancedResourceName({
+        advancedResourceName: 'Focus',
+        advanced_resource_name: 'Rage'
+      }),
+      error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT',
+      'conflicting alias diagnostics remain available with a poisoned prototype setter'
+    );
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, field, original);
+    else delete Object.prototype[field];
+  }
+  assert.equal(inheritedSetterCalls, 0,
+    'resource identity diagnostic maps must have null prototypes');
+}
+
 console.log('advanced-resource alias, identity and source-wire-type consistency guard passed');
