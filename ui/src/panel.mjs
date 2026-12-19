@@ -418,7 +418,7 @@ export function mountVeyraStatusPanel({
   function projectDiagnosticCurrentViewerReadinessRankings(value) {
     if (!isDisplayRecord(value)
         || ownDataValue(value, 'schema')
-          !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1'
+          !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2'
         || ownDataValue(value, 'source')
           !== 'same-response pvp_battle_state.php me.skills; viewer-private current actor only'
         || ownDataValue(value, 'authority') !== 'observational_only_not_legality'
@@ -469,13 +469,15 @@ export function mountVeyraStatusPanel({
         id,
         status: profileStatuses.includes(rawStatus) ? rawStatus : 'not_observed',
         candidateCount: boundedDisplayInteger(ownDataValue(profile, 'candidateCount'), 0, 1000000),
+        mechanicsExcludedCandidateCount: boundedDisplayInteger(
+          ownDataValue(profile, 'mechanicsExcludedCandidateCount'), 0, 1000000),
         rankedCandidateCount: boundedDisplayInteger(ownDataValue(profile, 'rankedCandidateCount'), 0, 1000000),
         candidateRankings
       });
     }
     const recommendation = ownDataValue(value, 'recommendation');
     return {
-      schema: 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+      schema: 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2',
       status: status || 'not_observed',
       source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
       authority: 'observational_only_not_legality',
@@ -488,6 +490,10 @@ export function mountVeyraStatusPanel({
           ownDataValue(observationCoverage, 'boundCandidateCount'), 0, 1000000),
         fullyObservedCandidateCount: boundedDisplayInteger(
           ownDataValue(observationCoverage, 'fullyObservedCandidateCount'), 0, 1000000),
+        candidateSetStableAcrossMechanicsWorlds:
+          displayBoolean(observationCoverage, 'candidateSetStableAcrossMechanicsWorlds'),
+        mechanicsExcludedCandidateCount: boundedDisplayInteger(
+          ownDataValue(observationCoverage, 'mechanicsExcludedCandidateCount'), 0, 1000000),
         unknownFieldCount: boundedDisplayInteger(
           ownDataValue(observationCoverage, 'unknownFieldCount'), 0, 1000000)
       },
@@ -659,6 +665,58 @@ export function mountVeyraStatusPanel({
     const readinessRankings = projectDiagnosticCurrentViewerReadinessRankings(
       ownDataValue(value, 'currentViewerReadinessRankings'));
     if (readinessRankings) result.currentViewerReadinessRankings = readinessRankings;
+
+    const readinessSelection = ownDataValue(value, 'currentViewerReadinessSelection');
+    if (isDisplayRecord(readinessSelection)
+        && ownDataValue(readinessSelection, 'schema')
+          === 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2'
+        && displayBoolean(readinessSelection, 'probabilitiesAssigned') === false
+        && displayBoolean(readinessSelection, 'liveSubmissionAuthorized') === false) {
+      const status = displayEnum(readinessSelection, 'status', [
+        'selected_robust_candidate',
+        'withheld_invalid_readiness_analysis',
+        'withheld_incomplete_readiness_evidence',
+        'withheld_incomplete_candidate_coverage',
+        'withheld_no_candidate_common_to_all_mechanics_worlds',
+        'withheld_no_candidate_common_to_all_interpretations',
+        'withheld_robust_candidate_tie'
+      ]);
+      if (status !== null) {
+        result.currentViewerReadinessSelection = {
+          schema: 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2',
+          status,
+          reasonCode: displayEnum(readinessSelection, 'reasonCode', [
+            'readiness_analysis_identity_or_authority_invalid',
+            'same_response_readiness_or_native_candidate_coverage_incomplete',
+            'duplicate_or_invalid_mechanics_excluded_candidate_identity',
+            'mechanics_world_presence_exclusion_does_not_match_candidate_receipt',
+            'native_candidate_identity_or_mechanics_coverage_unstable',
+            'readiness_interpretation_set_incomplete',
+            'readiness_profile_missing_or_unknown',
+            'readiness_profile_mechanics_exclusion_count_mismatch',
+            'readiness_profile_mechanics_exclusion_identity_mismatch',
+            'readiness_profile_candidate_count_mismatch',
+            'readiness_profile_references_noncommon_candidate',
+            'readiness_profile_duplicate_block_disposition',
+            'no_candidate_is_present_with_a_resolved_outcome_in_every_mechanics_world',
+            'every_all_world_candidate_is_blocked_in_at_least_one_readiness_interpretation',
+            'multiple_common_candidates_share_the_highest_mechanics_worst_case_score',
+            'unique_highest_score_in_readiness_intersection'
+          ]),
+          candidateCount: boundedDisplayInteger(
+            ownDataValue(readinessSelection, 'candidateCount'), 0, 1000000),
+          commonCandidateCount: boundedDisplayInteger(
+            ownDataValue(readinessSelection, 'commonCandidateCount'), 0, 1000000),
+          excludedCandidateCount: boundedDisplayInteger(
+            ownDataValue(readinessSelection, 'excludedCandidateCount'), 0, 1000000),
+          mechanicsExcludedCandidateCount: boundedDisplayInteger(
+            ownDataValue(readinessSelection, 'mechanicsExcludedCandidateCount'), 0, 1000000),
+          candidateSelected: status === 'selected_robust_candidate',
+          probabilitiesAssigned: false,
+          liveSubmissionAuthorized: false
+        };
+      }
+    }
 
     const multiWorld = ownDataValue(value, 'multiWorldAnalysis');
     if (isDisplayRecord(multiWorld)) {
@@ -1072,15 +1130,39 @@ export function mountVeyraStatusPanel({
         ownDataValue(coverage, 'unknownFieldCount'), 0, 1000000);
       const readinessStatus = ownDataValue(readiness, 'status');
       lines.push('Current-viewer readiness sensitivity (same-response me.skills; observational only, not legality):');
+      const readinessSelection = ownDataValue(result, 'currentViewerReadinessSelection');
+      if (isDisplayRecord(readinessSelection)) {
+        const selectionStatus = ownDataValue(readinessSelection, 'status');
+        if (selectionStatus === 'selected_robust_candidate') {
+          lines.push('Robust readiness selection: a candidate is common to every mechanics world and readiness interpretation.');
+        } else if (selectionStatus === 'withheld_no_candidate_common_to_all_mechanics_worlds') {
+          lines.push('Robust readiness selection withheld: no candidate is present in every mechanics world. A separately qualified conditional mechanics-world recommendation, when present, is reported independently.');
+        } else if (selectionStatus === 'withheld_no_candidate_common_to_all_interpretations') {
+          lines.push('Robust readiness selection withheld: every candidate common to all mechanics worlds is blocked in at least one readiness interpretation.');
+        } else if (selectionStatus === 'withheld_robust_candidate_tie') {
+          lines.push('Robust readiness selection withheld: multiple common candidates share the highest worst-case score.');
+        } else {
+          lines.push('Robust readiness selection withheld: readiness evidence or candidate coverage is incomplete or invalid.');
+        }
+      }
       if (readinessStatus === 'withheld_unbound_source') {
         lines.push('Readiness rankings withheld because the source response is no longer bound to this Engine turn.');
       } else {
+        const mechanicsExcluded = boundedDisplayInteger(
+          ownDataValue(coverage, 'mechanicsExcludedCandidateCount'), 0, 1000000);
+        const candidateSetsStable = ownDataValue(coverage, 'candidateSetStableAcrossMechanicsWorlds');
         lines.push('Observation coverage: ' + (coverageComplete ? 'complete' : 'incomplete')
           + '; ' + String(boundCandidates === null ? 0 : boundCandidates) + '/'
-          + String(totalCandidates === null ? 0 : totalCandidates) + ' candidates bound; '
+          + String(totalCandidates === null ? 0 : totalCandidates)
+          + ' candidates present in every mechanics world and readiness-bound; '
           + String(fullyObservedCandidates === null ? 0 : fullyObservedCandidates)
           + ' fully observed; ' + String(unknownFieldCount === null ? 0 : unknownFieldCount)
           + ' unknown readiness fields.');
+        if (mechanicsExcluded !== null && mechanicsExcluded > 0
+            && candidateSetsStable === false) {
+          lines.push(String(mechanicsExcluded)
+            + ' union candidate(s) appear only in a subset of mechanics worlds and are excluded from robust readiness rankings.');
+        }
         const profileLabels = {
           descriptor_ignored: 'descriptor ignored',
           positive_cooldown_blocks: 'positive cooldown blocks',
@@ -1132,7 +1214,7 @@ export function mountVeyraStatusPanel({
               + ' of ' + String(rankedCandidateCount) + ' ranked candidates shown.');
           }
         }
-        lines.push('These are unweighted readiness interpretations of the same Native candidate set. They do not change legality, assign probabilities, or authorize action submission.');
+        lines.push('These are unweighted readiness interpretations over Native candidates present in every modeled mechanics world. Partial-world union candidates remain in mechanics diagnostics and are excluded from the robust readiness intersection. They do not change legality, assign probabilities, or authorize action submission.');
       }
     }
 

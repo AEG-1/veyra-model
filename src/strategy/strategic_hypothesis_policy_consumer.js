@@ -843,7 +843,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
 }
 
 
-const READINESS_RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_decision.v1';
+const READINESS_RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_decision.v2';
 const CURRENT_VIEWER_READINESS_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
 const CURRENT_VIEWER_READINESS_AUTHORITY = 'observational_only_not_legality';
 
@@ -878,6 +878,117 @@ function currentViewerReadinessObservation(candidate) {
     }
   }
   return first;
+}
+
+function currentViewerMechanicsWorldCoverageComplete(candidateSetCoverage, worldCount) {
+  const worlds = candidateSetCoverage && candidateSetCoverage.allWorlds;
+  if (!SAFE_ARRAY_IS_ARRAY(worlds) || worlds.length !== worldCount || worldCount < 1) {
+    return false;
+  }
+  for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
+    const row = worlds[worldIndex];
+    if (!row || row.complete !== true || row.worldIndex !== worldIndex
+        || typeof row.scenarioId !== 'string' || !safeStringTrim(row.scenarioId)) {
+      return false;
+    }
+    for (let priorIndex = 0; priorIndex < worldIndex; priorIndex += 1) {
+      if (worlds[priorIndex].scenarioId === row.scenarioId) return false;
+    }
+  }
+  return true;
+}
+
+function currentViewerMechanicsPresence(candidate, worldCount, expectedWorlds) {
+  const availability = candidate && candidate.availability;
+  const worlds = candidate && candidate.availabilityByWorld;
+  if (!availability
+      || !SAFE_ARRAY_IS_ARRAY(worlds)
+      || worlds.length !== worldCount
+      || !SAFE_ARRAY_IS_ARRAY(expectedWorlds)
+      || expectedWorlds.length !== worldCount
+      || availability.totalWorldCount !== worldCount
+      || !SAFE_NUMBER_IS_SAFE_INTEGER(availability.presentWorldCount)
+      || availability.presentWorldCount < 1
+      || availability.presentWorldCount > worldCount
+      || !SAFE_ARRAY_IS_ARRAY(availability.presentWorldIndexes)
+      || !SAFE_ARRAY_IS_ARRAY(availability.absentWorldIndexes)
+      || !SAFE_ARRAY_IS_ARRAY(availability.unresolvedOutcomeWorlds)) {
+    return { complete: false, common: false, hasUnresolved: false };
+  }
+
+  const presentWorldIndexes = [];
+  const absentWorldIndexes = [];
+  const unresolvedWorldIndexes = [];
+  let presentIndexCount = 0;
+  let absentIndexCount = 0;
+  let unresolvedIndexCount = 0;
+  const appendOwnIndex = (array, index, value) => {
+    // Do not use Array.prototype.push here. The current-viewer page can
+    // install inherited numeric setters; these private read-set arrays must
+    // publish only own data slots even in that hostile same realm.
+    SAFE_OBJECT_DEFINE_PROPERTY(array, SAFE_STRING_CONSTRUCTOR(index), {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  };
+  for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
+    const row = worlds[worldIndex];
+    const expectedWorld = expectedWorlds[worldIndex];
+    if (!row || row.worldIndex !== worldIndex || typeof row.scenarioId !== 'string'
+        || !expectedWorld || expectedWorld.worldIndex !== worldIndex
+        || typeof expectedWorld.scenarioId !== 'string'
+        || row.scenarioId !== expectedWorld.scenarioId
+        || expectedWorld.complete !== true) {
+      return { complete: false, common: false, hasUnresolved: false };
+    }
+    if (row.status === 'available') {
+      appendOwnIndex(presentWorldIndexes, presentIndexCount++, worldIndex);
+    } else if (row.status === 'outcome_unresolved') {
+      appendOwnIndex(presentWorldIndexes, presentIndexCount++, worldIndex);
+      appendOwnIndex(unresolvedWorldIndexes, unresolvedIndexCount++, worldIndex);
+    } else if (row.status === 'not_available') {
+      appendOwnIndex(absentWorldIndexes, absentIndexCount++, worldIndex);
+    } else {
+      // Missing/unknown provider disposition is not proof that the action
+      // was absent from this world.
+      return { complete: false, common: false, hasUnresolved: false };
+    }
+  }
+
+  const sameIndexes = (left, right) => {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) return false;
+    }
+    return true;
+  };
+  const reportedUnresolvedIndexes = [];
+  for (let index = 0; index < availability.unresolvedOutcomeWorlds.length; index += 1) {
+    const row = availability.unresolvedOutcomeWorlds[index];
+    if (!row || !SAFE_NUMBER_IS_SAFE_INTEGER(row.worldIndex)
+        || row.worldIndex < 0 || row.worldIndex >= worldCount
+        || row.disposition !== 'action_outcome_unresolved'
+        || typeof row.reasonCode !== 'string' || !safeStringTrim(row.reasonCode)) {
+      return { complete: false, common: false, hasUnresolved: false };
+    }
+    appendOwnIndex(reportedUnresolvedIndexes, reportedUnresolvedIndexes.length, row.worldIndex);
+  }
+  if (availability.presentWorldCount !== presentWorldIndexes.length
+      || !sameIndexes(availability.presentWorldIndexes, presentWorldIndexes)
+      || !sameIndexes(availability.absentWorldIndexes, absentWorldIndexes)
+      || !sameIndexes(reportedUnresolvedIndexes, unresolvedWorldIndexes)) {
+    return { complete: false, common: false, hasUnresolved: false };
+  }
+  return {
+    complete: true,
+    common: presentWorldIndexes.length === worldCount,
+    hasUnresolved: unresolvedWorldIndexes.length > 0,
+    presentWorldCount: presentWorldIndexes.length,
+    presentWorldIndexes,
+    absentWorldIndexes
+  };
 }
 
 function currentViewerReadinessFieldKnown(observation, field) {
@@ -959,40 +1070,62 @@ function projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(base
     totalCandidateCount: candidateRows.length,
     boundCandidateCount: 0,
     fullyObservedCandidateCount: 0,
+    mechanicsExcludedCandidateCount: 0,
+    mechanicsExcludedCandidateHandles: [],
     unknownFields: []
   };
   const projectedCandidates = [];
-  let allCandidateScoresRobust = candidateRows.length > 0;
+  const candidateSetCoverage = ranking && ranking.candidateSetCoverage;
+  const expectedWorlds = candidateSetCoverage?.allWorlds;
+  let allCommonCandidateScoresRobust = candidateRows.length > 0;
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
-    const observation = currentViewerReadinessObservation(candidate);
-    const robust = candidate.status === 'ranked'
+    const mechanicsPresence = currentViewerMechanicsPresence(candidate, worldCount, expectedWorlds);
+    const mechanicsExcluded = mechanicsPresence.complete
+      && !mechanicsPresence.common
+      && !mechanicsPresence.hasUnresolved
+      && mechanicsPresence.presentWorldCount > 0
+      && candidate.status === 'conditionally_available_or_unscored'
+      && candidate.contractStable === true;
+    const robust = mechanicsPresence.complete
+      && mechanicsPresence.common
+      && !mechanicsPresence.hasUnresolved
+      && candidate.status === 'ranked'
       && candidate.contractStable === true
-      && SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore)
-      && candidate.availability?.presentWorldCount === worldCount
-      && candidate.availability?.totalWorldCount === worldCount;
-    if (!robust) allCandidateScoresRobust = false;
-    if (observation) sourceCoverage.boundCandidateCount += 1;
-    const unknown = readinessUnknownFields(candidate.candidateHandle, observation);
-    if (unknown.length === 0 && observation) sourceCoverage.fullyObservedCandidateCount += 1;
-    for (let unknownIndex = 0; unknownIndex < unknown.length; unknownIndex += 1) {
-      safeArrayPush(sourceCoverage.unknownFields, unknown[unknownIndex]);
+      && SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore);
+    if (!robust && !mechanicsExcluded) allCommonCandidateScoresRobust = false;
+    const observation = robust ? currentViewerReadinessObservation(candidate) : null;
+    if (mechanicsExcluded) {
+      sourceCoverage.mechanicsExcludedCandidateCount += 1;
+      safeArrayPush(sourceCoverage.mechanicsExcludedCandidateHandles, candidate.candidateHandle);
+    } else {
+      if (observation) sourceCoverage.boundCandidateCount += 1;
+      const unknown = readinessUnknownFields(candidate.candidateHandle, observation);
+      if (unknown.length === 0 && observation) sourceCoverage.fullyObservedCandidateCount += 1;
+      for (let unknownIndex = 0; unknownIndex < unknown.length; unknownIndex += 1) {
+        safeArrayPush(sourceCoverage.unknownFields, unknown[unknownIndex]);
+      }
     }
     safeArrayPush(projectedCandidates, {
       candidateHandle: candidate.candidateHandle,
       executionKey: candidate.executionKey,
       worstCaseScore: robust ? candidate.worstCaseScore : null,
       robust,
+      mechanicsExcluded,
+      mechanicsPresence,
       observation
     });
   }
-  const candidateSetCoverage = ranking && ranking.candidateSetCoverage;
-  const coverageComplete = !!candidateSetCoverage
+  const worldCandidateCoverageComplete = !!candidateSetCoverage
     && candidateSetCoverage.complete === true
-    && candidateSetCoverage.variesAcrossWorlds === false
-    && allCandidateScoresRobust
-    && sourceCoverage.boundCandidateCount === candidateRows.length
-    && sourceCoverage.fullyObservedCandidateCount === candidateRows.length;
+    && currentViewerMechanicsWorldCoverageComplete(candidateSetCoverage, worldCount);
+  const commonCandidateCount = candidateRows.length - sourceCoverage.mechanicsExcludedCandidateCount;
+  const coverageComplete = candidateRows.length > 0
+    && worldCandidateCoverageComplete
+    && allCommonCandidateScoresRobust
+    && sourceCoverage.boundCandidateCount === commonCandidateCount
+    && sourceCoverage.fullyObservedCandidateCount === commonCandidateCount
+    && sourceCoverage.unknownFields.length === 0;
 
   const profileDefinitions = [
     {
@@ -1029,9 +1162,16 @@ function projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(base
     const blockedCandidateHandles = [];
     const unknownCandidateHandles = [];
     const unscoredCandidateHandles = [];
+    const mechanicsExcludedCandidateHandles = [];
     const unknownFields = [];
     for (let candidateIndex = 0; candidateIndex < projectedCandidates.length; candidateIndex += 1) {
       const candidate = projectedCandidates[candidateIndex];
+      if (candidate.mechanicsExcluded) {
+        // The candidate remains in the union and in per-world diagnostics, but
+        // cannot enter the all-mechanics-world readiness intersection.
+        safeArrayPush(mechanicsExcludedCandidateHandles, candidate.candidateHandle);
+        continue;
+      }
       if (!candidate.robust) {
         safeArrayPush(unscoredCandidateHandles, candidate.candidateHandle);
         continue;
@@ -1093,6 +1233,7 @@ function projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(base
       blockedCandidateHandles,
       unknownCandidateHandles,
       unscoredCandidateHandles,
+      mechanicsExcludedCandidateHandles,
       unknownFields,
       status,
       candidateHandle: uniqueBest ? bestRows[0].candidateHandle : null,
@@ -1149,7 +1290,7 @@ function projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(base
 
 
 const READINESS_SELECTION_RESULT_SCHEMA =
-  'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1';
+  'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2';
 const READINESS_SELECTION_PROFILE_IDS = [
   'descriptor_ignored',
   'positive_cooldown_blocks',
@@ -1180,14 +1321,15 @@ function readinessSelectionProfileIdList() {
  * analysis with no common candidate or a top-score tie has no robust choice.
  */
 function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
-  const withheld = (status, reasonCode, candidateCount = 0, commonCandidateCount = 0) => ({
+  const withheld = (status, reasonCode, candidateCount = 0, commonCandidateCount = 0,
+    mechanicsExcludedCandidateCount = 0) => ({
     schema: READINESS_SELECTION_RESULT_SCHEMA,
     status,
     reasonCode,
     source: CURRENT_VIEWER_READINESS_SOURCE,
     authority: 'unweighted_readiness_hypothesis_policy_not_server_legality',
     evidenceClass: 'inferred_hypothesis',
-    interpretation: 'intersection_of_unweighted_readiness_candidate_sets',
+    interpretation: 'intersection_of_unweighted_readiness_candidate_sets_and_mechanics_world_presence',
     candidateHandle: null,
     executionKey: null,
     worstCaseScore: null,
@@ -1195,6 +1337,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     commonCandidateCount,
     excludedCandidateCount: candidateCount > commonCandidateCount
       ? candidateCount - commonCandidateCount : 0,
+    mechanicsExcludedCandidateCount,
     hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false
@@ -1219,48 +1362,105 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     ? ranking.worldCount : 0;
   const coverage = readinessAnalysis.observationCoverage;
   const nativeCoverage = ranking && ranking.candidateSetCoverage;
+  const mechanicsExcludedHandles = coverage?.mechanicsExcludedCandidateHandles;
+  const mechanicsExcludedCandidateCount = coverage?.mechanicsExcludedCandidateCount;
+  const allWorldsComplete = currentViewerMechanicsWorldCoverageComplete(nativeCoverage, worldCount);
   const complete = coverage?.complete === true
-    && coverage.candidateSetStableAcrossMechanicsWorlds === true
+    && typeof coverage.candidateSetStableAcrossMechanicsWorlds === 'boolean'
+    && coverage.candidateSetStableAcrossMechanicsWorlds === (nativeCoverage?.variesAcrossWorlds === false)
     && coverage.nativeCandidateCoverageComplete === true
+    && typeof nativeCoverage.variesAcrossWorlds === 'boolean'
     && coverage.totalCandidateCount === candidateRows.length
-    && coverage.boundCandidateCount === candidateRows.length
-    && coverage.fullyObservedCandidateCount === candidateRows.length
+    && SAFE_NUMBER_IS_SAFE_INTEGER(mechanicsExcludedCandidateCount)
+    && mechanicsExcludedCandidateCount >= 0
+    && mechanicsExcludedCandidateCount <= candidateRows.length
+    && SAFE_ARRAY_IS_ARRAY(mechanicsExcludedHandles)
+    && mechanicsExcludedHandles.length === mechanicsExcludedCandidateCount
+    && coverage.boundCandidateCount === candidateRows.length - mechanicsExcludedCandidateCount
+    && coverage.fullyObservedCandidateCount === candidateRows.length - mechanicsExcludedCandidateCount
     && SAFE_ARRAY_IS_ARRAY(coverage.unknownFields)
     && coverage.unknownFields.length === 0
     && nativeCoverage?.complete === true
-    && nativeCoverage?.variesAcrossWorlds === false
+    && allWorldsComplete
     && worldCount > 0
     && candidateRows.length > 0;
   if (!complete) {
     return withheld('withheld_incomplete_readiness_evidence',
       'same_response_readiness_or_native_candidate_coverage_incomplete',
-      candidateRows.length);
+      candidateRows.length, 0,
+      SAFE_NUMBER_IS_SAFE_INTEGER(mechanicsExcludedCandidateCount)
+        ? mechanicsExcludedCandidateCount : 0);
   }
 
   // Candidate handles and execution keys are the stable join to the existing
   // Native provider result. Never construct a new action from descriptor data.
+  // Partial-world candidates remain in the union, but are explicitly excluded
+  // from the all-world intersection only when every absence is fully observed.
+  const mechanicsExcludedByHandle = SAFE_OBJECT_CREATE(null);
+  for (let index = 0; index < mechanicsExcludedHandles.length; index += 1) {
+    const handle = mechanicsExcludedHandles[index];
+    if (typeof handle !== 'string' || handle.length <= 10
+        || safeObjectHasOwn(mechanicsExcludedByHandle, handle)) {
+      return withheld('withheld_invalid_readiness_analysis',
+        'duplicate_or_invalid_mechanics_excluded_candidate_identity',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
+    }
+    SAFE_OBJECT_DEFINE_PROPERTY(mechanicsExcludedByHandle, handle, {
+      value: true, enumerable: true, configurable: true, writable: true
+    });
+  }
+
   const commonCandidateByHandle = SAFE_OBJECT_CREATE(null);
   for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
     const candidate = candidateRows[candidateIndex];
     if (!candidate || typeof candidate !== 'object'
         || typeof candidate.candidateHandle !== 'string'
         || candidate.candidateHandle.length <= 10
-        || typeof candidate.executionKey !== 'string' || candidate.executionKey.length === 0
-        || candidate.status !== 'ranked' || candidate.contractStable !== true
-        || !SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore)
-        || candidate.availability?.presentWorldCount !== worldCount
-        || candidate.availability?.totalWorldCount !== worldCount) {
+        || typeof candidate.executionKey !== 'string' || candidate.executionKey.length === 0) {
       return withheld('withheld_incomplete_candidate_coverage',
         'native_candidate_identity_or_mechanics_coverage_unstable',
-        candidateRows.length);
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
     }
     for (let priorIndex = 0; priorIndex < candidateIndex; priorIndex += 1) {
       const prior = candidateRows[priorIndex];
       if (prior.candidateHandle === candidate.candidateHandle
           || prior.executionKey === candidate.executionKey) {
         return withheld('withheld_invalid_readiness_analysis',
-          'duplicate_native_candidate_identity', candidateRows.length);
+          'duplicate_native_candidate_identity',
+          candidateRows.length, 0, mechanicsExcludedCandidateCount);
       }
+    }
+
+    const presence = currentViewerMechanicsPresence(candidate, worldCount, nativeCoverage?.allWorlds);
+    const listedAsMechanicsExcluded = safeObjectHasOwn(
+      mechanicsExcludedByHandle, candidate.candidateHandle);
+    const explicitlyMechanicsExcluded = presence.complete
+      && !presence.common
+      && !presence.hasUnresolved
+      && presence.presentWorldCount > 0
+      && candidate.status === 'conditionally_available_or_unscored'
+      && candidate.contractStable === true;
+    if (listedAsMechanicsExcluded !== explicitlyMechanicsExcluded) {
+      return withheld('withheld_incomplete_candidate_coverage',
+        'mechanics_world_presence_exclusion_does_not_match_candidate_receipt',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
+    }
+
+    if (explicitlyMechanicsExcluded) {
+      SAFE_OBJECT_DEFINE_PROPERTY(commonCandidateByHandle, candidate.candidateHandle, {
+        value: false, enumerable: true, configurable: true, writable: true
+      });
+      continue;
+    }
+
+    if (!presence.complete || !presence.common || presence.hasUnresolved
+        || candidate.status !== 'ranked' || candidate.contractStable !== true
+        || !SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore)
+        || candidate.availability?.presentWorldCount !== worldCount
+        || candidate.availability?.totalWorldCount !== worldCount) {
+      return withheld('withheld_incomplete_candidate_coverage',
+        'native_candidate_identity_or_mechanics_coverage_unstable',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
     }
     SAFE_OBJECT_DEFINE_PROPERTY(commonCandidateByHandle, candidate.candidateHandle, {
       value: true, enumerable: true, configurable: true, writable: true
@@ -1271,7 +1471,8 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
   if (!SAFE_ARRAY_IS_ARRAY(readinessHypotheses)
       || readinessHypotheses.length !== READINESS_SELECTION_PROFILE_IDS.length) {
     return withheld('withheld_incomplete_readiness_evidence',
-      'readiness_interpretation_set_incomplete', candidateRows.length);
+      'readiness_interpretation_set_incomplete',
+      candidateRows.length, 0, mechanicsExcludedCandidateCount);
   }
 
   for (let profileIndex = 0; profileIndex < READINESS_SELECTION_PROFILE_IDS.length; profileIndex += 1) {
@@ -1280,32 +1481,51 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
         || !SAFE_ARRAY_IS_ARRAY(profile.blockedCandidateHandles)
         || !SAFE_ARRAY_IS_ARRAY(profile.unknownCandidateHandles)
         || !SAFE_ARRAY_IS_ARRAY(profile.unscoredCandidateHandles)
+        || !SAFE_ARRAY_IS_ARRAY(profile.mechanicsExcludedCandidateHandles)
         || profile.unknownCandidateHandles.length > 0
         || profile.unscoredCandidateHandles.length > 0) {
       return withheld('withheld_incomplete_readiness_evidence',
-        'readiness_profile_missing_or_unknown', candidateRows.length);
+        'readiness_profile_missing_or_unknown',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
     }
-    if (profile.candidateCount !== candidateRows.length - profile.blockedCandidateHandles.length) {
+    if (profile.mechanicsExcludedCandidateHandles.length !== mechanicsExcludedHandles.length) {
       return withheld('withheld_invalid_readiness_analysis',
-        'readiness_profile_candidate_count_mismatch', candidateRows.length);
+        'readiness_profile_mechanics_exclusion_count_mismatch',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
+    }
+    for (let index = 0; index < mechanicsExcludedHandles.length; index += 1) {
+      if (profile.mechanicsExcludedCandidateHandles[index] !== mechanicsExcludedHandles[index]) {
+        return withheld('withheld_invalid_readiness_analysis',
+          'readiness_profile_mechanics_exclusion_identity_mismatch',
+          candidateRows.length, 0, mechanicsExcludedCandidateCount);
+      }
+    }
+    if (profile.candidateCount !== candidateRows.length
+        - mechanicsExcludedCandidateCount - profile.blockedCandidateHandles.length) {
+      return withheld('withheld_invalid_readiness_analysis',
+        'readiness_profile_candidate_count_mismatch',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
     }
     for (let blockedIndex = 0; blockedIndex < profile.blockedCandidateHandles.length; blockedIndex += 1) {
       const handle = profile.blockedCandidateHandles[blockedIndex];
-      let candidateIndex = -1;
-      for (let index = 0; index < candidateRows.length; index += 1) {
-        if (candidateRows[index].candidateHandle === handle) {
-          candidateIndex = index;
-          break;
-        }
-      }
-      if (candidateIndex < 0 || !safeObjectHasOwn(commonCandidateByHandle, handle)) {
+      // A candidate may be blocked by more than one readiness
+      // interpretation. Its presence in the all-mechanics-world set is
+      // immutable; the commonCandidateByHandle value records the cumulative
+      // intersection and may already be false because an earlier profile
+      // blocked this same candidate. Validate membership independently from
+      // that accumulated exclusion state.
+      if (typeof handle !== 'string'
+          || !safeObjectHasOwn(commonCandidateByHandle, handle)
+          || safeObjectHasOwn(mechanicsExcludedByHandle, handle)) {
         return withheld('withheld_invalid_readiness_analysis',
-          'readiness_profile_references_unknown_candidate', candidateRows.length);
+          'readiness_profile_references_noncommon_candidate',
+          candidateRows.length, 0, mechanicsExcludedCandidateCount);
       }
       for (let priorIndex = 0; priorIndex < blockedIndex; priorIndex += 1) {
         if (profile.blockedCandidateHandles[priorIndex] === handle) {
           return withheld('withheld_invalid_readiness_analysis',
-            'readiness_profile_duplicate_block_disposition', candidateRows.length);
+            'readiness_profile_duplicate_block_disposition',
+            candidateRows.length, 0, mechanicsExcludedCandidateCount);
         }
       }
       SAFE_OBJECT_DEFINE_PROPERTY(commonCandidateByHandle, handle, {
@@ -1315,6 +1535,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
   }
 
   let commonCandidateCount = 0;
+  const mechanicsCommonCandidateCount = candidateRows.length - mechanicsExcludedCandidateCount;
   let bestScore = null;
   let bestCandidate = null;
   let tiedBest = false;
@@ -1332,14 +1553,18 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
   }
 
   if (commonCandidateCount === 0) {
-    return withheld('withheld_no_candidate_common_to_all_interpretations',
-      'every_native_candidate_is_blocked_in_at_least_one_readiness_interpretation',
-      candidateRows.length, 0);
+    return mechanicsCommonCandidateCount === 0
+      ? withheld('withheld_no_candidate_common_to_all_mechanics_worlds',
+        'no_candidate_is_present_with_a_resolved_outcome_in_every_mechanics_world',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount)
+      : withheld('withheld_no_candidate_common_to_all_interpretations',
+        'every_all_world_candidate_is_blocked_in_at_least_one_readiness_interpretation',
+        candidateRows.length, 0, mechanicsExcludedCandidateCount);
   }
   if (tiedBest) {
     return withheld('withheld_robust_candidate_tie',
       'multiple_common_candidates_share_the_highest_mechanics_worst_case_score',
-      candidateRows.length, commonCandidateCount);
+      candidateRows.length, commonCandidateCount, mechanicsExcludedCandidateCount);
   }
 
   return {
@@ -1349,13 +1574,14 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     source: CURRENT_VIEWER_READINESS_SOURCE,
     authority: 'unweighted_readiness_hypothesis_policy_not_server_legality',
     evidenceClass: 'inferred_hypothesis',
-    interpretation: 'intersection_of_unweighted_readiness_candidate_sets',
+    interpretation: 'intersection_of_unweighted_readiness_candidate_sets_and_mechanics_world_presence',
     candidateHandle: bestCandidate.candidateHandle,
     executionKey: bestCandidate.executionKey,
     worstCaseScore: bestScore,
     candidateCount: candidateRows.length,
     commonCandidateCount,
     excludedCandidateCount: candidateRows.length - commonCandidateCount,
+    mechanicsExcludedCandidateCount,
     hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false

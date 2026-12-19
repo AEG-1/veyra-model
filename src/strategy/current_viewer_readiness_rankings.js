@@ -2,7 +2,7 @@
 
 const ReadinessConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
 
-const RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1';
+const RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2';
 const RANKING_METRIC = 'highest_worst_case_policy_score_across_mechanics_worlds';
 
 // Capture collection and comparison primitives before caller-owned descriptor
@@ -180,6 +180,13 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
     appendHandles(excluded, profile.blockedCandidateHandles, 'blockedCandidateHandles', seenCandidateHandles);
     appendHandles(excluded, profile.unknownCandidateHandles, 'unknownCandidateHandles', seenCandidateHandles);
     appendHandles(excluded, profile.unscoredCandidateHandles, 'unscoredCandidateHandles', seenCandidateHandles);
+    // The readiness profile is defined over candidates present in every
+    // mechanics world. Keep partial-world union members visible in the source
+    // analysis, but exclude them from robust readiness score rankings.
+    appendHandles(excluded,
+      profile.mechanicsExcludedCandidateHandles === undefined
+        ? [] : profile.mechanicsExcludedCandidateHandles,
+      'mechanicsExcludedCandidateHandles', seenCandidateHandles);
 
     const eligibleRows = [];
     for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
