@@ -391,8 +391,8 @@ expectInheritedStatRejected(true);
 // maxHP dependency for this rider, so an absent own-data maxHP must not block
 // the primary attack or manufacture a burst.
 {
-  const attacker = fighter('final-wish-clean-target-attacker', 'ally');
-  const defender = fighter('final-wish-clean-target-no-maxhp', 'enemy');
+  const attacker = plainNoAegisFighter('final-wish-clean-target-attacker', 'ally');
+  const defender = plainNoAegisFighter('final-wish-clean-target-no-maxhp', 'enemy');
   attacker.attackCore = 100;
   const hpBefore = defender.hp;
   delete defender.maxHP;
@@ -412,8 +412,8 @@ expectInheritedStatRejected(true);
 // An evaded Final Wish returns before requiring the poisoned target's
 // maxHP, preserving the existing no-burst behavior for absent optional data.
 {
-  const attacker = fighter('final-wish-evaded-attacker', 'ally');
-  const defender = fighter('final-wish-evaded-poisoned-no-maxhp', 'enemy');
+  const attacker = plainNoAegisFighter('final-wish-evaded-attacker', 'ally');
+  const defender = plainNoAegisFighter('final-wish-evaded-poisoned-no-maxhp', 'enemy');
   api.effects.addPoison(defender, 2);
   defender.class = 'Assassin';
   defender.evadeChance = 1;
