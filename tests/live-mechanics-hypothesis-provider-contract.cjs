@@ -2151,7 +2151,7 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
   assert.deepEqual(
     projected.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
     rampageHowlOnly.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
-    'the hostile descriptor does not alter the candidate's reachable Taunt tuple set'
+    "the hostile descriptor does not alter the candidate's reachable Taunt tuple set"
   );
 }
 
