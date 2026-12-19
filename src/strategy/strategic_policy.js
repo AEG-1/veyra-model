@@ -1659,34 +1659,46 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
 function settleDeterministicTokenTransition(afterState, ledger) {
   if (!ledger) return null;
   const afterActor = findUnit(afterState, ledger.actorId, 'post-action token-ledger actor');
-  const expectedAtSettlement = ledger.costPhase === 'before_action' ? ledger.afterCost : ledger.before;
-  if (afterActor.tokens !== expectedAtSettlement) {
+  const settlement = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: ledger.before,
+    cost: ledger.cost,
+    costPhase: ledger.costPhase,
+    gain: ledger.gain,
+    max: ledger.max,
+    gainOnlyIfActorAlive: ledger.gainOnlyIfActorAlive,
+    ...(ledger.gainOnlyIfActorAlive ? { actorAlive: afterActor.alive } : {})
+  });
+  if (ledger.afterCost !== settlement.afterCost) {
+    const error = new Error(`${ledger.skillName} token plan does not reconcile with the shared post-cost balance`);
+    error.code = 'STRATEGY_DETERMINISTIC_TOKEN_LEDGER_CONFLICT';
+    error.expected = settlement.afterCost;
+    error.actual = ledger.afterCost;
+    throw error;
+  }
+  if (afterActor.tokens !== settlement.expectedTokensAtSettlement) {
     const error = new Error(`${ledger.skillName} resolver changed the actor token ledger outside its declared ${ledger.costPhase} transition`);
     error.code = 'STRATEGY_DETERMINISTIC_TOKEN_LEDGER_CONFLICT';
-    error.expected = expectedAtSettlement;
+    error.expected = settlement.expectedTokensAtSettlement;
     error.actual = afterActor.tokens;
     throw error;
   }
-  const gainAllowed = !ledger.gainOnlyIfActorAlive || afterActor.alive === true;
-  const requestedGain = gainAllowed ? ledger.gain : 0;
-  const unclamped = ledger.afterCost + requestedGain;
-  const finalTokens = MATERIAL_STATE_INTRINSICS.min(ledger.max, unclamped);
-  afterActor.tokens = finalTokens;
+  afterActor.tokens = settlement.after;
   return {
     settled: true,
     actorId: ledger.actorId,
     skillName: ledger.skillName,
-    before: ledger.before,
-    cost: ledger.cost,
-    costPhase: ledger.costPhase,
-    gainPhase: ledger.gainPhase,
-    afterCost: ledger.afterCost,
-    requestedGain: ledger.gain,
-    gainAllowed,
-    appliedGain: finalTokens - ledger.afterCost,
-    overflow: MATERIAL_STATE_INTRINSICS.max(0, unclamped - ledger.max),
-    after: finalTokens,
-    max: ledger.max,
+    before: settlement.before,
+    cost: settlement.cost,
+    costPhase: settlement.costPhase,
+    gainPhase: settlement.gainPhase,
+    afterCost: settlement.afterCost,
+    requestedGain: settlement.requestedGain,
+    eligibleGain: settlement.eligibleGain,
+    gainAllowed: settlement.gainAllowed,
+    appliedGain: settlement.appliedGain,
+    overflow: settlement.overflow,
+    after: settlement.after,
+    max: settlement.max,
     evidence: ledger.evidence
   };
 }
