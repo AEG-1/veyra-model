@@ -340,7 +340,10 @@ for (const scenario of [
     version: 'r391-applied-heal-value-v1',
     seed: 39193,
     configuration: { appliedHealTargetPreference: true },
-    defaultProfile: { rotationSlots: ['Slash'] }
+    defaultProfile: {
+      rotationSlots: ['Slash'],
+      supportTargetRule: 'highest_applied_heal'
+    }
   });
   const makeInput = candidate => ({
     observation: {
