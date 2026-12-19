@@ -7057,12 +7057,13 @@ async function main() {
         scenario.hypothesisTrace[0].optionId,
         scenario.hypothesisTrace[0].evidenceClass,
         caster.tauntTurnsRemaining,
-        caster.tauntSkipNextOwnerEnd
+        caster.tauntSkipNextOwnerEnd,
+        caster.tauntSource
       ];
     }), [
-      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0, false],
-      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption', 1, true],
-      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption', 1, false]
+      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0, false, null],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption', 1, true, 'Taunt'],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption', 1, false, 'Taunt']
     ], 'only the Engine caster receives inactive, fresh-latch and consumed-latch Taunt alternatives');
     assert.ok(capturedPoisonHypothesisSet.scenarios.every(scenario => {
       const recipient = scenario.initialState.find(unit => unit.id === 'game-client:ally:2');
