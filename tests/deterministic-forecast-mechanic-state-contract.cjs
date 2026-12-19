@@ -61,7 +61,7 @@ function assertMechanicError(fn, field, reason) {
   delete attacker.petDefenseRaw;
   const result = preview(attacker, defender);
   assert.equal(result.selectedAction.skill, 'Slash',
-    'an outgoing attack does not require the attacker's unused raw pet-defense input');
+    "an outgoing attack does not require the attacker unused raw pet-defense input");
 }
 
 {
