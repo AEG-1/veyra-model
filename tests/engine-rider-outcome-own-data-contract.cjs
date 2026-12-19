@@ -1167,6 +1167,68 @@ for (const resourceName of ['Rage', 'Grace', 'Zeal']) {
     'conflicting aliases reject before any exchange mutation');
 }
 
+// The Engine's initial detached attacker probe must not combine the old Focus
+// descriptor with a later Rage meter. The second read of the original actor's
+// resource descriptor happens in the combined identity+meter helper; mutate
+// the backing actor at that boundary so read-set revalidation must reject it.
+{
+  const attacker = fighter('deadeye-focus-resource-readset-race', 'ally');
+  Object.assign(attacker, {
+    class: 'Archer',
+    resource: 50,
+    resourceMax: 100,
+    advancedResourceName: 'Focus',
+    critChance: 0,
+    critMultiplier: 1
+  });
+  const defender = fighter('deadeye-focus-resource-readset-race-target', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let resourceDescriptorReads = 0;
+  let changedIdentity = false;
+  const proxiedAttacker = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resource') {
+        resourceDescriptorReads += 1;
+        if (resourceDescriptorReads === 2) {
+          changedIdentity = true;
+          const nameDescriptor = Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName');
+          Reflect.defineProperty(target, 'advancedResourceName', { ...nameDescriptor, value: 'Rage' });
+          const resourceDescriptor = Reflect.getOwnPropertyDescriptor(target, 'resource');
+          Reflect.defineProperty(target, 'resource', { ...resourceDescriptor, value: 100 });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker: proxiedAttacker,
+      defender,
+      skill: { name: 'Deadeye Release' },
+      eventKey: 'deadeye-focus-resource-readset-race',
+      rng: new api.triggers.RandomStream(87536),
+      procConfig: [],
+      combatants: [proxiedAttacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    // Restore the test's simulated page-side change before checking that the
+    // Engine itself did not mutate either participant.
+    attacker.advancedResourceName = 'Focus';
+    attacker.resource = 50;
+  }
+  assert.equal(changedIdentity, true,
+    'the source Proxy must change resource identity during the combined numeric descriptor read');
+  assert.equal(failure?.code, 'RESOURCE_STATE_UNKNOWN',
+    'an identity change during original-attacker snapshotting must reject Focus scaling');
+  assert.deepEqual([attacker, defender], before,
+    'a mixed Focus/Rage descriptor snapshot must fail before participant mutation');
+}
+
 // A caller-controlled skill descriptor callback can poison inherited Error
 // metadata setters before the later Focus identity rejection. Both known-wrong
 // and unavailable resource names must keep their typed diagnostics as own data.
