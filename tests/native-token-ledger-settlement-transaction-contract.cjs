@@ -2253,6 +2253,88 @@ function noMutationResolver({ state }) {
     'a rejected Sanitified Breach resolver must preserve caller tokens, resources, HP and effects');
 }
 
+// Sanctified Breach also reaches a typed failure after the same action
+// snapshot boundary. An under-declared party target count must preserve both
+// expected/actual diagnostics as own data when Error.prototype is poisoned.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'expected', 'actual'];
+  const originalDescriptors = Object.create(null);
+  const setterCalls = { code: 0, expected: 0, actual: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const breachSkill = skillRules.getSkill('Sanctified Breach');
+  const breachAction = {
+    ...action(),
+    skill: breachSkill,
+    tokenTransition: {
+      cost: breachSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    expiryClock: 'recipient_owner_turn',
+    buffRate: 0.10,
+    durationFullTurns: 1,
+    targetCount: 0
+  };
+  const hostileAction = new Proxy(breachAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(789),
+      eventKey: 'native-sanctified-breach-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the Sanctified Breach action descriptor trap must poison Error.prototype before resolver rejection');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH');
+  assert.equal(failure.expected, 1,
+    'Sanctified Breach must preserve the exact observed living-party recipient count');
+  assert.equal(failure.actual, 0,
+    'Sanctified Breach must preserve the exact declared target count');
+  assert.deepEqual(setterCalls, { code: 0, expected: 0, actual: 0 },
+    'Sanctified Breach typed diagnostics must not invoke inherited Error.prototype setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Sanctified Breach failure ' + field + ' must be an own data property');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a rejected Sanctified Breach must preserve caller-owned HP, tokens, resources and effect ledgers');
+}
+
 // A caller action Proxy can poison Error.prototype before the later
 // attacker validation checks a state-derived crit multiplier. The maintained
 // combatant validator must preserve its exact typed error and unit identity.
