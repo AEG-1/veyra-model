@@ -322,15 +322,15 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   });
   let cooldownMutated = false;
   const proxy = new Proxy(target, {
-    set(inner, field, value) {
+    defineProperty(inner, field, descriptor) {
       if (field === 'partyArmorPenTurns' && !cooldownMutated) {
         cooldownMutated = true;
-        const descriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
         Object.defineProperty(inner, 'oathShieldCooldown', {
-          ...descriptor, value: 99
+          ...cooldownDescriptor, value: 99
         });
       }
-      return Reflect.set(inner, field, value, inner);
+      return Reflect.defineProperty(inner, field, descriptor);
     }
   });
 
