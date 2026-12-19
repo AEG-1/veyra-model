@@ -626,12 +626,19 @@ function noMutationResolver({ state }) {
   const descriptorDriftCases = [
     {
       mutateIdentity: true,
+      mutateCost: false,
+      // Keep the top-level and nested identity pair mutually bound so the
+      // final read-set confirmation, rather than the earlier pair check,
+      // rejects the changed same-response identity.
+      expectedField: 'currentViewerSkillDescriptor.identity.matchId'
+    },
+    {
+      mutateIdentity: true,
       mutateCost: true,
-      // The same-response pair check may reject this earlier than the final
-      // descriptor sweep. Both outcomes are fail-closed; the cost-only case
-      // below must reach and prove the raw-cost descriptor confirmation path.
-      expectedField: 'decisionSourceBinding',
-      expectedReason: 'current_viewer_identity_mismatch'
+      // When both snapshots drift in one callback, the final confirmation
+      // may report the raw cost first. The independent identity-only and
+      // cost-only cases below prove each read set without diagnostic masking.
+      expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
     },
     {
       mutateIdentity: false,
