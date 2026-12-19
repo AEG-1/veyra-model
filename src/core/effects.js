@@ -2763,10 +2763,18 @@ function inspectEngineOwnedEmptyAegisNoopParticipant(participant) {
   const side = readOwnData('side');
   const hp = readOwnData('hp');
   const alive = readOwnData('alive');
-  const vacant = readOwnData('slotVacant');
+  // slotVacant is optional, but only a genuinely absent descriptor or
+  // an own-data false value is safe for this no-op. Keep accessor/reflection
+  // failure distinct from absence so it falls through to strict rejection.
+  let vacant;
+  try {
+    vacant = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'slotVacant');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (vacant && (!effectsHasOwnProperty(vacant, 'value') || vacant.value === true)) return false;
   const ledgerDescriptor = readOwnData('aegisProtections');
   if (!id || !side || !hp || !alive || !ledgerDescriptor
-      || (vacant && (!effectsHasOwnProperty(vacant, 'value') || vacant.value === true))
       || (typeof id.value !== 'string'
         && !(typeof id.value === 'number' && EFFECTS_NUMBER_IS_FINITE(id.value)))
       || (typeof side.value !== 'string'
