@@ -109,12 +109,16 @@ function freezeNormalizedSnapshot(value, preserveTokenDescriptorSourceStates = f
       // Preserve it explicitly across the current-viewer inventory receipt;
       // generic Object.keys-based snapshotting would otherwise discard the
       // source-state proof before the response-bound capability is minted.
-      const copied = __require(
+      const descriptorMetadata = __require(
         "src/actions/current_viewer_skill_descriptor_metadata.js"
-      ).copyCurrentViewerTokenDescriptorSourceStates(value, snapshot);
-      if (!copied) {
+      );
+      const copiedTokenStates =
+        descriptorMetadata.copyCurrentViewerTokenDescriptorSourceStates(value, snapshot);
+      const copiedAllowedModesState =
+        descriptorMetadata.copyCurrentViewerAllowedModesSourceState(value, snapshot);
+      if (!copiedTokenStates || !copiedAllowedModesState) {
         fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
-          'the normalized current-viewer skill token descriptor source-state sidecar could not be preserved');
+          'the normalized current-viewer skill descriptor source-state sidecars could not be preserved');
       }
     }
     return Object.freeze(snapshot);

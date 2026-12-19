@@ -662,6 +662,7 @@ const ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE = new ACTOR_OBSERVATION_WEAK_M
 const ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -2015,6 +2016,17 @@ function projectLegalActions(
           tokenDescriptorObservations
         })]
       );
+      const allowedModesObservation =
+        CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerSkillAllowedModes(
+          action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
+        );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION,
+        [projected, Object.freeze({
+          sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
+          allowedModesObservation
+        })]
+      );
     }
     return projected;
   });
@@ -2215,6 +2227,28 @@ function readCurrentViewerTokenDescriptorObservations(action, observation) {
   return binding.tokenDescriptorObservations;
 }
 
+
+function readCurrentViewerSkillAllowedModes(action, observation) {
+  if (!action || typeof action !== 'object') return null;
+  const ownerProfileBinding = resolveActorObservableR244ProfileBinding(observation);
+  if (!ownerProfileBinding) return null;
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION, [action]
+  );
+  if (!binding || !binding.sourceResponseIdentity) return null;
+  if (binding.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity) {
+    return {
+      bindingStatus: 'stale',
+      category: 'uninspectable',
+      includesSolo: false,
+      includesTeam: false,
+      includesOther: false,
+      valueCount: 0
+    };
+  }
+  return binding.allowedModesObservation;
+}
+
 function deepFreezeSelectorInput(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -2285,6 +2319,18 @@ function cloneActorObservableLegalAction(action) {
     ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION,
       [safe, tokenDescriptorBinding]
+    );
+  }
+  // Keep the R422 page-mode observation on the same detached selector action.
+  // It remains private and is revalidated against the selector observation's
+  // exact response capability when a policy feature consumes it.
+  const allowedModesBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION, [action]
+  );
+  if (allowedModesBinding) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_ALLOWED_MODES_BY_ACTION,
+      [safe, allowedModesBinding]
     );
   }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
@@ -2667,6 +2713,7 @@ module.exports = {
   readCurrentViewerPrivateEffectState,
   readCurrentViewerSkillReadiness,
   readCurrentViewerTokenDescriptorObservations,
+  readCurrentViewerSkillAllowedModes,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
