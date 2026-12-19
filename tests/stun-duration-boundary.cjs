@@ -978,25 +978,22 @@ for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
     hp: 1000,
     poisonTurns: 1
   });
-  let throwDescriptor = true;
+  let throwPhaseDescriptor = true;
   const proxy = new Proxy(actor, {
     getOwnPropertyDescriptor(target, key) {
-      if (throwDescriptor) {
-        throwDescriptor = false;
-        throw new Error('owner-turn lifecycle descriptor failure');
+      if (key === 'dotOwnerStartTicksApplied' && throwPhaseDescriptor) {
+        throwPhaseDescriptor = false;
+        throw new Error('owner-turn lifecycle phase descriptor failure');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
 
   assert.throws(() => effects[failedEntryPoint](proxy), error =>
-    failedEntryPoint === 'advanceOwnerTurn'
-      ? error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
-        && error.field === 'id' && error.reason === 'reflection_failure'
-      : error?.code === 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID'
-        && error.field === 'dotOwnerStartTicksApplied'
-        && error.reason === 'reflection_failure',
-    failedEntryPoint + ' must preserve its established typed descriptor-failure contract');
+    error?.code === 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID'
+      && error.field === 'dotOwnerStartTicksApplied'
+      && error.reason === 'reflection_failure',
+    failedEntryPoint + ' must preserve the established typed phase-descriptor failure contract');
   const recoveryEntryPoint = failedEntryPoint === 'advanceOwnerTurn'
     ? 'tickStartOfOwnerTurn' : 'advanceOwnerTurn';
   assert.doesNotThrow(() => effects[recoveryEntryPoint](actor),
