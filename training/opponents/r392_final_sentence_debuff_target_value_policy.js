@@ -229,6 +229,18 @@ function r392CollectPreferredHandles(input, selectedHandle, rider) {
       }
     }
 
+    const plyPrototype = Object.getPrototypeOf(input);
+    const plyDescriptor = Object.getOwnPropertyDescriptor(input, 'ply');
+    let inputPlyPresent = false;
+    let inputPly = undefined;
+    if (plyDescriptor) {
+      if (plyPrototype !== Object.prototype && plyPrototype !== null
+          || plyDescriptor.enumerable !== true || !r392HasOwn(plyDescriptor, 'value')) return null;
+      readSet.push({ object: input, key: 'ply', prototype: plyPrototype, descriptor: plyDescriptor });
+      inputPlyPresent = true;
+      inputPly = plyDescriptor.value;
+    }
+
     if (!selectedHandleFound || skillRows.length === 0 || !r392ReadSetStillCurrent(readSet)) return null;
     const targetRows = Array.from(targetRowsByRef.values());
     const robustWinner = r392RobustCondemnWinner(targetRows, rider.maxDebuffStacks);
@@ -242,7 +254,8 @@ function r392CollectPreferredHandles(input, selectedHandle, rider) {
       preferredHandles,
       candidates,
       observation,
-      inputPly: r392OwnDataField(input, 'ply')
+      inputPlyPresent,
+      inputPly
     };
   } catch (_error) {
     return null;
@@ -276,7 +289,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
     Object.defineProperty(filteredInput, 'candidates', {
       value: filteredCandidates, enumerable: true, configurable: true, writable: true
     });
-    if (ranking.inputPly !== null) {
+    if (ranking.inputPlyPresent) {
       Object.defineProperty(filteredInput, 'ply', {
         value: ranking.inputPly, enumerable: true, configurable: true, writable: true
       });
