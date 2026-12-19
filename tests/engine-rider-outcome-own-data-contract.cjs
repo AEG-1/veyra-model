@@ -2299,7 +2299,9 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     rng: new api.triggers.RandomStream(55498),
     procConfig: [],
     combatants: [plain.attacker, plain.defender, plain.bystander],
-    resourceTransition: null,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    },
     riderOutcomes: {}
   });
 
@@ -2324,7 +2326,9 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     rng: new api.triggers.RandomStream(55498),
     procConfig: [],
     combatants: [source.attacker, source.defender, source.bystander],
-    resourceTransition: null,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    },
     riderOutcomes: {}
   });
 
