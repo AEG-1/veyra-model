@@ -1250,13 +1250,30 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
   const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+  // Bind the detached ledger to every caller-owned descriptor consumed while
+  // copying it. A later row callback must not be able to change an earlier
+  // protector identity/lifetime field and still publish a semantically valid
+  // but different ownership link.
+  const maxReadSetLength = 1 + lengthDescriptor.value * (ATTACKER_AEGIS_ROW_FIELDS.length + 1);
+  const readSet = new ENGINE_ARRAY_CONSTRUCTOR(maxReadSetLength);
+  let readSetCount = 0;
+  const remember = (owner, key, descriptor, label) => {
+    ENGINE_OBJECT_DEFINE_PROPERTY(readSet, ENGINE_STRING_CONSTRUCTOR(readSetCount), {
+      value: { owner, key, descriptor: descriptor || undefined, label },
+      enumerable: true, writable: false, configurable: false
+    });
+    readSetCount += 1;
+  };
+  remember(value, 'length', lengthDescriptor, field + '.length');
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const indexKey = ENGINE_STRING_CONSTRUCTOR(index);
     let slot;
     try {
-      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
+      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, indexKey);
     } catch (_reflectionError) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
     }
+    remember(value, indexKey, slot, field + '[' + index + ']');
     if (!slot || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_data_element_required', unitId);
     }
@@ -1276,17 +1293,16 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
     const row = ENGINE_OBJECT_CREATE(null);
     for (let fieldIndex = 0; fieldIndex < ATTACKER_AEGIS_ROW_FIELDS.length; fieldIndex += 1) {
       const key = ATTACKER_AEGIS_ROW_FIELDS[fieldIndex];
+      const label = field + '[' + index + '].' + key;
       let descriptor;
       try {
         descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
       } catch (_reflectionError) {
-        attackCombatantSnapshotFailure(
-          field + '[' + index + '].' + key, 'reflection_failure', unitId
-        );
+        attackCombatantSnapshotFailure(label, 'reflection_failure', unitId);
       }
-      // The descriptor callback above is caller-controlled. Recheck before
-      // performing even detached publication, so an intrinsic mutation is
-      // reported at the exact Aegis row boundary that triggered it.
+      remember(sourceRow, key, descriptor, label);
+      // The descriptor callback above is caller-controlled. Recheck the
+      // captured Engine realm at the exact Aegis row that invoked the callback.
       assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       if (!descriptor) {
         if (key === 'source') {
@@ -1295,18 +1311,40 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
           });
           continue;
         }
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'missing_required_field', unitId);
+        attackCombatantSnapshotFailure(label, 'missing_required_field', unitId);
       }
       if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+        attackCombatantSnapshotFailure(label, 'own_accessor', unitId);
       }
       ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
       });
     }
-    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
       value: ENGINE_OBJECT_FREEZE(row), enumerable: true, writable: true, configurable: true
     });
+  }
+
+  // Three alternating confirmations catch a one-shot Proxy callback that
+  // changes an earlier protectorId/lifetime field while a later row field is
+  // being read. Include original array identity, length, slots and optional
+  // absent fields so a changed ledger cannot be republished as another valid
+  // but different ownership relation.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSetCount; offset += 1) {
+      const entryIndex = reverse ? readSetCount - 1 - offset : offset;
+      const entry = readSet[entryIndex];
+      let actual;
+      try {
+        actual = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(entry.label, 'reflection_failure', unitId);
+      }
+      if (!sameAttackModifierOwnDescriptor(actual || undefined, entry.descriptor)) {
+        attackCombatantSnapshotFailure(entry.label, 'read_set_changed', unitId);
+      }
+    }
   }
   assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
   return ENGINE_OBJECT_FREEZE(rows);
