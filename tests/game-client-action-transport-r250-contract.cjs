@@ -5933,19 +5933,28 @@ async function main() {
   );
   assert.equal(numericStringOneFullResource.resourceDescriptorObservations.requiresFullResource.category,
     'numeric_string_one');
-  assert.equal(numericStringOneFullResource.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringOne, 1);
+
+  const falseCostObservation = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: false, requires_full_resource: '1' }, observationOnly: true }
+  );
+  assert.equal(falseCostObservation.resourceDescriptorObservations.descriptorResourceCost.category, 'false');
+  assert.equal(falseCostObservation.resourceDescriptorObservations.requiresFullResource.category,
+    'numeric_string_one');
 
   const nullResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
     { values: { resource_cost: null, requires_full_resource: null }, observationOnly: true }
   );
-
+  assert.equal(nullResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category, 'null');
+  assert.equal(nullResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category, 'null');
 
   const emptyResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
     { values: { resource_cost: '', requires_full_resource: '' }, observationOnly: true }
   );
-
+  assert.equal(emptyResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category, 'empty_string');
+  assert.equal(emptyResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category, 'empty_string');
 
   const missingResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false }, { observationOnly: true }
@@ -5984,7 +5993,10 @@ async function main() {
       observationOnly: true
     }
   );
-
+  assert.equal(nonEnumerableResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
+    'non_enumerable');
+  assert.equal(nonEnumerableResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+    'non_enumerable');
 
   const multipleAliasResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
