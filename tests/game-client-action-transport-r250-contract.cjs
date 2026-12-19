@@ -6211,8 +6211,11 @@ async function main() {
         advanced_resource: 0,
         advanced_resource_max: 100,
         advanced_resource_name: 'Rage',
-        role: 'Warrior',
-        advanced_class_name: 'Warrior',
+        // The observed Aegis event is cast by the current actor, so keep the
+        // simulator catalog pairing coherent; its missing own ledger is not a
+        // recipient, while other unprojected allies can have a foreign link.
+        role: slot === 1 ? 'Paladin' : 'Warrior',
+        advanced_class_name: slot === 1 ? 'Paladin' : 'Warrior',
         effects: []
       };
       enemies[String(slot)] = {
@@ -6366,7 +6369,13 @@ async function main() {
     let liveProviderCallCount = 0;
     const liveProviderBindings = [];
     let liveSubmitCalls = 0;
-    const liveResult = await actionTransport.runGameClientEngineTurn({
+    // The raw R244 input has three missing same-side ledgers (ally:3/4/5).
+    // With the living Paladin, those rows add the two-option protection envelope
+    // to the 240-world status/Aegis product. The 480-world product must be
+    // rejected wholesale at the shared 256-world bound, never prefix-truncated.
+    let missingLedgerSubmitCalls = 0;
+    const missingLedgerProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const missingLedgerResult = await actionTransport.runGameClientEngineTurn({
       payload: livePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -6378,6 +6387,73 @@ async function main() {
         gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
         }),
+      legalActionsProvider: (roster, actorId, context) =>
+        missingLedgerProvider(roster, actorId, context),
+      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...options, decisionModule: LiveHypothesisDecision
+      }),
+      chooseMove({ legalActions }) { return { chosenAction: legalActions[0] }; },
+      transport: {
+        async submit() {
+          missingLedgerSubmitCalls += 1;
+          throw new Error('the unprojected-ledger cap case must never submit');
+        }
+      }
+    });
+    assert.equal(missingLedgerResult.status, 'shadow_only');
+    assert.equal(missingLedgerResult.decision.liveHypothesisAnalysisStatus.status,
+      'no_actionable_hypothesis_worlds',
+      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation');
+    assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
+      'no partial prefix or misleading analysis may escape an over-budget envelope');
+    assert.equal(missingLedgerResult.submission.requestSent, false);
+    assert.equal(missingLedgerSubmitCalls, 0);
+
+    // The positive scoring fixture below supplies explicit own-data ledgers as
+    // synthetic Engine model state; it does not claim that R244 currently
+    // projects Aegis protection state from the page response. Use a distinct
+    // source-response object and update every supported match identity field:
+    // the R244 pre-callback registry is keyed by object identity and must never
+    // accept two different normalized snapshots for the same response object.
+    const modeledLedgerPayload = structuredClone(livePayload);
+    modeledLedgerPayload.season_match.id = 7002;
+    modeledLedgerPayload.match_id = 7002;
+    modeledLedgerPayload.match.match_id = 7002;
+    const liveResult = await actionTransport.runGameClientEngineTurn({
+      payload: modeledLedgerPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      // This is a separate, fully specified synthetic model-state case. It
+      // must use its own match/response identity rather than registering a
+      // different pre-callback roster under the raw-R244 missing-ledger key.
+      matchId: 7002,
+      lastLogId: 16,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) => {
+        const input = gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+        assert.equal(input.roster.every(unit =>
+          !Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')), true,
+        'the base R244 adapter remains honest about its missing Aegis ledger projection');
+        for (const unit of input.roster) {
+          // Keep the observed event recipient (ally:2) unprojected so its
+          // event-backed active/expired duration hypotheses remain available.
+          // Every other row receives only a synthetic explicit-empty ledger;
+          // this prevents unrelated unprojected recipient envelopes without
+          // converting the event recipient into a known-empty source ledger.
+          if (bridge.nativeIdToBattleKey[unit.id] === 'ally:2') continue;
+          Object.defineProperty(unit, 'aegisProtections', {
+            value: [], enumerable: true, writable: true, configurable: true
+          });
+        }
+        assert.equal(input.roster.find(unit =>
+          bridge.nativeIdToBattleKey[unit.id] === 'ally:2'
+        )?.aegisProtections, undefined,
+        'the observed Aegis event recipient remains unprojected for its own duration hypotheses');
+        return input;
+      },
       legalActionsProvider(roster, actorId, context) {
         liveCandidateArray = provider(roster, actorId, context);
         if (liveProviderCallCount === 0) liveBaselineCandidateArray = liveCandidateArray;
@@ -6430,15 +6506,18 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
       JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
-      'the real R250 consumer evaluates the complete 3 × 2 × 2 × 4 × 5 Aegis/Poison/Bleed/Burn product');
+      'the synthetic Engine-input fixture models every non-event-recipient ledger and preserves the event-backed recipient duration axis, yielding the complete 3 × 2 × 2 × 4 × 5 product within the 256-world bound');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
     assert.equal(Object.keys(liveScenarioGroups).length, 5,
-      'the complete response hypothesis set retains both Aegis dimensions and each of Poison, Bleed and Burn');
+      'the complete response hypothesis set retains Aegis duration/allocation and each of Poison, Bleed and Burn');
     const aegisAllocationGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
       groupId === 'aegis-redirect-overkill-allocation');
     assert.ok(aegisAllocationGroup,
       'the live Engine path must retain its independent Aegis allocation uncertainty');
+    assert.equal(Object.keys(liveScenarioGroups).some(groupId =>
+      groupId === 'aegis-unprojected-whole-roster-ledger-envelope'), false,
+    'the event recipient remains the only intentionally unprojected living ally; all other rows have synthetic explicit own-data ledgers so no foreign-recipient envelope is needed');
     assert.deepEqual(aegisAllocationGroup[1], [
       'cap_each_participant_at_available_hp',
       'redistribute_overflow_to_other_participant'
@@ -6477,7 +6556,7 @@ async function main() {
       ['Bleed', 'game-client:ally:2', [15]],
       ['Burn', 'game-client:ally:2', [16]],
       ['Poison', 'game-client:ally:2', [14]]
-    ], 'the finite product leaves status refresh/application clocks explicitly unmodeled');
+    ], 'the fully modeled synthetic Aegis input leaves unresolved status refresh/application clocks visible');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
       'enumerated_mechanics_only_unmodeled_states_remain');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.status,

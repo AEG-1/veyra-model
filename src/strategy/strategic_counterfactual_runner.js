@@ -17,6 +17,7 @@
  * provider.
  */
 const crypto = __nativeRequire("crypto");
+const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -854,6 +855,38 @@ function validateBloodFrenzyRetaliationOutcome(action, label = action.actionId |
   return true;
 }
 
+function attachRiderOutcomeFailureContext(error, roster, action, actor, target, phase) {
+  if (!error || error.code !== 'STRATEGY_RIDER_OUTCOMES_INVALID') return;
+  let actorIndex = -1;
+  let targetIndex = -1;
+  for (let index = 0; index < roster.length; index += 1) {
+    if (roster[index] === actor) actorIndex = index;
+    if (roster[index] === target) targetIndex = index;
+  }
+  const fields = [
+    ['actionPhase', phase],
+    ['actionSkill', typeof action.skill === 'string' ? action.skill : action.skill?.name],
+    ['actorIndex', actorIndex],
+    ['actorSide', actor.side],
+    ['actorClass', actor.class],
+    ['targetIndex', targetIndex]
+  ];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field[1] === undefined || field[1] === null) continue;
+    try {
+      R824_OBJECT_DEFINE_PROPERTY(error, field[0], {
+        value: field[1],
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    } catch (_diagnosticFailure) {
+      // Preserve the original typed Engine error if diagnostics cannot attach.
+    }
+  }
+}
+
 function validateActionPreview(roster, action, label = action.actionId || action.skill,
   { afterActionScenarioTransition = null } = {}) {
   if (afterActionScenarioTransition != null
@@ -996,18 +1029,24 @@ function validateActionPreview(roster, action, label = action.actionId || action
     throw new TypeError(`action ${label} cannot include modifiers in this scope`);
   }
   const tokenTransition = validateSkillTokenTransition(actor, action, skill);
-  const preview = resolveDeterministicAttackPreview({
-    attacker: actor,
-    defender: target,
-    skill: { name: skillName },
-    turnBonus: 1,
-    combatants: roster,
-    procConfig,
-    modifiers: {},
-    resourceTransition: action.resourceTransition ?? null,
-    riderOutcomes: action.riderOutcomes ?? {},
-    eventKey: `preflight:${label}`
-  });
+  let preview;
+  try {
+    preview = resolveDeterministicAttackPreview({
+      attacker: actor,
+      defender: target,
+      skill: { name: skillName },
+      turnBonus: 1,
+      combatants: roster,
+      procConfig,
+      modifiers: {},
+      resourceTransition: action.resourceTransition ?? null,
+      riderOutcomes: action.riderOutcomes ?? {},
+      eventKey: `preflight:${label}`
+    });
+  } catch (error) {
+    attachRiderOutcomeFailureContext(error, roster, action, actor, target, 'candidate_preflight');
+    throw error;
+  }
   if (preview.result?.uncertainty?.length) {
     throw new Error(`${skillName} has unresolved deterministic uncertainty: ${preview.result.uncertainty.join(', ')}`);
   }
@@ -2492,18 +2531,26 @@ function resolveAction(roster, action, eventId, traceEvents,
     : null;
   if (tokenLedger?.costPhase === 'before_action') executionActor.tokens -= tokenLedger.cost;
 
-  const preview = attackPreviewResolver({
-    attacker: executionActor,
-    defender: executionTarget,
-    skill: { name: action.skill },
-    turnBonus: 1,
-    combatants: executionRoster,
-    procConfig: validateProcConfig(action),
-    modifiers: {},
-    resourceTransition: action.resourceTransition ?? null,
-    riderOutcomes: action.riderOutcomes ?? {},
-    eventKey: eventId
-  });
+  let preview;
+  try {
+    preview = attackPreviewResolver({
+      attacker: executionActor,
+      defender: executionTarget,
+      skill: { name: action.skill },
+      turnBonus: 1,
+      combatants: executionRoster,
+      procConfig: validateProcConfig(action),
+      modifiers: {},
+      resourceTransition: action.resourceTransition ?? null,
+      riderOutcomes: action.riderOutcomes ?? {},
+      eventKey: eventId
+    });
+  } catch (error) {
+    attachRiderOutcomeFailureContext(
+      error, executionRoster, action, executionActor, executionTarget, 'selected_action_execution'
+    );
+    throw error;
+  }
   if (preview.result?.uncertainty?.length) {
     throw new Error(`deterministic action ${eventId} produced unresolved uncertainty: ${preview.result.uncertainty.join(', ')}`);
   }

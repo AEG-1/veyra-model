@@ -6725,20 +6725,30 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
     recipientOwnerTurnsRemaining: layer.recipientOwnerTurnsRemaining, expiryClock: layer.expiryClock };
 }
 
-function shieldLedgerInputFailure(unit, field, reason) {
+function shieldLedgerInputFailure(unit, field, reason, knownUnitId) {
   let unitId = null;
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
-    if (descriptor && effectsHasOwnProperty(descriptor, 'value')) {
-      const value = descriptor.value;
-      // Diagnostics must never coerce a caller-owned object identity. Primitive
-      // values are safe to stringify; invalid object identities remain opaque.
-      if (value == null) unitId = null;
-      else if (typeof value === 'string' || typeof value === 'number'
-          || typeof value === 'bigint' || typeof value === 'symbol'
-          || typeof value === 'boolean') unitId = String(value);
+  if (arguments.length >= 4) {
+    // Prefer the exact validated snapshot identity when a caller Proxy has
+    // already been inspected. Error reporting must not trigger another own
+    // descriptor trap after the source read set has failed validation.
+    if (knownUnitId == null) unitId = null;
+    else if (typeof knownUnitId === 'string' || typeof knownUnitId === 'number') {
+      unitId = EFFECTS_STRING_CONSTRUCTOR(knownUnitId);
     }
-  } catch (_reflectionError) {}
+  } else {
+    try {
+      const descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+      if (descriptor && effectsHasOwnProperty(descriptor, 'value')) {
+        const value = descriptor.value;
+        // Diagnostics must never coerce a caller-owned object identity. Primitive
+        // values are safe to stringify; invalid object identities remain opaque.
+        if (value == null) unitId = null;
+        else if (typeof value === 'string' || typeof value === 'number'
+            || typeof value === 'bigint' || typeof value === 'symbol'
+            || typeof value === 'boolean') unitId = EFFECTS_STRING_CONSTRUCTOR(value);
+      }
+    } catch (_reflectionError) {}
+  }
   const error = new TypeError('Shield ledger input must use own data properties');
   error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
   error.unitId = unitId;
@@ -6757,13 +6767,15 @@ function shieldGrantIdentityFailure(field) {
 }
 
 function normalizeShieldGrantIdentity(value, field) {
-  if (!((typeof value === 'string' && value.trim() !== '' && value !== 'undefined')
+  const validString = typeof value === 'string'
+    && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, value, []).length > 0
+    && value !== 'undefined';
+  if (!(validString
       || (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value)))) {
     shieldGrantIdentityFailure(field);
   }
-  return String(value);
+  return EFFECTS_STRING_CONSTRUCTOR(value);
 }
-
 function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
   const recipientId = normalizeShieldGrantIdentity(snapshotId, 'id');
   const resolvedApplierId = suppliedApplierId === undefined ? snapshotId : suppliedApplierId;
@@ -6902,7 +6914,43 @@ function snapshotCombatantIdentityState(unit) {
   return snapshot;
 }
 
-function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
+function shieldSourceDescriptorMatches(current, expected) {
+  if (current == null || expected == null) return current == null && expected == null;
+  const currentHasValue = effectsHasOwnProperty(current, 'value');
+  const expectedHasValue = effectsHasOwnProperty(expected, 'value');
+  if (currentHasValue !== expectedHasValue
+      || current.enumerable !== expected.enumerable
+      || current.configurable !== expected.configurable) return false;
+  if (currentHasValue) {
+    return current.writable === expected.writable
+      && EFFECTS_OBJECT_IS(current.value, expected.value);
+  }
+  return EFFECTS_OBJECT_IS(current.get, expected.get)
+    && EFFECTS_OBJECT_IS(current.set, expected.set);
+}
+
+function assertShieldLedgerSourceStable(unit, sourceReadSet, knownUnitId = undefined) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
+      const index = reverse ? sourceReadSet.length - 1 - offset : offset;
+      const entry = sourceReadSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
+      } catch (_reflectionError) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed', knownUnitId);
+      }
+      if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot', knownUnitId);
+      }
+    }
+  }
+}
+
+function validateCompleteShieldLedgerState(unit, {
+  deferReviveOverlap = false, verifyIdentityStability = false
+} = {}) {
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
@@ -6922,6 +6970,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
 
   const snapshot = Object.create(null);
+  const sourceReadSet = [];
   const ledgerFields = [
     'oathShieldLayer',
     'manaShieldLayer',
@@ -6947,8 +6996,17 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, field);
       } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, field, 'reflection_failure');
+        shieldLedgerInputFailure(unit, field, 'reflection_failure', identityDescriptor.value);
       }
+    }
+    // Preserve the established one-read identity contract for older
+    // Divine Barrier consumers. Only the three legacy self-attributed support
+    // grants opt into post-snapshot ID verification.
+    if (field !== 'id' || verifyIdentityStability) {
+      effectsAppendArrayValue(sourceReadSet, {
+        field,
+        descriptor: descriptor || null
+      });
     }
     if (!descriptor) {
       // Required shield ledgers/counters are deliberately left absent so their
@@ -6963,7 +7021,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       continue;
     }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
-      shieldLedgerInputFailure(unit, field, 'own_accessor');
+      shieldLedgerInputFailure(unit, field, 'own_accessor', identityDescriptor.value);
     }
     const value = ledgerFields.includes(field)
       ? snapshotShieldLedgerRecord(descriptor.value, field)
@@ -7002,29 +7060,40 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   }
   validateRadiantGuardSacredOathBundleState(ledgerSnapshot, { allowAbsent: false });
   validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: false });
+  const inspectedLedger = inspectShieldLedger(ledgerSnapshot);
+
+  // Nested layer snapshots and scalar fields must remain one coherent
+  // recipient snapshot before the detached ledger is used for a grant.
+  assertShieldLedgerSourceStable(unit, sourceReadSet, snapshot.id);
   return {
-    ...inspectShieldLedger(ledgerSnapshot),
+    ...inspectedLedger,
     reviveShieldAmount,
     reviveShieldTurns,
-    sourceSnapshot: ledgerSnapshot
+    sourceSnapshot: ledgerSnapshot,
+    sourceReadSet
   };
 }
 
-function assertShieldGrantWriteDestinations(owner, fields) {
+function assertShieldGrantWriteDestinations(owner, fields, shieldLedger = null) {
   for (const field of fields) {
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(owner, field);
     } catch (_reflectionError) {
-      shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure');
+      shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure', shieldLedger?.sourceSnapshot?.id);
     }
-    if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing');
+    if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing', shieldLedger?.sourceSnapshot?.id);
     if (!effectsHasOwnProperty(descriptor, 'value')) {
-      shieldLedgerInputFailure(owner, field, 'write_target_accessor');
+      shieldLedgerInputFailure(owner, field, 'write_target_accessor', shieldLedger?.sourceSnapshot?.id);
     }
     if (descriptor.writable !== true) {
-      shieldLedgerInputFailure(owner, field, 'write_target_not_writable');
+      shieldLedgerInputFailure(owner, field, 'write_target_not_writable', shieldLedger?.sourceSnapshot?.id);
     }
+  }
+  // Destination descriptor traps run after the readiness snapshot. Reconfirm
+  // the complete source read set after those callbacks and before any writes.
+  if (shieldLedger && shieldLedger.sourceReadSet) {
+    assertShieldLedgerSourceStable(owner, shieldLedger.sourceReadSet, shieldLedger.sourceSnapshot.id);
   }
   return true;
 }
@@ -7083,7 +7152,7 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
     recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start'
   };
-  assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
+  assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer'], shieldLedger);
   recipient.shield = amount;
   recipient.divineBarrierLayer = layer;
   return { shieldAdded: amount, shieldAfter: amount,
@@ -7166,6 +7235,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   }
   const plans = recipients.map((recipient, index) => ({
     recipient,
+    shieldLedger: recipientStates[index],
     snapshot: snapshots[index],
     ownerTurns: recipientIds[index] === applierId ? 1 : 2,
     layer: {
@@ -7176,8 +7246,19 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
       expiryClock: 'recipient_owner_turn_start'
     }
   }));
-  for (const { recipient } of plans) {
-    assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
+  for (const { recipient, shieldLedger } of plans) {
+    assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer'], shieldLedger);
+  }
+  // A later recipient's Proxy descriptor callback can mutate an earlier row
+  // after that row's individual destination preflight. Reconfirm all rows as
+  // a batch after every destination has been inspected and before any writes.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < plans.length; offset += 1) {
+      const index = reverse ? plans.length - 1 - offset : offset;
+      const plan = plans[index];
+      assertShieldLedgerSourceStable(plan.recipient, plan.shieldLedger.sourceReadSet);
+    }
   }
   for (const { recipient, layer } of plans) {
     recipient.shield = amount;
@@ -7312,7 +7393,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
   const amount = runicMomentumShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer'], shieldLedger);
   owner.shield = amount;
   owner.runicMomentumLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount,
@@ -7418,7 +7499,7 @@ function applyRuneboundSlashShield(owner, targetDamageDealt, {
   const amount = runeboundSlashShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer'], shieldLedger);
   owner.shield = amount;
   owner.runeboundSlashLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount, targetDamageDealt,
@@ -7486,7 +7567,7 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
   // A composite grant updates two coupled destinations. Validate both
   // before the aggregate write so a rejected source-layer destination cannot
   // leave the owner with a shield that has no matching source ledger.
-  assertShieldGrantWriteDestinations(owner, ['shield', 'coGrantShieldBundle']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'coGrantShieldBundle'], existing);
   owner.shield = total;
   owner.coGrantShieldBundle = bundle;
   return {
@@ -7633,28 +7714,35 @@ function sacredOathShieldAmount(maxHP) {
   return jsRound(maxHP * 0.18);
 }
 
-function applyRadiantGuardShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Radiant Guard');
-  const amount = radiantGuardShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
+    error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Radiant Guard');
+  const amount = radiantGuardShieldAmount(snapshot.maxHP);
   if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Radiant Guard 12% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardShieldLayer'], shieldLedger);
   owner.shield = amount;
   owner.radiantGuardShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.12,
-    applierId: String(applierId), expiryClock: 'recipient_owner_turn_start' };
+    applierId: identity.applierId, expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), rate: 0.12, base: owner.maxHP,
+    recipientId: identity.recipientId, rate: 0.12, base: snapshot.maxHP,
     expiryClock: 'recipient_owner_turn_start', layer: { ...owner.radiantGuardShieldLayer } };
 }
-
 function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
   const state = validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
@@ -7685,40 +7773,54 @@ function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
     expiryClock: 'recipient_owner_turn_start' };
 }
 
-function applySacredOathShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Sacred Oath');
-  const amount = sacredOathShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
+    error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Sacred Oath');
+  const amount = sacredOathShieldAmount(snapshot.maxHP);
   if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Sacred Oath 18% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
+  assertShieldGrantWriteDestinations(owner, ['shield', 'sacredOathShieldLayer'], shieldLedger);
   owner.shield = amount;
   owner.sacredOathShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.18,
-    applierId: String(applierId), recipientOwnerTurnsRemaining: 1,
+    applierId: identity.applierId, recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), rate: 0.18, base: owner.maxHP,
+    recipientId: identity.recipientId, rate: 0.18, base: snapshot.maxHP,
     recipientOwnerTurnsRemaining: 1, expiryClock: 'recipient_owner_turn_start',
     layer: { ...owner.sacredOathShieldLayer } };
 }
-
-function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Radiant Guard/Sacred Oath');
-  const radiant = radiantGuardShieldAmount(owner.maxHP);
-  const sacred = sacredOathShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
+    error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Radiant Guard/Sacred Oath');
+  const radiant = radiantGuardShieldAmount(snapshot.maxHP);
+  const sacred = sacredOathShieldAmount(snapshot.maxHP);
   if (!(radiant > 0 && sacred > 0) || !EFFECTS_NUMBER_IS_INTEGER(radiant) || !EFFECTS_NUMBER_IS_INTEGER(sacred)) {
     const error = new RangeError('Radiant Guard/Sacred Oath components must each produce a positive integer grant');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_AMOUNT_UNRESOLVED'; throw error;
@@ -7728,17 +7830,17 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, conne
     { source: 'sacred_oath', rate: 0.18, granted: sacred }
   ];
   const amount = radiant + sacred;
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardSacredOathBundle'], shieldLedger);
   owner.shield = amount;
   owner.radiantGuardSacredOathBundle = { remaining: amount, grantedTotal: amount,
-    applierId: String(applierId), components, componentAllocation: 'unresolved',
+    applierId: identity.applierId, components, componentAllocation: 'unresolved',
     expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted_as_composite_bundle', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), components, componentAllocation: 'unresolved',
+    recipientId: identity.recipientId, components, componentAllocation: 'unresolved',
     expiryClock: 'recipient_owner_turn_start',
     bundle: { ...owner.radiantGuardSacredOathBundle, components: components.map(component => ({ ...component })) } };
 }
-
 function expireSacredOathAtOwnerTurnStart(unit) {
   const state = validateSacredOathShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
