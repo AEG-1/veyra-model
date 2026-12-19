@@ -7182,12 +7182,16 @@ function assertManaShieldAbsorptionResolvable(unit, state = validateManaShieldLa
 // A Native Stun skip finalizes its owner turn inside prepareActorTurn().
 // Reuse the same residual-expiry diagnostic before that path commits any
 // owner-start clocks or consumes Stun; advanceOwnerTurn() calls this too.
-function assertManaShieldResidualExpiryResolved(unit, state, policy = null) {
+function assertManaShieldResidualExpiryResolved(unitId, state, policy = null) {
   if (state && state.turnsRemaining === 1 && state.remaining > SHIELD_EPSILON
       && policy === null) {
-    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
+    const safeUnitId = unitId == null ? null
+      : (typeof unitId === 'string' || typeof unitId === 'number'
+        || typeof unitId === 'bigint' || typeof unitId === 'boolean')
+        ? EFFECTS_STRING_CONSTRUCTOR(unitId) : null;
+    const error = new Error(`${safeUnitId === null ? 'unit' : safeUnitId} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
     error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED';
-    error.unitId = unit.id;
+    error.unitId = safeUnitId;
     error.manaShieldRemaining = state.remaining;
     throw error;
   }
@@ -11455,7 +11459,7 @@ function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
-  assertManaShieldResidualExpiryResolved(unit, mana, manaShieldResidualExpiryPolicy);
+  assertManaShieldResidualExpiryResolved(shieldLedger.unitId, mana, manaShieldResidualExpiryPolicy);
 
   const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
     unit, shieldLedger, oath, mana, reviveShieldState, {
