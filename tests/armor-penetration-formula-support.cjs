@@ -10,7 +10,8 @@ const {
   armorChannels,
   deterministicDamage,
   makeUnitProfile,
-  resolveCrit
+  resolveCrit,
+  assertFiniteTree
 } = require('../src/core/combat_math.js');
 
 const HISTORICAL_ARMOR_FIELDS = [
@@ -305,5 +306,14 @@ assert.ok(poisonedProfileFailure instanceof TypeError,
 assert.equal(poisonedProfileFailure.message,
   'Invalid non-negative unit stat: attackCore',
   'unit profile validation must use the captured finite predicate');
+let poisonedTreeFailure = null;
+try {
+  assertFiniteTree({ stages: { damage: Infinity } });
+} catch (error) {
+  poisonedTreeFailure = error;
+}
+assert.ok(poisonedTreeFailure instanceof TypeError,
+  'generic finite-tree validation must also use the captured finite predicate');
+assert.equal(poisonedTreeFailure.message, 'Non-finite value at root.stages.damage');
 
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
