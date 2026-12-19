@@ -69,9 +69,9 @@ function battlePayload() {
   };
 }
 
-function normalize(payload) {
+function normalize(payload, pageUserId = 'u-1') {
   return gameClientState.normalizeGameClientBattleState(payload, {
-    pageUserId: 'u-1',
+    pageUserId,
     myBattleSide: 'ally'
   });
 }
@@ -521,7 +521,10 @@ function coercionSentinel(counter, label) {
       lastLogId: 12,
       actorBindingStatus: 'verified_current_viewer_turn',
       actorUnitKey: 'ally:1',
-      actorSide: 'ally'
+      actorSide: 'ally',
+      rosterUserIdSourcePath: 'teams.ally.players_by_num.1.user_id',
+      rosterUserIdSourceState: 'nonempty_string',
+      rosterUserIdMatchesPageUserId: true
     },
     tokenBalance: {
       sourcePath: 'me.tokens',
@@ -558,6 +561,81 @@ function coercionSentinel(counter, label) {
   assert.equal(actor.sourceFieldStates.advanced_resource, 'number_positive');
 }
 
+// Current-client roster identity is an additional same-response consistency
+// check. It is optional for old/partial responses, but an explicit owner value
+// must agree with me.user_id and turn.user_id using strict page-ID equality.
+{
+  const payload = battlePayload();
+  payload.me.user_id = 42;
+  payload.turn.user_id = 42;
+  payload.teams.ally.players_by_num['1'].user_id = 42;
+  const normalized = normalize(payload, 42);
+  assert.equal(normalized.decision.isViewerTurn, true);
+  assert.equal(normalized.decision.canSubmitServerRequest, true);
+  assert.deepEqual(normalized.decision.currentTurnRowUserId, {
+    sourcePath: 'teams.ally.players_by_num.1.user_id',
+    sourceState: 'number_positive',
+    matchesPageUserId: true
+  });
+  assert.equal(
+    normalized.clientActionCandidates[0].clientInputEvidence.responseBinding.rosterUserIdMatchesPageUserId,
+    true
+  );
+}
+
+{
+  const payload = battlePayload();
+  payload.me.user_id = 42;
+  payload.turn.user_id = 42;
+  payload.teams.ally.players_by_num['1'].user_id = '42';
+  const normalized = normalize(payload, 42);
+  assert.equal(normalized.decision.isViewerTurn, false,
+    'text-identical numeric/string owner IDs are not one same-response account binding');
+  assert.equal(normalized.decision.canSubmitServerRequest, false);
+  assert.equal(normalized.decision.requestBlockReason, 'turn_roster_user_id_mismatch');
+  assert.deepEqual(normalized.decision.currentTurnRowUserId, {
+    sourcePath: 'teams.ally.players_by_num.1.user_id',
+    sourceState: 'nonempty_string',
+    matchesPageUserId: false
+  });
+  const binding = normalized.clientActionCandidates[0].clientInputEvidence.responseBinding;
+  assert.equal(binding.actorBindingStatus, 'not_verified_current_viewer_turn');
+  assert.equal(binding.actorUnitKey, null);
+  assert.equal(binding.rosterUserIdMatchesPageUserId, false);
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized), null);
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(normalized), null);
+}
+
+for (const userIdState of ['absent', 'null', 'undefined']) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  if (userIdState === 'absent') delete row.user_id;
+  else row.user_id = userIdState === 'null' ? null : undefined;
+  const normalized = normalize(payload);
+  assert.equal(normalized.decision.isViewerTurn, true,
+    userIdState + ' roster user_id remains unavailable, not an invented contradiction');
+  assert.equal(normalized.decision.currentTurnRowUserId.matchesPageUserId, null);
+  assert.equal(normalized.decision.currentTurnRowUserId.sourceState, userIdState);
+  assert.equal(normalized.decision.canSubmitServerRequest, true);
+}
+
+// Descriptor-only read of the selected row owner: an accessor is rejected
+// without executing caller code while the current-viewer identity is checked.
+{
+  const payload = battlePayload();
+  let getterCalls = 0;
+  Object.defineProperty(payload.teams.ally.players_by_num['1'], 'user_id', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 'u-1'; }
+  });
+  assert.throws(() => normalize(payload), error =>
+    error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
+      && error.path === 'teams.ally.players_by_num.1.user_id'
+      && error.valueType === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
 // Only the page panel that consumes Advanced Resource gets those inputs
 // attached to its affordance. Heal-grid candidates still carry the global
 // viewer token precheck, but do not claim to consume the attack-panel meter gate.
@@ -588,7 +666,10 @@ function coercionSentinel(counter, label) {
       lastLogId: 12,
       actorBindingStatus: 'verified_current_viewer_turn',
       actorUnitKey: 'ally:1',
-      actorSide: 'ally'
+      actorSide: 'ally',
+      rosterUserIdSourcePath: 'teams.ally.players_by_num.1.user_id',
+      rosterUserIdSourceState: 'nonempty_string',
+      rosterUserIdMatchesPageUserId: true
     },
     tokenBalance: {
       sourcePath: 'me.tokens',
