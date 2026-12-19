@@ -615,14 +615,31 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
 
   let scaleCategory = 'uninspectable';
   let maxHp = null;
+  let engineScaleCategory = 'uninspectable';
+  let engineMaxHp = null;
   let profileState = 'missing';
   let profileProvenance = 'missing';
   let channels = null;
   if (actorCapture.status === 'data') {
     const publicField = policyReadOwnDataField(actorCapture.actor, 'public');
-    const engineMaxHp = publicField.status === 'data'
+    const engineScaleField = publicField.status === 'data'
       ? policyReadOwnDataField(publicField.value, 'maxHP')
       : { status: publicField.status, value: undefined };
+    if (engineScaleField.status === 'data'
+        && typeof engineScaleField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(engineScaleField.value)
+        && engineScaleField.value > 0) {
+      engineMaxHp = engineScaleField.value;
+      engineScaleCategory = 'known';
+    } else if (engineScaleField.status === 'missing') {
+      engineScaleCategory = 'missing';
+    } else if (engineScaleField.status === 'data' && engineScaleField.value === null) {
+      engineScaleCategory = 'null';
+    } else if (engineScaleField.status === 'data') {
+      engineScaleCategory = 'malformed';
+    } else {
+      engineScaleCategory = 'uninspectable';
+    }
     const profileField = policyReadOwnDataField(actorCapture.actor, 'actorPrivateProfile');
     if (profileField.status === 'data') {
       const schemaField = policyReadOwnDataField(profileField.value, 'schema');
@@ -756,11 +773,17 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
       }
     }
 
-    const normalizedValue = category === 'known' && scaleCategory === 'known'
+    const sourceValue = category === 'known'
+        && scaleCategory === 'known'
+        && (channelProvenanceClass === 'r244'
+          || channelProvenanceClass === 'source_field_state')
       ? channelValue / maxHp : 0;
-    const sourceValue = (channelProvenanceClass === 'r244'
-        || channelProvenanceClass === 'source_field_state') ? normalizedValue : 0;
-    const engineValue = channelProvenanceClass === 'engine_state' ? normalizedValue : 0;
+    // Engine/simulator projections use only the strict R455 public maxHP.
+    // They never borrow the R244 source scale, even when both happen to match.
+    const engineValue = category === 'known'
+        && engineScaleCategory === 'known'
+        && channelProvenanceClass === 'engine_state'
+      ? channelValue / engineMaxHp : 0;
     const prefix = 'actorPrivateR244_' + spec.engineField;
     features[prefix + 'SourceFractionOfMaxHP'] = sourceValue;
     features[prefix + 'EngineFractionOfMaxHP'] = engineValue;
