@@ -304,8 +304,8 @@ function assertMechanicError(fn, field, reason) {
       && error.reason === 'source_changed_during_snapshot',
     'the optional evadeChance callback must not rewrite the separately-read defender resource'
   );
-  assert.equal(evadeDescriptorCalls, 8,
-    'resource mutation occurs during the optional evadeChance descriptor read');
+  assert.equal(evadeDescriptorCalls, 9,
+    'the eighth evadeChance descriptor read mutates resource and the next read confirms the snapshot');
   assert.equal(defender.resource, originalResource + 1,
     'the caller mutation is preserved while the forecast rejects the mixed read set');
 }
@@ -345,8 +345,8 @@ function assertMechanicError(fn, field, reason) {
       && error.reason === 'source_changed_during_snapshot',
     'the optional resource callback must not rewrite the earlier evadeChance read'
   );
-  assert.equal(resourceDescriptorCalls, 11,
-    'evadeChance mutation occurs during the optional defender resource descriptor read');
+  assert.equal(resourceDescriptorCalls, 12,
+    'the eleventh resource descriptor read mutates evadeChance and the next read confirms the snapshot');
   assert.equal(defender.evadeChance, originalEvadeChance + 0.1,
     'the caller mutation is preserved while the forecast rejects the mixed read set');
 }
