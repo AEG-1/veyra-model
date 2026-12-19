@@ -778,9 +778,15 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
       assert.equal(reviveEvent.reviveTransition.reviveShieldAmount,
         Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
+      const revivedBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === expectedReviveTargetId);
       const revivedAfter = reviveEvent.stateAfterSnapshot.find(unit =>
         String(unit.id) === expectedReviveTargetId);
       assert.equal(revivedAfter.alive, true);
+      assert.equal(revivedAfter.resource, revivedBefore.resource,
+        'Revive preserves the recipient current resource for its next natural initiative slot');
+      assert.equal(revivedAfter.resourceMax, revivedBefore.resourceMax,
+        'Revive preserves the recipient resource maximum through the native transition');
       assert.equal(revivedAfter.hp, reviveEvent.reviveTransition.hpAfter);
       assert.equal(revivedAfter.reviveShieldAmount, reviveEvent.reviveTransition.reviveShieldAmount);
       assert.equal(revivedAfter.reviveShieldTurns, 1);
