@@ -2000,6 +2000,7 @@ try {
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
   const makePublicUnit = (id, side, overrides = {}) => {
     const values = {
       hp: 80, maxHP: 100, alive: true, shield: 20,
@@ -3519,6 +3520,59 @@ try {
       ply: 1
     }).observation;
   }
+  function makeSourceBoundR244TrainingObservation(attackCore) {
+    const payload = {
+      ok: true,
+      match_id: 7001,
+      match: { match_id: 7001, turn_no: 4, ended: false },
+      me: {
+        user_id: 'u-1', in_match: true, alive: true,
+        skills: [{ id: 'live-skill-1', name: 'Slash', target: 'enemy',
+          cost: 0, resource_cost: 0, requires_full_resource: 0 }]
+      },
+      turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+      teams: {
+        ally: { players_by_num: { '1': {
+          key: 'ally:1', user_id: 'u-1', alive: true, hp: 80, hp_max: 100,
+          tokens: 30, tokens_max: 40, advanced_resource: 20,
+          advanced_resource_max: 100, advanced_class_name: 'Warrior',
+          advanced_resource_name: 'Rage', effects: [],
+          attack_core_effective: attackCore, equipment_attack: 20,
+          pet_attack_contribution: 5, defense_core_effective: 100,
+          equipment_defense: 10, pet_defense_contribution: 4,
+          pet_defense_raw_total: 2
+        } } },
+        enemy: { players_by_num: { '1': {
+          key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100,
+          tokens: 20, tokens_max: 40, advanced_resource: 0,
+          advanced_resource_max: 100, advanced_class_name: 'Mage',
+          advanced_resource_name: 'Mana', effects: []
+        } } }
+      },
+      last_log_id: 12,
+      new_logs: []
+    };
+    const engineInput = GameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: engineInput.roster,
+      actorId: engineInput.actorId,
+      legalActions: [{
+        actorId: engineInput.actorId,
+        targetId: enemy.id,
+        skill: 'Slash',
+        kind: 'attack',
+        targetCount: 1,
+        targets: [enemy.id]
+      }],
+      perspectiveSide: 'ally',
+      ply: 1
+    });
+    return selectorInput.observation;
+  }
+
   let r244AccessorCalls = 0;
   const r244AttackCandidate = {
     skill: 'Slash', kind: 'attack', target: 'enemy:1', targets: ['enemy:1'], targetCount: 1
@@ -3739,8 +3793,12 @@ try {
   // The very same extended provider schema is trainable/evaluable through the
   // existing paired action-value pipeline; no WPR/public feature registry is
   // modified and no static R455 coefficients are rewritten.
-  function ownerPrivateTrainingRow(cluster, attackCore) {
-    const observation = makeR244Observation({ attackCore: { value: attackCore } }, { omitProfile: true });
+  function ownerPrivateTrainingRow(cluster, attackCore, provenance = 'source_field_state') {
+    const observation = provenance === 'r244'
+      ? makeSourceBoundR244TrainingObservation(attackCore)
+      : makeR244Observation({ attackCore: { value: attackCore } }, {
+        omitProfile: true, omitSourceLedger: provenance === 'engine_state'
+      });
     const attackFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244AttackCandidate
     );
@@ -3763,12 +3821,15 @@ try {
     }));
     return row;
   }
+  // This is schema/trainability coverage only, not evidence of model lift:
+  // paired held-out baseline/ablation evaluation is still required before use.
   const r244TrainingRows = [
-    ownerPrivateTrainingRow('r244-private-train-1', 80),
-    ownerPrivateTrainingRow('r244-private-train-2', 100),
-    ownerPrivateTrainingRow('r244-private-train-3', 120),
-    ownerPrivateTrainingRow('r244-private-train-4', 400),
-    ownerPrivateTrainingRow('r244-private-train-5', 500)
+    ownerPrivateTrainingRow('r244-private-train-1', 80, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-train-2', 100, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-train-3', 120, 'r244'),
+    ownerPrivateTrainingRow('r244-private-train-4', 400, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-train-5', 500, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-train-6', 450, 'r244')
   ];
   const r244Model = Learning.trainActionValueModel({
     rows: r244TrainingRows,
@@ -3781,9 +3842,20 @@ try {
   });
   assert.deepEqual(r244Model.featureNames.slice().sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  const trainedProvenanceClasses = new Set(r244TrainingRows.flatMap(row =>
+    row.actions.map(action => [
+      action.features.actorPrivateR244_attackCoreProvenanceR244,
+      action.features.actorPrivateR244_attackCoreProvenanceSourceFieldState,
+      action.features.actorPrivateR244_attackCoreProvenanceEngineState
+    ].findIndex(value => value === 1)
+    )
+  ));
+  assert.deepEqual([...trainedProvenanceClasses].sort(), [0, 1, 2],
+    'the train input includes exact R244, source-field-ledger and simulator provenance families');
   const r244EvaluationRows = [
-    ownerPrivateTrainingRow('r244-private-eval-1', 90),
-    ownerPrivateTrainingRow('r244-private-eval-2', 450)
+    ownerPrivateTrainingRow('r244-private-eval-1', 90, 'source_field_state'),
+    ownerPrivateTrainingRow('r244-private-eval-2', 450, 'engine_state'),
+    ownerPrivateTrainingRow('r244-private-eval-3', 300, 'r244')
   ];
   const r244Evaluation = Learning.evaluateActionPolicy({
     model: r244Model,
