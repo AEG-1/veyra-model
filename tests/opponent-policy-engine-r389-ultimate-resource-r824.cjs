@@ -147,7 +147,9 @@ function legalActionsProvider(roster, currentActorId) {
     .map(unit => makeExcludedUnit(unit, actor));
 
   const activeSkills = String(actor.id) === RESPONDER_ID
-    ? ['Power Slash', 'Sanctified Verdict'] : ['Slash'];
+    ? (actor.resource === actor.resourceMax && actor.resourceMax === 100
+      ? ['Power Slash', 'Sanctified Verdict'] : ['Power Slash'])
+    : ['Slash'];
   const declaredSkillNames = declaredSkills(actor.class);
   const activeSkillSet = new Set(activeSkills);
   const excludedSkills = declaredSkillNames
@@ -172,6 +174,15 @@ function legalActionsProvider(roster, currentActorId) {
       if (skill.cost > 0) {
         action.tokenTransition = makeTokenTransition(actor, skill);
         action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      if (skillName === 'Sanctified Verdict') {
+        action.resourceTransition = {
+          gain: 25,
+          max: 100,
+          consumeAtMax: true,
+          gainOnlyIfAlive: true
+        };
+        action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
       }
       actions.push(action);
     }
