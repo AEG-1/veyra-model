@@ -225,6 +225,61 @@ function assertMechanicError(fn, field, reason) {
   );
 }
 
+// The defender's optional-source Proxy callback must not poison the Array/Map
+// operations used later by cloneRosterGraph and the attack preview.
+{
+  const attacker = makeUnit('attacker-before-poisoned-forecast', 'ally');
+  const target = makeUnit('defender-proxy-poisons-forecast-intrinsics', 'enemy');
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDefineProperty = Object.defineProperty;
+  const originalArrayMapDescriptor =
+    originalGetOwnPropertyDescriptor(Array.prototype, 'map');
+  const originalMapGetDescriptor =
+    originalGetOwnPropertyDescriptor(Map.prototype, 'get');
+  let evadeDescriptorTrapCalls = 0;
+  let poisonedArrayMapCalls = 0;
+  let poisonedMapGetCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'evadeChance') {
+        evadeDescriptorTrapCalls += 1;
+        originalDefineProperty(Array.prototype, 'map', {
+          ...originalArrayMapDescriptor,
+          value() {
+            poisonedArrayMapCalls += 1;
+            throw new Error('replacement Array.prototype.map must never run');
+          }
+        });
+        originalDefineProperty(Map.prototype, 'get', {
+          ...originalMapGetDescriptor,
+          value() {
+            poisonedMapGetCalls += 1;
+            throw new Error('replacement Map.prototype.get must never run');
+          }
+        });
+      }
+      return originalGetOwnPropertyDescriptor(inner, field);
+    }
+  });
+
+  try {
+    assert.throws(
+      () => preview(attacker, proxy),
+      error => error?.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED',
+      'a defender source callback that poisons downstream clone intrinsics must fail closed'
+    );
+    assert.equal(evadeDescriptorTrapCalls, 1,
+      'the exact attack preview must inspect optional evadeChance through the caller Proxy');
+    assert.equal(poisonedArrayMapCalls, 0,
+      'cloneRosterGraph must not call a replacement Array.prototype.map');
+    assert.equal(poisonedMapGetCalls, 0,
+      'cloneRosterGraph must not call a replacement Map.prototype.get');
+  } finally {
+    originalDefineProperty(Array.prototype, 'map', originalArrayMapDescriptor);
+    originalDefineProperty(Map.prototype, 'get', originalMapGetDescriptor);
+  }
+}
+
 {
   const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-without-attack-channels', 'enemy');
