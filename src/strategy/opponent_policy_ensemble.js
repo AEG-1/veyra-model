@@ -972,6 +972,7 @@ const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1
 const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
 const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v2';
 const R390_NOMINAL_BASE_HEAL_TARGET_RULE = 'highest_nominal_base_heal';
+const R391_APPLIED_HEAL_POLICY_VERSION = GameAI.R391_APPLIED_HEAL_POLICY_VERSION;
 
 function normalizeR380SupportProfile(profile, label) {
   const normalized = snapshotR376ActorProfile(profile, label);
@@ -1128,6 +1129,32 @@ function createR390NominalBaseHealValuePolicyDescriptor(options = {}) {
   });
 }
 
+
+/**
+ * Expose the maintained Engine-applied-Heal response policy through the
+ * versioned R824 ensemble factory. The shared GameAI implementation owns all
+ * target scoring and unknown-state handling; this adapter only applies the
+ * ensemble's bounded option snapshot and pinned policy identity.
+ */
+function createR391AppliedHealValuePolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'profiles', 'defaultProfile', 'configuration', 'seed']), 'R391');
+  const id = requiredText(supplied.id, 'R391 descriptor id');
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {};
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R391 profiles, defaultProfile and configuration must be objects');
+  }
+  return GameAI.createR391AppliedHealValuePolicyDescriptor({
+    id,
+    version: R391_APPLIED_HEAL_POLICY_VERSION,
+    seed: supplied.seed ?? 39101,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
 
 const R381_TOKEN_CONSERVATION_POLICY_VERSION = 'r381-token-conservation-v1';
 
@@ -4186,6 +4213,7 @@ module.exports = Object.freeze({
   DECISION_POINT_SCHEMA,
   createR380SupportTriagePolicyDescriptor,
   createR390NominalBaseHealValuePolicyDescriptor,
+  createR391AppliedHealValuePolicyDescriptor,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
