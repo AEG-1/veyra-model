@@ -36,6 +36,8 @@ const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
+const ENGINE_ARRAY_CONSTRUCTOR = Array;
+const ENGINE_STRING_CONSTRUCTOR = String;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
@@ -907,11 +909,11 @@ const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
 ]);
 
 function combatDamageStatInputFailure(role, field, reason) {
-  const error = new TypeError('Combatant damage stat input is not valid own numeric data');
-  error.code = 'STRATEGY_COMBAT_STAT_INPUT_INVALID';
-  error.role = role;
-  error.field = field;
-  error.reason = reason;
+  const error = new ENGINE_TYPE_ERROR('Combatant damage stat input is not valid own numeric data');
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_COMBAT_STAT_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'role', { value: role, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'field', { value: field, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'reason', { value: reason, enumerable: true, writable: true, configurable: true });
   throw error;
 }
 
@@ -1052,6 +1054,7 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
       combatDamageStatInputFailure(role, field, 'source_changed');
     }
   }
+  assertAttackSnapshotIntrinsicsUnchanged('combatant.' + role);
   return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
@@ -1091,65 +1094,74 @@ const ATTACKER_AEGIS_ROW_FIELDS = Object.freeze([
 ]);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
-  const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
-  error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (unitId != null) error.unitId = unitId;
+  const error = new ENGINE_TYPE_ERROR('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'field', { value: field, enumerable: true, writable: true, configurable: true });
+  ENGINE_OBJECT_DEFINE_PROPERTY(error, 'reason', { value: reason, enumerable: true, writable: true, configurable: true });
+  if (unitId != null) ENGINE_OBJECT_DEFINE_PROPERTY(error, 'unitId', { value: unitId, enumerable: true, writable: true, configurable: true });
   throw error;
 }
 
-function snapshotAttackEffectRows(value, field, unitId = null) {
-  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
-  let lengthDescriptor;
+function assertAttackSnapshotIntrinsicsUnchanged(field, unitId = null) {
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-  } catch (_reflectionError) {
-    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId);
+    assertRiderSnapshotIntrinsicsUnchanged();
+  } catch (_integrityError) {
+    attackCombatantSnapshotFailure(field, 'intrinsic_mutation', unitId);
   }
-  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 4096) {
+}
+
+function snapshotAttackEffectRows(value, field, unitId = null) {
+  let isArray;
+  try { isArray = ENGINE_ARRAY_IS_ARRAY(value); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
+  if (!isArray) return value;
+  let lengthDescriptor;
+  try { lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length'); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId); }
+  if (!lengthDescriptor
+      || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 4096) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
-  const rows = new Array(lengthDescriptor.value);
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
   const effectFields = ATTACKER_EFFECT_ROW_FIELDS;
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let slot;
-    try {
-      slot = Object.getOwnPropertyDescriptor(value, String(index));
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
-    }
+    try { slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index)); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId); }
     if (!slot) continue;
-    if (!Object.prototype.hasOwnProperty.call(slot, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const row = slot.value;
     if (!row || typeof row !== 'object') {
-      rows[index] = row;
+      ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: row, enumerable: true, writable: true, configurable: true
+      });
       continue;
     }
-    const detached = Object.create(null);
+    const detached = ENGINE_OBJECT_CREATE(null);
     for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
       const name = effectFields[fieldIndex];
       let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(row, name);
-      } catch (_reflectionError) {
-        attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId);
-      }
+      try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, name); }
+      catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId); }
       if (!descriptor) continue;
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor', unitId);
       }
-      Object.defineProperty(detached, name, {
+      ENGINE_OBJECT_DEFINE_PROPERTY(detached, name, {
         value: descriptor.value, enumerable: true, writable: false, configurable: false
       });
     }
-    rows[index] = Object.freeze(detached);
+    const detachedRow = ENGINE_OBJECT_FREEZE(detached);
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+      value: detachedRow, enumerable: true, writable: true, configurable: true
+    });
   }
-  return Object.freeze(rows);
+  assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
+  return ENGINE_OBJECT_FREEZE(rows);
 }
 
 function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
@@ -1228,82 +1240,74 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
     }
     rows[index] = ENGINE_OBJECT_FREEZE(row);
   }
+  assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
   return ENGINE_OBJECT_FREEZE(rows);
 }
 
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
-  const snapshot = Object.create(null);
+  const snapshot = ENGINE_OBJECT_CREATE(null);
   const sourceStateFields = ['advanced_resource', 'advanced_resource_max'];
   for (let fieldIndex = 0; fieldIndex < sourceStateFields.length; fieldIndex += 1) {
     const field = sourceStateFields[fieldIndex];
     let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(value, field);
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure', unitId);
-    }
+    try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, field); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'reflection_failure', unitId); }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       attackCombatantSnapshotFailure('sourceFieldStates.' + field, 'own_accessor', unitId);
     }
-    Object.defineProperty(snapshot, field, {
+    ENGINE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value: descriptor.value, enumerable: true, writable: false, configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  assertAttackSnapshotIntrinsicsUnchanged('sourceFieldStates', unitId);
+  return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
 function snapshotAttackCombatantFields(unit, fields) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  let isArray;
+  try { isArray = ENGINE_ARRAY_IS_ARRAY(unit); }
+  catch (_reflectionError) { attackCombatantSnapshotFailure('combatant', 'reflection_failure'); }
+  if (!unit || typeof unit !== 'object' || isArray) {
     attackCombatantSnapshotFailure('combatant', 'object_required');
   }
-  const snapshot = Object.create(null);
+  const snapshot = ENGINE_OBJECT_CREATE(null);
   let unitId = null;
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
     const field = fields[fieldIndex];
     let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    } catch (_reflectionError) {
-      attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
-    }
+    try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field); }
+    catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
     if (!descriptor) {
       if (field === 'aegisProtections') {
-        // An absent own descriptor is not enough to classify the recipient
-        // ledger as absent: the canonical validator rejects inherited state.
+        assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
         validateAegisProtectionState(unit);
       }
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       attackCombatantSnapshotFailure(field, 'own_accessor', unitId);
     }
     let value = descriptor.value;
     if (field === 'id') unitId = value;
-    // Penetration remains owned by the established attacker snapshot/error
-    // contract, but it is still a numeric arithmetic input. Validate its
-    // primitive finite representation here rather than reclassifying it as a
-    // raw attack/defense stat in the newer combat-stat boundary.
     if ((field === 'armorPenBuff' || field === 'backStabPenetration')
         && value !== null && value !== undefined
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
     }
-    if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'effects' || field === 'targetMarks') {
+      value = snapshotAttackEffectRows(value, field, unitId);
+    }
     if (field === 'aegisProtections') {
-      // Use the exact ledger identity returned by canonical validation; do not
-      // validate a later read and then snapshot the earlier descriptor value.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       let validatedLedger;
       try {
         validatedLedger = validateAegisProtectionState(unit);
       } catch (validationError) {
         let codeDescriptor = null;
-        try {
-          codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code');
-        } catch (_reflectionError) {
-          // A thrown Proxy/error object is itself untrusted input.
-        }
+        try { codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code'); }
+        catch (_reflectionError) { }
         const validationCode = codeDescriptor
           && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, codeDescriptor, ['value'])
           ? codeDescriptor.value : null;
@@ -1314,21 +1318,22 @@ function snapshotAttackCombatantFields(unit, fields) {
         throw validationError;
       }
       value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
-      // Revalidate the detached rows. This catches a Proxy that changes a
-      // member while its own descriptors are being copied, and the explicit
-      // null source keeps a formerly Engine-owned row valid after detachment.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       const detachedLedgerOwner = ENGINE_OBJECT_CREATE(null);
       ENGINE_OBJECT_DEFINE_PROPERTY(detachedLedgerOwner, 'aegisProtections', {
         value, enumerable: true, writable: false, configurable: false
       });
       validateAegisProtectionState(detachedLedgerOwner);
     }
-    if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
-    Object.defineProperty(snapshot, field, {
+    if (field === 'sourceFieldStates') {
+      value = snapshotAttackResourceSourceStates(value, unitId);
+    }
+    ENGINE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
   }
-  return Object.freeze(snapshot);
+  assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+  return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
 // Build a writable Engine working graph from an immutable own-data source
@@ -1336,16 +1341,18 @@ function snapshotAttackCombatantFields(unit, fields) {
 // continuation; source descriptors and formula reads remain detached.
 function mutableAttackContinuationRows(value, field, unitId = null) {
   if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
-  const rows = [];
+  const rows = new ENGINE_ARRAY_CONSTRUCTOR(value.length);
   for (let index = 0; index < value.length; index += 1) {
-    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
     if (!slot) continue;
     if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const sourceRow = slot.value;
     if (sourceRow == null || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
-      rows[index] = sourceRow;
+      ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: sourceRow, enumerable: true, writable: true, configurable: true
+      });
       continue;
     }
     const row = ENGINE_OBJECT_CREATE(null);
@@ -1362,7 +1369,9 @@ function mutableAttackContinuationRows(value, field, unitId = null) {
         value: descriptor.value, enumerable: true, writable: true, configurable: true
       });
     }
-    rows[index] = row;
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+      value: row, enumerable: true, writable: true, configurable: true
+    });
   }
   return rows;
 }
