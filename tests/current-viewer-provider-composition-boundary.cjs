@@ -322,7 +322,21 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
         advanced_resource_name: 'Mana',
         attack_core_effective: 100,
         equipment_attack: 0,
-        pet_attack_contribution: 0
+        pet_attack_contribution: 0,
+        poisonTurns: 2,
+        poisoned: true,
+        bleedStacks: 1,
+        bleedTurns: 3,
+        reviveShieldAmount: 4.5,
+        reviveShieldTurns: 2,
+        chaosMarks: 2,
+        stunTurns: 0,
+        burnTurns: 1,
+        burnDamagePenaltyActive: true,
+        burnActionPending: false,
+        tauntTurnsRemaining: 0,
+        tauntSkipNextOwnerEnd: false,
+        tauntSource: null
       } } },
       enemy: { players_by_num: { '1': {
         key: 'enemy:1',
@@ -659,6 +673,96 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   assert.equal(readinessFeatures.actorPrivateR420_chargesRemainingValue, 2);
   assert.equal(readinessFeatures.actorPrivateR420_availableFalse, 1,
     'available:false remains descriptive and does not remove the Native-legal Heal candidate');
+  assert.equal(readinessFeatures.actorPrivateR244_effectStateBindingBound, 1,
+    'the status snapshot is available only through the exact current-viewer R244 capability');
+  assert.equal(readinessFeatures.actorPrivateR244_poisonTurnsKnown, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_poisonTurnsValue, 2);
+  assert.equal(readinessFeatures.actorPrivateR244_poisonedTrue, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_bleedStacksValue, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_bleedTurnsValue, 3);
+  assert.equal(readinessFeatures.actorPrivateR244_reviveShieldAmountValue, 4.5);
+  assert.equal(readinessFeatures.actorPrivateR244_reviveShieldTurnsValue, 2);
+  assert.equal(readinessFeatures.actorPrivateR244_chaosMarksValue, 2);
+  assert.equal(readinessFeatures.actorPrivateR244_stunTurnsZero, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_burnTurnsValue, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_burnDamagePenaltyActiveTrue, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_burnActionPendingFalse, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_tauntTurnsRemainingZero, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_tauntSkipNextOwnerEndFalse, 1);
+  assert.equal(readinessFeatures.actorPrivateR244_tauntSourceNull, 1);
+
+  // Unknown source states survive the same adapter -> opaque capability ->
+  // observation path without becoming zero/false. This fixture also poisons
+  // an accessor field and moves another value to the prototype.
+  const partialStatusPayload = structuredClone(payload);
+  const partialStatusActor = partialStatusPayload.teams.ally.players_by_num['1'];
+  delete partialStatusActor.poisonTurns;
+  partialStatusActor.poisoned = false;
+  partialStatusActor.bleedStacks = 0;
+  partialStatusActor.reviveShieldAmount = null;
+  let statusAccessorCalls = 0;
+  Object.defineProperty(partialStatusActor, 'burnActionPending', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      statusAccessorCalls += 1;
+      throw new Error('status accessor must not execute');
+    }
+  });
+  const inheritedStatusPrototype = Object.create(Object.getPrototypeOf(partialStatusActor));
+  Object.defineProperty(inheritedStatusPrototype, 'chaosMarks', {
+    enumerable: true,
+    configurable: true,
+    value: 9
+  });
+  Object.setPrototypeOf(partialStatusActor, inheritedStatusPrototype);
+  const partialStatusNormalized = gameClientState.normalizeGameClientBattleState(partialStatusPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  gameClientState.freezeNormalizedR244State(partialStatusNormalized);
+  assert.equal(SourceResponseIdentity.registerPreCallbackNormalizedR244State(
+    partialStatusNormalized, partialStatusPayload), true);
+  const partialStatusBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: partialStatusPayload,
+    normalizedState: partialStatusNormalized,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const partialStatusObservation = StrategicObservation.projectVeyraDecisionObservation({
+    roster: partialStatusBridge.roster,
+    actorId: partialStatusBridge.actorId
+  });
+  const partialStatus = StrategicObservation.readCurrentViewerPrivateEffectState(partialStatusObservation);
+  assert.equal(partialStatus.bindingStatus, 'bound');
+  assert.equal(partialStatus.fields.poisonTurns.category, 'missing');
+  assert.equal(partialStatus.fields.poisoned.category, 'false');
+  assert.equal(partialStatus.fields.bleedStacks.category, 'known');
+  assert.equal(partialStatus.fields.bleedStacks.value, 0);
+  assert.equal(partialStatus.fields.reviveShieldAmount.category, 'null');
+  assert.equal(partialStatus.fields.burnActionPending.category, 'accessor');
+  assert.equal(partialStatus.fields.chaosMarks.category, 'inherited');
+  assert.equal(statusAccessorCalls, 0, 'the status accessor is retained as unknown without invoking its getter');
+  const partialStatusFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    partialStatusObservation, projectedHeal
+  );
+  assert.equal(partialStatusFeatures.actorPrivateR244_poisonTurnsMissing, 1);
+  assert.equal(partialStatusFeatures.actorPrivateR244_poisonTurnsZero, 0);
+  assert.equal(partialStatusFeatures.actorPrivateR244_poisonedFalse, 1);
+  assert.equal(partialStatusFeatures.actorPrivateR244_bleedStacksZero, 1);
+  assert.equal(partialStatusFeatures.actorPrivateR244_reviveShieldAmountNull, 1);
+  assert.equal(partialStatusFeatures.actorPrivateR244_burnActionPendingAccessor, 1);
+  assert.equal(partialStatusFeatures.actorPrivateR244_chaosMarksInherited, 1);
+
+  // Structured-clone substitution preserves descriptive profile values but
+  // cannot carry the opaque current-response capability into the private vector.
+  const detachedStatusObservation = structuredClone(partialStatusObservation);
+  const detachedStatusFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    detachedStatusObservation, projectedHeal
+  );
+  assert.equal(detachedStatusFeatures.actorPrivateR244_effectStateBindingUnavailable, 1);
+  assert.equal(detachedStatusFeatures.actorPrivateR244_poisonTurnsUninspectable, 1);
+  assert.equal(detachedStatusFeatures.actorPrivateR244_poisonTurnsMissing, 0);
 
   // An unaffordable Heal must remain absent from the legal array while the
   // Native catalog retains a separate, issuer-branded proposal after rerunning

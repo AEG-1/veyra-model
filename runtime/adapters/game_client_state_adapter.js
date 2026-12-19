@@ -2169,6 +2169,38 @@ function buildGameClientNativeEngineInput({
           profileChannelSnapshots[profileChannelSnapshots.length] = Object.freeze(channel);
         }
         Object.freeze(profileChannelSnapshots);
+        const effectStateFieldSnapshots = [];
+        for (let statusIndex = 0; statusIndex < NATIVE_STATUS_SOURCE_FIELDS.length; statusIndex += 1) {
+          const sourceField = NATIVE_STATUS_SOURCE_FIELDS[statusIndex];
+          const snapshot = readNormalizedR244StatusFieldSnapshot(unit, sourceField);
+          const fieldSnapshot = {
+            engineField: sourceField,
+            sourceField,
+            sourcePath: 'teams.' + side + '.players_by_num.' + slot + '.' + sourceField,
+            state: snapshot.state,
+            hasOwnDataValue: snapshot.hasOwnDataValue === true
+          };
+          // Status fields are scalar source observations. Keep only primitives
+          // inside this opaque receipt; object/function values remain malformed.
+          if (snapshot.hasOwnDataValue === true
+              && (snapshot.value === null || ['undefined', 'boolean', 'number', 'string'].includes(typeof snapshot.value))) {
+            fieldSnapshot.value = snapshot.value;
+          }
+          effectStateFieldSnapshots.push(Object.freeze(fieldSnapshot));
+        }
+        Object.freeze(effectStateFieldSnapshots);
+        const ownerPrivateEffectStateSnapshot = Object.freeze({
+          schema: 'veyra.current_viewer_effect_state.r244.v1',
+          source: 'pvp_battle_state.php',
+          temporalScope: 'current_same_response_roster_snapshot',
+          matchId: normalized.match.matchId,
+          turnNo: normalized.match.turnNo,
+          lastLogId: normalized.stream.lastLogId,
+          actorUnitKey: battleKey,
+          actorSide: side,
+          position: numericSlot,
+          fields: effectStateFieldSnapshots
+        });
         if (nativeProfileResponseBindingReady
             && currentViewerBinding.unitKey === battleKey
             && currentViewerBinding.side === side
@@ -2181,6 +2213,7 @@ function buildGameClientNativeEngineInput({
             profile: nativeUnit.currentCombatProfile,
             profileChannelSnapshots,
             maxHpScaleSnapshot,
+            ownerPrivateEffectStateSnapshot,
             actorId: nativeId,
             actorUnitKey: battleKey,
             actorSide: side,
