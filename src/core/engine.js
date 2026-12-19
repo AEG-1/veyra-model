@@ -898,7 +898,7 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
   if (isArray) combatDamageStatInputFailure(role, 'combatant', 'object_required');
 
   const snapshot = ENGINE_OBJECT_CREATE(null);
-  const descriptors = [];
+  const descriptors = ENGINE_OBJECT_CREATE(null);
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
     let descriptor;
@@ -927,14 +927,14 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
       rejectInheritedCombatDamageStat(unit, role, field);
       snapshot[field] = undefined;
     }
-    descriptors[index] = descriptor;
+    descriptors[field] = descriptor;
   }
 
   // A later descriptor trap may mutate an earlier channel. Revalidate the
   // complete bounded stat read set in reverse order before publishing it.
   for (let index = fields.length - 1; index >= 0; index -= 1) {
     const field = fields[index];
-    const captured = descriptors[index];
+    const captured = descriptors[field];
     let current;
     try {
       current = ENGINE_REFLECT_APPLY(
@@ -964,7 +964,7 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
   // set again in forward order before publishing the immutable snapshot.
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
-    const captured = descriptors[index];
+    const captured = descriptors[field];
     let current;
     try {
       current = ENGINE_REFLECT_APPLY(
