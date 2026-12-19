@@ -1256,6 +1256,7 @@ function createRolloutContextProvider({
   maxTotalBranches = 1024,
   scaleFixture = false,
   reusePrevalidatedRootActionSet = false,
+  reusePrevalidatedRootDecision = false,
   emptyRootCandidateWorldIndex = null,
   omitNativeEmptyMetadata = false,
   forgeNativeEmptyMetadata = false,
@@ -1360,7 +1361,8 @@ function createRolloutContextProvider({
         // The largest 16×8 policy/state grid with 10 root candidates reserves
         // 1,280 branches, below the maintained 2,048 branch-page ceiling.
         maxTotalBranches,
-        reusePrevalidatedRootActionSet
+        reusePrevalidatedRootActionSet,
+        reusePrevalidatedRootDecision
       }
     };
   };
@@ -1597,7 +1599,11 @@ function mechanicsWorldSemanticFingerprint(worlds) {
 }
 
 assert.ok(result.worldPolicyEvaluations.every(world =>
-  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false
+    && world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === false
+    && world.producerDiagnostics?.cells?.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === false
+        && cell.preparedRootDecisionReuse.reusedBranchCount === 0)),
 'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
 
 // Opting in reaches the maintained R824 producer. The same synthetic mechanics,
@@ -1628,6 +1634,38 @@ assert.deepEqual(
   result.ranking,
   'prepared-root reuse must preserve the integrated conditional candidate ranking'
 );
+
+// The stronger root-state reuse path skips the repeated owner-start transaction
+// as well as repeated root candidate enumeration. It is eligible only when
+// there are no branch-sensitive Chaos providers, and it must preserve every
+// terminal trace, continuation receipt and candidate ranking.
+const reusedPreparedRootResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: true,
+    reusePrevalidatedRootDecision: true
+  })
+});
+assert.ok(reusedPreparedRootResult.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision === true
+    && world.producerDiagnostics?.cells?.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === true
+        && cell.preparedRootDecisionReuse.candidateBranchCount === cell.candidateCount
+        && cell.preparedRootDecisionReuse.reusedBranchCount === cell.candidateCount)),
+'prepared root-state reuse must reach every forced-root candidate branch in every mechanics-world R824 producer cell');
+assert.deepEqual(
+  mechanicsWorldSemanticFingerprint(reusedPreparedRootResult.worldPolicyEvaluations),
+  mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+  'prepared root-state reuse must preserve exact trajectories, owner-start trace semantics, terminal outcomes and continuation receipts'
+);
+assert.deepEqual(
+  reusedPreparedRootResult.ranking,
+  result.ranking,
+  'prepared root-state reuse must preserve the integrated conditional ranking'
+);
+
 assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
   actorId,
@@ -1637,7 +1675,17 @@ assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOppone
   })
 }), error => error instanceof TypeError
   && error.message === 'rolloutOptions.reusePrevalidatedRootActionSet must be Boolean',
-'prepared-root reuse must reject non-Boolean caller configuration before simulation');
+'prepared-root action reuse must reject non-Boolean caller configuration before simulation');
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootDecision: 'true'
+  })
+}), error => error instanceof TypeError
+  && error.message === 'rolloutOptions.reusePrevalidatedRootDecision must be Boolean',
+'prepared root-state reuse must reject non-Boolean caller configuration before simulation');
 
 assert.equal(result.schema, MechanicsR824.RESULT_SCHEMA);
 assert.equal(result.probabilitiesAssigned, false);
@@ -1896,7 +1944,12 @@ function percentile(samples, fraction) {
   return ordered[Math.min(ordered.length - 1, Math.ceil(ordered.length * fraction) - 1)];
 }
 
-function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }) {
+function runIntegratedR824ScaleBenchmark({
+  label,
+  stateWorldCount,
+  policyCount,
+  reusePrevalidatedRootDecision = true
+}) {
   const policies = createScalePolicies(policyCount);
   assert.equal(new Set(policies.map(policy => policy.id)).size, policyCount,
     'every benchmark response policy must have a distinct identity');
@@ -1911,7 +1964,9 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
       opponentPolicies: policies,
       horizonPlies: 32,
       maxTotalBranches: 2048,
-      scaleFixture: true
+      scaleFixture: true,
+      reusePrevalidatedRootActionSet: true,
+      reusePrevalidatedRootDecision
     })
   });
   const wallClockMs = performance.now() - startedAt;
@@ -2032,6 +2087,7 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   const report = {
     schema: 'veyra.r824.integrated_rollout_capacity.v1',
     label,
+    preparedRootDecisionReuseEnabled: reusePrevalidatedRootDecision,
     evidenceClass: 'simulator_assumption',
     syntheticOnly: true,
     horizonPlies: 32,
@@ -2096,27 +2152,99 @@ function runIntegratedR824ScaleBenchmark({ label, stateWorldCount, policyCount }
   assert.ok(Number.isFinite(report.latencyMs.p99));
   assert.ok(Number.isFinite(report.throughput.cellsPerSecond));
   process.stdout.write('R824_INTEGRATED_SCALE ' + JSON.stringify(report) + '\n');
-  return report;
+  return {
+    report,
+    semanticFingerprint: mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+    ranking: result.ranking
+  };
 }
 
-const representativeScale = runIntegratedR824ScaleBenchmark({
-  label: 'representative',
+// Pair the exact same 64-cell scenario, worlds, policy IDs/configurations and
+// seeds with prepared-root reuse disabled and enabled. The semantic fingerprint
+// includes every candidate outcome, terminal state and continuation receipt.
+const representativeBaseline = runIntegratedR824ScaleBenchmark({
+  label: 'representative-64-baseline',
   stateWorldCount: 4,
-  policyCount: 4
+  policyCount: 4,
+  reusePrevalidatedRootDecision: false
 });
+const representativeScale = runIntegratedR824ScaleBenchmark({
+  label: 'representative-64-prepared-root-reuse',
+  stateWorldCount: 4,
+  policyCount: 4,
+  reusePrevalidatedRootDecision: true
+});
+assert.deepEqual(
+  representativeScale.semanticFingerprint,
+  representativeBaseline.semanticFingerprint,
+  'paired representative workload must preserve complete candidate/continuation semantics'
+);
+assert.deepEqual(
+  representativeScale.ranking,
+  representativeBaseline.ranking,
+  'paired representative workload must preserve ranking exactly'
+);
+const pairedRepresentative = {
+  schema: 'veyra.r824.paired_prepared_root_benchmark.v1',
+  evidenceClass: 'simulator_assumption',
+  syntheticOnly: true,
+  workload: {
+    mechanicsWorlds: 4,
+    actorStateWorldsPerMechanicsWorld: 4,
+    opponentPoliciesPerMechanicsWorld: 4,
+    completedCells: 64,
+    horizonPlies: 32,
+    matchingPolicyIdentitiesAndSeeds: true,
+    semanticOutputsExactlyEqual: true,
+    continuationReceiptCoverageExactlyEqual: true
+  },
+  baseline: {
+    enabled: false,
+    wallClockMs: representativeBaseline.report.latencyMs.wallClock,
+    cellLatencyMs: representativeBaseline.report.latencyMs,
+    throughput: representativeBaseline.report.throughput,
+    processMemoryBytes: representativeBaseline.report.processMemoryBytes
+  },
+  preparedRootReuse: {
+    enabled: true,
+    wallClockMs: representativeScale.report.latencyMs.wallClock,
+    cellLatencyMs: representativeScale.report.latencyMs,
+    throughput: representativeScale.report.throughput,
+    processMemoryBytes: representativeScale.report.processMemoryBytes
+  },
+  delta: {
+    wallClockMs: representativeBaseline.report.latencyMs.wallClock
+      - representativeScale.report.latencyMs.wallClock,
+    wallClockSpeedupRatio: representativeBaseline.report.latencyMs.wallClock
+      / representativeScale.report.latencyMs.wallClock,
+    wallClockImprovementPercent: 100 * (
+      representativeBaseline.report.latencyMs.wallClock
+      - representativeScale.report.latencyMs.wallClock
+    ) / representativeBaseline.report.latencyMs.wallClock,
+    heapUsedDeltaBytesSaved: representativeBaseline.report.processMemoryBytes.heapUsedDelta
+      - representativeScale.report.processMemoryBytes.heapUsedDelta,
+    rssDeltaBytesSaved: representativeBaseline.report.processMemoryBytes.rssDelta
+      - representativeScale.report.processMemoryBytes.rssDelta
+  }
+};
+assert.ok(Number.isFinite(pairedRepresentative.delta.wallClockSpeedupRatio));
+process.stdout.write('R824_INTEGRATED_PAIRED_SCALE '
+  + JSON.stringify(pairedRepresentative) + '\n');
+
 const stressScale = runIntegratedR824ScaleBenchmark({
-  label: 'stress',
+  label: 'stress-256-prepared-root-reuse',
   stateWorldCount: 8,
-  policyCount: 8
+  policyCount: 8,
+  reusePrevalidatedRootDecision: true
 });
-assert.equal(representativeScale.dimensions.mechanicsWorldCount, 4);
-assert.equal(representativeScale.dimensions.completedCells, 64);
-assert.equal(representativeScale.coverage.expectedContinuationReceiptCount, 432);
-assert.equal(representativeScale.coverage.issuedContinuationReceiptCount, 432);
-assert.equal(stressScale.dimensions.mechanicsWorldCount, 4);
-assert.equal(stressScale.dimensions.completedCells, 256);
-assert.equal(stressScale.coverage.expectedContinuationReceiptCount, 1728);
-assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
+assert.equal(representativeScale.report.dimensions.mechanicsWorldCount, 4);
+assert.equal(representativeScale.report.dimensions.completedCells, 64);
+assert.equal(representativeScale.report.coverage.expectedContinuationReceiptCount, 432);
+assert.equal(representativeScale.report.coverage.issuedContinuationReceiptCount, 432);
+assert.equal(stressScale.report.dimensions.mechanicsWorldCount, 4);
+assert.equal(stressScale.report.dimensions.completedCells, 256);
+assert.equal(stressScale.report.coverage.expectedContinuationReceiptCount, 1728);
+assert.equal(stressScale.report.coverage.issuedContinuationReceiptCount, 1728);
 
 
 {
@@ -3930,7 +4058,7 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     }]
   });
 
-  const chaosContextProvider = createRolloutContextProvider({
+  const chaosProviderContextOptions = {
     stateWorldCount: 2,
     opponentPolicies: [lowTargetPolicy, highTargetPolicy],
     horizonPlies: 32,
@@ -3938,13 +4066,22 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     chaosEruptionInputsProvider,
     chaosRecoveryHealMultiplierProvider,
     chaosOwnerStartProviderIdentity
-  });
+  };
+  // Root preflight is common to both evaluation modes, so reset the call
+  // counters afterward and compare the exact provider traffic per rollout.
+  eruptionCalls = 0;
+  recoveryCalls = 0;
+  const chaosContextProvider = createRolloutContextProvider(chaosProviderContextOptions);
   const chaosResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
     hypothesisSet: chaosHypothesisSet,
     actorId,
     baselineLegalActions: chaosBaselineLegalActions,
     rolloutContextProvider: chaosContextProvider
   });
+  const baselineChaosProviderCalls = {
+    eruption: eruptionCalls,
+    recovery: recoveryCalls
+  };
   assert.equal(chaosResult.worldPolicyEvaluations.length, 2);
   for (const world of chaosResult.worldPolicyEvaluations) {
     assert.equal(world.status, 'complete',
@@ -3958,10 +4095,62 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     assert.equal(world.matrix.continuationReceiptCoverage.unavailableReceiptCount, 0);
     assert.equal(world.matrix.continuationReceiptCoverage.omittedCellReceiptCount, 0);
   }
-  assert.ok(eruptionCalls >= 2,
+  assert.ok(baselineChaosProviderCalls.eruption >= 2,
     'the R824 public consumer must route Eruption evidence through each mechanics-world root preflight');
-  assert.ok(recoveryCalls >= 2,
+  assert.ok(baselineChaosProviderCalls.recovery >= 2,
     'the R824 public consumer must route Recovery evidence through each mechanics-world root preflight');
+
+  // Requesting the optimization must not bypass branch-sensitive lifecycle
+  // evidence. The producer should preserve the request in every receipt but
+  // fall back to the ordinary owner-start transaction for every candidate.
+  eruptionCalls = 0;
+  recoveryCalls = 0;
+  const chaosReuseRequestedContextProvider = createRolloutContextProvider({
+    ...chaosProviderContextOptions,
+    reusePrevalidatedRootDecision: true
+  });
+  const chaosReuseRequestedResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider: chaosReuseRequestedContextProvider
+  });
+  const requestedChaosProviderCalls = {
+    eruption: eruptionCalls,
+    recovery: recoveryCalls
+  };
+  assert.deepEqual(
+    requestedChaosProviderCalls,
+    baselineChaosProviderCalls,
+    'reuse-requested Chaos fallback must preserve the exact Eruption/Recovery provider call counts'
+  );
+  assert.deepEqual(
+    mechanicsWorldSemanticFingerprint(chaosReuseRequestedResult.worldPolicyEvaluations),
+    mechanicsWorldSemanticFingerprint(chaosResult.worldPolicyEvaluations),
+    'reuse-requested Chaos fallback must preserve every candidate, continuation receipt and terminal state'
+  );
+  assert.deepEqual(
+    chaosReuseRequestedResult.ranking,
+    chaosResult.ranking,
+    'reuse-requested Chaos fallback must preserve exact cross-world candidate ranking'
+  );
+  assert.equal(chaosReuseRequestedResult.worldPolicyEvaluations.length, 2);
+  for (const [index, world] of chaosReuseRequestedResult.worldPolicyEvaluations.entries()) {
+    const baselineWorld = chaosResult.worldPolicyEvaluations[index];
+    assert.equal(world.status, 'complete');
+    assert.equal(world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision, true,
+      'the requested optimization must be recorded at every Chaos mechanics-world cell');
+    assert.deepEqual(
+      world.matrix.continuationReceiptCoverage,
+      baselineWorld.matrix.continuationReceiptCoverage,
+      'Chaos fallback must preserve complete continuation receipt coverage'
+    );
+    assert.ok(world.producerDiagnostics.cells.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === true
+        && cell.preparedRootDecisionReuse.candidateBranchCount === cell.candidateCount
+        && cell.preparedRootDecisionReuse.reusedBranchCount === 0),
+    'every Chaos cell must explicitly report requested=true, exact candidate count, and zero reused branches');
+  }
 
   // A lone provider is not an optional partial feature: R173 requires both
   // halves and a stable owner-start identity to replay the same lifecycle.
