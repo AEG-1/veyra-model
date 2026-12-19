@@ -351,6 +351,28 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.strictEqual(owner.blackSkyRainQueue,queue);
 }
 
+// The exported queue inspector is a capability snapshot. Freeze nested
+// descriptor objects as well as its outer records so a caller cannot rewrite
+// the expected read-set and then present the weakened snapshot to preflight.
+{
+ const owner=fighter({id:'black-sky-frozen-snapshot-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-frozen-snapshot-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,8,{turns:2,applyImmediately:false});
+ const snapshot=api.effects.inspectBlackSkyRainQueue(owner);
+ const row=snapshot.rows[0];
+ assert.throws(()=>{snapshot.ownerDescriptor.value=[];},TypeError);
+ assert.throws(()=>{snapshot.lengthDescriptor.value=0;},TypeError);
+ assert.throws(()=>{row.slotDescriptor.value={};},TypeError);
+ assert.throws(()=>{row.descriptors.damage.value=999;},TypeError);
+ assert.throws(()=>{row.values.damage=999;},TypeError);
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,[target],snapshot);
+ const events=api.effects.tickBlackSkyRainWhenDue(owner,[target],prepared);
+ assert.equal(events.length,1);
+ assert.equal(events[0].input,8,
+  'the one-use plan must retain the original immutable row snapshot value');
+ assert.equal(owner.blackSkyRainQueue[0].turnsRemaining,1);
+}
+
 // A queue destination that cannot be committed is rejected before damage.
 {
  const owner=fighter({id:'black-sky-nonwritable-queue-owner',side:'ally',className:'Archer'});
