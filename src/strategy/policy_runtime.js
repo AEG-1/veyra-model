@@ -181,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v6';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v7';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -277,6 +277,43 @@ for (let suffixIndex = 0;
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
     'actorPrivateR422_freeTokenChanceMode'
       + OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_MODE_SUFFIXES[suffixIndex]
+  );
+}
+
+const OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_BINDING_SUFFIXES = Object.freeze([
+  'Bound', 'Stale', 'SkillMismatch', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_STATE_SUFFIXES = Object.freeze([
+  'Known', 'Empty', 'Null', 'Missing', 'Malformed', 'Accessor', 'Inherited',
+  'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_VALUE_SUFFIXES = Object.freeze([
+  'IncludesSolo', 'IncludesTeam', 'IncludesOther', 'ValueCount',
+  'RosterModeSolo', 'RosterModeTeam', 'RosterModeUnknown',
+  'MatchesRosterMode', 'NotListedForRosterMode'
+]);
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_BINDING_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_pageAllowedModesBinding'
+      + OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_BINDING_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_STATE_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_pageAllowedModes'
+      + OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_STATE_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+    suffixIndex < OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_VALUE_SUFFIXES.length;
+    suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_pageAllowedModes'
+      + OWNER_PRIVATE_R422_PAGE_ALLOWED_MODES_VALUE_SUFFIXES[suffixIndex]
   );
 }
 const OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES = Object.freeze([
@@ -849,6 +886,88 @@ function policySetR422TokenDescriptorFeatures(features, descriptor) {
   ].includes(modeCategory) ? 1 : 0;
 }
 
+
+function policyObservedRosterMode(observation) {
+  const unitsField = policyReadOwnDataField(observation, 'units');
+  const unitsSnapshot = unitsField.status === 'data'
+    ? policySnapshotDenseArray(unitsField.value, 100)
+    : { status: unitsField.status, value: [] };
+  if (unitsSnapshot.status !== 'data' || unitsSnapshot.value.length < 2) return 'unknown';
+  let selfCount = 0;
+  let opponentCount = 0;
+  for (let index = 0; index < unitsSnapshot.value.length; index += 1) {
+    const sideField = policyReadOwnDataField(unitsSnapshot.value[index], 'side');
+    if (sideField.status !== 'data') return 'unknown';
+    if (sideField.value === 'self') selfCount += 1;
+    else if (sideField.value === 'opponent') opponentCount += 1;
+    else return 'unknown';
+  }
+  if (unitsSnapshot.value.length === 2 && selfCount === 1 && opponentCount === 1) return 'solo';
+  if (unitsSnapshot.value.length === 10 && selfCount === 5 && opponentCount === 5) return 'team';
+  return 'unknown';
+}
+
+function policySetR422PageAllowedModesFeatures(features, observation, descriptorObservation) {
+  const bindingStatus = descriptorObservation
+      && typeof descriptorObservation.bindingStatus === 'string'
+    ? descriptorObservation.bindingStatus : 'uninspectable';
+  const bindingPrefix = 'actorPrivateR422_pageAllowedModesBinding';
+  features[bindingPrefix + 'Bound'] = bindingStatus === 'bound' ? 1 : 0;
+  features[bindingPrefix + 'Stale'] = bindingStatus === 'stale' ? 1 : 0;
+  features[bindingPrefix + 'SkillMismatch'] = bindingStatus === 'skill_mismatch' ? 1 : 0;
+  features[bindingPrefix + 'Uninspectable'] =
+    bindingStatus !== 'bound' && bindingStatus !== 'stale' && bindingStatus !== 'skill_mismatch' ? 1 : 0;
+
+  const suppliedCategory = descriptorObservation && typeof descriptorObservation.category === 'string'
+    ? descriptorObservation.category : 'uninspectable';
+  const category = runtimeArrayIncludes([
+    'known', 'empty', 'null', 'missing', 'malformed', 'accessor', 'inherited',
+    'non_enumerable', 'multiple_aliases', 'uninspectable'
+  ], suppliedCategory) ? suppliedCategory : 'uninspectable';
+  const categoryPrefix = 'actorPrivateR422_pageAllowedModes';
+  const categories = [
+    'known', 'empty', 'null', 'missing', 'malformed', 'accessor',
+    'inherited', 'non_enumerable', 'multiple_aliases', 'uninspectable'
+  ];
+  for (let index = 0; index < categories.length; index += 1) {
+    const state = categories[index];
+    const suffix = state === 'known' ? 'Known'
+      : state === 'empty' ? 'Empty'
+        : state === 'null' ? 'Null'
+          : state === 'missing' ? 'Missing'
+            : state === 'malformed' ? 'Malformed'
+              : state === 'accessor' ? 'Accessor'
+                : state === 'inherited' ? 'Inherited'
+                  : state === 'non_enumerable' ? 'NonEnumerable'
+                  : state === 'multiple_aliases' ? 'MultipleAliases' : 'Uninspectable';
+    features[categoryPrefix + suffix] = category === state ? 1 : 0;
+  }
+
+  const includesSolo = descriptorObservation?.includesSolo === true;
+  const includesTeam = descriptorObservation?.includesTeam === true;
+  const includesOther = descriptorObservation?.includesOther === true;
+  const valueCount = POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(descriptorObservation?.valueCount)
+      && descriptorObservation.valueCount >= 0
+    ? descriptorObservation.valueCount : 0;
+  features[categoryPrefix + 'IncludesSolo'] = includesSolo ? 1 : 0;
+  features[categoryPrefix + 'IncludesTeam'] = includesTeam ? 1 : 0;
+  features[categoryPrefix + 'IncludesOther'] = includesOther ? 1 : 0;
+  features[categoryPrefix + 'ValueCount'] = valueCount;
+
+  const rosterMode = policyObservedRosterMode(observation);
+  features[categoryPrefix + 'RosterModeSolo'] = rosterMode === 'solo' ? 1 : 0;
+  features[categoryPrefix + 'RosterModeTeam'] = rosterMode === 'team' ? 1 : 0;
+  features[categoryPrefix + 'RosterModeUnknown'] = rosterMode === 'unknown' ? 1 : 0;
+  const hasObservedModeList = bindingStatus === 'bound'
+    && (category === 'known' || category === 'empty');
+  const modeListed = rosterMode === 'solo' ? includesSolo
+    : rosterMode === 'team' ? includesTeam : false;
+  features[categoryPrefix + 'MatchesRosterMode'] =
+    hasObservedModeList && rosterMode !== 'unknown' && modeListed ? 1 : 0;
+  features[categoryPrefix + 'NotListedForRosterMode'] =
+    hasObservedModeList && rosterMode !== 'unknown' && !modeListed ? 1 : 0;
+}
+
 function policySetR244OwnerPrivateEffectStateFeatures(features, effectState) {
   const bindingStatus = effectState && typeof effectState.bindingStatus === 'string'
     ? effectState.bindingStatus : 'unavailable';
@@ -1144,6 +1263,10 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     candidate, observation
   );
   policySetR422TokenDescriptorFeatures(features, tokenDescriptor);
+  const pageAllowedModes = StrategicObservation.readCurrentViewerSkillAllowedModes(
+    candidate, observation
+  );
+  policySetR422PageAllowedModesFeatures(features, observation, pageAllowedModes);
   const effectState = StrategicObservation.readCurrentViewerPrivateEffectState(observation);
   policySetR244OwnerPrivateEffectStateFeatures(features, effectState);
   return features;
