@@ -518,6 +518,32 @@ function noMutationResolver({ state }) {
     }
   }), true, 'the exact decision key and full same-response cost descriptor validate for the R244 candidate');
 
+  // Prepared transition readiness is compared only against the captured
+  // own-data values. A Proxy may report canonical descriptors while lying
+  // through [[Get]]; the validator must not invoke those getters or accept
+  // their different before/cost/afterCost values.
+  {
+    let transitionGetCalls = 0;
+    const preparedWithLyingGets = new Proxy(structuredClone(supplied.tokenTransition), {
+      get(target, field, receiver) {
+        if (field === 'before' || field === 'cost' || field === 'afterCost') {
+          transitionGetCalls += 1;
+          if (field === 'before') return 8;
+          if (field === 'cost') return 6;
+          return 3;
+        }
+        return Reflect.get(target, field, receiver);
+      }
+    });
+    assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action: structuredClone(supplied),
+      transition: preparedWithLyingGets
+    }), true,
+    'the prepared own-data snapshot, not Proxy [[Get]] results, controls readiness balance comparison');
+    assert.equal(transitionGetCalls, 0,
+      'prepared before/cost/afterCost are read from the captured descriptor snapshot without invoking [[Get]]');
+  }
+
   // The sourceFieldsPresent array is caller-controlled descriptor data. Its
   // length reflection can replace the page's global String constructor before
   // the validator converts numeric index keys. The contract must use its
