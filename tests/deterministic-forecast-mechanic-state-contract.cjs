@@ -491,4 +491,42 @@ function assertMechanicError(fn, field, reason) {
     'an invalid roster member must reject before deterministic preview mutates it');
 }
 
+// A hostile defender Proxy must not replace runtime collection intrinsics
+// and then let the deterministic forecast continue into Engine code.
+for (const intrinsic of ['map', 'mapGet']) {
+  const attacker = makeUnit('attacker-proxy-intrinsic', 'ally');
+  const target = makeUnit('defender-proxy-intrinsic', 'enemy');
+  target.class = 'Assassin';
+  let replacementCalls = 0;
+  const prototype = intrinsic === 'map' ? Array.prototype : Map.prototype;
+  const property = intrinsic === 'map' ? 'map' : 'get';
+  const original = Object.getOwnPropertyDescriptor(prototype, property);
+  const poisoned = {
+    ...original,
+    value: function () {
+      replacementCalls += 1;
+      throw new Error('poisoned forecast intrinsic was invoked');
+    }
+  };
+  const defender = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'evadeChance') {
+        Object.defineProperty(prototype, property, poisoned);
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  try {
+    assert.throws(
+      () => preview(attacker, defender, [attacker, defender]),
+      error => error && error.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED',
+      'a Proxy descriptor trap that replaces ' + property + ' must fail closed'
+    );
+  } finally {
+    Object.defineProperty(prototype, property, original);
+  }
+  assert.equal(replacementCalls, 0,
+    'the poisoned ' + property + ' replacement must never be invoked');
+}
+
 console.log('Deterministic forecast mechanic-state contract passed: five own typed values required, source tags validated, no default/coercion.');
