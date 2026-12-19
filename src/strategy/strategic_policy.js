@@ -3182,8 +3182,7 @@ function searchScheduledContinuation({
   advanceState,
   maxPlies,
   budget,
-  aegisOverkillPolicy = null,
-  tokenTransitionPolicy = null
+  aegisOverkillPolicy = null
 }) {
   const startNodes = budget.nodes;
   const rootLine = [actionLineItem(rootAction)];
@@ -3280,7 +3279,7 @@ function searchScheduledContinuation({
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy, tokenTransitionPolicy);
+      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy);
       assertDeterministicProcOutcomesResolved(resolved, 'scheduled search action ' + action.skill.name);
       const advanced = advance(resolved.afterState, action, resolved, ply, workingSchedulerState);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
@@ -3341,7 +3340,7 @@ function searchScheduledContinuation({
   };
 }
 
-function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, replyActorIds, legalActionsProvider, actionResolvers, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, nodeBudget, aegisOverkillPolicy = null, tokenTransitionPolicy = null }) {
+function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, replyActorIds, legalActionsProvider, actionResolvers, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, nodeBudget, aegisOverkillPolicy = null }) {
   let nodes = 0;
   function recurse(currentRoster, ply, alpha, beta, line, branchHistoryState) {
     const currentActorId = replyActorIds[ply] ?? null;
@@ -3368,7 +3367,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy, tokenTransitionPolicy);
+      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy);
       assertDeterministicProcOutcomesResolved(resolved, 'reply search action ' + reply.skill.name);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
@@ -3694,8 +3693,7 @@ function chooseStrategicMove({
           advanceState,
           maxPlies,
           budget: scheduledBudget,
-          aegisOverkillPolicy,
-          tokenTransitionPolicy
+          aegisOverkillPolicy
         });
         decisionScore = search.score;
         decisionBasis = 'minimax_with_explicit_turn_and_transition_providers';
@@ -3722,8 +3720,7 @@ function chooseStrategicMove({
           rootValueContext,
           publicHistoryBranchProjector,
           nodeBudget,
-          aegisOverkillPolicy,
-          tokenTransitionPolicy
+          aegisOverkillPolicy
         });
         decisionScore = search.score;
         decisionBasis = 'minimax_after_explicit_reply_sequence';
