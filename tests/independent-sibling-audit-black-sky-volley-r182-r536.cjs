@@ -295,10 +295,21 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  ];
  const prepared=api.effects.preflightBlackSkyRainTick(owner,[firstTarget,secondTarget]);
  assert.ok(prepared,'the complete two-target damage plan must preflight before writes');
- assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(
-  owner,[firstTarget,secondTarget],prepared
- ));
- assert.equal(injected,true,'the later target must fail during its actual shield commit, not preflight');
+ let tickFailure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,[firstTarget,secondTarget],prepared);
+ } catch(error) {
+  tickFailure=error;
+ }
+ assert.ok(tickFailure,'the later target shield Proxy must reject the tick');
+ assert.equal(injected,true,
+  'the later target must fail during its actual shield commit, not preflight; failure='
+    + JSON.stringify({
+      code:tickFailure.code||null,
+      reason:tickFailure.reason||null,
+      field:tickFailure.field||null,
+      message:tickFailure.message||String(tickFailure)
+    }));
  assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstHp,
   'the earlier target HP damage rolls back when the later target rejects');
  assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstAlive);
