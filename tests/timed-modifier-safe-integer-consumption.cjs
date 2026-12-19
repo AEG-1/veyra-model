@@ -1435,4 +1435,79 @@ for (const kind of ['mana', 'oath']) {
   }
 }
 
+// Count the callback-capable Poison descriptor reads made by the Party AP
+// transaction itself. A ninth read would only be possible from the old extra
+// post-commit status sweep. Arm a one-shot Party AP republish on that read:
+// the current implementation must return from the verified transaction
+// without ever invoking the callback outside its rollback boundary.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-no-post-party-ap-descriptor-callback', 'ally', [row]);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'party-ap-post-commit-read-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  let partyApWriteStarted = false;
+  let poisonDescriptorReads = 0;
+  let republishedAfterCommit = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) {
+        partyApWriteStarted = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (partyApWriteStarted && key === 'poisonTurns') {
+        poisonDescriptorReads += 1;
+        // Three Party AP writes each receive two mixed-set inspections, then
+        // the transaction executes its two complete final sweeps: 8 callbacks.
+        // The removed outer post-commit validation used to produce read 9.
+        if (poisonDescriptorReads === 9) {
+          republishedAfterCommit = true;
+          const descriptor = Reflect.getOwnPropertyDescriptor(inner, 'partyArmorPenTurns');
+          Reflect.defineProperty(inner, 'partyArmorPenTurns', {
+            ...descriptor, value: 9
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  const result = api.effects.advanceOwnerTurn(proxy);
+  assert.equal(result.partyArmorPenTurns, 1);
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the Party AP ledger remains at its transaction-verified postcondition');
+  assert.equal(poisonDescriptorReads, 8,
+    'there must be no ninth callback-capable owner-status sweep after Party AP commit returns');
+  assert.equal(republishedAfterCommit, false,
+    'a Proxy descriptor trap cannot republish Party AP after its rollback boundary');
+  assert.strictEqual(target.effects[0], row);
+  assert.equal(row.turns, 1,
+    'recipient-owned timer expiry commits exactly once with Party AP');
+  assert.equal(target.poisonTurns, 1);
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.bleedTurns, 1);
+  assert.equal(target.miracleThreadHealCut, 0);
+  assert.equal(target.oathShieldCooldown, 1);
+  assert.strictEqual(target.effects === originalEffects, false,
+    'successful recipient timer expiry publishes its verified filtered parent');
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
