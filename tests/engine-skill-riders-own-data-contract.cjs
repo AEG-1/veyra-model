@@ -340,6 +340,37 @@ function descriptorSnapshot(unit) {
     'the own-data Back Stab base must add to the Party AP aggregate');
 }
 
+// The caller-supplied armorPenBuff modifier is added before
+// deterministicDamage(), so it must not be coerced from a primitive string.
+{
+  const attacker = fighter({
+    id: 'string-attack-penetration-modifier',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'string-attack-penetration-modifier-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    modifiers: { armorPenBuff: '0.1' },
+    eventKey: 'string-attack-penetration-modifier',
+    rng: new api.triggers.RandomStream(55837),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_ATTACK_MODIFIERS_INVALID'
+    && error.field === 'modifiers.armorPenBuff');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'invalid caller penetration modifier must be rejected before participant mutation');
+}
+
 // Penetration fields retain their established shield-ledger input
 // contract, but present values still must be primitive finite numbers.
 for (const [field, value] of [
