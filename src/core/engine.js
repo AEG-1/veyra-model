@@ -24,6 +24,7 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -1429,41 +1430,57 @@ function cloneCombatantSnapshot(value) {
   if (ownedSnapshot !== null) return ownedSnapshot;
   const safeCopies = new Map();
   const safeRecord = unit => {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
+    if (!unit || typeof unit !== 'object' || ENGINE_ARRAY_IS_ARRAY(unit)) return unit;
     if (safeCopies.has(unit)) return safeCopies.get(unit);
-    let stunDescriptor;
+    let ownKeys;
     try {
-      stunDescriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      ownKeys = ENGINE_REFLECT_OWN_KEYS(unit);
     } catch (_reflectionError) {
-      const error = new TypeError('Stun status requires an inspectable own data counter');
+      const error = new ENGINE_TYPE_ERROR('Combatant snapshot requires inspectable own properties');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
       error.field = 'stunTurns';
       error.reason = 'reflection_failure';
       throw error;
     }
-    if (!stunDescriptor || Object.prototype.hasOwnProperty.call(stunDescriptor, 'value')) {
-      safeCopies.set(unit, unit);
-      return unit;
-    }
-    const safe = {};
-    safeCopies.set(unit, safe);
-    const ownKeys = Reflect.ownKeys(unit);
+    const ownDescriptors = [];
+    let hasAccessor = false;
     for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
       const key = ownKeys[keyIndex];
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, key);
+        descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, key);
       } catch (_reflectionError) {
-        const error = new TypeError('Stun status snapshot contains an uninspectable field');
+        const error = new ENGINE_TYPE_ERROR('Combatant snapshot contains an uninspectable own field');
         error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
         error.field = 'stunTurns';
         error.reason = 'reflection_failure';
         throw error;
       }
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
-      Object.defineProperty(safe, key, {
-        value: descriptor.value,
-        enumerable: descriptor.enumerable,
+      if (!descriptor) continue;
+      const hasValue = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+      if (!hasValue) hasAccessor = true;
+      ENGINE_OBJECT_DEFINE_PROPERTY(ownDescriptors, ENGINE_STRING_CONSTRUCTOR(ownDescriptors.length), {
+        value: { key, descriptor, hasValue },
+        enumerable: true, writable: false, configurable: false
+      });
+    }
+    // Preserve the original object when it is entirely data-backed. If any
+    // own accessor exists, never pass that getter-bearing record to
+    // structuredClone(); build a detached record from own-data descriptors
+    // only, leaving the source-specific validator to report the relevant field.
+    if (!hasAccessor) {
+      safeCopies.set(unit, unit);
+      return unit;
+    }
+    const safe = {};
+    safeCopies.set(unit, safe);
+    for (let index = 0; index < ownDescriptors.length; index += 1) {
+      const entry = ownDescriptors[index];
+      if (!entry.hasValue) continue;
+      ENGINE_OBJECT_DEFINE_PROPERTY(safe, entry.key, {
+        value: entry.descriptor.value,
+        enumerable: entry.descriptor.enumerable,
         writable: true,
         configurable: true
       });
@@ -1472,10 +1489,29 @@ function cloneCombatantSnapshot(value) {
   };
   let sanitized;
   try {
-    sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
+    if (ENGINE_ARRAY_IS_ARRAY(value)) {
+      sanitized = new Array(value.length);
+      for (let index = 0; index < value.length; index += 1) {
+        const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
+        if (!descriptor) continue;
+        if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+          const error = new ENGINE_TYPE_ERROR('Combatant snapshot array slots must be own data properties');
+          error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+          error.field = 'stunTurns';
+          error.reason = 'own_accessor';
+          throw error;
+        }
+        ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
+          value: safeRecord(descriptor.value),
+          enumerable: true, writable: true, configurable: true
+        });
+      }
+    } else {
+      sanitized = safeRecord(value);
+    }
   } catch (snapshotError) {
     if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
-    const error = new TypeError('Stun status snapshot contains an uninspectable combatant graph');
+    const error = new ENGINE_TYPE_ERROR('Stun status snapshot contains an uninspectable combatant graph');
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = 'reflection_failure';
@@ -1484,7 +1520,7 @@ function cloneCombatantSnapshot(value) {
   try {
     return structuredClone(sanitized);
   } catch (_cloneError) {
-    const error = new TypeError('Stun status snapshot contains an uncloneable combatant graph');
+    const error = new ENGINE_TYPE_ERROR('Stun status snapshot contains an uncloneable combatant graph');
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = 'reflection_failure';
