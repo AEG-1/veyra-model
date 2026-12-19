@@ -556,6 +556,8 @@ expectInheritedStatRejected(true);
   delete defender.maxHP;
   assert.equal(Object.hasOwn(defender, 'maxHP'), false);
   const result = resolve(attacker, defender, 'Final Wish');
+  assert.equal(result.skillRiders.postHit, 'final_wish_burst',
+    'Final Wish must retain its catalogue-driven post-hit rider on the resolved Engine skill');
   const burst = result.riderEvents.find(event =>
     event && event.triggered === false && event.reason === 'target_not_poisoned');
   assert.ok(burst, 'Final Wish retains its post-hit rider receipt for the clean target');
