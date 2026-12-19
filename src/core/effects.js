@@ -10692,16 +10692,30 @@ function advanceOwnerTurn(unit) {
         timedEffectRollbackError = rollbackError;
       }
     }
-    const rollbackError = statusRollbackError || shieldRollbackError || timedEffectRollbackError;
+    // commitTimedModifierPlans may reject before returning a retained rollback
+    // handle. Recheck the entire pre-owner-end status/shield descriptor set
+    // after every rollback callback regardless of which inner commit failed.
+    let finalStateRollbackError = null;
+    try {
+      validateOwnerTurnShieldAndStatusBefore();
+    } catch (rollbackError) {
+      finalStateRollbackError = rollbackError;
+    }
+
+    const rollbackError = finalStateRollbackError
+      || statusRollbackError || shieldRollbackError || timedEffectRollbackError;
     if (rollbackError) {
-      if (rollbackError !== statusRollbackError) {
-        rollbackError.cause = statusRollbackError || ownerTurnCommitError;
+      if (rollbackError !== statusRollbackError && statusRollbackError) {
+        rollbackError.cause = statusRollbackError;
       }
       if (rollbackError !== shieldRollbackError && shieldRollbackError) {
         rollbackError.cause = shieldRollbackError;
       }
       if (rollbackError !== timedEffectRollbackError && timedEffectRollbackError) {
         rollbackError.cause = timedEffectRollbackError;
+      }
+      if (rollbackError !== finalStateRollbackError && finalStateRollbackError) {
+        rollbackError.cause = finalStateRollbackError;
       }
       throw rollbackError;
     }
