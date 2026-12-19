@@ -627,10 +627,12 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: false,
-      // Keep the top-level and nested identity pair mutually bound so the
-      // final read-set confirmation, rather than the earlier pair check,
-      // rejects the changed same-response identity.
-      expectedField: 'currentViewerSkillDescriptor.identity.matchId'
+      // The validator's same-response pair guard observes this changed identity
+      // before the final descriptor sweep and rejects it with the established
+      // typed cross-binding diagnostic. The combined and cost-only cases below
+      // separately exercise the final raw-cost confirmation.
+      expectedField: 'decisionSourceBinding',
+      expectedReason: 'current_viewer_identity_mismatch'
     },
     {
       mutateIdentity: true,
