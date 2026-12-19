@@ -209,6 +209,49 @@ function expectInheritedStatRejected(useAccessor) {
 expectInheritedStatRejected(false);
 expectInheritedStatRejected(true);
 
+// The final field in the reverse descriptor sweep can mutate a field that
+// was already checked earlier in that sweep. A final forward confirmation
+// must catch the drift before the captured values are published.
+{
+  const attacker = fighter('combat-stat-reverse-sweep-drift-attacker', 'ally');
+  const defender = fighter('combat-stat-reverse-sweep-drift-defender', 'enemy');
+  const before = unchangedState(attacker, defender);
+  let attackCoreDescriptorReads = 0;
+  const attackerProxy = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attackCore') {
+        attackCoreDescriptorReads += 1;
+        if (attackCoreDescriptorReads === 2) {
+          // attackCore is the final field in the reverse sweep. Mutate
+          // petDefenseContribution after that earlier field was already
+          // confirmed by the reverse pass.
+          Reflect.defineProperty(target, 'petDefenseContribution', {
+            value: 5
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let failure;
+  try {
+    resolve(attackerProxy, defender);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'reverse-sweep descriptor callback drift must be detected');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'attacker');
+  assert.equal(failure.field, 'petDefenseContribution');
+  assert.equal(failure.reason, 'source_changed');
+  assert.equal(attackCoreDescriptorReads, 3,
+    'the final forward confirmation must re-read attackCore after the reverse sweep');
+  assert.equal(attacker.petDefenseContribution, 5,
+    'only the hostile descriptor callback may alter its source stat');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'descriptor callback drift must be rejected before participant mutation');
+}
+
 {
   const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
   assert.equal(originalPrototypeDescriptor, undefined);
