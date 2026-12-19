@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
@@ -124,6 +125,51 @@ const lock = trainingRunner.createTrainingRunLock(api);
 const runtime = selectionRunner.loadModules();
 assert.strictEqual(runtime.RootSource, rootSource,
   'the selection runner must receive the guarded RootSource module in PR validation');
+
+{
+  // Exported R557.4 reservation helpers accept only the exact frozen plan
+  // object issued by buildSelectionPlan after protected-main receipt
+  // authorization. Copying its public digest/receipt fields is not authority.
+  const forgedPlan = Object.freeze({
+    schema: selectionRunner.PLAN_SCHEMA,
+    status: 'frozen_pre_read',
+    evidenceScope: 'engine_simulator',
+    observedSourceMatchClusterCount: 0,
+    observedGameWprQualification: 'NOT_QUALIFIED',
+    planSha256: 'a'.repeat(64),
+    trainingReceiptSha256: 'b'.repeat(64),
+    trainingLockSha256: 'c'.repeat(64),
+    sourceCommit: 'd'.repeat(40)
+  });
+  const attemptTempDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'veyra-r494-v4-plan-capability-')
+  );
+  const markerPath = path.join(attemptTempDirectory, 'selection-attempt.json');
+  try {
+    assert.throws(
+      () => selectionRunner.reserveSelectionAttempt(forgedPlan, markerPath, {}),
+      error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+      'a caller-created frozen-plan-shaped object cannot reserve model selection'
+    );
+    assert.equal(fs.existsSync(markerPath), false,
+      'an unissued plan must be rejected before any local selection marker is written');
+
+    assert.throws(
+      () => selectionRunner.validateAttemptMarker({}, forgedPlan, {}),
+      error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+      'attempt validation also requires the exact source-authorized plan object'
+    );
+    assert.equal(fs.existsSync(markerPath), false,
+      'an unissued plan cannot progress from marker validation toward root execution');
+    assert.equal(sourceRootGeneratorCalls.count, 0,
+      'plan-capability rejection must not generate any R557.4 source roots');
+    assert.equal(populationRootGeneratorCalls.count, 0,
+      'plan-capability rejection must not generate any R557.4 population roots');
+  } finally {
+    fs.rmSync(attemptTempDirectory, { recursive: true, force: true });
+  }
+}
+
 const trainingSeedInventory = rootSource.getTrainingSeedInventory('r557.4');
 assert.equal(trainingSeedInventory.schema,
   'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1');
