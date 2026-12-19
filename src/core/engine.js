@@ -1540,11 +1540,12 @@ function cloneCombatantSnapshot(value) {
   }
   try {
     return structuredClone(sanitized);
-  } catch (_cloneError) {
+  } catch (cloneError) {
     const error = new ENGINE_TYPE_ERROR('Stun status snapshot contains an uncloneable combatant graph');
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = 'reflection_failure';
+    error.cause = cloneError;
     throw error;
   }
 }
