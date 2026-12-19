@@ -3399,6 +3399,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     sourceMatchStartedAtMs: scenario.sourceMatchStartedAtMs,
     sourceMatchFinalAtMs: scenario.sourceMatchFinalAtMs,
     scenarioId: String(scenario.scenarioId),
+    manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
     scenarioStartedAtMs: scenario.scenarioStartedAtMs,
     pairId: `${scenario.scenarioId}:seed-${scenario.randomSeed}`,
     initialStateHash, finalStateHash: hashJson(roster), terminalEventId,
@@ -3414,7 +3415,9 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     outcomeKnown: terminalOutcome.outcomeKnown
   };
   return { row, preparedRootDecisionReused: canReusePreparedRootDecision,
-    trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
+    trace: { branchId, scenarioId: scenario.scenarioId,
+      manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
+      policyArm: arm,
       initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
       initialAegisProtections: aegisRosterSnapshot(scenario.initialState),
       initialOwnerQueues: ownerQueueRosterSnapshot(scenario.initialState),
@@ -4270,6 +4273,7 @@ function runPairedCounterfactualSimulations({
         scenarioId: String(scenario.scenarioId),
         sourceMatchId: String(scenario.sourceMatchId),
         syntheticOnly: scenario.syntheticOnly,
+        manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy ?? null,
         sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
         sourceEvidenceSha256: scenario.syntheticOnly ? null : scenario.sourceEvidenceSha256.toLowerCase(),
         initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
