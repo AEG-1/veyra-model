@@ -5,6 +5,9 @@ const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } =
 const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 const GameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const CurrentViewerSkillDescriptorMetadataR422 = __require(
+  "src/actions/current_viewer_skill_descriptor_metadata.js"
+);
 
 const ACTOR_OBSERVATION_OBJECT = Object;
 const ACTOR_OBSERVATION_REFLECT = Reflect;
@@ -633,6 +636,7 @@ const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
 // This WeakMap is not serialized into the observation and exposes no IDs/token.
 const ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -1590,7 +1594,7 @@ function getActorObservableR244ProfileBindingTransferDiagnostics(observation) {
   }) : null;
 }
 
-function getActorObservableR244ProfileBinding(observation) {
+function resolveActorObservableR244ProfileBinding(observation) {
   const perspectiveField = actorObservationReadOwnDataField(observation, 'perspective');
   const actorRefField = perspectiveField.status === 'data'
     ? actorObservationReadOwnDataField(perspectiveField.value, 'actorRef')
@@ -1647,6 +1651,14 @@ function getActorObservableR244ProfileBinding(observation) {
       || typeof binding.viewerUserId !== 'string' || binding.viewerUserId.length === 0
       || typeof binding.pageUserId !== 'string' || binding.pageUserId.length === 0
       || typeof binding.pageUserIdType !== 'string' || binding.pageUserIdType.length === 0) return null;
+  return binding;
+}
+
+function getActorObservableR244ProfileBinding(observation) {
+  const binding = resolveActorObservableR244ProfileBinding(observation);
+  if (!binding) return null;
+  // Keep the opaque SourceResponseIdentity token inside this module's
+  // WeakMap boundary. Diagnostics expose only non-identifying watermarks.
   return Object.freeze({
     source: 'r244_same_response_current_viewer_actor_profile',
     matchId: binding.matchId,
@@ -1742,7 +1754,9 @@ function targetRef(targetId, refs) {
   return refs.get(String(targetId)) ?? null;
 }
 
-function projectLegalActions(actions, refs, actorSide = 'self') {
+function projectLegalActions(
+  actions, refs, actorSide = 'self', actorId = null, ownerProfileBinding = null
+) {
   if (!Array.isArray(actions)) throw new TypeError('legalActions must be an array');
   return actions.map((action, index) => {
     const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
@@ -1819,6 +1833,23 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const error = new TypeError('Aegis protection recipient metadata is only valid on Aegis Intervention candidates');
       error.code = 'STRATEGIC_OBSERVATION_AEGIS_SKILL_MISMATCH';
       throw error;
+    }
+    // The raw descriptor stays on the Native action only. Attach a separate
+    // private readiness record to this structural candidate when the action
+    // belongs to the controlled actor and shares its exact response token.
+    const actionActorId = actorObservationOwnDataValue(action, 'actorId');
+    if (ownerProfileBinding && actionActorId != null
+        && String(actionActorId) === String(actorId) && typeof skillName === 'string') {
+      const readiness = CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerSkillReadiness(
+        action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
+      );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION,
+        [projected, Object.freeze({
+          sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
+          readiness
+        })]
+      );
     }
     return projected;
   });
@@ -1963,6 +1994,9 @@ function projectVeyraDecisionObservation({
   const refs = makeUnitRefs(roster);
   const actorIndex = roster.findIndex(unit => String(unit.id) === String(actorId));
   const actor = roster[actorIndex];
+  const ownerProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [actor]
+  ) || null;
   return {
     schema: 'veyra_decision_observation_v1',
     perspective: {
@@ -1978,10 +2012,24 @@ function projectVeyraDecisionObservation({
       }
     })(),
     actorKnownSkills: projectActorKnownSkills(actorKnownSkills),
-    legalActions: projectLegalActions(legalActions, refs, String(actor.side)),
+    legalActions: projectLegalActions(
+      legalActions, refs, String(actor.side), actorId, ownerProfileBinding
+    ),
     publicHistory: publicHistory.map(event => projectPublicEvent(event, refs)).filter(Boolean),
     turn: projectTurnObservation({ ...(isRecord(turnObservation) ? turnObservation : {}), schedulerState }, refs)
   };
+}
+
+function readCurrentViewerSkillReadiness(action, observation) {
+  if (!action || typeof action !== 'object') return null;
+  const ownerProfileBinding = resolveActorObservableR244ProfileBinding(observation);
+  if (!ownerProfileBinding) return null;
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION, [action]
+  );
+  if (!binding || !binding.sourceResponseIdentity
+      || binding.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity) return null;
+  return binding.readiness;
 }
 
 function deepFreezeSelectorInput(value) {
@@ -2019,6 +2067,12 @@ function cloneActorObservableLegalAction(action) {
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;
+    if (key === 'currentViewerSkillDescriptor' || key === 'legalityEvidence') {
+      // Readiness is transferred by its opaque WeakMap capability below.
+      // Raw descriptors and their duplicated identity echo do not cross into
+      // the detached actor-observable action graph.
+      continue;
+    }
     if (key === 'healMultiplier' || key === 'healMultiplierComplete'
         || key === 'healMultiplierStage') {
       // Preserve Heal inputs only as primitive own data; never invoke their accessors.
@@ -2034,6 +2088,9 @@ function cloneActorObservableLegalAction(action) {
   // changed globals before the captured clone intrinsic is used.
   actorObservationAssertIntrinsicsIntact();
   const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
+  CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
+    action, safe
+  );
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
@@ -2409,6 +2466,7 @@ module.exports = {
   PUBLIC_EVENT_FIELDS,
   getActorObservableR244ProfileBinding,
   getActorObservableR244ProfileBindingTransferDiagnostics,
+  readCurrentViewerSkillReadiness,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
