@@ -335,13 +335,13 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   });
 
   assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
-    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
       && error.field === 'oathShieldCooldown'
-      && error.reason === 'source_changed_during_snapshot');
+      && error.reason === 'rollback_failure');
   assert.equal(cooldownMutated, true,
     'the DoT phase-marker writer must exercise a callback after the initial cooldown snapshot');
-  assert.equal(target.oathShieldCooldown, 2,
-    'the callback-mutated cooldown must be restored to its original descriptor value');
+  assert.equal(target.oathShieldCooldown, 99,
+    'the callback-published cooldown descriptor must be preserved and reported, not silently overwritten');
   assert.equal(target.poisonTurns, 1,
     'the DoT duration must roll back when the cooldown read-set changes');
   assert.equal(target.poisoned, true,
