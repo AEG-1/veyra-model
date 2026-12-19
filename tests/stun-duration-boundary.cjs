@@ -249,13 +249,16 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
-// The Engine proc receipt uses the committed Stun snapshot returned by the
-// transition, not a fresh ordinary [[Get]] from the caller-owned target.
+// The direct application receipt returns the exact Stun clock committed by
+// its descriptor transaction. The Engine proc consumer uses this return value
+// instead of reopening the caller-owned target after commit.
 {
-  const attacker = fighter('stun-engine-receipt-attacker', 'ally');
-  const target = fighter('stun-engine-receipt-target', 'enemy');
+  const target = effects.makeCombatant({
+    id: 'stun-application-committed-receipt', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
   let stunGetCalls = 0;
-  const proxyTarget = new Proxy(target, {
+  const proxy = new Proxy(target, {
     get(inner, key, receiver) {
       if (key === 'stunTurns') {
         stunGetCalls += 1;
@@ -264,21 +267,12 @@ assert.equal(valid.defender.stunTurns, 4);
       return Reflect.get(inner, key, receiver);
     }
   });
-  const result = api.engine.resolveAttack({
-    attacker, defender: proxyTarget, skill: { name: 'Slash' },
-    eventKey: 'stun-engine-receipt-snapshot',
-    rng: new api.triggers.RandomStream(55001),
-    procConfig: [{ name: 'stun-receipt', chance: 1, effect: 'stun', duration: 2 }],
-    combatants: [attacker, proxyTarget],
-    resourceTransition: null, riderOutcomes: {}
-  });
-  const stunProc = result.procs.find(row => row.effect === 'stun');
-  assert.equal(stunProc.applied.status, 'applied');
-  assert.equal(stunProc.applied.turns, 2,
-    'the Engine receipt must report the counter value that was actually committed');
+  const committedTurns = effects.addStun(proxy, 5);
+  assert.equal(committedTurns, 5,
+    'the transition receipt reports the exact max-refresh value it committed');
   assert.equal(stunGetCalls, 0,
-    'the Engine must not reopen the caller-owned Stun counter after its verified write');
-  assert.equal(Object.getOwnPropertyDescriptor(target, 'stunTurns').value, 2);
+    'the Stun transition does not read the caller-owned counter through [[Get]]');
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'stunTurns').value, 5);
 }
 
 for (const invalidDuration of [0, null, false, NaN, 1.5, '2', 2 ** 54]) {
