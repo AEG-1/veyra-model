@@ -451,7 +451,7 @@ assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),
 
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
-  'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips.',
+  'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips; 0 unassigned events.',
   'Observed turn classifications: 1 timeout-associated AI action.',
   'History coverage: the observed batch begins at log zero; complete match history is not certified.',
   'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
