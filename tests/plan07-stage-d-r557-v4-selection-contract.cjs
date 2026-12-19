@@ -168,9 +168,14 @@ require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
 const rootSourceModulePath = require.resolve('../training/pipeline/engine_simulator_root_source.js');
 const rootSourceModule = require(rootSourceModulePath);
+// The production export is frozen with non-configurable method properties.
+// Wrap a mutable shallow façade so this test can override only the two root
+// generators (and fixture-only authorization) without violating Proxy get
+// invariants or mutating the production module object.
+const rootSourceFacade = Object.assign({}, rootSourceModule);
 const sourceRootGeneratorCalls = { count: 0 };
 const populationRootGeneratorCalls = { count: 0 };
-const rootSource = new Proxy(rootSourceModule, {
+const rootSource = new Proxy(rootSourceFacade, {
   get(target, property, receiver) {
     if (property === 'generateSourceRoot') return () => {
       sourceRootGeneratorCalls.count += 1;
