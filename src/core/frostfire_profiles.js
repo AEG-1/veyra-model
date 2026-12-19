@@ -74,7 +74,7 @@ function historicalAegisEventRateCandidates() {
   const matchedApplicationCount = provenance && provenance.aegisApplicationsMatchingCandidateRates;
   const missingOrMultipleRedirectCount = provenance && provenance.aegisApplicationsMissingOrMultipleRedirects;
   const invalidRecipientDenominatorCount = provenance && provenance.aegisApplicationsWithInvalidRecipientDenominator;
-  const expectedApplicationFormula = 'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis';
+  const expectedApplicationFormula = 'floor(target_damage_dealt * unit_rate) for non-Aegis; floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis';
   const expectedRecipientDamageFormula = 'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector';
 
   const unavailable = () => FROSTFIRE_OBJECT_FREEZE({
