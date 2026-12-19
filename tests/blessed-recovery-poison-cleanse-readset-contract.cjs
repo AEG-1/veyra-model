@@ -22,10 +22,10 @@ const effects = global.__require('src/core/effects.js');
 
 {
   const owner = { id: 'cleanse-owner-legacy', side: 'ally' };
-  const recipient = {
+  const recipient = effects.makeCombatant({
     id: 'cleanse-recipient-legacy', side: 'ally',
-    poisoned: true
-  };
+    maxHP: 1000, poisoned: true
+  });
   const outcome = effects.applyBlessedRecoveryCleanseOutcome(owner, recipient, 'Poison');
   assert.deepEqual(outcome.removed, { turns: null, durationKnown: false });
   assert.deepEqual(outcome.stateAfter, {
