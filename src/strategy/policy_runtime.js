@@ -622,8 +622,9 @@ function captureOwnerPrivateActionActor(observation) {
 }
 
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
-  // Keep the frozen R455 projection byte-for-byte in shape. This separately
-  // versioned feature map is opt-in until paired held-out evaluation qualifies it.
+  // The v2 provider is deliberately opt-in. The internal base projection
+  // represents an unknown Engine maxHP with a zero placeholder plus its own
+  // scale-state one-hot; public R455 remains strict.
   const features = buildActionValueFeaturesInternal(observation, candidate, {
     allowUnknownMaxHpScale: true
   });
@@ -631,13 +632,14 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   const candidateIsAttack = features.isAttack === 1;
   const candidateIsNative = features.isNative === 1;
 
-  let scaleCategory = 'uninspectable';
-  let maxHp = null;
   let engineScaleCategory = 'uninspectable';
   let engineMaxHp = null;
+  let sourceScaleCategory = 'uninspectable';
+  let sourceMaxHp = null;
   let profileState = 'missing';
   let profileProvenance = 'missing';
   let channels = null;
+
   if (actorCapture.status === 'data') {
     const publicField = policyReadOwnDataField(actorCapture.actor, 'public');
     const engineScaleField = publicField.status === 'data'
@@ -647,8 +649,8 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         && typeof engineScaleField.value === 'number'
         && POLICY_RUNTIME_INTRINSICS.numberIsFinite(engineScaleField.value)
         && engineScaleField.value > 0) {
-      engineMaxHp = engineScaleField.value;
       engineScaleCategory = 'known';
+      engineMaxHp = engineScaleField.value;
     } else if (engineScaleField.status === 'missing') {
       engineScaleCategory = 'missing';
     } else if (engineScaleField.status === 'data' && engineScaleField.value === null) {
@@ -658,12 +660,12 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     } else {
       engineScaleCategory = 'uninspectable';
     }
+
     const profileField = policyReadOwnDataField(actorCapture.actor, 'actorPrivateProfile');
     if (profileField.status === 'data') {
       const schemaField = policyReadOwnDataField(profileField.value, 'schema');
       const provenanceField = policyReadOwnDataField(profileField.value, 'provenance');
       const channelsField = policyReadOwnDataField(profileField.value, 'channels');
-      const scaleField = policyReadOwnDataField(profileField.value, 'maxHpScale');
       const validSchema = schemaField.status === 'data'
         && schemaField.value === StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA;
       const validChannels = channelsField.status === 'data' && channelsField.value
@@ -675,65 +677,77 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
           'engine_state_projection', 'invalid_r244_profile_uninspectable',
           'source_ledger_uninspectable'
         ], provenanceField.value);
+
       if (validSchema && validProvenance && validChannels) {
         profileState = 'data';
         profileProvenance = provenanceField.value;
         channels = channelsField.value;
-        const hasSourceProfileScale = profileProvenance === 'r244_same_response_declared'
+
+        const sourceProfileEligible = profileProvenance === 'r244_same_response_declared'
           || profileProvenance === 'source_field_state_projection';
-        if (!hasSourceProfileScale) {
-          // Engine-only profiles do not expose or inherit a source scale.
-          sourceScaleCategory = profileProvenance === 'invalid_r244_profile_uninspectable'
-              || profileProvenance === 'source_ledger_uninspectable'
-            ? 'uninspectable' : 'missing';
-        } else if (scaleField.status === 'missing') {
-          sourceScaleCategory = 'missing';
-        } else if (scaleField.status === 'data' && scaleField.value === null) {
-          sourceScaleCategory = 'null';
-        } else if (scaleField.status === 'data'
-            && typeof scaleField.value === 'object'
-            && !runtimeArrayIsArray(scaleField.value)) {
-          const scaleCategoryField = policyReadOwnDataField(scaleField.value, 'stateCategory');
-          const scaleProvenanceField = policyReadOwnDataField(scaleField.value, 'provenance');
-          const scaleValueField = policyReadOwnDataField(scaleField.value, 'value');
-          const proposedCategory = scaleCategoryField.status === 'data'
-            ? scaleCategoryField.value : null;
-          const scaleProvenance = scaleProvenanceField.status === 'data'
-            ? scaleProvenanceField.value : null;
-          if (scaleProvenance !== profileProvenance
-              || !runtimeArrayIncludes(['known', 'missing', 'null', 'malformed', 'uninspectable'],
-                proposedCategory)) {
-            sourceScaleCategory = 'uninspectable';
-          } else if (proposedCategory === 'known') {
-            if (scaleValueField.status === 'data'
-                && typeof scaleValueField.value === 'number'
-                && POLICY_RUNTIME_INTRINSICS.numberIsFinite(scaleValueField.value)
-                && scaleValueField.value > 0) {
-              sourceScaleCategory = 'known';
-              sourceMaxHp = scaleValueField.value;
+        if (!sourceProfileEligible) {
+          // An Engine-only projection must not read or inherit a source scale.
+          sourceScaleCategory = profileProvenance === 'engine_state_projection'
+            ? 'missing' : 'uninspectable';
+        } else {
+          const scaleField = policyReadOwnDataField(profileField.value, 'maxHpScale');
+          if (scaleField.status === 'missing') {
+            sourceScaleCategory = 'missing';
+          } else if (scaleField.status === 'data' && scaleField.value === null) {
+            sourceScaleCategory = 'null';
+          } else if (scaleField.status === 'data'
+              && typeof scaleField.value === 'object'
+              && !runtimeArrayIsArray(scaleField.value)) {
+            const categoryField = policyReadOwnDataField(scaleField.value, 'stateCategory');
+            const scaleProvenanceField = policyReadOwnDataField(scaleField.value, 'provenance');
+            const scaleValueField = policyReadOwnDataField(scaleField.value, 'value');
+            const proposedCategory = categoryField.status === 'data'
+              ? categoryField.value : null;
+            const scaleProvenance = scaleProvenanceField.status === 'data'
+              ? scaleProvenanceField.value : null;
+            if (scaleProvenance !== profileProvenance
+                || !runtimeArrayIncludes([
+                  'known', 'missing', 'null', 'malformed', 'uninspectable'
+                ], proposedCategory)) {
+              sourceScaleCategory = 'uninspectable';
+            } else if (proposedCategory === 'known') {
+              if (scaleValueField.status === 'data'
+                  && typeof scaleValueField.value === 'number'
+                  && POLICY_RUNTIME_INTRINSICS.numberIsFinite(scaleValueField.value)
+                  && scaleValueField.value > 0) {
+                sourceScaleCategory = 'known';
+                sourceMaxHp = scaleValueField.value;
+              } else {
+                sourceScaleCategory = 'malformed';
+              }
             } else {
-              sourceScaleCategory = 'malformed';
+              sourceScaleCategory = proposedCategory;
+              if (scaleValueField.status !== 'missing') {
+                sourceScaleCategory = 'malformed';
+              }
             }
           } else {
-            sourceScaleCategory = proposedCategory;
-            if (scaleValueField.status !== 'missing') sourceScaleCategory = 'malformed';
+            sourceScaleCategory = 'uninspectable';
           }
-        } else {
-          sourceScaleCategory = 'uninspectable';
         }
-      }    } else if (profileField.status === 'missing') {
+      } else {
+        profileState = 'uninspectable';
+        profileProvenance = 'invalid';
+        sourceScaleCategory = 'uninspectable';
+      }
+    } else if (profileField.status === 'missing') {
       profileState = 'missing';
       profileProvenance = 'missing';
-      scaleCategory = 'missing';
+      sourceScaleCategory = 'missing';
     } else {
       profileState = 'uninspectable';
       profileProvenance = 'invalid';
-      scaleCategory = 'uninspectable';
+      sourceScaleCategory = 'uninspectable';
     }
   } else {
     profileState = 'uninspectable';
     profileProvenance = 'invalid';
-    scaleCategory = 'uninspectable';
+    sourceScaleCategory = 'uninspectable';
   }
 
   const provenanceClass = value => {
@@ -746,6 +760,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   };
   const rootProvenanceClass = provenanceClass(profileProvenance);
   const allowedCategories = ['known', 'missing', 'null', 'malformed', 'uninspectable'];
+
   for (let index = 0;
       index < StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length;
       index += 1) {
@@ -765,8 +780,10 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         channelProvenanceClass = provenanceClass(proposedProvenance);
         const proposedCategory = categoryField.status === 'data' ? categoryField.value : null;
         if (proposedProvenance !== profileProvenance
-            || !runtimeArrayIncludes(['r244', 'source_field_state', 'engine_state', 'invalid',
-              'uninspectable', 'missing'], channelProvenanceClass)
+            || !runtimeArrayIncludes([
+              'r244', 'source_field_state', 'engine_state', 'invalid',
+              'uninspectable', 'missing'
+            ], channelProvenanceClass)
             || !runtimeArrayIncludes(allowedCategories, proposedCategory)) {
           category = 'uninspectable';
           channelProvenanceClass = 'invalid';
@@ -775,7 +792,8 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         }
         if (category === 'known') {
           if (valueField.status === 'data' && typeof valueField.value === 'number'
-              && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueField.value) && valueField.value >= 0) {
+              && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueField.value)
+              && valueField.value >= 0) {
             channelValue = valueField.value;
           } else {
             category = 'malformed';
@@ -791,12 +809,11 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         && (channelProvenanceClass === 'r244'
           || channelProvenanceClass === 'source_field_state')
       ? channelValue / sourceMaxHp : 0;
-    // Engine/simulator projections use only the strict R455 public maxHP.
-    // They never borrow the R244 source scale, even when both happen to match.
     const engineValue = category === 'known'
         && engineScaleCategory === 'known'
         && channelProvenanceClass === 'engine_state'
       ? channelValue / engineMaxHp : 0;
+
     const prefix = 'actorPrivateR244_' + spec.engineField;
     features[prefix + 'SourceFractionOfMaxHP'] = sourceValue;
     features[prefix + 'EngineFractionOfMaxHP'] = engineValue;
@@ -808,7 +825,8 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     features[prefix + 'ProvenanceR244'] = channelProvenanceClass === 'r244' ? 1 : 0;
     features[prefix + 'ProvenanceSourceFieldState'] =
       channelProvenanceClass === 'source_field_state' ? 1 : 0;
-    features[prefix + 'ProvenanceEngineState'] = channelProvenanceClass === 'engine_state' ? 1 : 0;
+    features[prefix + 'ProvenanceEngineState'] =
+      channelProvenanceClass === 'engine_state' ? 1 : 0;
     features[prefix + 'ProvenanceInvalid'] = channelProvenanceClass === 'invalid' ? 1 : 0;
     features[prefix + 'ProvenanceUninspectable'] =
       channelProvenanceClass === 'uninspectable' ? 1 : 0;
@@ -823,12 +841,14 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_sourceMaxHpScaleMissing = sourceScaleCategory === 'missing' ? 1 : 0;
   features.actorPrivateR244_sourceMaxHpScaleNull = sourceScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_sourceMaxHpScaleMalformed = sourceScaleCategory === 'malformed' ? 1 : 0;
-  features.actorPrivateR244_sourceMaxHpScaleUninspectable = sourceScaleCategory === 'uninspectable' ? 1 : 0;
+  features.actorPrivateR244_sourceMaxHpScaleUninspectable =
+    sourceScaleCategory === 'uninspectable' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleKnown = engineScaleCategory === 'known' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMissing = engineScaleCategory === 'missing' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleNull = engineScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMalformed = engineScaleCategory === 'malformed' ? 1 : 0;
-  features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
+  features.actorPrivateR244_engineMaxHpScaleUninspectable =
+    engineScaleCategory === 'uninspectable' ? 1 : 0;
   return features;
 }
 
