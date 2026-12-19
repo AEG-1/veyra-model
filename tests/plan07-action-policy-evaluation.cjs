@@ -3599,6 +3599,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v2');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -3619,6 +3620,29 @@ try {
   );
   assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 0);
   assert.equal(r244NativeFeatures.actorPrivateR244_attackCoreSourceNativeInteraction, 2);
+
+  // A source-declared value is admitted only when the Native adapter minted
+  // the opaque response capability for this exact normalized response/actor.
+  const r244SameResponseObservation = makeSourceBoundR244TrainingObservation(200);
+  const r244SameResponseActor = r244SameResponseObservation.units.find(row =>
+    row.ref === r244SameResponseObservation.perspective.actorRef);
+  const r244SameResponseFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244SameResponseObservation, r244AttackCandidate
+  );
+  assert.equal(r244SameResponseActor.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(r244SameResponseActor.actorPrivateProfile.channels.attackCore.value, 200);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreKnown, 1);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
+  assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+
+  const r244SameResponseChangedObservation = makeSourceBoundR244TrainingObservation(400);
+  const r244SameResponseChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    r244SameResponseChangedObservation, r244AttackCandidate
+  );
+  assert.equal(r244SameResponseChangedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 4);
 
   const r244ChangedObservation = makeR244Observation({ attackCore: { value: 400 } }, { omitProfile: true });
   const r244ChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
