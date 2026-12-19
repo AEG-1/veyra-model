@@ -920,17 +920,17 @@
   function readBoundCurrentViewerSkillReadiness(
     source, ownerProfileBinding, actorId, skillName
   ) {
-    const missing = {
-      bindingStatus: 'missing',
-      cooldownRemaining: { category: 'missing', value: 0 },
-      chargesRemaining: { category: 'missing', value: 0 },
-      available: { category: 'missing', value: 0 }
+    const uninspectable = {
+      bindingStatus: 'uninspectable',
+      cooldownRemaining: { category: 'uninspectable', value: 0 },
+      chargesRemaining: { category: 'uninspectable', value: 0 },
+      available: { category: 'uninspectable', value: 0 }
     };
-    if (!source || typeof source !== 'object') return missing;
+    if (!source || typeof source !== 'object') return uninspectable;
     const capability = R420_REFLECT_APPLY(
       R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
     );
-    if (!capability) return missing;
+    if (!capability) return uninspectable;
     if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
         || !ownerProfileBinding.sourceResponseIdentity
         || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
