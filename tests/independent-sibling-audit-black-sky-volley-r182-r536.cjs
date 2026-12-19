@@ -351,6 +351,24 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.strictEqual(owner.blackSkyRainQueue,queue);
 }
 
+// Engine preview cloning must carry the exact existing owner/queue/row
+// capabilities forward. It must not drop a valid delayed-rain transaction or
+// manufacture ownership for a caller-replaced queue.
+{
+ const owner=fighter({id:'black-sky-cloned-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-cloned-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,8,{turns:2,applyImmediately:false});
+ const cloned=api.effects.cloneCombatantsPreservingExistingOwnership([owner,target]);
+ assert.ok(Array.isArray(cloned));
+ const snapshot=api.effects.inspectBlackSkyRainQueue(cloned[0]);
+ assert.equal(snapshot.rows.length,1);
+ const plan=api.effects.preflightBlackSkyRainTick(cloned[0],cloned);
+ const events=api.effects.tickBlackSkyRainWhenDue(cloned[0],cloned,plan);
+ assert.equal(events.length,1);
+ assert.equal(events[0].input,8);
+ assert.equal(cloned[0].blackSkyRainQueue[0].turnsRemaining,1);
+}
+
 // The exported queue inspector is a capability snapshot. Freeze nested
 // descriptor objects as well as its outer records so a caller cannot rewrite
 // the expected read-set and then present the weakened snapshot to preflight.
