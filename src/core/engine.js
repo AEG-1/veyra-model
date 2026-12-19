@@ -942,6 +942,9 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
     }
     if (captured === undefined) {
       if (current !== undefined) combatDamageStatInputFailure(role, field, 'source_changed');
+      // Recheck the prototype chain too: a later descriptor callback may
+      // publish an inherited value after the first absence check.
+      rejectInheritedCombatDamageStat(unit, role, field);
       continue;
     }
     if (current === undefined
