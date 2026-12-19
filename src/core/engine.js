@@ -1491,7 +1491,7 @@ function cloneCombatantSnapshot(value) {
           field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
         if (!slot) continue;
         if (!hasValue(slot)) {
-          fail(field + '[' + String(index) + ']', 'own_accessor');
+          fail(field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
         }
         ENGINE_OBJECT_DEFINE_PROPERTY(output, ENGINE_STRING_CONSTRUCTOR(index), {
           value: cloneDataGraph(slot.value, field + '[' + String(index) + ']',
@@ -1555,7 +1555,7 @@ function cloneCombatantSnapshot(value) {
         const slot = ownDescriptor(value, ENGINE_STRING_CONSTRUCTOR(index),
           'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
         if (!slot) continue;
-        if (!hasValue(slot)) fail('combatants[' + String(index) + ']', 'own_accessor');
+        if (!hasValue(slot)) fail('combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
         ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
           value: cloneDataGraph(slot.value, 'combatants[' + String(index) + ']', 0, true),
           enumerable: slot.enumerable,
