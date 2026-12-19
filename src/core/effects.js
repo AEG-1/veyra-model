@@ -6023,14 +6023,17 @@ function meteorQueueRowStateFailure(field, reason, targetId = null) {
   throw error;
 }
 
-function readMeteorQueueRowOwnDataField(row, field) {
+function readMeteorQueueRowOwnDataField(row, field, required = true) {
   let descriptor;
   try {
     descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, field) || null;
   } catch (_reflectionError) {
     meteorQueueRowStateFailure(field, 'reflection_failure');
   }
-  if (!descriptor) meteorQueueRowStateFailure(field, 'missing_own_data');
+  if (!descriptor) {
+    if (required) meteorQueueRowStateFailure(field, 'missing_own_data');
+    return null;
+  }
   if (!effectsHasOwnProperty(descriptor, 'value')) {
     meteorQueueRowStateFailure(field, 'accessor');
   }
@@ -6064,11 +6067,17 @@ function snapshotMeteorQueueRowOwnData(row) {
       || multiplierDescriptor.value < 0) {
     meteorQueueRowStateFailure('multiplier', 'invalid_value', targetIdDescriptor.value);
   }
+  // Native also validates the due phase. Keep it optional for the legacy
+  // direct Effects adapter, but snapshot its own-data descriptor whenever
+  // present so neither consumer can silently rebind it across the drain.
+  const dueDescriptor = readMeteorQueueRowOwnDataField(row, 'due', false);
   return EFFECTS_OBJECT_FREEZE({
     targetId: targetIdDescriptor.value,
     multiplier: multiplierDescriptor.value,
+    due: dueDescriptor ? dueDescriptor.value : undefined,
     targetIdDescriptor,
-    multiplierDescriptor
+    multiplierDescriptor,
+    dueDescriptor
   });
 }
 
@@ -6087,6 +6096,12 @@ function confirmMeteorQueueRowOwnData(row, expectedSnapshot) {
     currentMultiplier, expectedSnapshot.multiplierDescriptor)) {
     meteorQueueRowStateFailure(
       'multiplier', 'read_set_changed', expectedSnapshot.targetId);
+  }
+  const currentDue = readMeteorQueueRowOwnDataField(row, 'due', false);
+  if (expectedSnapshot.dueDescriptor === null
+      ? currentDue !== null
+      : !sameMeteorQueueRowOwnDataField(currentDue, expectedSnapshot.dueDescriptor)) {
+    meteorQueueRowStateFailure('due', 'read_set_changed', expectedSnapshot.targetId);
   }
   return true;
 }
