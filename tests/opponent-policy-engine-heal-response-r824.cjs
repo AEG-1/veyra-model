@@ -706,9 +706,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 40);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 40);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 40);
+assert.equal(receipts.length, 50);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 50);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 50);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 function makeHealTargetSelectionInput() {
