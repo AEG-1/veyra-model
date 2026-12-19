@@ -26,18 +26,6 @@ const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 // collection primitives before any such object is inspected, and verify that a
 // Proxy callback did not mutate the same-realm intrinsics before control returns
 // to the rest of this module (which intentionally uses the normal built-ins).
-// for-of and spread consume iterator objects, whose mutable next methods live
-// on distinct Array/Map/Set iterator prototypes rather than the collections.
-const WPR_ARRAY_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
-  Reflect.apply(Array.prototype[Symbol.iterator], [], [])
-);
-const WPR_MAP_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
-  Reflect.apply(Map.prototype.values, new Map(), [])
-);
-const WPR_SET_ITERATOR_PROTOTYPE = Object.getPrototypeOf(
-  Reflect.apply(Set.prototype.values, new Set(), [])
-);
-
 const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   globalObject: globalThis,
   arrayConstructor: Array,
@@ -142,9 +130,6 @@ const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
   [Array.prototype, 'sort', Array.prototype.sort],
   [Array.prototype, 'values', Array.prototype.values],
   [Array.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]],
-  [WPR_ARRAY_ITERATOR_PROTOTYPE, 'next', WPR_ARRAY_ITERATOR_PROTOTYPE.next],
-  [WPR_MAP_ITERATOR_PROTOTYPE, 'next', WPR_MAP_ITERATOR_PROTOTYPE.next],
-  [WPR_SET_ITERATOR_PROTOTYPE, 'next', WPR_SET_ITERATOR_PROTOTYPE.next],
   [Function, 'prototype', Function.prototype],
   [Function.prototype, 'call', Function.prototype.call],
   [Number, 'isFinite', Number.isFinite],
@@ -414,12 +399,31 @@ function finite(value, label) {
 function same(left, right) {
   return stable(left) === stable(right);
 }
+function hasDuplicateValues(values, project = value => value) {
+  const seen = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = project(values[index], index);
+    if (seen.has(value)) return true;
+    seen.add(value);
+  }
+  return false;
+}
 function sortedUnique(values) {
-  return [...new Set(values)].sort();
+  const seen = new Set();
+  const output = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (seen.has(value)) continue;
+    seen.add(value);
+    output.push(value);
+  }
+  return output.sort();
 }
 function validateCursor(value, label = 'decisionCursor') {
   exactKeys(value, ['turnNo', 'actionIndex', 'eventOrder'], label);
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let index = 0; index < cursorFields.length; index += 1) {
+    const field = cursorFields[index];
     if (!Number.isSafeInteger(value[field]) || value[field] < 0) {
       fail(label + '.' + field + ' must be a nonnegative safe integer', 'WPR_RUNTIME_DECISION_CURSOR_INVALID');
     }
@@ -577,10 +581,10 @@ function validateWprModel(model) {
       || model.trainingDecisiveInitialStateClusterCount + model.trainingDrawOnlyInitialStateClusterCount !== clusters.length
       || !/^[a-f0-9]{64}$/i.test(model.trainingDecisiveInitialStateClustersSha256 || '')
       || clusters.some(value => typeof value !== 'string' || !value.trim())
-      || new Set(clusters).size !== clusters.length
+      || hasDuplicateValues(clusters)
       || !Array.isArray(hashes) || hashes.length < 1
       || hashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
-      || new Set(hashes.map(value => value.toLowerCase())).size !== hashes.length
+      || hasDuplicateValues(hashes, value => value.toLowerCase())
       || !/^[a-f0-9]{64}$/i.test(model.trainingRowsSha256 || '')) {
     fail('WPR model training root/cluster provenance is invalid', 'WPR_RUNTIME_MODEL_PROVENANCE_INVALID');
   }
@@ -590,7 +594,7 @@ function validateWprModel(model) {
     && rootIdentities.length === hashes.length
     && rootIdentities.every(row => row && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || '')
       && typeof row.cluster === 'string' && row.cluster.length > 0 && clusters.includes(row.cluster))
-    && new Set(rootIdentities.map(row => row.initialStateSha256.toLowerCase())).size === rootIdentities.length
+    && !hasDuplicateValues(rootIdentities, row => row.initialStateSha256.toLowerCase())
     && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
       rootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
     && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
@@ -600,7 +604,7 @@ function validateWprModel(model) {
   if (!rootIdentitiesValid) fail('WPR model root-to-cluster mapping is invalid', 'WPR_RUNTIME_MODEL_ROOT_IDENTITY_INVALID');
   if (!Array.isArray(model.featureNames) || !model.featureNames.length
       || model.featureNames.some(name => typeof name !== 'string' || !name.trim())
-      || new Set(model.featureNames).size !== model.featureNames.length
+      || hasDuplicateValues(model.featureNames)
       || !Array.isArray(model.coefficients) || model.coefficients.length !== model.featureNames.length + 1
       || model.coefficients.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
     fail('WPR model feature/coefficients are invalid', 'WPR_RUNTIME_MODEL_FEATURE_SCHEMA_INVALID');
@@ -715,7 +719,9 @@ function validatePopulationContract(contract) {
   const normalizeController = (value, label) => {
     exactKeys(value, ['engine', 'gameAi', 'player'], label);
     const result = {};
-    for (const key of ['engine', 'gameAi', 'player']) {
+    const keys = ['engine', 'gameAi', 'player'];
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
       if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(label + '.' + key + ' must be a nonnegative safe integer');
       result[key] = value[key];
     }
@@ -733,7 +739,9 @@ function validatePopulationContract(contract) {
   }
   exactKeys(contract.startingAliveCounts, ['ally', 'enemy'], 'populationContract.startingAliveCounts');
   const startingAliveCounts = {};
-  for (const side of ['ally', 'enemy']) {
+  const startingSides = ['ally', 'enemy'];
+  for (let index = 0; index < startingSides.length; index += 1) {
+    const side = startingSides[index];
     const value = contract.startingAliveCounts[side];
     if (!Number.isSafeInteger(value) || value < 1 || value > expectedSlots) {
       fail('WPR startingAliveCounts.' + side + ' is outside the declared roster');
@@ -809,7 +817,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   }
   if (!Array.isArray(calibration.trainingClusters) || calibration.trainingClusters.length < 2
       || calibration.trainingClusters.some(row => typeof row !== 'string' || !row.trim())
-      || new Set(calibration.trainingClusters).size !== calibration.trainingClusters.length
+      || hasDuplicateValues(calibration.trainingClusters)
       || !Array.isArray(calibration.trainingInitialStateHashes) || calibration.trainingInitialStateHashes.length < 1
       || calibration.trainingInitialStateHashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
       || !Array.isArray(calibration.trainingRootIdentities)
@@ -819,7 +827,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   const trainingRoots = calibration.trainingRootIdentities;
   if (trainingRoots.some(row => !isRecord(row) || !calibration.trainingClusters.includes(row.cluster)
       || !/^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
-      || new Set(trainingRoots.map(row => row.initialStateSha256.toLowerCase())).size !== trainingRoots.length
+      || hasDuplicateValues(trainingRoots, row => row.initialStateSha256.toLowerCase())
       || !same(sortedUnique(trainingRoots.map(row => row.cluster)), calibration.trainingClusters.slice().sort())
       || !same(trainingRoots.map(row => row.initialStateSha256.toLowerCase()).sort(),
         calibration.trainingInitialStateHashes.map(value => value.toLowerCase()).sort())) {
@@ -859,7 +867,10 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
     'featureNamesSha256', 'trainerOptionsSha256', 'rolloutFeatureProviderIdentitySha256',
     'foldAssignmentsSha256'
   ];
-  for (const key of requiredBindingDigests) sha(binding[key], 'calibration.modelBinding.' + key);
+  for (let index = 0; index < requiredBindingDigests.length; index += 1) {
+    const key = requiredBindingDigests[index];
+    sha(binding[key], 'calibration.modelBinding.' + key);
+  }
   if (!Number.isInteger(binding.foldCount) || binding.foldCount !== calibration.foldCount
       || !Array.isArray(binding.trainingInitialStateClusters)
       || !Array.isArray(binding.trainingInitialStateHashes)
@@ -921,7 +932,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
       || binding.foldAssignments.some(row => !isRecord(row)
         || !modelIdentity.trainingInitialStateClusters.includes(row.cluster)
         || !Number.isSafeInteger(row.foldIndex) || row.foldIndex < 0 || row.foldIndex >= binding.foldCount)
-      || new Set(binding.foldAssignments.map(row => row.cluster)).size !== modelIdentity.trainingInitialStateClusters.length
+      || hasDuplicateValues(binding.foldAssignments, row => row.cluster)
       || binding.foldAssignments.length !== modelIdentity.trainingInitialStateClusters.length) {
     fail('WPR calibration fold assignments do not cover the exact training clusters',
       'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
@@ -1591,14 +1602,18 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
 
 
   const predictions = [];
-  for (const { observation, worldIdentity } of worldRows) {
+  for (let worldIndex = 0; worldIndex < worldRows.length; worldIndex += 1) {
+    const worldRow = worldRows[worldIndex];
+    const observation = worldRow.observation;
+    const worldIdentity = worldRow.worldIdentity;
     // The provider implementation and identity are identical for every model,
     // so extract one immutable feature vector per state world and reuse it
     // across opponent-policy-specific model weights/calibration.
     const preparedFeatures = bundles[0].evaluator.extractFeatures(
       observation, prepared.featureContext
     );
-    for (const bundle of bundles) {
+    for (let bundleIndex = 0; bundleIndex < bundles.length; bundleIndex += 1) {
+      const bundle = bundles[bundleIndex];
       const contract = bundle.domain.contract;
       const prediction = bundle.evaluator.evaluateWithPreparedFeatures(preparedFeatures, observation, {
         schema: WPR_DECISION_CONTEXT_SCHEMA,
@@ -1711,26 +1726,38 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   if (!Array.isArray(predictions)) fail('predictions must be an array');
   const worlds = stateWorlds.map((row, index) => validateWorldIdentity(row, 'stateWorlds[' + index + ']'));
   const worldIds = worlds.map(row => row.worldId);
-  if (new Set(worldIds).size !== worldIds.length) fail('stateWorlds contains duplicate worldId values');
+  if (hasDuplicateValues(worldIds)) fail('stateWorlds contains duplicate worldId values');
   const policies = opponentPolicies.map((row, index) => validateOpponentPolicyIdentity(row, 'opponentPolicies[' + index + ']'));
   const policyKeys = policies.map(row => stable(row));
-  if (new Set(policyKeys).size !== policyKeys.length) fail('opponentPolicies contains duplicate frozen identities');
+  if (hasDuplicateValues(policyKeys)) fail('opponentPolicies contains duplicate frozen identities');
   const expectedCellCount = worlds.length * policies.length;
   if (expectedCellCount > MAX_WPR_WORLD_CELLS || predictions.length !== expectedCellCount) {
     fail('WPR prediction grid must exactly cover every enumerated state-world × opponent-policy cell',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
   }
-  const worldById = new Map(worlds.map(row => [row.worldId, row]));
-  const policyByKey = new Map(policies.map(row => [stable(row), row]));
+  const worldById = new Map();
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    worldById.set(world.worldId, world);
+  }
+  const policyByKey = new Map();
+  for (let index = 0; index < policies.length; index += 1) {
+    const policy = policies[index];
+    policyByKey.set(stable(policy), policy);
+  }
   const seen = new Set();
   let ownPolicyIdentity = null;
   let simulatorIdentity = null;
   let providerIdentity = null;
   let minimumProbability = Infinity;
   let maximumProbability = -Infinity;
-  const perWorld = new Map(worlds.map(world => [world.worldId, {
-    worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
-  }]));
+  const perWorld = new Map();
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    perWorld.set(world.worldId, {
+      worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
+    });
+  }
   const normalized = predictions.map((row, index) => {
     exactKeys(row, ['worldId', 'opponentPolicyIdentity', 'prediction'], 'predictions[' + index + ']');
     const world = worldById.get(text(row.worldId, 'predictions[' + index + '].worldId'));
@@ -1804,14 +1831,18 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   });
   if (seen.size !== expectedCellCount) fail('WPR prediction grid is missing one or more declared cells',
     'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
-  const perWorldSummary = [...perWorld.values()].map(row => {
+  const perWorldSummary = new Array(worlds.length);
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    const row = perWorld.get(world.worldId);
     if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
-    return Object.freeze({
+    perWorldSummary[index] = Object.freeze({
       worldId: row.worldId, minProbability: row.minProbability,
       maxProbability: row.maxProbability, cellCount: row.cellCount
     });
-  });
+  }
+  Object.freeze(perWorldSummary);
   return Object.freeze({
     schema: WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA,
     status: 'complete_conditional_world_matrix',
