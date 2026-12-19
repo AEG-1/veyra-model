@@ -478,9 +478,9 @@ for (const expected of [
   'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips; 0 unassigned events.',
   'Observed turn classifications: 1 timeout-associated AI action.',
   'History coverage: the observed batch begins at log zero; complete match history is not certified.',
-  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
-  ,'Response-event observations (R246/R248; same-response only): 3 events; 1 supported kind; 0 unrecognized kinds; 2 kinds unresolved; actor roster joins 1 bound / 2 unresolved; target roster joins 1 bound / 2 unresolved; cursor contiguous response batch only.'
-  ,'Response ordering boundary: new_logs array position is response-local only; authenticated action/gameplay order, decision-point readiness, WPR readiness and likelihoods are not established.'
+  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.',
+  'Response-event observations (R246/R248; same-response only): 3 events; 1 supported kind; 0 unrecognized kinds; 2 kinds unresolved; actor roster joins 1 bound / 2 unresolved; target roster joins 1 bound / 2 unresolved; cursor contiguous response batch only.',
+  'Response ordering boundary: new_logs array position is response-local only; authenticated action/gameplay order, decision-point readiness, WPR readiness and likelihoods are not established.'
 ]) {
   assert.ok(readablePreview.includes(expected), 'human preview surfaces only bounded R439 aggregate evidence: ' + expected);
 }
