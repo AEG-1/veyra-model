@@ -134,4 +134,113 @@ assert.equal(
   );
 }
 
+
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+
+// The viewer-level me.tokens value is a client button precheck, not the
+// Native per-unit token ledger. A disabled optimistic button must not suppress
+// a Native candidate when the exact controlled actor's roster row is funded.
+{
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false, auto_play: false },
+    me: {
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 0,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Mana',
+      skills: [{
+        id: 'fireball-ui-roster-split',
+        name: 'Fireball',
+        type: 'atk',
+        target: 'enemy',
+        cost: 6,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    },
+    viewer: {
+      can_act: true,
+      is_spectator: false,
+      is_party_leader: true,
+      can_toggle_auto: true
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: { players_by_num: { '1': {
+        key: 'ally:1',
+        user_id: 'u-1',
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        role: 'Mage',
+        advanced_class_name: 'Mage',
+        tokens: 6,
+        tokens_max: 40,
+        advanced_resource: 0,
+        advanced_resource_max: 100,
+        advanced_resource_name: 'Mana',
+        attack_core_effective: 100,
+        equipment_attack: 0,
+        pet_attack_contribution: 0
+      } } },
+      enemy: { players_by_num: { '1': {
+        key: 'enemy:1',
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        role: 'Warrior',
+        advanced_class_name: 'Warrior',
+        defense_core_effective: 0,
+        equipment_defense: 0,
+        pet_defense_contribution: 0,
+        pet_defense_raw_total: 0
+      } } }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const uiCandidate = normalized.clientActionCandidates.find(row => row.skillName === 'Fireball');
+  assert.ok(uiCandidate, 'the UI affordance remains visible for the current skill');
+  assert.equal(uiCandidate.clientButtonEnabledAfterTargetSelection, false,
+    'the viewer-level me.tokens precheck disables the optimistic button');
+  assert.ok(uiCandidate.clientDisableReasons.includes('client_token_balance_below_skill_cost'));
+
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.equal(actor.tokens, 6,
+    'Native actor affordability is projected from the per-unit roster row');
+  assert.equal(normalized.me.tokens, 0,
+    'the viewer-level button balance remains a separate observation');
+
+  const provider = currentViewerProvider.createCurrentViewerNativeLegalActionProvider();
+  const actions = provider(bridge.roster, bridge.actorId, {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  });
+  assert.equal(actions.length, 1,
+    'the production Native provider must retain Fireball because the roster ledger covers its canonical six-token cost');
+  assert.equal(actions[0].skill.name, 'Fireball');
+  assert.equal(actions[0].tokenTransition.cost, 6);
+}
+
 console.log('PASS current-viewer provider composition boundary');
