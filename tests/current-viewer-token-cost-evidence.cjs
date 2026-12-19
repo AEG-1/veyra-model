@@ -339,7 +339,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     {
       providerId = 'veyra-r244-current-viewer-me-skills-v1',
       includeDescriptor = true,
-      preboundDescriptor = undefined
+      preboundDescriptor = undefined,
+      tokenLifecycleHypothesisMode = false
     } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
     if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
@@ -399,13 +400,14 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       context: {
         mode: skillName === 'Sanctified Breach' ? 'team' : 'solo',
         runtimeDecisionBinding: decisionBinding,
-        runtimeProviderCallbackBinding: callbackBinding
+        runtimeProviderCallbackBinding: callbackBinding,
+        tokenLifecycleHypothesisMode
       }
     });
   }
 
 
-  function resolveCleanBreachEnvelope() {
+  function resolveCleanBreachEnvelope(tokenLifecycleHypothesisMode = false) {
     const actor = {
       id: 'token-lifecycle-breach-actor',
       side: 'ally',
@@ -474,7 +476,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       context: {
         mode: 'team',
         runtimeDecisionBinding: decisionBinding,
-        runtimeProviderCallbackBinding: callbackBinding
+        runtimeProviderCallbackBinding: callbackBinding,
+        tokenLifecycleHypothesisMode
       }
     });
   }
@@ -780,6 +783,39 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
         skillName + ': no zero-gain tokenTransition may be emitted while a lifecycle field is unmodeled');
     }
   }
+
+  // Only the Native-owned simulator-only context switch may preserve a
+  // lifecycle-bearing envelope. The record contains field names and type-state
+  // only; it deliberately does not carry raw values or assign probabilities.
+  const lifecycleHypothesisCases = [
+    ['Revive', 'Cleric', 'free_token_proc', false, 'boolean_false'],
+    ['Slash', 'Warrior', 'token_refund', 0, 'number_zero'],
+    ['Heal', 'Cleric', 'token_gain', 12, 'number_positive']
+  ];
+  for (const [skillName, actorClass, field, value, expectedState] of lifecycleHypothesisCases) {
+    const envelope = resolveEnvelope(skillName, actorClass, field, value, {
+      tokenLifecycleHypothesisMode: true
+    });
+    assert.notEqual(envelope.status, 'unresolved',
+      skillName + ': the Native hypothesis-only path may retain the independently validated action envelope');
+    assert.ok(envelope.tokenTransition,
+      skillName + ': the lifecycle-only envelope retains the canonical Native transition as its baseline');
+    assert.deepEqual(envelope.tokenLifecycleObservation, {
+      schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+      status: 'observed_unmodeled',
+      source: 'same_response_me_skills',
+      authority: 'field_presence_and_type_only_not_settlement_authority',
+      probabilitiesAssigned: false,
+      fields: [{ name: field, valueState: expectedState }]
+    }, skillName + ': preserve only field identity and exact wire type-state');
+    assert.equal(Object.hasOwn(envelope.tokenLifecycleObservation.fields[0], 'value'), false,
+      'raw lifecycle values must never enter the hypothesis observation');
+  }
+  const breachLifecycleEnvelope = resolveCleanBreachEnvelope(true);
+  assert.ok(breachLifecycleEnvelope.tokenTransition,
+    'the exact 5v5 Support provider may retain a lifecycle-only Native baseline');
+  assert.equal(breachLifecycleEnvelope.tokenLifecycleObservation.fields[0].name, 'free_token_proc');
+  assert.equal(breachLifecycleEnvelope.tokenLifecycleObservation.fields[0].valueState, 'boolean_false');
 }
 
 for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
