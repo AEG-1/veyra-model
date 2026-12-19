@@ -127,6 +127,72 @@ assert.equal(
   assert.equal(ownKeysCalls, 1);
   assert.equal(getCalls, 0);
 }
+// A caller-controlled ownKeys trap runs before the old filter-based
+// allowlist check. If it poisons Array.prototype.filter to hide the supplied
+// "catalog" key, the former implementation forwarded that override into the
+// Native catalog composition. The provider boundary must not use page-owned
+// Array methods after returning from the trap.
+{
+  const defineProperty = Object.defineProperty;
+  const reflectOwnKeys = Reflect.ownKeys;
+  const originalMethods = {
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    sort: Object.getOwnPropertyDescriptor(Array.prototype, 'sort')
+  };
+  const methodCalls = { filter: 0, map: 0, sort: 0 };
+  const restoreMethod = (name, descriptor) => {
+    if (descriptor) defineProperty(Array.prototype, name, descriptor);
+    else delete Array.prototype[name];
+  };
+  const hostile = new Proxy({
+    catalog: { kits: {}, skills: {} }
+  }, {
+    ownKeys(target) {
+      defineProperty(Array.prototype, 'filter', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.filter += 1;
+          return [];
+        }
+      });
+      defineProperty(Array.prototype, 'map', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.map += 1;
+          throw new Error('page-owned Array.prototype.map must not run');
+        }
+      });
+      defineProperty(Array.prototype, 'sort', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.sort += 1;
+          throw new Error('page-owned Array.prototype.sort must not run');
+        }
+      });
+      return reflectOwnKeys(target);
+    }
+  });
+  try {
+    assert.throws(
+      () => currentViewerProvider.createCurrentViewerNativeLegalActionProvider(hostile),
+      error => error?.code === 'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED'
+        && Array.isArray(error.suppliedFields)
+        && error.suppliedFields.includes('catalog'),
+      'an ownKeys trap cannot poison the allowlist and inject a replacement Native catalog'
+    );
+    assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0 },
+      'configuration validation must not dispatch through page-owned Array methods after ownKeys');
+  } finally {
+    restoreMethod('filter', originalMethods.filter);
+    restoreMethod('map', originalMethods.map);
+    restoreMethod('sort', originalMethods.sort);
+  }
+}
+
 {
   const symbol = Symbol('providerOverride');
   const options = { [symbol]: () => ({ status: 'available' }) };

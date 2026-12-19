@@ -19,6 +19,14 @@ const CURRENT_VIEWER_SET_CONSTRUCTOR = Set;
 const CURRENT_VIEWER_SET_ADD = Set.prototype.add;
 const CURRENT_VIEWER_SET_HAS = Set.prototype.has;
 const CURRENT_VIEWER_REFLECT_APPLY = Reflect.apply;
+const CURRENT_VIEWER_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const CURRENT_VIEWER_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const CURRENT_VIEWER_OBJECT_CREATE = Object.create;
+const CURRENT_VIEWER_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const CURRENT_VIEWER_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const CURRENT_VIEWER_STRING_TRIM = String.prototype.trim;
+const CURRENT_VIEWER_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const CURRENT_VIEWER_ARRAY_IS_ARRAY = Array.isArray;
 
 function currentViewerSetAdd(set, value) {
   CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_ADD, set, [value]);
@@ -26,6 +34,22 @@ function currentViewerSetAdd(set, value) {
 
 function currentViewerSetHas(set, value) {
   return CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_HAS, set, [value]);
+}
+
+function currentViewerHasOwn(object, key) {
+  return CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_OBJECT_HAS_OWN_PROPERTY, object, [key]);
+}
+
+function currentViewerTrim(value) {
+  return CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_STRING_TRIM, value, []);
+}
+
+function currentViewerArrayAppend(values, value) {
+  CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_OBJECT_DEFINE_PROPERTY, undefined, [
+    values,
+    values.length,
+    { value, enumerable: true, writable: true, configurable: true }
+  ]);
 }
 
 function currentViewerSetFromArray(values) {
@@ -55,37 +79,45 @@ const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS = Object.freeze(['rulesetId',
 const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = currentViewerSetFromArray(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
 
 function readCurrentViewerProviderConfiguration(options) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || CURRENT_VIEWER_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('current-viewer provider options must be an object');
   }
 
   let keys;
   try {
-    keys = Reflect.ownKeys(options);
+    // Capture-backed own-key enumeration is followed only by bounded indexed
+    // loops. The Proxy trap is caller code and may mutate page-owned Array
+    // methods before control returns to this function.
+    keys = CURRENT_VIEWER_REFLECT_OWN_KEYS(options);
   } catch (_) {
     fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
       'current-viewer provider options could not be inspected');
   }
 
-  // Reject unsupported keys before reading any value. In particular, a
-  // caller-supplied provider getter is never invoked while we enforce the
-  // source-bound composition owned by this factory.
-  const unsupported = keys.filter(key => typeof key !== 'string'
-    || !currentViewerSetHas(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET, key));
-  if (unsupported.length) {
+  // Do not dispatch through Array.prototype after the caller-controlled
+  // ownKeys trap. Every unknown key is rejected before any option descriptor
+  // is read, so catalog/resolver/provider replacements cannot enter the
+  // configured object even when the trap poisons filter/map/sort.
+  const unsupportedFields = [];
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    if (typeof key !== 'string'
+        || !currentViewerSetHas(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET, key)) {
+      currentViewerArrayAppend(unsupportedFields, typeof key === 'string' ? key : '<symbol>');
+    }
+  }
+  if (unsupportedFields.length > 0) {
     fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
       'the shared current-viewer factory owns its availability, target, action-envelope, resolver, catalog, inventory and decision-binding composition',
-      {
-        suppliedFields: unsupported.map(key => typeof key === 'string' ? key : '<symbol>').sort()
-      });
+      { suppliedFields: unsupportedFields });
   }
 
-  const configuration = Object.create(null);
+  const configuration = CURRENT_VIEWER_OBJECT_CREATE(null);
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(options, key);
+      descriptor = CURRENT_VIEWER_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(options, key);
     } catch (_) {
       fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
         'current-viewer provider options could not be inspected', { field: key });
@@ -94,20 +126,20 @@ function readCurrentViewerProviderConfiguration(options) {
       fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
         'current-viewer provider option descriptor is unavailable', { field: key });
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!currentViewerHasOwn(descriptor, 'value')) {
       fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_ACCESSOR',
         'current-viewer provider options must use own data properties', { field: key });
     }
     configuration[key] = descriptor.value;
   }
 
-  if (Object.prototype.hasOwnProperty.call(configuration, 'rulesetId')
-      && (typeof configuration.rulesetId !== 'string' || !configuration.rulesetId.trim())) {
+  if (currentViewerHasOwn(configuration, 'rulesetId')
+      && (typeof configuration.rulesetId !== 'string' || !currentViewerTrim(configuration.rulesetId))) {
     fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
       'rulesetId must be a nonempty string', { field: 'rulesetId' });
   }
-  if (Object.prototype.hasOwnProperty.call(configuration, 'maxActions')
-      && (!Number.isSafeInteger(configuration.maxActions)
+  if (currentViewerHasOwn(configuration, 'maxActions')
+      && (!CURRENT_VIEWER_NUMBER_IS_SAFE_INTEGER(configuration.maxActions)
         || configuration.maxActions < 1 || configuration.maxActions > 10000)) {
     fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_INVALID',
       'maxActions must be a safe integer in [1,10000]', { field: 'maxActions' });
