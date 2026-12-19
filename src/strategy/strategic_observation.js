@@ -1046,12 +1046,12 @@ function actorObservationCombatProfileStateCategory(state) {
   if (state === 'accessor' || state === 'inherited' || state === 'reflection_error'
       || state === 'source_state_accessor' || state === 'source_state_uninspectable'
       || state === 'source_state_missing' || state === 'source_state_malformed'
-      || state === 'source_state_reflection_error') return 'uninspectable';
+      || state === 'source_state_reflection_error'
+      || state === 'source_profile_uninspectable') return 'uninspectable';
   return 'malformed';
 }
 
-function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates) {
-  const profileRead = actorObservationReadOwnDataField(unit, 'currentCombatProfile');
+function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates, profileRead) {
   if (profileRead.status !== 'data' || !profileRead.value || typeof profileRead.value !== 'object'
       || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(profileRead.value)) return null;
   const profile = profileRead.value;
@@ -1062,18 +1062,32 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   const profileStage = read('profileStage');
   const status = read('status');
   const completeFlag = read('combatStatChannelsComplete');
+  const matchId = read('matchId');
+  const turnNo = read('turnNo');
+  const lastLogId = read('lastLogId');
+  const actorUnitKey = read('actorUnitKey');
   const actorSide = read('actorSide');
   const fieldsRead = read('fields');
   const side = actorObservationReadOwnDataField(unit, 'side');
   const position = actorObservationReadOwnDataField(unit, 'position');
+  const matchIdValid = matchId.status === 'data'
+    && ((typeof matchId.value === 'string' && matchId.value.trim().length > 0)
+      || ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(matchId.value));
   if (schema.status !== 'data' || schema.value !== 'veyra.current_viewer_combat_profile.r244.v1'
       || source.status !== 'data' || source.value !== 'pvp_battle_state.php'
       || temporalScope.status !== 'data' || temporalScope.value !== 'current_same_response_roster_snapshot'
       || profileStage.status !== 'data' || profileStage.value !== 'current_effective_combat_channels'
       || status.status !== 'data' || !['complete', 'incomplete'].includes(status.value)
       || completeFlag.status !== 'data' || typeof completeFlag.value !== 'boolean'
-      || actorSide.status !== 'data' || !['ally', 'enemy'].includes(String(actorSide.value))
-      || side.status !== 'data' || !['self', 'opponent', 'ally', 'enemy'].includes(String(side.value))
+      || !matchIdValid
+      || turnNo.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(turnNo.value)
+      || turnNo.value < 0
+      || lastLogId.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(lastLogId.value)
+      || lastLogId.value < 0
+      || actorUnitKey.status !== 'data' || typeof actorUnitKey.value !== 'string'
+      || actorUnitKey.value.trim().length === 0
+      || actorSide.status !== 'data' || !['ally', 'enemy'].includes(actorSide.value)
+      || side.status !== 'data' || side.value !== actorSide.value
       || position.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(position.value)
       || position.value < 1 || position.value > 5
       || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)
@@ -1135,18 +1149,29 @@ function projectActorPrivateCombatProfile(unit) {
     || (originalSourceLedgerStatus === undefined && sourceStatesRead.status === 'data' && sourceStates);
   const sourceLedgerUninspectable = originalSourceLedgerStatus !== undefined
     && originalSourceLedgerStatus !== 'present' && originalSourceLedgerStatus !== 'absent';
+  const currentCombatProfileRead = actorObservationReadOwnDataField(unit, 'currentCombatProfile');
   const profileSourceStatesRead = sourceStatesAuthoritative
     ? sourceStatesRead : { status: 'missing', value: undefined };
   const r244Proofs = actorObservationReadR244ProfileMetadata(
-    unit, profileSourceStatesRead, sourceStatesAuthoritative ? sourceStates : null
+    unit, profileSourceStatesRead, sourceStatesAuthoritative ? sourceStates : null,
+    currentCombatProfileRead
   );
+  // A present but invalid R244 profile is not an invitation to fall back to
+  // the still-present sourceFieldStates numbers. That would let a side-moved,
+  // stale or malformed profile be consumed as trusted owner-private evidence.
+  // Legacy/simulator rows may still use explicitly labelled state projections
+  // when no currentCombatProfile was supplied at all.
+  const currentCombatProfilePresent = currentCombatProfileRead.status !== 'missing';
+  const invalidCurrentCombatProfile = currentCombatProfilePresent && r244Proofs === null;
   const channels = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   let knownCount = 0;
   for (let index = 0; index < R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length; index += 1) {
     const spec = R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
     const valueRead = actorObservationReadOwnDataField(unit, spec.engineField);
     let state;
-    if (sourceStatesAuthoritative) {
+    if (invalidCurrentCombatProfile) {
+      state = 'source_profile_uninspectable';
+    } else if (sourceStatesAuthoritative) {
       const sourceStateRead = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
       state = sourceStateRead.status === 'data' && typeof sourceStateRead.value === 'string'
         ? sourceStateRead.value
@@ -1168,7 +1193,8 @@ function projectActorPrivateCombatProfile(unit) {
     const proof = r244Proofs && actorObservationHasOwn(r244Proofs, spec.engineField)
       ? r244Proofs[spec.engineField] : null;
     const provenance = proof ? 'r244_same_response_declared'
-      : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection';
+      : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
+        : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection';
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(channels, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
       value: Object.freeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
@@ -1179,7 +1205,8 @@ function projectActorPrivateCombatProfile(unit) {
   return Object.freeze({
     schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
     provenance: r244Proofs ? 'r244_same_response_declared'
-      : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection',
+      : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
+        : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection',
     status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
     knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
     channels: Object.freeze(channels)
