@@ -21,6 +21,46 @@ const EXPECTED_GROUPS = [
   'repository-build-integrity'
 ];
 assert.deepEqual(TEST_GROUP_ORDER, EXPECTED_GROUPS);
+const engineWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github/workflows/engine-validation.yml'), 'utf8'
+);
+const smokeGroupJobStart = engineWorkflow.indexOf('  modular_source_smoke_groups:');
+const smokeGroupJobEnd = engineWorkflow.indexOf('  modular_source_training_evaluation:', smokeGroupJobStart);
+assert.ok(smokeGroupJobStart >= 0 && smokeGroupJobEnd > smokeGroupJobStart,
+  'full modular validation must define the isolated smoke-group matrix');
+const smokeGroupJob = engineWorkflow.slice(smokeGroupJobStart, smokeGroupJobEnd);
+const matrixLine = smokeGroupJob.split('\n').find(line => line.trimStart().startsWith('group:'));
+assert.ok(matrixLine, 'smoke-group matrix must have an explicit bounded inventory');
+const matrixOpen = matrixLine.indexOf('[');
+const matrixClose = matrixLine.lastIndexOf(']');
+assert.ok(matrixOpen >= 0 && matrixClose > matrixOpen, 'smoke-group inventory must use a literal list');
+const matrixGroups = matrixLine.slice(matrixOpen + 1, matrixClose)
+  .split(',').map(value => value.trim());
+assert.deepEqual(matrixGroups, EXPECTED_GROUPS.filter(group => group !== 'training-evaluation'),
+  'the isolated matrix must include every non-training group exactly once and preserve canonical order');
+assert.ok(smokeGroupJob.includes('fail-fast: false'),
+  'a failure in one smoke group must not cancel other coverage lanes');
+assert.ok(smokeGroupJob.includes('max-parallel: 2'),
+  'the independent smoke-group runner pool must remain bounded to two CI workers');
+assert.ok(smokeGroupJob.includes('node scripts/run-test-groups.js "${{ matrix.group }}"'),
+  'each matrix lane must invoke the existing complete registered group runner');
+const trainingJobStart = engineWorkflow.indexOf('  modular_source_training_evaluation:');
+const trainingJobEnd = engineWorkflow.indexOf('  modular-source-validation:', trainingJobStart);
+assert.ok(trainingJobStart >= 0 && trainingJobEnd > trainingJobStart,
+  'the complete training-evaluation group must remain a separate validation lane');
+const trainingJob = engineWorkflow.slice(trainingJobStart, trainingJobEnd);
+assert.ok(trainingJob.includes('npm run test:training-evaluation'),
+  'training-evaluation must run its complete canonical group including the heavy simulator fixtures');
+assert.ok(trainingJob.includes('needs: [repository-preflight, modular_source_build]'),
+  'training-evaluation must consume the exact build provenance artifact');
+const aggregateStart = engineWorkflow.indexOf('  modular-source-validation:');
+assert.ok(aggregateStart >= 0, 'the legacy required R508 aggregate job name must remain registered');
+const aggregateJob = engineWorkflow.slice(aggregateStart);
+assert.ok(aggregateJob.includes('name: R508 modular integrity, builds and smoke tests'),
+  'the existing branch-protection R508 check name must remain stable');
+assert.ok(aggregateJob.includes('needs.modular_source_smoke_groups.result'));
+assert.ok(aggregateJob.includes('needs.modular_source_training_evaluation.result'));
+
 
 const flattened = TEST_GROUP_ORDER.flatMap(group => {
   assert.ok(Array.isArray(TEST_GROUPS[group]) && TEST_GROUPS[group].length > 0,
