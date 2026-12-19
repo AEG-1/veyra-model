@@ -743,6 +743,7 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
   const makeProfilePayload = () => {
     const payload = battlePayload();
     Object.assign(payload.teams.ally.players_by_num['1'], {
+      shield: 0,
       attack_core_effective: 200,
       equipment_attack: 20,
       pet_attack_contribution: 5,
