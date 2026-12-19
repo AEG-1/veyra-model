@@ -2162,20 +2162,24 @@ async function main() {
       },
       hypothesisGroups: [{
         id: 'policy-default-heal-opponent-poison',
-        rationale: 'The example worlds preserve the same observed combatant state under distinct simulator assumptions; Heal remains a current-viewer support candidate.',
+        rationale: 'The source root omits the Poison fields, so the two worlds explicitly model the bounded 0-vs-1 Poison state without overwriting captured source.',
         evidenceRefs: ['fixture://veyra/policy-default-heal/response-141'],
         options: [
           {
             id: 'unpoisoned',
-            assumption: 'This simulator alternative leaves the observed opponent status unchanged.',
+            assumption: 'This simulator alternative has no remaining Poison turn.',
             evidenceClass: 'simulator_assumption',
-            patches: []
+            patches: [{
+              unitId: supportEnemy.id, path: ['poisonTurns'], op: 'set', value: 0
+            }]
           },
           {
             id: 'poisoned',
-            assumption: 'This independent simulator alternative also leaves the observed opponent status unchanged.',
+            assumption: 'This independent simulator alternative has one remaining Poison turn.',
             evidenceClass: 'simulator_assumption',
-            patches: []
+            patches: [{
+              unitId: supportEnemy.id, path: ['poisonTurns'], op: 'set', value: 1
+            }]
           }
         ]
       }]
