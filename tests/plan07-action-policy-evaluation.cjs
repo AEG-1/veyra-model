@@ -3523,6 +3523,7 @@ try {
       ply: 1
     }).observation;
   }
+  const R420_SOURCE_SKILLS_BY_OBSERVATION = new WeakMap();
   function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null, engineMaxHpOverride = undefined) {
     const payload = {
       ok: true,
@@ -3581,25 +3582,37 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
+    // Retain the original current-response skill row for R420 test binding;
+    // readiness is not fabricated from the candidate or from another actor.
+    R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
     const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
     assert.equal(actorRow.public.shield, 0,
       'same-response actor observation retains the explicit aggregate shield input');
     return observation;
   }
-  function makeR420ReadinessCandidate(observation, baseCandidate, rawReadiness = {
-    cooldown_remaining: 2, charges_remaining: 0, available: false
-  }, descriptorSkillName = 'Slash') {
+  function makeR420ReadinessCandidate(observation, baseCandidate, {
+    readinessValues = null, omitReadiness = false, nonEnumerableFields = [], descriptorSkillName = null
+  } = {}) {
     const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
     assert.ok(responseBinding, 'R420 fixture requires the opaque same-response R244 actor capability');
-    const rawDescriptor = {
-      id: 'live-skill-1',
-      name: descriptorSkillName,
-      target: 'enemy',
-      cost: 0,
-      resource_cost: 0,
-      requires_full_resource: 0,
-      ...rawReadiness
-    };
+    const sourceSkill = R420_SOURCE_SKILLS_BY_OBSERVATION.get(observation);
+    assert.ok(sourceSkill, 'R420 metadata must originate from the same-response me.skills row');
+    const rawDescriptor = { ...sourceSkill };
+    if (omitReadiness) {
+      delete rawDescriptor.cooldown_remaining;
+      delete rawDescriptor.charges_remaining;
+      delete rawDescriptor.available;
+    }
+    if (readinessValues) Object.assign(rawDescriptor, readinessValues);
+    if (descriptorSkillName) rawDescriptor.name = descriptorSkillName;
+    for (const field of nonEnumerableFields) {
+      const value = rawDescriptor[field];
+      delete rawDescriptor[field];
+      Object.defineProperty(rawDescriptor, field, {
+        configurable: true, enumerable: false, writable: true, value
+      });
+    }
+    const skillName = rawDescriptor.name;
     const metadata = CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0);
     const descriptorBinding = CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
       matchId: String(responseBinding.matchId),
@@ -3611,12 +3624,13 @@ try {
       pageUserId: responseBinding.pageUserId,
       pageUserIdType: responseBinding.pageUserIdType,
       skills: [{
-        id: 'live-skill-1',
-        name: descriptorSkillName,
-        targetType: 'enemy',
-        tokenCost: 0,
-        resourceCost: 0,
-        requiresFullResource: false,
+        id: rawDescriptor.id,
+        name: skillName,
+        targetType: rawDescriptor.target,
+        tokenCost: rawDescriptor.cost,
+        resourceCost: rawDescriptor.resource_cost,
+        requiresFullResource: rawDescriptor.requires_full_resource === true
+          || rawDescriptor.requires_full_resource === 1,
         descriptorMetadata: metadata
       }]
     });
@@ -4056,7 +4070,7 @@ try {
   assert.equal(nullReadinessFeatures.actorPrivateR420_chargesRemainingNull, 1);
   assert.equal(nullReadinessFeatures.actorPrivateR420_availableNull, 1);
 
-  const missingReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {});
+  const missingReadinessCandidate = makeR420ReadinessCandidate(\n    boundObservation, r244AttackCandidate, { omitReadiness: true }\n  );
   const missingReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, missingReadinessCandidate
   );
@@ -4074,6 +4088,29 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
+
+  const multipleAliasCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
+    readinessValues: { cooldownRemaining: 2 }
+  });
+  const multipleAliasFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, multipleAliasCandidate
+  );
+  assert.equal(multipleAliasFeatures.actorPrivateR420_cooldownRemainingMultipleAliases, 1);
+
+  const nonEnumerableCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
+    nonEnumerableFields: ['cooldown_remaining']
+  });
+  const nonEnumerableFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, nonEnumerableCandidate
+  );
+  assert.equal(nonEnumerableFeatures.actorPrivateR420_cooldownRemainingNonEnumerable, 1);
+
+  const malformedReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
+  malformedReadinessCandidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.cooldownRemaining = 'not-a-number';
+  const malformedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, malformedReadinessCandidate
+  );
+  assert.equal(malformedReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
 
   let readinessGetterCalls = 0;
   const accessorReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate);
