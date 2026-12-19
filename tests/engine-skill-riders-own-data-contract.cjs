@@ -1203,6 +1203,94 @@ for (const [field, value] of [
   assert.equal(attacker.aegisProtections[0], rowProxy);
 }
 
+// The Aegis row must be reconciled as one descriptor read set. During the
+// detached snapshot, reading a later lifetime field changes the next reported
+// protectorId descriptor to another valid identity. The snapshot must reject
+// that read-set drift before any participant formula or mutation.
+{
+  const attacker = fighter({
+    id: 'runic-aegis-row-readset-drift-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-aegis-row-readset-drift-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const row = {
+    protectorId: 'runic-aegis-original-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  const rowBefore = { ...row };
+  let protectorDescriptorReads = 0;
+  let actionsDescriptorReads = 0;
+  let substituteProtectorOnRecheck = false;
+  const rowProxy = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'protectorId') {
+        protectorDescriptorReads += 1;
+        if (substituteProtectorOnRecheck && descriptor) {
+          return { ...descriptor, value: 'runic-aegis-substituted-protector' };
+        }
+      }
+      if (key === 'actionsRemaining') {
+        actionsDescriptorReads += 1;
+        if (actionsDescriptorReads === 2) {
+          // The canonical validation read is first; this second read belongs
+          // to the detached snapshot, after it captured protectorId.
+          substituteProtectorOnRecheck = true;
+        }
+      }
+      return descriptor;
+    }
+  });
+  attacker.aegisProtections = [rowProxy];
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    attackerResource: attacker.resource,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-aegis-row-readset-drift',
+    rng: new api.triggers.RandomStream(55822),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections[0].protectorId'
+    && error.reason === 'read_set_changed'
+    && error.unitId === attacker.id,
+  'a valid-looking Aegis protector identity substitution must fail the captured row read set');
+  assert.equal(actionsDescriptorReads, 2,
+    'the mutation arm must occur from the later row field during detached snapshot');
+  assert.equal(protectorDescriptorReads, 3,
+    'the row read set must reconfirm protectorId after all snapshot callbacks');
+  assert.deepEqual(row, rowBefore,
+    'the hostile descriptor trap changes only its reported descriptor, not the source row');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    attackerResource: attacker.resource,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'read-set drift must be rejected before either participant mutates');
+  assert.equal(attacker.aegisProtections[0], rowProxy,
+    'the original caller-owned Aegis row remains installed');
+}
+
 // A Magic Knight's full-meter Runic check must bind identity to the numeric
 // meter from the original actor, not the already-copied attacker probe. When
 // the resource alias changes during that combined read, suppress only Runic
