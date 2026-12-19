@@ -412,6 +412,11 @@
       "type": "js"
     },
     {
+      "id": "training/opponents/r392_final_sentence_debuff_target_value_policy.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js"
