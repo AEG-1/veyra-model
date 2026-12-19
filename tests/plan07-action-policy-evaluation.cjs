@@ -4023,6 +4023,129 @@ try {
   assert.equal(explicitPrivateRuntime.productionSubmissionEligible, false);
   assert.equal(explicitPrivateRuntime.policySelectorOptions.chooseMove, explicitPrivateRuntime.chooseMove);
   assert.equal(explicitPrivateRuntime.policy.id, 'veyra.r244.owner_private_action_value');
+
+  // Public research-artifact ingress must never dispatch caller getters and
+  // must detach the immutable model before constructing an opt-in chooser.
+  let researchArtifactGetterCalls = 0;
+  const accessorResearchArtifact = { ...privateResearchModelArtifact };
+  Object.defineProperty(accessorResearchArtifact, 'schema', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(accessorResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'model-artifact ingress rejects root accessors without executing them'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'root model-artifact accessors are never dispatched');
+  const nestedAccessorResearchArtifact = {
+    ...privateResearchModelArtifact,
+    providerBinding: { ...privateResearchModelArtifact.providerBinding }
+  };
+  Object.defineProperty(nestedAccessorResearchArtifact.providerBinding, 'configSha256', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(nestedAccessorResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'nested model-artifact accessors are rejected without executing them'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'nested provider-binding accessors are never dispatched');
+
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalArrayIsArray = Array.isArray;
+  const originalArraySlice = Array.prototype.slice;
+  const poisonArtifactIntrinsics = target => new Proxy(target, {
+    ownKeys(source) {
+      Object.getOwnPropertyDescriptor = function poisonedGetOwnPropertyDescriptor() {
+        throw new Error('poisoned ambient Object.getOwnPropertyDescriptor');
+      };
+      Array.isArray = function poisonedArrayIsArray() { return false; };
+      Array.prototype.slice = function poisonedArraySlice() {
+        throw new Error('poisoned ambient Array.prototype.slice');
+      };
+      return Reflect.ownKeys(source);
+    }
+  });
+  try {
+    assert.throws(
+      () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(
+        poisonArtifactIntrinsics(privateResearchModelArtifact)
+      ),
+      error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+      'a root Proxy that poisons ambient descriptor and array intrinsics is rejected'
+    );
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
+    Array.isArray = originalArrayIsArray;
+    Array.prototype.slice = originalArraySlice;
+  }
+
+  const mutableResearchRun = {
+    ...syntheticResearchRun,
+    modelArtifact: {
+      ...syntheticResearchRun.modelArtifact,
+      model: {
+        ...syntheticResearchRun.modelArtifact.model,
+        coefficients: syntheticResearchRun.modelArtifact.model.coefficients.slice()
+      }
+    }
+  };
+  const runtimeModelCoefficient = mutableResearchRun.modelArtifact.model.coefficients[0];
+  const detachedResearchRuntime =
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(mutableResearchRun);
+  mutableResearchRun.modelArtifact.model.coefficients[0] = runtimeModelCoefficient + 123;
+  assert.equal(detachedResearchRuntime.modelArtifact.model.coefficients[0], runtimeModelCoefficient,
+    'post-validation mutation of the caller-owned model cannot change the opt-in runtime model');
+  assert.notStrictEqual(detachedResearchRuntime.modelArtifact.model, mutableResearchRun.modelArtifact.model,
+    'the runtime closes over a detached model object');
+
+  const nestedProxyRun = {
+    ...syntheticResearchRun,
+    result: {
+      ...syntheticResearchResult,
+      providerBindings: poisonArtifactIntrinsics(syntheticResearchResult.providerBindings)
+    }
+  };
+  try {
+    assert.throws(
+      () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(nestedProxyRun),
+      error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+      'a nested result/provider-binding Proxy that poisons ambient intrinsics is rejected'
+    );
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
+    Array.isArray = originalArrayIsArray;
+    Array.prototype.slice = originalArraySlice;
+  }
+
+  const accessorResearchRun = { ...syntheticResearchRun };
+  Object.defineProperty(accessorResearchRun, 'providerVersion', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return OwnerPrivateActionValueResearch.PROVIDER_VERSION;
+    }
+  });
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(accessorResearchRun),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'research-run root accessors are rejected before runtime eligibility checks'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'research-run accessors are never dispatched');
   assert.throws(
     () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
       ...syntheticResearchRun,
