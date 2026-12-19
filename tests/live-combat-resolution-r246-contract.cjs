@@ -2,6 +2,10 @@
 
 require('../scripts/test-support/register-source-loader.cjs');
 
+global.__nativeRequire = require;
+global.nativeRequire = require;
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const SkillRules = require('../src/core/skill_rules.js');
 const assert = require('node:assert/strict');
 const {
   extractLiveCombatStatObservationsResearch246,
@@ -178,4 +182,177 @@ assert.equal(resolveCrit(101, true, 1), 101);
 assert.throws(() => resolveCrit(Number.NaN, true, 1.5), /Invalid crit inputs/);
 assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid crit inputs/);
 
-console.log('R246 resolution-stage projection contract passed; 31 fields, absent/null/zero/false, non-attack exclusion and crit helper boundaries verified');
+// Astral Cataclysm's secondary splash is a separate base-skill calculation.
+// It ignores the primary exchange's critical/global multipliers, applies the
+// explicit 1.5x rider only to Engine-recognized debuffed recipients, and hits
+// every other living opponent (not the direct target or allies).
+{
+  const astral = SkillRules.getSkill('Astral Cataclysm');
+  assert.equal(astral.exchangeMultiplier, 12);
+  assert.equal(astral.riders.splashSkillDamageMultiplier, 12);
+  assert.equal(astral.riders.debuffedSplashMultiplier, 1.5);
+  assert.equal(astral.riders.splashIgnoresCritAndGlobal, true);
+
+  function fighter({
+    id, side, hp = 100000, attackCore = 1600, defenseCore = 100,
+    critChance = 0, critMultiplier = 1, poisonTurns = 0, stunTurns = 0
+  }) {
+    return api.effects.makeCombatant({
+      id, side, class: side === 'ally' ? 'Grand Mage' : 'Warrior',
+      maxHP: 100000, hp, shield: 0,
+      attackCore, attackEquipment: 0,
+      defenseCore, defenseEquipment: 0,
+      critChance, critMultiplier,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Mana',
+      tokens: 100, tokensMax: 100, chaosMarks: 0,
+      poisonTurns, poisoned: poisonTurns > 0, stunTurns
+    });
+  }
+
+  function resolveAstral({ critChance, critMultiplier, globalDamageMultiplier, seed }) {
+    const attacker = fighter({
+      id: 'astral-attacker', side: 'ally', critChance, critMultiplier
+    });
+    const primary = fighter({ id: 'astral-primary', side: 'enemy' });
+    const plain = fighter({ id: 'astral-plain-secondary', side: 'enemy' });
+    const poisoned = fighter({
+      id: 'astral-poisoned-secondary', side: 'enemy', poisonTurns: 2
+    });
+    const stunnedOnly = fighter({
+      id: 'astral-stunned-secondary', side: 'enemy', stunTurns: 2
+    });
+    const deadSecondary = fighter({
+      id: 'astral-dead-secondary', side: 'enemy', hp: 0
+    });
+    const ally = fighter({ id: 'astral-ally', side: 'ally' });
+    const primaryHpBefore = primary.hp;
+    const secondaryTargets = [plain, poisoned, stunnedOnly, deadSecondary, ally];
+    const secondaryHpBefore = new Map(secondaryTargets.map(unit => [unit.id, unit.hp]));
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender: primary,
+      skill: { name: 'Astral Cataclysm' },
+      modifiers: { globalDamageMultiplier },
+      eventKey: 'astral-splash-' + seed,
+      rng: new api.triggers.RandomStream(seed),
+      combatants: [attacker, primary, plain, poisoned, stunnedOnly, deadSecondary, ally],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+    const splash = result.riderEvents
+      .filter(event => event.tag === 'astral_splash')
+      .map(event => ({ targetId: event.targetId, dealt: event.dealt }))
+      .sort((left, right) => left.targetId.localeCompare(right.targetId));
+    const secondaryHpDeltas = secondaryTargets
+      .map(unit => ({ targetId: unit.id, dealt: secondaryHpBefore.get(unit.id) - unit.hp }))
+      .sort((left, right) => left.targetId.localeCompare(right.targetId));
+    return {
+      primaryDamage: primaryHpBefore - primary.hp,
+      splash,
+      secondaryHpDeltas
+    };
+  }
+
+  const ordinaryPrimary = resolveAstral({
+    critChance: 0, critMultiplier: 1, globalDamageMultiplier: 0.25, seed: 60401
+  });
+  const boostedPrimary = resolveAstral({
+    critChance: 1, critMultiplier: 2, globalDamageMultiplier: 1.25, seed: 60402
+  });
+
+  assert.notEqual(ordinaryPrimary.primaryDamage, boostedPrimary.primaryDamage,
+    'the primary exchange must respond to its critical/global formula inputs');
+  const expectedSplash = [
+    { targetId: 'astral-plain-secondary', dealt: 19200 },
+    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
+    { targetId: 'astral-stunned-secondary', dealt: 19200 }
+  ];
+  assert.deepEqual(ordinaryPrimary.splash, expectedSplash);
+  assert.deepEqual(boostedPrimary.splash, expectedSplash,
+    'secondary splash must remain independent of primary critical/global multipliers');
+  const expectedSecondaryHpDeltas = [
+    { targetId: 'astral-ally', dealt: 0 },
+    { targetId: 'astral-dead-secondary', dealt: 0 },
+    { targetId: 'astral-plain-secondary', dealt: 19200 },
+    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
+    { targetId: 'astral-stunned-secondary', dealt: 19200 }
+  ];
+  assert.deepEqual(ordinaryPrimary.secondaryHpDeltas, expectedSecondaryHpDeltas,
+    'splash receipts must correspond to actual HP transitions and leave dead opponents/allies untouched');
+  assert.deepEqual(boostedPrimary.secondaryHpDeltas, expectedSecondaryHpDeltas,
+    'recipient HP transitions must remain independent of primary critical/global multipliers');
+  for (const scenario of [ordinaryPrimary, boostedPrimary]) {
+    const hpDeltaByTarget = new Map(scenario.secondaryHpDeltas.map(row => [row.targetId, row.dealt]));
+    for (const event of scenario.splash) {
+      assert.equal(event.dealt, hpDeltaByTarget.get(event.targetId),
+        'each astral_splash event amount must equal the recipient HP loss');
+    }
+  }
+  assert.equal(ordinaryPrimary.splash.some(event =>
+    event.targetId === 'astral-primary' || event.targetId === 'astral-ally'
+      || event.targetId === 'astral-dead-secondary'), false);
+  assert.equal(ordinaryPrimary.splash.some(event =>
+    event.targetId === 'astral-stunned-secondary' && event.dealt === 28800), false,
+  'Stun alone is not counted as an Astral splash debuff');
+}
+
+// Astral secondary splash must not bypass an active Aegis recipient.
+{
+  function aegisFighter(id, side) {
+    return api.effects.makeCombatant({
+      id, side, class: side === 'ally' ? 'Grand Mage' : 'Paladin',
+      maxHP: 100000, hp: 100000, shield: 0,
+      attackCore: 1600, attackEquipment: 0,
+      defenseCore: 100, defenseEquipment: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Mana',
+      tokens: 100, tokensMax: 100, chaosMarks: 0
+    });
+  }
+  const attacker = aegisFighter('astral-aegis-attacker', 'ally');
+  const primary = aegisFighter('astral-aegis-primary', 'enemy');
+  const protectedSecondary = aegisFighter('astral-aegis-secondary', 'enemy');
+  const protector = aegisFighter('astral-aegis-protector', 'enemy');
+  api.effects.applyAegisProtectionToRecipients([protectedSecondary], protector);
+  assert.equal(protectedSecondary.aegisProtections.length, 1);
+  assert.equal(protectedSecondary.aegisProtections[0].protectorId, protector.id);
+  assert.equal(protectedSecondary.aegisProtections[0].actionsRemaining, 1);
+
+  const participants = [attacker, primary, protectedSecondary, protector];
+  const before = participants.map(unit => ({
+    id: unit.id,
+    hp: unit.hp,
+    shield: unit.shield,
+    resource: unit.resource,
+    aegisProtections: structuredClone(unit.aegisProtections)
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender: primary,
+    skill: { name: 'Astral Cataclysm' },
+    eventKey: 'astral-secondary-aegis-fail-closed',
+    rng: new api.triggers.RandomStream(60403),
+    combatants: participants,
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_AEGIS_SECONDARY_DAMAGE_INTERACTION_UNRESOLVED'
+    && error.skill === 'Astral Cataclysm'
+    && error.recipientIds.includes(protectedSecondary.id),
+  'Astral splash must fail closed while any living secondary recipient has an active Aegis link');
+  assert.deepEqual(participants.map(unit => ({
+    id: unit.id,
+    hp: unit.hp,
+    shield: unit.shield,
+    resource: unit.resource,
+    aegisProtections: structuredClone(unit.aegisProtections)
+  })), before,
+  'the unresolved secondary Aegis interaction must reject before primary damage, shield, resource or link mutation');
+}
+
+console.log('R246 resolution-stage projection and Astral splash contract passed; 31 source fields, absent/null/zero/false, non-attack exclusion, crit helper boundaries and per-recipient splash and Aegis fail-closed formulas verified');
