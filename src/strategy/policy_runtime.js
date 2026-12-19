@@ -934,11 +934,9 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_engineMaxHpScaleNull = engineScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMalformed = engineScaleCategory === 'malformed' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
-  const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
-  const readiness = responseBinding
-      ? StrategicObservation.readCurrentViewerSkillReadiness(
-        candidate, responseBinding.sourceResponseIdentity
-      ) : null;
+  const readiness = StrategicObservation.readCurrentViewerSkillReadiness(
+    candidate, observation
+  );
   const resolvedReadiness = readiness || {
     bindingStatus: 'uninspectable',
     cooldownRemaining: { category: 'uninspectable', value: 0 },
