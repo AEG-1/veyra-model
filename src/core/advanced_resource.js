@@ -365,6 +365,25 @@ function readAdvancedResourceName(unit) {
   return name;
 }
 
+/**
+ * Read Advanced Resource identity and numeric meter state as one logical
+ * observation. Both the name aliases and numeric/max/source-state descriptors
+ * share one read set; a Proxy callback that changes the identity while the
+ * meter is inspected invalidates the whole snapshot.
+ */
+function readAdvancedResourceNameAndState(unit) {
+  const sourceReadSet = [];
+  const name = readAdvancedResourceNameWithReadSet(unit, sourceReadSet);
+  const state = readAdvancedResourceWithReadSet(unit, {}, sourceReadSet);
+  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
+  return RESOURCE_TRANSITION_FREEZE({
+    name,
+    value: state.value,
+    max: state.max,
+    sourceKey: state.sourceKey
+  });
+}
+
 function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false, sourceReadSet = null) {
   const states = statesEntry.value;
   // Simulator-owned actors have no browser wire provenance and retain the
@@ -1088,6 +1107,7 @@ function previewResourceTransition(unit, transition) {
 module.exports = {
   readAdvancedResource,
   readAdvancedResourceName,
+  readAdvancedResourceNameAndState,
   previewInquisitorZealOwnerTurnGain,
   applyInquisitorZealOwnerTurnGain,
   applyAdvancedResourceAction,
