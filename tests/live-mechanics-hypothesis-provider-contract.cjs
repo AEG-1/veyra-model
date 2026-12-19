@@ -5437,10 +5437,15 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     }
   }
   const setterGuardedPolicySignatures = new Set(setterGuardedPolicies.map(signature));
+  assert.equal(setterGuardedTokenSet.coverage.generatedScenarioCount,
+    tokenSet.coverage.generatedScenarioCount,
+    'the inherited-setter guard must preserve the complete Frostfire × token world product');
   assert.equal(setterGuardedPolicySignatures.size, 8,
-    'both current token candidates must retain all four candidate-specific zero-gain settlement alternatives across the full Frostfire product');
-  assert.equal(setterGuardedPolicies.length, setterGuardedTokenSet.coverage.generatedScenarioCount,
-    'each generated Cartesian-product scenario must retain exactly one token settlement policy');
+    'both current token candidates must retain all four distinct zero-gain settlement alternatives');
+  assert.deepEqual([...setterGuardedPolicySignatures].sort(), distinct.slice().sort(),
+    'the setter-guarded materializer must preserve the exact baseline policy alternatives');
+  assert.equal(setterGuardedPolicies.length, policyRows.length,
+    'canonical baseline worlds remain policy-free in both guarded and unguarded products');
   assert.equal(new Set(setterGuardedPolicies.map(policy =>
     policy.candidateExecutionIdentity)).size, 2,
   'the inherited-setter guard must retain both exact Native action identities');
