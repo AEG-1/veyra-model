@@ -756,6 +756,8 @@ function validateCurrentViewerSkillDescriptorCost({
 function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (!action || typeof action !== 'object' || ARRAY_IS_ARRAY(action)) return false;
 
+  const descriptorReadSets = [];
+
   // The Native catalog carries a full top-level descriptor snapshot as well
   // as the decision-bound summary inside legalityEvidence. Preserve that
   // independent current-viewer signal: stripping the entire nested evidence
@@ -793,6 +795,16 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     }
   }
   const hasTopLevelCurrentViewerIdentity = actionViewerIdentityDescriptor != null;
+
+  if (actionViewerDescriptorDescriptor) {
+    const actionReadSet = captureOwnDataReadSet(action, [
+      'currentViewerSkillDescriptor', 'legalityEvidence', 'actorId', 'skill', 'tokenTransition'
+    ], 'action');
+    descriptorReadSets.push(actionReadSet);
+    if (actionReadSet.values.currentViewerSkillDescriptor !== actionViewerDescriptor) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'source_changed_during_snapshot');
+    }
+  }
 
   let legalityEvidenceDescriptor;
   try {
@@ -871,6 +883,22 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       if (!isSha256Hex(providerConfigSha256)) {
         tokenReadinessFailure('runtimeDecisionBinding.providerConfigSha256', 'not_sha256_hex');
       }
+      const decisionBindingReadSet = captureOwnDataReadSet(decisionBinding, [
+        'providerId', 'decisionKey', 'decisionStateSha256', 'invocation', 'providerConfigSha256'
+      ], 'runtimeDecisionBinding');
+      descriptorReadSets.push(decisionBindingReadSet);
+      if (decisionBindingReadSet.values.providerId !== providerId
+          || decisionBindingReadSet.values.decisionKey !== decisionKey
+          || decisionBindingReadSet.values.decisionStateSha256 !== decisionStateSha256
+          || decisionBindingReadSet.values.invocation !== invocation
+          || decisionBindingReadSet.values.providerConfigSha256 !== providerConfigSha256) {
+        tokenReadinessFailure('runtimeDecisionBinding', 'source_changed_during_snapshot');
+      }
+      const actorIdReadSet = captureOwnDataReadSet(action, ['actorId'], 'action');
+      descriptorReadSets.push(actorIdReadSet);
+      if (actorIdReadSet.values.actorId !== actionActorId) {
+        tokenReadinessFailure('action.actorId', 'source_changed_during_snapshot');
+      }
     }
   }
 
@@ -922,18 +950,30 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   const turnNo = ownEnumerableDataValue(currentViewerIdentity, 'turnNo', 'currentViewerSkillDescriptor.identity.turnNo');
   const actorBattleKey = ownEnumerableDataValue(currentViewerIdentity, 'actorBattleKey', 'currentViewerSkillDescriptor.identity.actorBattleKey');
   const viewerSide = ownEnumerableDataValue(currentViewerIdentity, 'viewerSide', 'currentViewerSkillDescriptor.identity.viewerSide');
+  const identityFields = ['matchId', 'lastLogId', 'turnNo', 'actorBattleKey', 'viewerSide'];
+  const nestedIdentityReadSet = captureOwnDataReadSet(
+    currentViewerIdentity, identityFields, 'currentViewerSkillDescriptor.identity'
+  );
+  descriptorReadSets.push(nestedIdentityReadSet);
+  if (nestedIdentityReadSet.values.matchId !== matchId
+      || nestedIdentityReadSet.values.lastLogId !== lastLogId
+      || nestedIdentityReadSet.values.turnNo !== turnNo
+      || nestedIdentityReadSet.values.actorBattleKey !== actorBattleKey
+      || nestedIdentityReadSet.values.viewerSide !== viewerSide) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'source_changed_during_snapshot');
+  }
   if (hasTopLevelCurrentViewerIdentity) {
     const topLevelIdentity = actionViewerIdentityDescriptor.value;
     if (!topLevelIdentity || typeof topLevelIdentity !== 'object' || ARRAY_IS_ARRAY(topLevelIdentity)) {
       tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'missing_or_invalid');
     }
-    const identityFields = ['matchId', 'lastLogId', 'turnNo', 'actorBattleKey', 'viewerSide'];
-    const nestedIdentityValues = [matchId, lastLogId, turnNo, actorBattleKey, viewerSide];
+    const topLevelIdentityReadSet = captureOwnDataReadSet(
+      topLevelIdentity, identityFields, 'action.currentViewerSkillDescriptor.identity'
+    );
+    descriptorReadSets.push(topLevelIdentityReadSet);
     for (let identityIndex = 0; identityIndex < identityFields.length; identityIndex += 1) {
       const field = identityFields[identityIndex];
-      const topLevelValue = ownEnumerableDataValue(
-        topLevelIdentity, field, 'action.currentViewerSkillDescriptor.identity.' + field);
-      if (topLevelValue !== nestedIdentityValues[identityIndex]) {
+      if (topLevelIdentityReadSet.values[field] !== nestedIdentityReadSet.values[field]) {
         tokenReadinessFailure('decisionSourceBinding', 'current_viewer_identity_mismatch');
       }
     }
@@ -947,19 +987,37 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'invalid_same_response_identity');
   }
 
-  const tokenCostEvidence = ownEnumerableDataValue(legalityEvidence, 'tokenCost', 'tokenCost');
+  const legalityReadSet = captureOwnDataReadSet(
+    legalityEvidence, ['runtimeDecisionBinding', 'currentViewerSkillDescriptor', 'tokenCost'],
+    'legalityEvidence'
+  );
+  descriptorReadSets.push(legalityReadSet);
+  if (legalityReadSet.values.runtimeDecisionBinding !== decisionBinding
+      || legalityReadSet.values.currentViewerSkillDescriptor !== currentViewerDescriptor) {
+    tokenReadinessFailure('decisionSourceBinding', 'source_changed_during_snapshot');
+  }
+  const tokenCostEvidence = legalityReadSet.values.tokenCost;
   if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object' || ARRAY_IS_ARRAY(tokenCostEvidence)) {
     tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
   }
-  if (ownEnumerableDataValue(tokenCostEvidence, 'source', 'tokenCost.source') !== 'data/skill_book.json'
-      || ownEnumerableDataValue(tokenCostEvidence, 'authority', 'tokenCost.authority') !== 'canonical_fixed_game_rule') {
+  const tokenCostReadSet = captureOwnDataReadSet(
+    tokenCostEvidence, ['source', 'authority', 'readiness'], 'tokenCost'
+  );
+  descriptorReadSets.push(tokenCostReadSet);
+  if (tokenCostReadSet.values.source !== 'data/skill_book.json'
+      || tokenCostReadSet.values.authority !== 'canonical_fixed_game_rule') {
     tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
   }
-  const readiness = ownEnumerableDataValue(tokenCostEvidence, 'readiness', 'tokenCost.readiness');
+  const readiness = tokenCostReadSet.values.readiness;
   if (!readiness || typeof readiness !== 'object' || ARRAY_IS_ARRAY(readiness)) {
     tokenReadinessFailure('readiness', 'missing_or_invalid');
   }
-  if (ownEnumerableDataValue(readiness, 'status', 'readiness.status') !== 'satisfied') {
+  const readinessReadSet = captureOwnDataReadSet(
+    readiness, ['status', 'currentTokens', 'requiredTokens', 'remainingAfterCost', 'evidence'],
+    'readiness'
+  );
+  descriptorReadSets.push(readinessReadSet);
+  if (readinessReadSet.values.status !== 'satisfied') {
     tokenReadinessFailure('readiness', 'not_satisfied');
   }
   if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
@@ -969,15 +1027,16 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     action,
     actionViewerDescriptor,
     evidenceDescriptor: currentViewerDescriptor,
-    transition
+    transition,
+    readSets: descriptorReadSets
   });
   const before = transition.before;
   const cost = transition.cost;
   const afterCost = transition.afterCost;
 
-  const currentTokens = ownEnumerableDataValue(readiness, 'currentTokens', 'readiness.currentTokens');
-  const requiredTokens = ownEnumerableDataValue(readiness, 'requiredTokens', 'readiness.requiredTokens');
-  const remainingAfterCost = ownEnumerableDataValue(readiness, 'remainingAfterCost', 'readiness.remainingAfterCost');
+  const currentTokens = readinessReadSet.values.currentTokens;
+  const requiredTokens = readinessReadSet.values.requiredTokens;
+  const remainingAfterCost = readinessReadSet.values.remainingAfterCost;
   if (!NUMBER_IS_SAFE_INTEGER(currentTokens) || currentTokens !== before) {
     tokenReadinessFailure('readiness.currentTokens', 'decision_balance_mismatch');
   }
@@ -987,20 +1046,13 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (!NUMBER_IS_SAFE_INTEGER(remainingAfterCost) || remainingAfterCost !== afterCost) {
     tokenReadinessFailure('readiness.remainingAfterCost', 'decision_post_cost_balance_mismatch');
   }
-  const evidence = ownEnumerableDataValue(readiness, 'evidence', 'readiness.evidence');
-  if (!ARRAY_IS_ARRAY(evidence)) tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
-  let lengthDescriptor;
-  try {
-    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(evidence, 'length');
-  } catch (_reflectionError) {
-    tokenReadinessFailure('readiness.evidence.length', 'descriptor_reflection_failed');
-  }
-  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
-      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value !== 2) {
-    tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
-  }
-  if (ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
-      || ownEnumerableDataValue(evidence, '1', 'readiness.evidence[1]') !== 'data/skill_cost_reference_2026-11-06.json') {
+  const evidenceReadSet = captureOwnStringArrayReadSet(
+    readinessReadSet.values.evidence, 'readiness.evidence'
+  );
+  descriptorReadSets.push(evidenceReadSet);
+  if (evidenceReadSet.values.length !== 2
+      || evidenceReadSet.values[0] !== 'data/skill_book.json'
+      || evidenceReadSet.values[1] !== 'data/skill_cost_reference_2026-11-06.json') {
     tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
   }
 
@@ -1055,11 +1107,11 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     tokenReadinessFailure('tokenTransition.gainOnlyIfActorAlive', 'unsupported_current_viewer_alive_gate');
   }
 
-  // A later source-field descriptor callback can mutate a previously-read
-  // field. Revalidate both the candidate ledger and the detached prepared
-  // record after all comparisons and subset checks, before readiness succeeds.
-  sourceReadSet.revalidate();
-  preparedReadSet.revalidate();
+  // Bind candidate, identity, descriptor, readiness and prepared-ledger values
+  // across the entire Proxy-capable read window. No later source-field callback
+  // may change a previously-checked identity or cost and still pass.
+  descriptorReadSets.push(sourceReadSet, preparedReadSet);
+  confirmOwnDataReadSets(descriptorReadSets);
   return true;
 }
 
