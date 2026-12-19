@@ -182,7 +182,7 @@ const CurrentViewerSkillDescriptorMetadata =
         hp_max: 100,
         role: 'Cleric',
         advanced_class_name: 'Cleric',
-        tokens: 5,
+        tokens: 6,
         tokens_max: 40,
         advanced_resource: 0,
         advanced_resource_max: 100,
@@ -274,7 +274,7 @@ const CurrentViewerSkillDescriptorMetadata =
   const healDisposition = actions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Heal');
   assert.equal(actions.length, 1,
-    'the production Native provider must retain Heal because the roster ledger covers its canonical six-token cost; disposition='
+    'the production Native provider must retain Heal because the six-token roster ledger covers its canonical five-token cost; disposition='
       + JSON.stringify(healDisposition));
   assert.equal(actions[0].skill.name, 'Heal');
   assert.equal(actions[0].tokenTransition.cost, 5);
