@@ -1213,6 +1213,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // preserves their shield-ledger typed error contract. The separate numeric
   // snapshot owns only raw attack/defense/pet channels before formula math.
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  // Preserve the established shield-ledger input error contract for the
+  // penetration fields owned by ATTACKER_PROBE_FIELDS, while still requiring
+  // finite primitive numbers before they enter the penetration formula.
+  for (const field of ['armorPenBuff', 'backStabPenetration']) {
+    const value = attackerProbe[field];
+    if (value !== null && value !== undefined
+        && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
+      attackCombatantSnapshotFailure(field, 'invalid_value', attackerProbe.id);
+    }
+  }
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
