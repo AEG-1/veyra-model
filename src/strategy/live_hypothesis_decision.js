@@ -4164,8 +4164,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       });
     }
 
-    const worldSetKey = liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
-      (left, right) => left.localeCompare(right)), '\n');
+    const worldSetKey = liveProviderArrayJoin(
+      liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
+        (left, right) => left.localeCompare(right)),
+      '\n');
     liveProviderArrayPush(worldCandidateMetadata, worldMetadata);
     reportStage('per_world_native_empty_disposition_summary');
     let emptySetSummary = null;
