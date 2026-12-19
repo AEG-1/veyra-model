@@ -2,6 +2,55 @@
 
 const { sha256Hex, stable } = __require("src/core/sha256.js");
 
+const MODEL_INFERENCE_REFLECT_APPLY = Reflect.apply;
+const MODEL_INFERENCE_ARRAY_IS_ARRAY = Array.isArray;
+const MODEL_INFERENCE_OBJECT_KEYS = Object.keys;
+const MODEL_INFERENCE_HAS_OWN = Object.prototype.hasOwnProperty;
+const MODEL_INFERENCE_SET = Set;
+const MODEL_INFERENCE_SET_HAS = Set.prototype.has;
+const MODEL_INFERENCE_SET_ADD = Set.prototype.add;
+const MODEL_INFERENCE_NUMBER_IS_FINITE = Number.isFinite;
+const MODEL_INFERENCE_NUMBER_IS_INTEGER = Number.isInteger;
+const MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const MODEL_INFERENCE_ARRAY_SOME = Array.prototype.some;
+
+function modelInferenceIsArray(value) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_ARRAY_IS_ARRAY, Array, [value]);
+}
+function modelInferenceHasOwn(value, key) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_HAS_OWN, value, [key]);
+}
+function modelInferenceObjectKeys(value) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_OBJECT_KEYS, Object, [value]);
+}
+function modelInferenceSetHas(set, value) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_SET_HAS, set, [value]);
+}
+function modelInferenceSetAdd(set, value) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_SET_ADD, set, [value]);
+}
+function modelInferenceArraySome(value, callback) {
+  return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_ARRAY_SOME, value, [callback]);
+}
+function modelInferenceExactOwnKeys(record, expectedKeys) {
+  if (!record || typeof record !== 'object' || modelInferenceIsArray(record)) return false;
+  const keys = modelInferenceObjectKeys(record);
+  if (keys.length !== expectedKeys.length) return false;
+  for (let index = 0; index < expectedKeys.length; index += 1) {
+    if (!modelInferenceHasOwn(record, expectedKeys[index])) return false;
+  }
+  return true;
+}
+function modelInferenceUniqueArray(array) {
+  if (!modelInferenceIsArray(array)) return false;
+  const seen = new MODEL_INFERENCE_SET();
+  for (let index = 0; index < array.length; index += 1) {
+    if (modelInferenceSetHas(seen, array[index])) return false;
+    modelInferenceSetAdd(seen, array[index]);
+  }
+  return true;
+}
+
 const ACTION_VALUE_RANKING_OBJECTIVE = 'within_state_pairwise_logistic';
 
 function validateActionValueTrainerOptions(value) {
@@ -57,25 +106,25 @@ function finiteVector(v, names, label) {
 
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
-  // Older v6 artifacts predate per-candidate terminal-outcome coverage. Keep
-  // their original metadata/digest contract; new trainer outputs bind both
-  // counters. A half-present pair is always malformed.
-  const hasOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
-    model, 'incompleteCandidateOutcomeRowCount'
-  ) && Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
-  const hasPartialOutcomeCoverageCounts = Object.prototype.hasOwnProperty.call(
-    model, 'incompleteCandidateOutcomeRowCount'
-  ) !== Object.prototype.hasOwnProperty.call(model, 'excludedCandidateOutcomeCount');
+  const hasOutcomeCoverageRowCount = modelInferenceHasOwn(model, 'incompleteCandidateOutcomeRowCount');
+  const hasExcludedOutcomeCount = modelInferenceHasOwn(model, 'excludedCandidateOutcomeCount');
+  const hasOutcomeCoverageCounts = hasOutcomeCoverageRowCount && hasExcludedOutcomeCount;
+  const hasPartialOutcomeCoverageCounts = hasOutcomeCoverageRowCount !== hasExcludedOutcomeCount;
   const incompleteCandidateOutcomeRowCount = hasOutcomeCoverageCounts
     ? model.incompleteCandidateOutcomeRowCount : 0;
   const excludedCandidateOutcomeCount = hasOutcomeCoverageCounts
     ? model.excludedCandidateOutcomeCount : 0;
-  if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
+  if (!(model.candidateSetMode === 'complete_catalog_only'
+        || model.candidateSetMode === 'known_subset_diagnostic')
       || !model.candidateSetScopeCounts || typeof model.candidateSetScopeCounts !== 'object'
-      || !Number.isInteger(model.incompleteCandidateSetRowCount) || model.incompleteCandidateSetRowCount < 0
+      || modelInferenceIsArray(model.candidateSetScopeCounts)
+      || !MODEL_INFERENCE_NUMBER_IS_INTEGER(model.incompleteCandidateSetRowCount)
+      || model.incompleteCandidateSetRowCount < 0
       || hasPartialOutcomeCoverageCounts
-      || !Number.isInteger(incompleteCandidateOutcomeRowCount) || incompleteCandidateOutcomeRowCount < 0
-      || !Number.isInteger(excludedCandidateOutcomeCount) || excludedCandidateOutcomeCount < 0
+      || !MODEL_INFERENCE_NUMBER_IS_INTEGER(incompleteCandidateOutcomeRowCount)
+      || incompleteCandidateOutcomeRowCount < 0
+      || !MODEL_INFERENCE_NUMBER_IS_INTEGER(excludedCandidateOutcomeCount)
+      || excludedCandidateOutcomeCount < 0
       || typeof model.globalOptimalActionLabels !== 'boolean'
       || typeof model.candidateSetQualificationEligible !== 'boolean'
       || model.globalOptimalActionLabels !== (
@@ -88,49 +137,65 @@ function validateActionValueModel(model) {
       )) {
     fail('action-value model candidate-set qualification metadata is invalid','SELFPLAY_MODEL_CANDIDATE_SET_METADATA_INVALID');
   }
-  if(typeof model.policyVersion!=='string'||!model.policyVersion||typeof model.continuationPolicyId!=='string'||!model.continuationPolicyId
-      ||!/^[a-f0-9]{64}$/i.test(model.continuationPolicyConfigSha256||'')||typeof model.simulatorVersion!=='string'||!model.simulatorVersion
-      ||!Array.isArray(model.featureNames)||!model.featureNames.length||new Set(model.featureNames).size!==model.featureNames.length)fail('action-value model identity/feature schema is invalid');
-  if(!Array.isArray(model.trainingInitialStateClusters)||model.trainingInitialStateClusters.length<5
-      ||model.trainingInitialStateClusters.some(value=>typeof value!=='string'||!value)
-      ||new Set(model.trainingInitialStateClusters).size!==model.trainingInitialStateClusters.length
-      ||!Array.isArray(model.trainingInitialStateHashes)||!model.trainingInitialStateHashes.length
-      ||model.trainingInitialStateHashes.some(value=>! /^[a-f0-9]{64}$/i.test(value))
-      ||new Set(model.trainingInitialStateHashes).size!==model.trainingInitialStateHashes.length
-      ||!/^([a-f0-9]{64})$/i.test(model.trainingRowsSha256||''))fail('action-value model training provenance is invalid');
-  if(!Array.isArray(model.coefficients)||model.coefficients.length!==model.featureNames.length+1
-      ||model.coefficients.some(value=>!Number.isFinite(value)))fail('action-value utility coefficients are invalid');
-  if(!Array.isArray(model.rankingCoefficients)||model.rankingCoefficients.length!==model.featureNames.length
-      ||model.rankingCoefficients.some(value=>!Number.isFinite(value)))fail('action-value ranking coefficients are invalid');
-  const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
+  if(typeof model.policyVersion!=='string'||!model.policyVersion
+      ||typeof model.continuationPolicyId!=='string'||!model.continuationPolicyId
+      ||!/^[a-f0-9]{64}$/i.test(model.continuationPolicyConfigSha256||'')
+      ||typeof model.simulatorVersion!=='string'||!model.simulatorVersion
+      ||!modelInferenceIsArray(model.featureNames)||!model.featureNames.length
+      ||!modelInferenceUniqueArray(model.featureNames)) {
+    fail('action-value model identity/feature schema is invalid');
+  }
+  if(!modelInferenceIsArray(model.trainingInitialStateClusters)
+      ||model.trainingInitialStateClusters.length<5
+      ||modelInferenceArraySome(model.trainingInitialStateClusters,value=>typeof value!=='string'||!value)
+      ||!modelInferenceUniqueArray(model.trainingInitialStateClusters)
+      ||!modelInferenceIsArray(model.trainingInitialStateHashes)
+      ||!model.trainingInitialStateHashes.length
+      ||modelInferenceArraySome(model.trainingInitialStateHashes,value=>! /^[a-f0-9]{64}$/i.test(value))
+      ||!modelInferenceUniqueArray(model.trainingInitialStateHashes)
+      ||!/^([a-f0-9]{64})$/i.test(model.trainingRowsSha256||'')) {
+    fail('action-value model training provenance is invalid');
+  }
+  if(!modelInferenceIsArray(model.coefficients)
+      ||model.coefficients.length!==model.featureNames.length+1
+      ||modelInferenceArraySome(model.coefficients,value=>!MODEL_INFERENCE_NUMBER_IS_FINITE(value))) {
+    fail('action-value utility coefficients are invalid');
+  }
+  if(!modelInferenceIsArray(model.rankingCoefficients)
+      ||model.rankingCoefficients.length!==model.featureNames.length
+      ||modelInferenceArraySome(model.rankingCoefficients,value=>!MODEL_INFERENCE_NUMBER_IS_FINITE(value))) {
+    fail('action-value ranking coefficients are invalid');
+  }
+
+  const trainerOptions = modelInferenceHasOwn(model, 'trainerOptions')
     ? validateActionValueTrainerOptions(model.trainerOptions) : null;
-  const hasRankingTrainerOptions = Object.prototype.hasOwnProperty.call(model, 'rankingTrainerOptions');
+  const hasRankingTrainerOptions = modelInferenceHasOwn(model, 'rankingTrainerOptions');
   const rankingTrainerOptions = hasRankingTrainerOptions
     ? validateActionValueRankingTrainerOptions(model.rankingTrainerOptions) : null;
-  const hasRankingObjective = Object.prototype.hasOwnProperty.call(model, 'rankingObjective');
-  const hasPairComparisonCount = Object.prototype.hasOwnProperty.call(model, 'trainingPairComparisonCount');
-  const hasRankingPairBudget = Object.prototype.hasOwnProperty.call(model, 'rankingPairBudget');
+  const hasRankingObjective = modelInferenceHasOwn(model, 'rankingObjective');
+  const hasPairComparisonCount = modelInferenceHasOwn(model, 'trainingPairComparisonCount');
+  const hasRankingPairBudget = modelInferenceHasOwn(model, 'rankingPairBudget');
   if (rankingTrainerOptions) {
     const pairBudget = model.rankingPairBudget;
     const hasUninformativePairCount = !!pairBudget
-      && Object.prototype.hasOwnProperty.call(pairBudget, 'uninformativePairComparisonCount');
+      && modelInferenceHasOwn(pairBudget, 'uninformativePairComparisonCount');
     const expectedBudgetKeys = hasUninformativePairCount
-      ? 'pairEpochOperations|potentialPairComparisonCount|uninformativePairComparisonCount'
-      : 'pairEpochOperations|potentialPairComparisonCount';
-    if (!pairBudget || typeof pairBudget !== 'object' || Array.isArray(pairBudget)
-        || Object.keys(pairBudget).sort().join('|') !== expectedBudgetKeys
+      ? ['pairEpochOperations', 'potentialPairComparisonCount', 'uninformativePairComparisonCount']
+      : ['pairEpochOperations', 'potentialPairComparisonCount'];
+    if (!pairBudget || typeof pairBudget !== 'object' || modelInferenceIsArray(pairBudget)
+        || !modelInferenceExactOwnKeys(pairBudget, expectedBudgetKeys)
         || model.rankingObjective !== ACTION_VALUE_RANKING_OBJECTIVE
-        || !Number.isSafeInteger(model.trainingPairComparisonCount)
+        || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(model.trainingPairComparisonCount)
         || model.trainingPairComparisonCount < 1
         || model.trainingPairComparisonCount > rankingTrainerOptions.maxPairComparisons
-        || !Number.isSafeInteger(pairBudget.potentialPairComparisonCount)
+        || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(pairBudget.potentialPairComparisonCount)
         || pairBudget.potentialPairComparisonCount < model.trainingPairComparisonCount
         || pairBudget.potentialPairComparisonCount > rankingTrainerOptions.maxPairComparisons
-        || !Number.isSafeInteger(pairBudget.pairEpochOperations)
+        || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(pairBudget.pairEpochOperations)
         || pairBudget.pairEpochOperations !== pairBudget.potentialPairComparisonCount * rankingTrainerOptions.epochs
         || pairBudget.pairEpochOperations > rankingTrainerOptions.maxPairEpochOperations
         || (hasUninformativePairCount
-          && (!Number.isSafeInteger(pairBudget.uninformativePairComparisonCount)
+          && (!MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(pairBudget.uninformativePairComparisonCount)
             || pairBudget.uninformativePairComparisonCount < 0
             || model.trainingPairComparisonCount + pairBudget.uninformativePairComparisonCount
               > pairBudget.potentialPairComparisonCount))) {
@@ -140,11 +205,12 @@ function validateActionValueModel(model) {
   } else if (hasRankingPairBudget
       || hasRankingObjective !== hasPairComparisonCount
       || (hasRankingObjective && (model.rankingObjective !== ACTION_VALUE_RANKING_OBJECTIVE
-        || !Number.isSafeInteger(model.trainingPairComparisonCount)
+        || !MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER(model.trainingPairComparisonCount)
         || model.trainingPairComparisonCount < 1))) {
     fail('legacy action-value ranking objective/count metadata is partial or invalid, or a pair budget appears without ranking trainer options',
       'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID');
   }
+
   const core={policyVersion:model.policyVersion,continuationPolicyId:model.continuationPolicyId,
     continuationPolicyConfigSha256:model.continuationPolicyConfigSha256,simulatorVersion:model.simulatorVersion,featureNames:model.featureNames,
     coefficients:model.coefficients,rankingCoefficients:model.rankingCoefficients,
@@ -165,7 +231,6 @@ function validateActionValueModel(model) {
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||sha256Hex(core)!==model.modelSha256)fail('action-value model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }
-
 function predictActionUtility(model,features) {
   validateActionValueModel(model);
   const x=[1,...finiteVector(features,model.featureNames,'features')];
