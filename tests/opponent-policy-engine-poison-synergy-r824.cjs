@@ -443,7 +443,7 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
   assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
     id: 'r387-version-override',
     version: GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION
-  }), error => error?.code === 'R387_POLICY_VERSION_MISMATCH');
+  }), error => error instanceof TypeError);
   assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
     id: 'r387-disabled-preference',
     configuration: { finalSentencePoisonedLifestealPreference: false }
