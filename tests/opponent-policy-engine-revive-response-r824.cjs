@@ -430,6 +430,131 @@ assert.notEqual(
     + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
   'the lower-maxHP fallen candidate deliberately has the greater declared attack-channel sum');
 
+
+// Direct selector regression: the R394 alternative must prefer the strongest
+// declared raw attack-channel sum even when that recipient has lower maxHP.
+// This is a simulator proxy only, not predicted post-Revive damage.
+function makeR394ReviveSelectorInput() {
+  return {
+    ply: 1,
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: {
+            alive: true, hp: 100, maxHP: 100, class: 'Cleric', role: 'Cleric'
+          }
+        },
+        {
+          ref: 'self:2',
+          side: 'self',
+          public: {
+            alive: false, hp: 0, maxHP: 250000,
+            attackCore: 3000, attackEquipment: 500, petAttackContribution: 500
+          }
+        },
+        {
+          ref: 'self:3',
+          side: 'self',
+          public: {
+            alive: false, hp: 0, maxHP: 1000000,
+            attackCore: 1500, attackEquipment: 0, petAttackContribution: 0
+          }
+        }
+      ]
+    },
+    candidates: [
+      { handle: 'candidate:0', skill: 'Revive', kind: 'revive', target: 'self:2' },
+      { handle: 'candidate:1', skill: 'Revive', kind: 'revive', target: 'self:3' }
+    ]
+  };
+}
+{
+  const input = makeR394ReviveSelectorInput();
+  const attackPolicyInstance = attackValueRevivePolicy.createPolicy();
+  const maxHpPolicyInstance = revivePolicy.createPolicy();
+  assert.equal(attackPolicyInstance.selectAction(input), 'candidate:0',
+    'R394 chooses the lower-maxHP target with the greater own-data attack channel sum');
+  assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
+    'the existing highest_max_hp baseline continues to choose the larger restoration target');
+}
+for (const [label, mutate, expectedField] of [
+  ['accessor-backed attack channel', public => {
+    let getterCalls = 0;
+    Object.defineProperty(public, 'attackEquipment', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 500; }
+    });
+    return () => assert.equal(getterCalls, 0,
+      'R394 must not invoke an accessor-backed attack channel');
+  }, 'attackEquipment'],
+  ['missing attack channel', public => {
+    delete public.attackEquipment;
+    return () => {};
+  }, 'attackEquipment'],
+  ['inherited attack channel', public => {
+    delete public.attackEquipment;
+    Object.setPrototypeOf(public, { attackEquipment: 500 });
+    return () => {};
+  }, 'attackEquipment'],
+  ['negative attack channel', public => {
+    public.attackEquipment = -1;
+    return () => {};
+  }, 'attackEquipment'],
+  ['nonfinite attack channel', public => {
+    public.attackEquipment = Infinity;
+    return () => {};
+  }, 'attackEquipment']
+]) {
+  const input = makeR394ReviveSelectorInput();
+  const targetPublic = input.observation.units.find(unit => unit.ref === 'self:2').public;
+  const verify = mutate(targetPublic);
+  const policy = attackValueRevivePolicy.createPolicy();
+  const before = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R394_REVIVE_ATTACK_OBSERVATION_INVALID'
+      && (error.field == null || error.field === expectedField),
+    label + ' must fail closed rather than selecting from incomplete attack evidence');
+  verify();
+  assert.deepEqual(policy.snapshotState(), before,
+    'rejected R394 attack evidence must not advance the Revive actor rotation');
+}
+
+// A later public descriptor callback cannot rewrite a previously captured
+// attack channel and silently change the R394 ranking input.
+{
+  const input = makeR394ReviveSelectorInput();
+  const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
+  const originalAttackCore = Object.getOwnPropertyDescriptor(publicState, 'attackCore');
+  const originalPetAttack = Object.getOwnPropertyDescriptor(publicState, 'petAttackContribution');
+  let changed = false;
+  const proxy = new Proxy(publicState, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'petAttackContribution' && !changed) {
+        changed = true;
+        Reflect.defineProperty(target, 'attackCore', {
+          ...originalAttackCore,
+          value: 1
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  input.observation.units.find(unit => unit.ref === 'self:2').public = proxy;
+  const policy = attackValueRevivePolicy.createPolicy();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
+    'the Revive target read-set must reject attack channel drift during descriptor capture');
+  assert.equal(changed, true);
+  assert.equal(publicState.attackCore, 1,
+    'the caller-published conflicting source value remains visible after rejection');
+  assert.equal(originalPetAttack.value, 500,
+    'the fixture began with the intended own-data pet contribution');
+}
+
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
 let evaluation;
@@ -548,7 +673,7 @@ for (const cell of evaluation.evaluation.worldCells) {
         usesR394
           ? 'R394 must choose the lower-maxHP target with the greater declared attack-channel sum'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
-      assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
         String(unit.id) === otherFallenTargetId);
       const otherRecipientAfter = reviveEvent.stateAfterSnapshot.find(unit =>
