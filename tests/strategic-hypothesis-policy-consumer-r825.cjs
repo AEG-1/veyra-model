@@ -2552,6 +2552,10 @@ assert.equal(accessorCalled, false);
   assert.equal(expected.terminal?.winningSide, 'ally');
 
   const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce', '0', '1'];
+  // Defining numeric properties on Array.prototype also grows its own length.
+  // Deleting those properties does not shrink that length again, so preserve
+  // and restore its exact descriptor after every injected index is removed.
+  const originalArrayPrototypeLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   const originalDescriptors = [];
   for (let index = 0; index < poisonedKeys.length; index += 1) {
     originalDescriptors[index] = {
@@ -2613,8 +2617,11 @@ assert.equal(accessorCalled, false);
         delete Array.prototype[original.key];
       }
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayPrototypeLength);
   }
 
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayPrototypeLength, 'restore the exact original Array.prototype.length descriptor');
   assert.equal(poisonInstalled, true,
     'the source descriptor trap must poison the Array intrinsics during snapshot');
   for (let index = 0; index < originalDescriptors.length; index += 1) {
