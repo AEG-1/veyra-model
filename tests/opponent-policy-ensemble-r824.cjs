@@ -2295,6 +2295,8 @@ runner.runCounterfactualActionComparison = args => {
   'full_information_diagnostic');
   assert.equal(args.maxPlies,
   8);
+  assert.equal(args.reusePrevalidatedRootDecision, false,
+    'this orchestration stub uses the disabled prepared-root mode');
   assert.equal(typeof args.opponentPolicy.snapshotState,
   'function',
   'the R173 selector must forward the underlying stateful policy snapshot hook');
@@ -2430,7 +2432,13 @@ runner.runCounterfactualActionComparison = args => {
         draw: false
       }))
     }],
-    traces
+    traces,
+    preparedRootDecisionReuse: {
+      requested: false,
+      reusedBranchCount: 0,
+      candidateBranchCount: rootActions.length,
+      scope: 'test fixture: runner stub does not execute prepared-root reuse'
+    }
   };
 };
 try {
