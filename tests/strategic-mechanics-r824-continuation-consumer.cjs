@@ -1323,11 +1323,28 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   }
 
   const terminalRows = new Map(paired.rows.map(row => [row.scenarioId + ':' + row.policyArm, row]));
+  const traceByBranch = new Map(paired.traces.map(trace => [trace.branchId, trace]));
   for (const scenario of pairedScenarios) {
     const baselineRow = terminalRows.get(scenario.scenarioId + ':material_baseline');
     const searchRow = terminalRows.get(scenario.scenarioId + ':search_policy');
     assert.ok(baselineRow && searchRow,
       'both paired policy arms must preserve the same scenario lifecycle attribution');
+    for (const row of [baselineRow, searchRow]) {
+      const trace = traceByBranch.get(row.branchId);
+      assert.ok(trace, 'every paired branch row has its matching full trace');
+      const ownerAfter = trace.finalState.find(unit => String(unit.id) === actorId);
+      assert.ok(ownerAfter, 'the trace retains the Mana Shield owner through terminal state');
+      assert.equal(ownerAfter.manaShieldLayer, null,
+        'the final-turn Mana layer is cleared in every paired branch');
+      assert.equal(ownerAfter.manaShieldTurns, 0);
+      assert.equal(ownerAfter.shield,
+        scenario.manaShieldResidualExpiryPolicy === 'discard_residual' ? 0 : 31,
+        'the selected lifecycle hypothesis changes the actual final aggregate shield');
+      const ledger = api.effects.inspectShieldLedger(ownerAfter);
+      assert.equal(ledger.genericRemaining,
+        scenario.manaShieldResidualExpiryPolicy === 'discard_residual' ? 0 : 31,
+        'the retained alternative becomes generic shield rather than retaining a hidden Mana layer');
+    }
   }
 }
 
