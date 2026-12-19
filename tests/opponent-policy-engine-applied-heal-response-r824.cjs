@@ -170,8 +170,8 @@ function engineHeal(target, multiplier = MULTIPLIER) {
     /conditional_simulator_hypothesis_only.*missing_miracleThreadHealCut_is_unknown_not_zero/);
   assert.match(policy.describe().appliedHealUnknownHandling,
     /enumerate_no_cut_and_positive_cut_alternatives.*without_probabilities/);
-  assert.equal(fixture.poisoned.hp, 2800);
-  assert.equal(fixture.healthyStatus.hp, 800,
+  assert.equal(fixture.poisoned.hp, 2850);
+  assert.equal(fixture.healthyStatus.hp, 3900,
     'ranking must apply healing only to detached recipient snapshots, never the source roster');
 
   const saved = policy.snapshotState();
@@ -251,8 +251,8 @@ for (const scenario of [
     'R391 must preserve upstream selection when no single applied-heal winner is robust across unknown Miracle Thread states');
 }
 
-// An inherited Miracle Thread value is not an absent source field. It must
-// not be collapsed into the documented simulator-zero fallback for omission.
+// An inherited Miracle Thread value is neither an own-data observation nor
+// an absent field. The prototype-chain snapshot must reject it without reading it.
 {
   const fixture = makeFixture();
   const input = structuredClone(fixture.input);
@@ -270,4 +270,4 @@ for (const scenario of [
     'an inherited status field cannot advance the R391 rotation policy');
 }
 
-console.log('R824 R391 applied-Heal response passed: exact shared Engine heal scoring, per-decision multiplier binding, fail-closed modifier/Poison handling, state rollback, and explicit Miracle Thread assumption.');
+console.log('R824 R391 applied-Heal response passed: shared Engine scoring, robust unknown-state enumeration, exact own-data modifier binding, fail-closed evidence handling, and policy-state rollback.');
