@@ -5857,7 +5857,10 @@ function readMeteorTargetAliveSnapshot(target, targetId) {
   if (!effectsHasOwnProperty(descriptor, 'value')) {
     meteorTargetStateFailure(targetId, 'accessor');
   }
-  return { alive: !!descriptor.value, descriptor };
+  if (typeof descriptor.value !== 'boolean') {
+    meteorTargetStateFailure(targetId, 'invalid_value');
+  }
+  return { alive: descriptor.value, descriptor };
 }
 
 function sameMeteorTargetAliveDescriptor(left, right) {
