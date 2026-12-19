@@ -13,6 +13,7 @@ const EFFECTS_WEAKMAP_CONSTRUCTOR = WeakMap;
 const EFFECTS_WEAKMAP_GET = WeakMap.prototype.get;
 const EFFECTS_WEAKMAP_SET = WeakMap.prototype.set;
 const EFFECTS_WEAKMAP_DELETE = WeakMap.prototype.delete;
+const FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES = new EFFECTS_WEAKMAP_CONSTRUCTOR();
 const EFFECTS_REFLECT_APPLY = Reflect.apply;
 const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
@@ -5955,6 +5956,54 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   }
 }
 
+function captureFinalWishMaxHPSnapshot(target) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor) finalWishMaxHPFailure('missing_own_data');
+  if (!burnStatusHasOwn(descriptor, 'value')) finalWishMaxHPFailure('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(value) || value <= 0) {
+    finalWishMaxHPFailure('invalid_value');
+  }
+  const capability = EFFECTS_OBJECT_FREEZE(EFFECTS_OBJECT_CREATE(null));
+  effectsWeakMapSet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability, {
+    target,
+    value,
+    writable: descriptor.writable === true,
+    enumerable: descriptor.enumerable === true,
+    configurable: descriptor.configurable === true
+  });
+  return capability;
+}
+
+function consumeFinalWishMaxHPSnapshot(target, capability) {
+  const captured = effectsWeakMapGet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  if (!captured || captured.target !== target) {
+    finalWishMaxHPFailure('snapshot_capability_invalid');
+  }
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor || !burnStatusHasOwn(descriptor, 'value')
+      || descriptor.value !== captured.value
+      || (descriptor.writable === true) !== captured.writable
+      || (descriptor.enumerable === true) !== captured.enumerable
+      || (descriptor.configurable === true) !== captured.configurable) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('source_changed');
+  }
+  effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  return captured.value;
+}
+
 function finalWishMaxHPFailure(reason) {
   const error = new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR(
     'Final Wish requires a finite positive own-data maxHP snapshot');
@@ -5980,16 +6029,13 @@ function snapshotFinalWishMaxHP(target) {
   return value;
 }
 
-function finalWishBurst(target, { evaded = false, maxHPValue } = {}) {
+function finalWishBurst(target, { evaded = false } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
   if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
-  // resolveAttack supplies the descriptor-captured value for both preview
-  // and commit. Direct Effects callers bind the same own-data input here
-  // rather than invoking a caller-controlled maxHP getter.
-  const resolvedMaxHP = maxHPValue === undefined ? snapshotFinalWishMaxHP(target) : maxHPValue;
-  if (typeof resolvedMaxHP !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(resolvedMaxHP) || resolvedMaxHP <= 0) {
-    finalWishMaxHPFailure('invalid_value');
-  }
+  // The public Effects API always derives damage from the target's own-data
+  // maxHP. Engine callers use a separate opaque, target-bound capability when
+  // they must carry a pre-hit snapshot across preview and commit.
+  const resolvedMaxHP = snapshotFinalWishMaxHP(target);
   return { triggered: true, ...applyDamage(target, resolvedMaxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
 }
 
@@ -14682,7 +14728,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
-  finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
+  finalWishBurst, captureFinalWishMaxHPSnapshot, consumeFinalWishMaxHPSnapshot, meteorCast, resolveMeteorAtTurnStart,
   snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData,
   snapshotMeteorQueueRowOwnData, confirmMeteorQueueRowOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
