@@ -127,6 +127,128 @@ assert.equal(
   assert.equal(ownKeysCalls, 1);
   assert.equal(getCalls, 0);
 }
+// The public invalid-options path must also use the module-captured TypeError,
+// even when the page replaces the global after this provider module is loaded.
+{
+  const defineProperty = Object.defineProperty;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  const originalTypeError = TypeError;
+  let poisonedCalls = 0;
+  defineProperty(globalThis, 'TypeError', {
+    configurable: true,
+    writable: true,
+    value() {
+      poisonedCalls += 1;
+      return new originalTypeError('page-owned TypeError must not run');
+    }
+  });
+  let rejected;
+  try {
+    try {
+      currentViewerProvider.createCurrentViewerNativeLegalActionProvider(null);
+    } catch (error) {
+      rejected = error;
+    }
+  } finally {
+    defineProperty(globalThis, 'TypeError', originalDescriptor);
+  }
+  assert.ok(rejected instanceof originalTypeError
+    && rejected.message === 'current-viewer provider options must be an object',
+  'invalid provider options must reject through the captured TypeError constructor');
+  assert.equal(poisonedCalls, 0, 'page-owned TypeError must not run');
+}
+
+// A caller-controlled ownKeys trap runs before the old filter-based
+// allowlist check. If it poisons Array.prototype.filter to hide the supplied
+// "catalog" key, the former implementation forwarded that override into the
+// Native catalog composition. The provider boundary must not use page-owned
+// Array methods after returning from the trap.
+{
+  const defineProperty = Object.defineProperty;
+  const reflectOwnKeys = Reflect.ownKeys;
+  const originalMethods = {
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
+    sort: Object.getOwnPropertyDescriptor(Array.prototype, 'sort'),
+    error: Object.getOwnPropertyDescriptor(globalThis, 'Error'),
+    assign: Object.getOwnPropertyDescriptor(Object, 'assign')
+  };
+  const originalError = Error;
+  const methodCalls = { filter: 0, map: 0, sort: 0, error: 0, assign: 0 };
+  const restoreMethod = (name, descriptor) => {
+    if (descriptor) defineProperty(Array.prototype, name, descriptor);
+    else delete Array.prototype[name];
+  };
+  const hostile = new Proxy({
+    catalog: { kits: {}, skills: {} }
+  }, {
+    ownKeys(target) {
+      defineProperty(Array.prototype, 'filter', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.filter += 1;
+          return [];
+        }
+      });
+      defineProperty(Array.prototype, 'map', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.map += 1;
+          throw new Error('page-owned Array.prototype.map must not run');
+        }
+      });
+      defineProperty(Array.prototype, 'sort', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.sort += 1;
+          throw new Error('page-owned Array.prototype.sort must not run');
+        }
+      });
+      defineProperty(globalThis, 'Error', {
+        configurable: true,
+        writable: true,
+        value() {
+          methodCalls.error += 1;
+          return new originalError('page-owned Error must not run');
+        }
+      });
+      defineProperty(Object, 'assign', {
+        configurable: true,
+        writable: true,
+        value(target, ...sources) {
+          methodCalls.assign += 1;
+          throw new originalError('page-owned Object.assign must not run');
+        }
+      });
+      return reflectOwnKeys(target);
+    }
+  });
+  let rejected;
+  try {
+    try {
+      currentViewerProvider.createCurrentViewerNativeLegalActionProvider(hostile);
+    } catch (error) {
+      rejected = error;
+    }
+  } finally {
+    restoreMethod('filter', originalMethods.filter);
+    restoreMethod('map', originalMethods.map);
+    restoreMethod('sort', originalMethods.sort);
+    defineProperty(globalThis, 'Error', originalMethods.error);
+    defineProperty(Object, 'assign', originalMethods.assign);
+  }
+  assert.ok(rejected
+    && rejected.code === 'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED'
+    && Array.isArray(rejected.suppliedFields)
+    && rejected.suppliedFields.includes('catalog'),
+  'an ownKeys trap cannot poison the allowlist and inject a replacement Native catalog');
+  assert.deepEqual(methodCalls, { filter: 0, map: 0, sort: 0, error: 0, assign: 0 },
+    'configuration validation and error reporting must not dispatch through page-owned intrinsics after ownKeys');
+}
+
 {
   const symbol = Symbol('providerOverride');
   const options = { [symbol]: () => ({ status: 'available' }) };
