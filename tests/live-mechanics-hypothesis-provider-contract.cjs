@@ -1816,8 +1816,27 @@ const projectedTauntResult = buildLiveMechanicsHypothesisSet({
 assert.equal(projectedTauntResult.coverage.hypothesisGroupCount, 1,
   'the minimized R246/R250 Taunt discriminator preserves the identified skill family');
 assert.equal(projectedTauntResult.coverage.generatedScenarioCount, 3);
-assert.ok(projectedTauntResult.scenarios.every(scenario =>
-  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource === 'Taunt'));
+assert.deepEqual(projectedTauntResult.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    casterTuple: [0, false, null]
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-fresh-latch',
+    casterTuple: [1, true, 'Taunt']
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-after-first-owner-end',
+    casterTuple: [1, false, 'Taunt']
+  }
+], 'the minimized R246/R250 Taunt discriminator retains inactive and active lifecycle alternatives');
 
 const privateProjectedTaunt = { ...projectedTauntObservation, tauntSkill: 'PRIVATE_TAUNT_SKILL' };
 const privateProjectedTauntResult = buildLiveMechanicsHypothesisSet({
