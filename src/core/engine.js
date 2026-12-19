@@ -1701,19 +1701,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // the own-data Poison decision once and preserve the clean-target no-op:
     // maxHP is neither required nor inspected unless the burst is eligible.
     finalWishPoisonedAtPreflight = isPoisonActive(defender);
-    if (finalWishPoisonedAtPreflight) {
-      const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
-      finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
-      if (typeof finalWishMaxHPValue !== 'number'
-          || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
-        combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
-      }
-      // Effects issues a target-bound, opaque capability for this exact
-      // pre-hit descriptor. The capability is consumed immediately before the
-      // live transaction begins; its scalar then remains Engine-private across
-      // preview and post-hit commit and cannot be supplied by direct callers.
-      finalWishMaxHPSnapshot = captureFinalWishMaxHPSnapshot(defender);
-    }
   }
 
   // Snapshot event-time resource operands once so preview and the late live
@@ -2430,6 +2417,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
+  // An evaded Final Wish has no post-hit burst and must preserve that no-op
+  // even when a poisoned recipient has no own maxHP field. Once the resolved
+  // evasion outcome is known, bind the own-data maxHP capability only for a
+  // non-evaded, pre-hit Poison-active recipient, still before preview/commit.
+  if (riders.postHit === 'final_wish_burst'
+      && evaded === false && finalWishPoisonedAtPreflight === true) {
+    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
+    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
+    if (typeof finalWishMaxHPValue !== 'number'
+        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
+      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+    }
+    finalWishMaxHPSnapshot = captureFinalWishMaxHPSnapshot(defender);
+  }
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
