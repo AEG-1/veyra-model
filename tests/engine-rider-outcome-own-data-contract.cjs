@@ -2115,10 +2115,12 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   const source = makePair('target-marks-snapshot-proxy');
   let liveFilterReads = 0;
   let liveSomeReads = 0;
+  let livePushReads = 0;
   const proxyMarks = unit => new Proxy(unit.targetMarks, {
     get(target, field, receiver) {
       if (field === 'filter') liveFilterReads += 1;
       if (field === 'some') liveSomeReads += 1;
+      if (field === 'push') livePushReads += 1;
       return Reflect.get(target, field, receiver);
     }
   });
@@ -2138,6 +2140,8 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
 
   assert.equal(liveSomeReads, 0,
     'the Final Sentence own-Condemn discount must consume detached target-mark rows');
+  assert.equal(livePushReads, 0,
+    'the target-mark lifecycle must not call the live Proxy array push method');
   assert.equal(liveFilterReads, 0,
     'the target-mark damage multiplier and own-action cleanup must consume detached rows');
   assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
@@ -2147,5 +2151,47 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   assert.deepEqual(source.bystander.targetMarks, plain.bystander.targetMarks,
     'bystander target-mark cleanup must also use the detached roster snapshot');
 }
+
+// Skills that create a target mark must append to a fresh Engine-owned array,
+// preserving other participants' detached marks without reading the live
+// Proxy's push method.
+{
+  const attacker = fighter('target-mark-append-attacker', 'ally');
+  const defender = fighter('target-mark-append-defender', 'enemy');
+  attacker.class = 'Assassin';
+  attacker.resource = 0;
+  attacker.resourceMax = 100;
+  const priorMark = {
+    applierId: 'other-applier',
+    source: 'prior-mark',
+    turns: 2,
+    multiplier: 1.1
+  };
+  let livePushReads = 0;
+  defender.targetMarks = new Proxy([priorMark], {
+    get(target, field, receiver) {
+      if (field === 'push') livePushReads += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Death Mark' },
+    eventKey: 'target-mark-append-snapshot',
+    rng: new api.triggers.RandomStream(55498),
+    procConfig: [],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(livePushReads, 0,
+    'Death Mark must not dispatch through caller-owned targetMarks.push');
+  assert.deepEqual(defender.targetMarks, [
+    priorMark,
+    { applierId: attacker.id, multiplier: 1.25, turns: 1, source: 'Death Mark' }
+  ], 'target-mark application preserves unrelated marks and adds the canonical Engine mark');
+}
+
 
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
