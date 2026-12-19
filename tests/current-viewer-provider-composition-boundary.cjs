@@ -7,6 +7,7 @@ const currentViewerProvider = require('../src/actions/current_viewer_native_lega
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const LiveMechanics = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicHypothesisPolicyConsumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 
 function assertOwnedConfigurationFailure(options, field) {
   assert.throws(
@@ -392,6 +393,56 @@ const CurrentViewerSkillDescriptorMetadata =
     LiveHypothesisDecision.candidateExecutionIdentity(conditionalCandidates[0]));
   assert.equal(conditionalPolicies[0].costMode, 'free_proc');
   assert.equal(conditionalPolicies[0].gainMode, 'none');
+
+  const conditionalProviderCalls = [];
+  const conditionalConsumerResult =
+    StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+      hypothesisSet: tokenHypotheses,
+      actorId: blockedBridge.actorId,
+      legalActions: blockedActions,
+      candidateSetProvider({
+        scenario,
+        baselineLegalActions,
+        hypothesisOnlyTokenCandidates: worldConditionalCandidates,
+        tokenTransitionPolicy
+      }) {
+        conditionalProviderCalls.push({
+          policy: tokenTransitionPolicy,
+          candidateCount: worldConditionalCandidates.length
+        });
+        if (tokenTransitionPolicy?.hypothesisOnlyCandidate === true) {
+          assert.equal(worldConditionalCandidates.length, 1,
+            'the consumer exposes only the exact candidate bound to this free-proc world');
+          return { legalActions: worldConditionalCandidates, complete: true };
+        }
+        return {
+          legalActions: baselineLegalActions,
+          complete: true,
+          metadata: blockedActions._nativeDecisionMetadata
+        };
+      },
+      policyOptions: {
+        actionResolvers: {
+          Heal({ state, action }) {
+            const afterState = structuredClone(state);
+            const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+            assert.ok(target, 'the conditional Heal resolves against a target in this mechanics world');
+            target.hp = Math.min(Number(target.maxHP ?? target.hp_max ?? 100),
+              Number(target.hp ?? 0) + 5);
+            target.alive = target.hp > 0;
+            return { afterState, events: [], uncertainty: [] };
+          }
+        }
+      }
+    });
+  assert.equal(conditionalProviderCalls.length, tokenHypotheses.scenarios.length);
+  assert.equal(conditionalProviderCalls.filter(row => row.policy?.hypothesisOnlyCandidate === true).length, 1);
+  assert.equal(conditionalProviderCalls.find(row => row.policy?.hypothesisOnlyCandidate === true)
+    .candidateCount, 1);
+  assert.ok(conditionalConsumerResult.worldPolicyEvaluations.some(row => row.candidateCount === 1),
+    'the conditional candidate reaches the per-world policy evaluation after complete Native validation');
+  assert.equal(conditionalConsumerResult.probabilitiesAssigned, false);
+  assert.equal(conditionalConsumerResult.liveSubmissionAuthorized, false);
 }
 
 console.log('PASS current-viewer provider composition boundary');
