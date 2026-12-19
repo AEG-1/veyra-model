@@ -620,7 +620,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
             || ![
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
-              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|hypothesisOnlyCandidateKind|nativeDecisionKey'
             ].includes(Object.keys(policy).sort().join('|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
@@ -634,11 +634,21 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || typeof policy.gainOnlyIfActorAlive !== 'boolean'
             || (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true)
             || (policy.hypothesisOnlyCandidate === true
-              && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
-                || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true
+              && (!['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(policy.hypothesisOnlyCandidateKind)
                 || typeof policy.nativeDecisionKey !== 'string'
                 || !liveProviderStringTrim(policy.nativeDecisionKey)
-                || policy.nativeDecisionKey.length > 1024))) {
+                || policy.nativeDecisionKey.length > 1024))
+            || (policy.hypothesisOnlyCandidate === true
+              && policy.hypothesisOnlyCandidateKind === 'token_affordability_blocked'
+              && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
+                || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true))
+            || (policy.hypothesisOnlyCandidate === true
+              && policy.hypothesisOnlyCandidateKind === 'token_lifecycle_unresolved'
+              && (policy.gainMode === 'declared_gain'
+                || (policy.costMode === 'free_proc'
+                  && (policy.costPhase !== 'before_action' || policy.gainMode !== 'none'
+                    || policy.gainOnlyIfActorAlive !== true))
+                || (policy.gainMode === 'refund_cost' && policy.costMode !== 'canonical'))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         if (policy.hypothesisOnlyCandidate === true) {
@@ -649,7 +659,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
               const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
               if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
                 candidate, policy.actorId, undefined, undefined, policy.canonicalCost,
-                policy.nativeDecisionKey)
+                policy.nativeDecisionKey, policy.hypothesisOnlyCandidateKind)
                   && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
                 exactNativeCandidateFound = true;
                 break;
@@ -657,7 +667,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             }
           }
           if (!exactNativeCandidateFound) {
-            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
+            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued candidate of the declared kind');
           }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
@@ -670,6 +680,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive,
           ...(policy.hypothesisOnlyCandidate === true ? {
             hypothesisOnlyCandidate: true,
+            hypothesisOnlyCandidateKind: policy.hypothesisOnlyCandidateKind,
             nativeDecisionKey: policy.nativeDecisionKey
           } : {})
         });
