@@ -2498,6 +2498,9 @@ function noMutationResolver({ state }) {
       retaliationCritMultiplier: 1.5
     });
   }
+  // Make the direct attack damage-bearing against the bounded defender profile;
+  // token parity should cover a real exchange, not only a zero-damage resolution.
+  attacker.attackCore = 500;
   const skill = skillRules.getSkill('Ironclad Strike');
   const supplied = {
     ...action(),
