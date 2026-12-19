@@ -3555,6 +3555,9 @@ try {
     const engineInput = GameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
+    const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    assert.equal(engineActor.shield, 0,
+      'same-response Native profile fixture retains the explicit aggregate shield input');
     const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
     const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
       roster: engineInput.roster,
@@ -3570,7 +3573,11 @@ try {
       perspectiveSide: 'ally',
       ply: 1
     });
-    return selectorInput.observation;
+    const observation = selectorInput.observation;
+    const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
+    assert.equal(actorRow.public.shield, 0,
+      'same-response actor observation retains the explicit aggregate shield input');
+    return observation;
   }
 
   let r244AccessorCalls = 0;
