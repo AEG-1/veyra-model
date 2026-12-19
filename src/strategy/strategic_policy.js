@@ -10,7 +10,6 @@ const { resolveDeterministicAttackPreview } = __require("src/strategy/determinis
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
-const NativeActionCatalog = __require("src/actions/native_action_catalog.js");
 const {
   readAdvancedResource,
   applyResourceTransition,
@@ -1595,13 +1594,6 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost
         || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
       throw new TypeError('hypothesis-only free-proc candidate must retain exact Native blocked-readiness evidence');
-    }
-    if (!NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
-      action, action.actorId, actorTokens, actorTokensMax, canonicalCost)) {
-      // Scored candidate clones lose object identity by design. The exact
-      // source-issued candidate is instead bound by the private scenario
-      // capability and matching execution identity; this branch intentionally
-      // does not attempt to brand the clone.
     }
   } else {
     NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
