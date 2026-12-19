@@ -66,4 +66,87 @@ const lifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
   assert.equal(actor.shield, 0);
 }
 
+
+// Exercise the same lifecycle through the maintained cycle-frozen scheduler.
+// The dead actor is skipped at its earlier slot, then an explicit same-cycle
+// Revive from a later ally must grant the past-slot recipient one immediate
+// action without replaying the already-finalized dead turn.
+{
+  const victimId = 'r560-scheduler-dot-victim';
+  const reviverId = 'r560-scheduler-reviver';
+  const allies = [
+    effects.makeCombatant({ id: victimId, side: 'ally', class: 'Paladin', hp: 5, maxHP: 1000, shield: 0 }),
+    effects.makeCombatant({ id: reviverId, side: 'ally', class: 'Cleric', hp: 1000, maxHP: 1000, shield: 0 }),
+    ...['ally-3', 'ally-4', 'ally-5'].map(id =>
+      effects.makeCombatant({ id: 'r560-scheduler-' + id, side: 'ally', class: 'Paladin', hp: 1000, maxHP: 1000, shield: 0 }))
+  ];
+  const enemies = ['enemy-1', 'enemy-2', 'enemy-3', 'enemy-4', 'enemy-5'].map(id =>
+    effects.makeCombatant({ id: 'r560-scheduler-' + id, side: 'enemy', class: 'Archer', hp: 1000, maxHP: 1000, shield: 0 }));
+  const roster = [...allies, ...enemies];
+  const order = roster.map(unit => unit.id);
+  const victim = roster.find(unit => unit.id === victimId);
+  effects.addPoison(victim, 1);
+
+  const schedulerLifecycle = nativeTurnPreparation.createNativeTurnLifecycle();
+  const legalActionContexts = [];
+  const turnProvider = api.turnScheduler.createInterleavedTurnProvider({
+    order,
+    cycleEligibility: 'cycle_frozen',
+    initialActorId: victimId,
+    initialCycleEligibleActorIds: order,
+    prepareActorTurn: schedulerLifecycle.prepareActorTurn,
+    legalActionsProvider(_preparedRoster, actorId, context) {
+      legalActionContexts.push({ actorId, immediateTurnGrant: context.immediateTurnGrant || null });
+      return [{ actorId, skill: 'Attack', kind: 'atk', targetId: enemies[0].id }];
+    }
+  });
+  const initialSchedulerState = turnProvider.initializeState(roster, {});
+  const firstDecision = turnProvider(roster, { schedulerState: initialSchedulerState });
+  assert.equal(firstDecision.actorId, reviverId,
+    'the scheduler must advance past the actor killed during owner-start preparation');
+  assert.ok(firstDecision.skippedActorIds.includes(victimId));
+  const deadAfterSkip = firstDecision.preparedState.find(unit => unit.id === victimId);
+  assert.equal(deadAfterSkip.alive, false);
+  assert.equal(deadAfterSkip.dotOwnerStartTicksApplied, false,
+    'the scheduler must retain the owner-end marker reset in preparedState');
+  assert.equal(deadAfterSkip.poisonTurns, 0);
+  assert.equal(firstDecision.schedulerState.currentActorId, reviverId);
+
+  const revive = effects.reviveUnit(deadAfterSkip);
+  assert.equal(revive.revived, true);
+  const reviveDecision = turnProvider(firstDecision.preparedState, {
+    schedulerState: firstDecision.schedulerState,
+    lastAction: {
+      actorId: reviverId,
+      kind: 'revive',
+      skill: 'Revive',
+      targetId: victimId
+    }
+  });
+  assert.equal(reviveDecision.actorId, victimId,
+    'the same-cycle past-slot Revive must re-enter the skipped actor as the immediate decision owner');
+  assert.equal(reviveDecision.schedulerState.pendingTurnGrant.kind, 'revive_immediate');
+  assert.equal(reviveDecision.schedulerState.pendingTurnGrant.actorId, victimId);
+  const revivedPreparedActor = reviveDecision.preparedState.find(unit => unit.id === victimId);
+  assert.equal(revivedPreparedActor.alive, true);
+  assert.equal(revivedPreparedActor.dotOwnerStartTicksApplied, true,
+    'the Revive-granted action must begin a new owner-start phase');
+  assert.equal(revivedPreparedActor.poisonTurns, 0);
+  const grantContext = legalActionContexts[legalActionContexts.length - 1];
+  assert.equal(grantContext.actorId, victimId);
+  assert.deepEqual(grantContext.immediateTurnGrant, {
+    kind: 'revive',
+    sourceActorId: reviverId,
+    actorId: victimId,
+    cycleEligibleBeforeGrant: true
+  });
+
+  const finalization = schedulerLifecycle.finalizeActorTurn(reviveDecision.preparedState, victimId);
+  assert.equal(finalization.finalized, true);
+  assert.equal(revivedPreparedActor.dotOwnerStartTicksApplied, false);
+  assert.equal(revivedPreparedActor.reviveShieldTurns, 0);
+  assert.equal(revivedPreparedActor.reviveShieldAmount, 0);
+  assert.equal(revivedPreparedActor.shield, 0);
+}
+
 console.log('Native owner-start death finalization contract passed.');
