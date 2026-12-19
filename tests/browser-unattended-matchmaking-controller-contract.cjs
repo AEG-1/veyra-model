@@ -318,7 +318,9 @@ async function main() {
       reconcileCount += 1;
       if (reconcileCount === 1) return { status: 'in_match' };
       if (reconcileCount === 2) return { status: 'in_match', matchId: 'match-other' };
-      return { status: 'in_match', matchId: 'match-bound' };
+      if (reconcileCount === 3) return { status: 'started' };
+      if (reconcileCount === 4) return { status: 'started', matchId: 'match-other' };
+      return { status: 'started', matchId: 'match-bound' };
     }
   };
   const h = harness(adapter, ['start-bound-request']);
@@ -340,13 +342,25 @@ async function main() {
     'an unrelated active match cannot resolve the pending start');
 
   await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISSING',
+    'a generic started acknowledgement without match identity cannot resolve a pending start');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_MATCH_ID_MISMATCH',
+    'a started acknowledgement for a different match cannot resolve a pending start');
+
+  await h.fireNext();
   assert.equal(h.controller.getStatus().status, 'in_match');
   assert.equal(h.controller.getStatus().pendingOperation, null);
   assert.equal(h.controller.getStatus().requestOutcome, 'reconciled');
   assert.deepEqual(calls.filter(row => row.method === 'startMatch').map(row => row.matchId),
     ['match-bound'], 'the start remains bound to its original match throughout reconciliation');
   assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.matchId),
-    ['match-bound', 'match-bound', 'match-bound'],
+    ['match-bound', 'match-bound', 'match-bound', 'match-bound', 'match-bound'],
     'every reconciliation query retains the original match identity');
   h.controller.stop();
 }
