@@ -5869,18 +5869,26 @@ async function main() {
     'numeric_string_zero');
   assert.equal(numericStringResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringZero, 1);
 
-  const falseAndBooleanCostDescriptor = pageAllowedModesFeatureProbe(
-    { present: false },
-    { values: { resource_cost: false, requires_full_resource: '1' } }
+  // A boolean is not a valid numeric resource cost for the maintained
+  // Native availability provider. Keep its existing fail-closed rule rather
+  // than weakening candidate generation just to feed the observational model.
+  assert.throws(
+    () => pageAllowedModesFeatureProbe(
+      { present: false },
+      { values: { resource_cost: false, requires_full_resource: '1' } }
+    ),
+    error => error && error.code === 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'
+      && error.field === 'resource_cost',
+    'boolean false must not be coerced to numeric zero or admit a Native candidate'
   );
-  assert.equal(falseAndBooleanCostDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
-    'false');
-  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostFalse, 1);
-  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostKnown, 0,
-    'boolean false must not become numeric zero through Number(false)');
-  assert.equal(falseAndBooleanCostDescriptor.resourceDescriptorObservations.requiresFullResource.category,
+
+  const numericStringOneFullResource = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: 0, requires_full_resource: '1' } }
+  );
+  assert.equal(numericStringOneFullResource.resourceDescriptorObservations.requiresFullResource.category,
     'numeric_string_one');
-  assert.equal(falseAndBooleanCostDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringOne, 1);
+  assert.equal(numericStringOneFullResource.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringOne, 1);
 
   const nullResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
