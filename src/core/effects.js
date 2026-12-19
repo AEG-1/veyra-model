@@ -53,6 +53,10 @@ function effectsWeakSetHas(value, item) {
 function effectsWeakSetAdd(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_ADD, value, [item]);
 }
+function effectsWeakSetDelete(value, item) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, value, [item]);
+}
+const EFFECTS_DOT_OWNER_START_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 function effectsSetHas(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_SET_HAS, value, [item]);
 }
@@ -5261,14 +5265,38 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
 
 
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
+  if (unit === null || (typeof unit !== 'object' && typeof unit !== 'function')) {
+    throw new TypeError('DoT owner-start requires a combatant object');
+  }
+  // The durable phase marker rejects sequential duplicate calls. This private
+  // identity guard also rejects a Proxy callback that re-enters this public
+  // entrypoint before the first invocation can publish that marker.
+  if (effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
+    dotOwnerStartStateFailure(
+      'dotOwnerStartTicksApplied',
+      'in_progress',
+      'DoT owner-start is already executing for this combatant'
+    );
+  }
+  effectsWeakSetAdd(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
+  try {
   const events = [];
   if (!unit.alive) return events;
+  // Reject duplicate entry before invoking any status descriptor/Proxy hooks;
+  // the Native lifecycle uses the same marker to enforce one owner-start phase.
+  const ownerStartPhase = inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+  if (ownerStartPhase.value === true) {
+    dotOwnerStartStateFailure(
+      'dotOwnerStartTicksApplied',
+      'already_applied',
+      'DoT owner-start phase has already been applied for this owner turn'
+    );
+  }
   const poisonStatus = inspectPoisonStatus(unit);
   // Capture all target-owned DoT clocks before any owner-start effect can
   // mutate HP, shields, counters or the phase marker.
   const burnStatus = inspectBurnStatus(unit);
   const bleedStatus = inspectBleedStatus(unit);
-  inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
   const ownerStartReadSet = captureDotOwnerStartReadSet(
     unit, poisonStatus, burnStatus, bleedStatus
   );
@@ -5357,6 +5385,9 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   } catch (ownerStartError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, ownerStartError);
     throw ownerStartError;
+  }
+  } finally {
+    effectsWeakSetDelete(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
   }
 }
 function tickBurnWhenDueWithSnapshot(unit, {
