@@ -34,6 +34,7 @@ const ENGINE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const ENGINE_TYPE_ERROR = TypeError;
 const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
+const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
 
 function engineSetHas(set, value) {
