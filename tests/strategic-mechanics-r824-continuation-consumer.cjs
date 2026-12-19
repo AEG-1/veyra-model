@@ -192,7 +192,7 @@ const baseScenario = makeBaseScenario();
     assert.throws(
       () => Runner.validateScenario(scenario, 0),
       error => error instanceof TypeError
-        && /combatants\\[0\\]\\.petDefenseRaw changed validation intrinsics/.test(error.message),
+        && /combatants\[0\]\.petDefenseRaw changed validation intrinsics/.test(error.message),
       'a raw-defense descriptor callback that changes validation intrinsics must fail closed'
     );
     assert.equal(descriptorTrapCalls, 1);
