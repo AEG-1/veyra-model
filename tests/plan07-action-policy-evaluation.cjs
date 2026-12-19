@@ -3936,17 +3936,68 @@ try {
       configSha256: PolicyRuntime.MODEL_SHA256
     },
     rootCount: 2,
+    candidateSetCoverage: {
+      completeRootCount: 2,
+      incompleteRootCount: 0,
+      completeRate: 1,
+      denominator: 2
+    },
     selection: {
       attemptCount: 2,
+      completeCandidateSetAttemptCount: 2,
       selectedCount: 2,
       observedSynchronousOutcomeCount: 2,
+      completeCandidateSetOutcomeCount: 2,
       outOfSetCount: 0,
       invalidSelectionCount: 0,
       asyncCount: 0,
-      failureCount: 0
+      failureCount: 0,
+      illegalSelectionCount: 0,
+      illegalSelectionDenominator: 2
     }
   };
   syntheticResearchResult.evaluation.decisionBaselines = [pairedR455Summary];
+
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(pairedR455Summary, 2),
+    true,
+    'a fully selected, synchronous and complete candidate-set R455 baseline can qualify as paired'
+  );
+  const attemptedButFailedBaseline = {
+    ...pairedR455Summary,
+    selection: {
+      ...pairedR455Summary.selection,
+      selectedCount: 0,
+      observedSynchronousOutcomeCount: 0,
+      completeCandidateSetOutcomeCount: 0,
+      failureCount: 2
+    }
+  };
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(attemptedButFailedBaseline, 2),
+    false,
+    'attempt counts alone cannot qualify roots where every baseline selection failed'
+  );
+  const incompleteCandidateBaseline = {
+    ...pairedR455Summary,
+    candidateSetCoverage: {
+      completeRootCount: 1,
+      incompleteRootCount: 1,
+      completeRate: 0.5,
+      denominator: 2
+    },
+    selection: {
+      ...pairedR455Summary.selection,
+      completeCandidateSetAttemptCount: 1,
+      completeCandidateSetOutcomeCount: 1,
+      illegalSelectionDenominator: 1
+    }
+  };
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(incompleteCandidateBaseline, 2),
+    false,
+    'a known-subset/incomplete candidate root is not a complete paired baseline outcome'
+  );
   const syntheticResearchRun = {
     schema: OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
     featureSchema: OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
@@ -3980,13 +4031,33 @@ try {
   assert.throws(
     () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
       ...syntheticResearchRun,
-      pairedPublicR455Baseline: {
-        ...pairedR455Summary,
-        selection: { ...pairedR455Summary.selection, selectedCount: 1 }
+      pairedPublicR455Baseline: attemptedButFailedBaseline
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects every-root attempts when the pinned R455 selector failed on all roots'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: incompleteCandidateBaseline
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects a baseline with any incomplete/known-subset candidate root'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: pairedR455Summary,
+      result: {
+        ...syntheticResearchResult,
+        evaluation: {
+          ...syntheticResearchResult.evaluation,
+          decisionBaselines: [attemptedButFailedBaseline]
+        }
       }
     }),
     error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
-    'the opt-in runtime rejects a baseline that attempted every root but did not legally select on every root'
+    'the runtime loader independently verifies the exact baseline embedded in the R369 result'
   );
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
     'the opt-in research runtime cannot replace the frozen public R455 model');
