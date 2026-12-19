@@ -406,6 +406,46 @@ expectInheritedStatRejected(true);
     'the post-hit burst must be present in the committed recipient HP result');
 }
 
+// The same opaque maxHP capability drives the Engine's Final Wish Aegis
+// split; the recipient and protector shares are both derived from 2% of the
+// captured pre-hit recipient maxHP, not from a later ambient read or caller
+// supplied numeric option.
+{
+  const attacker = fighter('final-wish-aegis-attacker', 'ally');
+  const defender = fighter('final-wish-aegis-recipient', 'enemy');
+  const protector = fighter('final-wish-aegis-protector', 'enemy');
+  attacker.attackCore = 100;
+  defender.hp = 10000;
+  defender.maxHP = 10000;
+  protector.hp = 10000;
+  protector.maxHP = 10000;
+  api.effects.addPoison(defender, 2);
+  api.effects.applyAegisProtectionToRecipients([defender], protector);
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Final Wish' },
+    rng: new api.triggers.RandomStream(90172),
+    eventKey: 'final-wish-maxhp-aegis-capability',
+    procConfig: [],
+    combatants: [attacker, defender, protector],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  const burst = result.riderEvents.find(event =>
+    event && event.source === 'Final Wish' && event.tag === 'poison_burst');
+  assert.ok(burst?.triggered, 'poisoned Final Wish must execute through the Engine Aegis recipient path');
+  assert.equal(burst.input, 200,
+    'the Aegis split uses 2% of the Effects-issued pre-hit maxHP snapshot');
+  assert.equal(burst.aegisPostHitDisposition, 'split_recipient_floor_protector_remainder');
+  assert.equal(burst.aegisRedirect.recipientShare, 100);
+  assert.equal(burst.aegisRedirect.protectorShare, 100);
+  assert.equal(burst.aegisRedirect.recipientResult.dealt, 100);
+  assert.equal(burst.aegisRedirect.protectorResult.dealt, 100);
+  assert.equal(burst.aegisRedirect.dealtTotal, 200);
+  assert.equal(burst.aegisRedirect.wastedDamage, 0);
+}
+
 // Direct callers of the exported Effects helper receive the same own-data
 // boundary as Engine callers; a recipient maxHP accessor is never executed.
 {
