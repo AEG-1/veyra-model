@@ -13,7 +13,23 @@ function fail(code, message, details = {}) {
 }
 
 function byId(roster, id) {
-  const matches = roster.filter(unit => unit && String(unit.id) === String(id));
+  const matches = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (!unit || typeof unit !== 'object') continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_reflectionError) {
+      fail('NATIVE_TURN_ACTOR_ID_INVALID',
+        'Native actor identity must be an own data property', { field: 'id', reason: 'reflection_failure' });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('NATIVE_TURN_ACTOR_ID_INVALID',
+        'Native actor identity must be an own data property', { field: 'id', reason: 'missing_or_accessor' });
+    }
+    if (String(descriptor.value) === String(id)) matches.push(unit);
+  }
   if (matches.length !== 1) {
     fail('NATIVE_TURN_ACTOR_ID_INVALID', `expected exactly one combatant for actor ${id}; found ${matches.length}`);
   }
@@ -61,10 +77,13 @@ function preflightOwnerShieldLedger(actor) {
     // This must be the first shield read on the owner-turn path. Legacy semantic
     // validators below retain their established codes, but they may only run
     // after every shield input has been proven to be own data.
-    effects.inspectShieldLedger(actor);
+    const validated = effects.validateCompleteShieldLedgerState(actor, {
+      verifyIdentityStability: true
+    });
+    return validated.sourceSnapshot;
   } catch (error) {
     // Use only the descriptor reader's captured identity in this catch path.
-    // Re-reading actor.id/shield here could re-enter a Proxy get trap after the
+    // Re-reading actorId/shield here could re-enter a Proxy get trap after the
     // snapshot rejected the caller-owned record.
     const actorId = typeof error?.unitId === 'string' ? error.unitId : null;
     const actorLabel = actorId || 'unit';
@@ -114,161 +133,167 @@ function preflightOwnerShieldLedger(actor) {
       causeCode: error.code || null
     });
   }
+  return shieldSnapshot;
 }
 
-function validateOwnerEndState(actor) {
-  preflightOwnerShieldLedger(actor);
-  for (const key of [
-    'miracleThreadHealCut', 'oathShieldCooldown', 'manaShieldTurns',
-    'reviveShieldTurns', 'partyArmorPenTurns'
-  ]) validateCounter(actor, key);
+function validateOwnerEndState(actor, actorId) {
+  // One complete descriptor-only shield snapshot is the source of truth for
+  // every shield check in this owner-turn preflight. Semantic validators below
+  // run only against the detached own-data graph, never against a caller Proxy.
+  const shieldSnapshot = preflightOwnerShieldLedger(actor);
+  for (const key of ['miracleThreadHealCut', 'oathShieldCooldown', 'partyArmorPenTurns']) {
+    validateCounter(actor, key);
+  }
+  for (const key of ['manaShieldTurns', 'reviveShieldTurns']) {
+    validateCounter(shieldSnapshot, key);
+  }
 
   for (const key of ['shield', 'reviveShieldAmount']) {
-    const value = actor[key];
+    const value = shieldSnapshot[key];
     if (!Object.prototype.hasOwnProperty.call(actor, key)
         || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${key} must be an explicit nonnegative number`, {
-        actorId: String(actor.id), field: key, value
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.${key} must be an explicit nonnegative number`, {
+        actorId: String(actorId), field: key, value
       });
     }
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'oathShieldLayer')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.oathShieldLayer must be explicitly null or a complete layer ledger`, {
-      actorId: String(actor.id), field: 'oathShieldLayer'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'oathShieldLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.oathShieldLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actorId), field: 'oathShieldLayer'
     });
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'manaShieldLayer')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.manaShieldLayer must be explicitly null or a complete layer ledger`, {
-      actorId: String(actor.id), field: 'manaShieldLayer'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'manaShieldLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.manaShieldLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actorId), field: 'manaShieldLayer'
     });
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'divineBarrierLayer')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.divineBarrierLayer must be explicitly null or a complete layer ledger`, {
-      actorId: String(actor.id), field: 'divineBarrierLayer'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'divineBarrierLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.divineBarrierLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actorId), field: 'divineBarrierLayer'
     });
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'runicMomentumLayer')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runicMomentumLayer must be explicitly null or a complete layer ledger`, {
-      actorId: String(actor.id), field: 'runicMomentumLayer'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'runicMomentumLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runicMomentumLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actorId), field: 'runicMomentumLayer'
     });
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'runeboundSlashLayer')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runeboundSlashLayer must be explicitly null or a complete layer ledger`, {
-      actorId: String(actor.id), field: 'runeboundSlashLayer'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'runeboundSlashLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runeboundSlashLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actorId), field: 'runeboundSlashLayer'
     });
   }
-  if (!Object.prototype.hasOwnProperty.call(actor, 'coGrantShieldBundle')) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.coGrantShieldBundle must be explicitly null or a complete composite layer ledger`, {
-      actorId: String(actor.id), field: 'coGrantShieldBundle'
+  if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, 'coGrantShieldBundle')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.coGrantShieldBundle must be explicitly null or a complete composite layer ledger`, {
+      actorId: String(actorId), field: 'coGrantShieldBundle'
     });
   }
   for (const field of ['radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
-    if (!Object.prototype.hasOwnProperty.call(actor, field)) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${field} must be explicitly null or a complete support shield ledger`, {
-        actorId: String(actor.id), field
+    if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, field)) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.${field} must be explicitly null or a complete support shield ledger`, {
+        actorId: String(actorId), field
       });
     }
   }
   try {
-    effects.validateManaShieldLayerState(actor, { allowAbsent: false });
+    effects.validateManaShieldLayerState(shieldSnapshot, { allowAbsent: false });
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.manaShieldLayer is invalid or inconsistent with aggregate shield`, {
-      actorId: String(actor.id), field: 'manaShieldLayer', causeCode: error.code || null,
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.manaShieldLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actorId), field: 'manaShieldLayer', causeCode: error.code || null,
       value: actor.manaShieldLayer, manaShieldTurns: actor.manaShieldTurns, shield: actor.shield
     });
   }
   try {
-    effects.validateDivineBarrierLayerState(actor, { allowAbsent: false });
+    effects.validateDivineBarrierLayerState(shieldSnapshot, { allowAbsent: false });
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.divineBarrierLayer is invalid or inconsistent with aggregate shield`, {
-      actorId: String(actor.id), field: 'divineBarrierLayer', causeCode: error.code || null,
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.divineBarrierLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actorId), field: 'divineBarrierLayer', causeCode: error.code || null,
       value: actor.divineBarrierLayer, shield: actor.shield
     });
   }
   try {
-    effects.validateRunicMomentumLayerState(actor, { allowAbsent: false });
+    effects.validateRunicMomentumLayerState(shieldSnapshot, { allowAbsent: false });
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runicMomentumLayer is invalid or inconsistent with aggregate shield`, {
-      actorId: String(actor.id), field: 'runicMomentumLayer', causeCode: error.code || null,
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runicMomentumLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actorId), field: 'runicMomentumLayer', causeCode: error.code || null,
       value: actor.runicMomentumLayer, shield: actor.shield
     });
   }
   try {
-    effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
+    effects.validateRuneboundSlashLayerState(shieldSnapshot, { allowAbsent: false });
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runeboundSlashLayer is invalid or inconsistent with aggregate shield`, {
-      actorId: String(actor.id), field: 'runeboundSlashLayer', causeCode: error.code || null,
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runeboundSlashLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actorId), field: 'runeboundSlashLayer', causeCode: error.code || null,
       value: actor.runeboundSlashLayer, shield: actor.shield
     });
   }
-  if (actor.oathShieldLayer !== null) {
-    const layer = actor.oathShieldLayer;
+  if (shieldSnapshot.oathShieldLayer !== null) {
+    const layer = shieldSnapshot.oathShieldLayer;
     if (!layer || typeof layer !== 'object' || Array.isArray(layer)
         || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining < 0
         || typeof layer.capacity !== 'number' || !Number.isFinite(layer.capacity) || layer.capacity <= 0
         || layer.remaining > layer.capacity
         || !Number.isInteger(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 2
-        || actor.shield + 1e-9 < layer.remaining) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.oathShieldLayer is invalid or inconsistent with aggregate shield`, {
-        actorId: String(actor.id), field: 'oathShieldLayer', value: layer, shield: actor.shield
+        || shieldSnapshot.shield + 1e-9 < layer.remaining) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.oathShieldLayer is invalid or inconsistent with aggregate shield`, {
+        actorId: String(actorId), field: 'oathShieldLayer', value: layer, shield: actor.shield
       });
     }
-    if (layer.remaining > 0 && actor.reviveShieldAmount > 0) {
-      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED', `${actor.id} has overlapping Oathshield and Revive layers`, {
-        actorId: String(actor.id), pendingLayers: ['oathshield', 'revive']
+    if (layer.remaining > 0 && shieldSnapshot.reviveShieldAmount > 0) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED', `${actorId} has overlapping Oathshield and Revive layers`, {
+        actorId: String(actorId), pendingLayers: ['oathshield', 'revive']
       });
     }
   }
   try {
-    effects.validateRadiantGuardShieldLayerState(actor, { allowAbsent: false });
-    effects.validateSacredOathShieldLayerState(actor, { allowAbsent: false });
-    effects.validateRadiantGuardSacredOathBundleState(actor, { allowAbsent: false });
+    effects.validateRadiantGuardShieldLayerState(shieldSnapshot, { allowAbsent: false });
+    effects.validateSacredOathShieldLayerState(shieldSnapshot, { allowAbsent: false });
+    effects.validateRadiantGuardSacredOathBundleState(shieldSnapshot, { allowAbsent: false });
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} support shield ledger is invalid or inconsistent with aggregate shield`, {
-      actorId: String(actor.id), field: error.field || 'supportShieldLayer', causeCode: error.code || null,
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId} support shield ledger is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actorId), field: error.field || 'supportShieldLayer', causeCode: error.code || null,
       shield: actor.shield
     });
   }
 
   if (typeof actor.partyArmorPenSkipNextOwnerEnd !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.partyArmorPenSkipNextOwnerEnd must be explicitly boolean`, {
-      actorId: String(actor.id), field: 'partyArmorPenSkipNextOwnerEnd'
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.partyArmorPenSkipNextOwnerEnd must be explicitly boolean`, {
+      actorId: String(actorId), field: 'partyArmorPenSkipNextOwnerEnd'
     });
   }
   if (typeof actor.burnActionPending !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.burnActionPending must be explicitly boolean`, {
-      actorId: String(actor.id), field: 'burnActionPending'
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnActionPending must be explicitly boolean`, {
+      actorId: String(actorId), field: 'burnActionPending'
     });
   }
   if (typeof actor.burnDamagePenaltyActive !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.burnDamagePenaltyActive must be explicitly boolean`, {
-      actorId: String(actor.id), field: 'burnDamagePenaltyActive'
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnDamagePenaltyActive must be explicitly boolean`, {
+      actorId: String(actorId), field: 'burnDamagePenaltyActive'
     });
   }
   try {
     effects.validateAegisProtectionState(actor);
   } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.aegisProtections is invalid`, {
-      actorId: String(actor.id), field: 'aegisProtections', causeCode: error.code || null
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.aegisProtections is invalid`, {
+      actorId: String(actorId), field: 'aegisProtections', causeCode: error.code || null
     });
   }
   if (!Array.isArray(actor.effects)) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.effects must be an explicit array for owner-turn finalization`, {
-      actorId: String(actor.id), field: 'effects'
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.effects must be an explicit array for owner-turn finalization`, {
+      actorId: String(actorId), field: 'effects'
     });
   }
   for (const [index, timed] of actor.effects.entries()) {
     if (!timed || !Number.isInteger(timed.turns) || timed.turns < 0) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.effects[${index}].turns must be a nonnegative integer`, {
-        actorId: String(actor.id), field: `effects[${index}].turns`
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.effects[${index}].turns must be a nonnegative integer`, {
+        actorId: String(actorId), field: `effects[${index}].turns`
       });
     }
   }
   if (actor.partyArmorPenTurns > 0) {
     for (const key of ['armorPenBuff', 'partyArmorPenBuff']) {
       if (typeof actor[key] !== 'number' || !Number.isFinite(actor[key]) || actor[key] < 0) {
-        fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${key} must be explicit while party AP is active`, {
-          actorId: String(actor.id), field: key, value: actor[key]
+        fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.${key} must be explicit while party AP is active`, {
+          actorId: String(actorId), field: key, value: actor[key]
         });
       }
     }
@@ -1382,11 +1407,12 @@ function createNativeTurnLifecycle({
           actorId: String(actor.id), activeEffects: activeFrostfireCount
         });
     }
-    validateOwnerEndState(actor);
+    const ownerShieldSnapshot = validateOwnerEndState(actor, actorId);
     return {
       dotOwnerStartTicksApplied,
       stunTurns: counters.stunTurns.value,
-      stunTurnsWritable: counters.stunTurns.writable
+      stunTurnsWritable: counters.stunTurns.writable,
+      ownerShieldSnapshot
     };
   }
 
@@ -1883,11 +1909,45 @@ function createNativeTurnLifecycle({
 
   function prepareActorTurn(roster, actorId, context = {}) {
     if (!Array.isArray(roster)) throw new TypeError('native turn preparation requires a roster array');
-    const ids = roster.map(unit => String(unit?.id));
-    if (ids.some(id => id === 'undefined') || new Set(ids).size !== roster.length) {
+    const ids = [];
+    const actorMatches = [];
+    for (let index = 0; index < roster.length; index += 1) {
+      const unit = roster[index];
+      if (!unit || typeof unit !== 'object') {
+        fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires object combatants with own IDs');
+      }
+      let idDescriptor;
+      try {
+        idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires readable own-data combatant IDs', {
+          index, field: 'id', reason: 'reflection_failure'
+        });
+      }
+      if (!idDescriptor || !Object.prototype.hasOwnProperty.call(idDescriptor, 'value')) {
+        fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires readable own-data combatant IDs', {
+          index, field: 'id', reason: 'missing_or_accessor'
+        });
+      }
+      const idValue = idDescriptor.value;
+      if (idValue == null || (typeof idValue !== 'string' && typeof idValue !== 'number'
+          && typeof idValue !== 'bigint' && typeof idValue !== 'boolean')) {
+        fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires primitive combatant IDs', {
+          index, field: 'id', reason: 'invalid_value'
+        });
+      }
+      const idText = String(idValue);
+      ids.push(idText);
+      if (idText === String(actorId)) actorMatches.push(unit);
+    }
+    if (new Set(ids).size !== roster.length) {
       fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires unique combatant IDs');
     }
-    const actor = byId(roster, actorId);
+    if (actorMatches.length !== 1) {
+      fail('NATIVE_TURN_ACTOR_ID_INVALID',
+        `expected exactly one combatant for actor ${actorId}; found ${actorMatches.length}`);
+    }
+    const actor = actorMatches[0];
     const actorState = validateActorState(actor, actorId);
     const stunTurnsBefore = actorState.stunTurns;
     if (actorState.dotOwnerStartTicksApplied === true) {
@@ -2241,20 +2301,14 @@ function createNativeTurnLifecycle({
     // DoTs or consume Stun. Ordinary action turns keep the decision at
     // finalizeActorTurn(), after their action has run.
     if (stunTurnsBefore > 0) {
-      // Reuse the descriptor-only ledger projection rather than the legacy
-      // semantic validator, which reads manaShieldLayer/counters via [[Get]].
-      // Keep the identity from that same snapshot for any unresolved receipt.
-      const manaShieldLedgerAtStart = effects.inspectShieldLedger(actor);
-      let manaShieldLayerAtStart = null;
-      for (let index = 0; index < manaShieldLedgerAtStart.layers.length; index += 1) {
-        const layer = manaShieldLedgerAtStart.layers[index];
-        if (layer.key === 'mana_shield') {
-          manaShieldLayerAtStart = layer;
-          break;
-        }
-      }
+      // validateActorState already captured and semantically validated the
+      // complete shield ledger once. Reuse that exact detached snapshot instead
+      // of inspecting the Proxy again or reading actor identity/ledger by [[Get]].
+      const manaShieldAtStart = effects.validateManaShieldLayerState(
+        actorState.ownerShieldSnapshot, { allowAbsent: false }
+      );
       effects.assertManaShieldResidualExpiryResolved(
-        manaShieldLedgerAtStart.unitId, manaShieldLayerAtStart, manaShieldResidualExpiryPolicy
+        actorState.ownerShieldSnapshot.id, manaShieldAtStart, manaShieldResidualExpiryPolicy
       );
     }
 
