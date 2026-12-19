@@ -336,7 +336,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     throw new TypeError('hypothesisSet must contain at least one mechanics world');
   }
   const normalized = normalizePolicyOptions(policyOptions);
-  const worldDiagnostics = safeArrayMap(hypothesisSet.scenarios, (scenario, worldIndex) => ({
+  const outcomeExpansion = LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+    hypothesisSet, legalActions, actorId);
+  const effectiveHypothesisSet = outcomeExpansion.hypothesisSet;
+  const worldDiagnostics = safeArrayMap(effectiveHypothesisSet.scenarios, (scenario, worldIndex) => ({
     worldIndex,
     scenarioId: String(scenario.scenarioId),
     status: 'not_scored_no_outcome_resolvable_candidates',
@@ -349,10 +352,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     scoreableCandidateCount: 0,
     rankingEligibleCandidateCount: 0
   }));
-  const scoreRowsByWorld = safeArrayMap(hypothesisSet.scenarios, () => []);
+  const scoreRowsByWorld = safeArrayMap(effectiveHypothesisSet.scenarios, () => []);
 
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
-    hypothesisSet,
+    hypothesisSet: effectiveHypothesisSet,
     actorId,
     legalActions,
     candidateSetProvider,
@@ -490,6 +493,21 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
     ranking,
+    candidateOutcomeExpansion: {
+      status: ranking.providerOutcomeExpansion?.status
+          === 'provider_produced_spellbreaker_candidate_not_expanded'
+        ? ranking.providerOutcomeExpansion.status : outcomeExpansion.status,
+      addedGroupCount: outcomeExpansion.addedGroupCount,
+      candidateCount: outcomeExpansion.candidateCount,
+      baseScenarioCount: outcomeExpansion.baseScenarioCount,
+      generatedScenarioCount: outcomeExpansion.generatedScenarioCount,
+      maximumScenarioCount: outcomeExpansion.maximumScenarioCount ?? 256,
+      providerUnsupportedCandidateCount:
+        ranking.providerOutcomeExpansion?.unsupportedCandidateCount ?? 0,
+      providerAffectedWorldIndexes:
+        ranking.providerOutcomeExpansion?.affectedWorldIndexes ?? [],
+      probabilitiesAssigned: false
+    },
     candidateProvider: {
       mode: candidateSetProvider
         ? 'caller_supplied_per_mechanics_world_provider'
