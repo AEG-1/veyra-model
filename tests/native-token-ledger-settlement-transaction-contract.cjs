@@ -630,7 +630,8 @@ function noMutationResolver({ state }) {
       // The same-response pair check may reject this earlier than the final
       // descriptor sweep. Both outcomes are fail-closed; the cost-only case
       // below must reach and prove the raw-cost descriptor confirmation path.
-      expectedField: 'action.currentViewerSkillDescriptor.identity.matchId'
+      expectedField: 'decisionSourceBinding',
+      expectedReason: 'current_viewer_identity_mismatch'
     },
     {
       mutateIdentity: false,
