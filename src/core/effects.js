@@ -9937,6 +9937,15 @@ function sameOwnerTurnOwnDataDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
+function sameOwnerTurnOwnDataDescriptorShape(actual, expected) {
+  return actual != null && expected != null
+    && effectsHasOwnProperty(actual, 'value')
+    && effectsHasOwnProperty(expected, 'value')
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
 function restoreOwnerTurnStatusDescriptors(
   unit, tauntState, bleedStatus, poisonStatus, burnStatus,
   dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause,
@@ -9978,15 +9987,23 @@ function restoreOwnerTurnStatusDescriptors(
     const afterDescriptor = expectedAfterFor(field);
     const isBefore = sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor);
     const isAfter = sameOwnerTurnOwnDataDescriptor(actual, afterDescriptor);
+    // Oath cooldown is a staged source field of this same owner-turn Party AP
+    // transaction and has its own preflight diagnostic/rollback contract.
+    // A phase-marker callback that changes it before the Party AP write is not
+    // an independent accepted update: restore its captured source descriptor
+    // just as the owning transaction does for its other staged fields.
+    const forceRestoreOwnedSource = field === 'oathShieldCooldown'
+      && sameOwnerTurnOwnDataDescriptorShape(actual, beforeDescriptor);
     effectsAppendArrayValue(rollbackRows, {
       field,
       beforeDescriptor,
       afterDescriptor,
+      forceRestoreOwnedSource,
       expectedFinal: isBefore ? beforeDescriptor : isAfter ? beforeDescriptor : actual,
-      shouldRestore: !isBefore && isAfter,
-      protected: !isBefore && !isAfter
+      shouldRestore: !isBefore && (isAfter || forceRestoreOwnedSource),
+      protected: !isBefore && !isAfter && !forceRestoreOwnedSource
     });
-    if (!isBefore && !isAfter) markConflict(field);
+    if (!isBefore && !isAfter && !forceRestoreOwnedSource) markConflict(field);
   }
 
   // Descriptor traps during the first read sweep can mutate fields already
@@ -10002,7 +10019,9 @@ function restoreOwnerTurnStatusDescriptors(
         // original descriptor here would misclassify every ordinary planned
         // decrement/clear (for example a fresh Taunt skip latch true -> false)
         // as callback-published drift and skip the rollback itself.
-        if (sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)) continue;
+        if (sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)
+            || (row.forceRestoreOwnedSource
+              && sameOwnerTurnOwnDataDescriptorShape(actual, row.beforeDescriptor))) continue;
         if (sameOwnerTurnOwnDataDescriptor(actual, row.beforeDescriptor)) {
           // Another callback may already have restored the exact original
           // descriptor. Treat that as completed rollback, not a conflict.
@@ -10034,7 +10053,9 @@ function restoreOwnerTurnStatusDescriptors(
       row.shouldRestore = false;
       continue;
     }
-    if (!sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)) {
+    if (!sameOwnerTurnOwnDataDescriptor(actual, row.afterDescriptor)
+        && !(row.forceRestoreOwnedSource
+          && sameOwnerTurnOwnDataDescriptorShape(actual, row.beforeDescriptor))) {
       row.expectedFinal = actual;
       row.shouldRestore = false;
       row.protected = true;
@@ -10889,6 +10910,11 @@ function advanceOwnerTurn(unit) {
     if (dotOwnerTurnWasPrepared) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
+
+    // Preserve the dedicated Oath cooldown source-drift diagnostic before
+    // the general cross-status postlude check. Its captured source belongs to
+    // the Party AP owner-turn transaction and is restored by the rollback path.
+    assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState);
 
     // The expected post-prelude set was derived from source snapshots above.
     // Two complete reads after the final callback-capable phase write ensure
