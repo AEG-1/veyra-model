@@ -1301,23 +1301,27 @@ function validateAttackAegisProtectionState(unit, unitId = null) {
 
 
 function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
-  // The generic Effects clone may intentionally return an unchanged plain
-  // combatant when it has no other policy fields to project. Do not rely on
-  // that clone to visit a nested caller-owned Aegis ledger: materialize the
-  // bounded own-data ledger explicitly at this boundary first. This validates
-  // each row's descriptors and publishes detached rows before the generic
-  // combatant clone or any later formula consumer can proceed.
-  snapshotAttackCombatantFields(value, ['id', 'aegisProtections']);
   let snapshot;
   let snapshotError = null;
   try {
-    snapshot = cloneCombatantSnapshot(value);
+    // Preserve private Effects capabilities only for exact combatants already
+    // issued by that module. Caller-owned records must be fully projected from
+    // own data descriptors before the generic structured clone can execute a
+    // sibling getter and mutate the already-validated Aegis ledger.
+    snapshot = cloneCombatantsPreservingExistingOwnership(value);
+    if (snapshot === null) {
+      const sanitizedInput = snapshotAttackAegisEngineOwnedInput(value, unitId);
+      snapshot = cloneCombatantSnapshot(sanitizedInput);
+    } else {
+      // The ownership-preserving clone is descriptor-only too, but retain the
+      // same explicit Aegis semantics check for a caller-replaced ledger.
+      snapshotAttackCombatantFields(value, ['id', 'aegisProtections']);
+    }
   } catch (error) {
     snapshotError = error;
   }
-  // cloneCombatantSnapshot delegates to Effects' bounded own-data graph
-  // clone. Its nested row descriptor reads are caller Proxy callbacks too;
-  // recheck before the preview graph is handed to another consumer.
+  // Both clone paths can traverse nested caller-owned descriptors; reject an
+  // altered realm before the preview graph is handed to another consumer.
   assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
   if (snapshotError) throw snapshotError;
   return snapshot;
