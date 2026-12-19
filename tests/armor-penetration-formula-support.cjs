@@ -230,6 +230,24 @@ function captureDamageFailureWithPoisonedObjectEntries(input) {
   }
   return failure;
 }
+function captureFiniteTreeFailureWithPoisonedObjectEntries(input) {
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  let failure = null;
+  try {
+    Object.defineProperty(Object, 'entries', {
+      ...originalEntries,
+      value: () => []
+    });
+    try {
+      assertFiniteTree(input);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Object, 'entries', originalEntries);
+  }
+  return failure;
+}
 const poisonedInputFailure = captureDamageFailureWithPoisonedObjectEntries({
   targetBase: Infinity
 });
@@ -243,12 +261,12 @@ const poisonedOverflowFailure = captureDamageFailureWithPoisonedObjectEntries({
 assert.ok(poisonedOverflowFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
 assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
-const poisonedTreeFailure = captureDamageFailureWithPoisonedObjectEntries({
+const poisonedObjectEntriesTreeFailure = captureFiniteTreeFailureWithPoisonedObjectEntries({
   target: { stages: { afterSkill: Infinity } }
 });
-assert.ok(poisonedTreeFailure instanceof TypeError,
+assert.ok(poisonedObjectEntriesTreeFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass recursive finite-tree validation');
-assert.equal(poisonedTreeFailure.message,
+assert.equal(poisonedObjectEntriesTreeFailure.message,
   'Non-finite value at root.target.stages.afterSkill',
   'finite-tree diagnostics must preserve the nested failing path');
 
