@@ -1290,6 +1290,13 @@ function validateAttackAegisProtectionState(unit, unitId = null) {
 
 
 function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
+  // The generic Effects clone may intentionally return an unchanged plain
+  // combatant when it has no other policy fields to project. Do not rely on
+  // that clone to visit a nested caller-owned Aegis ledger: materialize the
+  // bounded own-data ledger explicitly at this boundary first. This validates
+  // each row's descriptors and publishes detached rows before the generic
+  // combatant clone or any later formula consumer can proceed.
+  snapshotAttackCombatantFields(value, ['id', 'aegisProtections']);
   let snapshot;
   let snapshotError = null;
   try {
