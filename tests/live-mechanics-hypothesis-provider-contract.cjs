@@ -4560,8 +4560,10 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
-// Repeated same-recipient application rows are retained in the unmodeled
-// evidence record rather than selecting the last duration as an upper bound.
+// Repeated same-recipient application rows retain the full source event set
+// and add one bounded max-duration Poison envelope beside the independent
+// Aegis hypotheses. The later, shorter refresh must not replace the earlier
+// maximum; the expired branch and unmodeled chronology remain explicit.
 {
   const repeatedEvidence = {
     ...eventEvidence,
@@ -4576,17 +4578,40 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       { ...poisonObservation, logId: 43, durationFullTurns: 1 }
     ]
   };
+  const aegisOnly = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: { ...repeatedEvidence, effectObservations: [] }
+  });
   const repeated = buildLiveMechanicsHypothesisSet({
     ...input,
     eventEvidence: repeatedEvidence
   });
-  assert.equal(repeated.coverage.hypothesisGroupCount, 2,
-    'the independently observed Aegis event remains rankable beside repeated Poison rows');
-  assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [42, 43]);
+  assert.equal(repeated.coverage.hypothesisGroupCount,
+    aegisOnly.coverage.hypothesisGroupCount + 1,
+    'the independent Aegis hypotheses remain and the repeated Poison recipient adds one grouped envelope');
+  assert.equal(repeated.coverage.mechanicCoverageComplete, false);
+  assert.ok(repeated.scenarios.some(scenario => {
+    const target = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return target.poisonTurns === poisonObservation.durationFullTurns
+      && scenario.hypothesisTrace.some(row =>
+        row.evidenceRefs.includes('live-response:7001:log:42')
+          && row.evidenceRefs.includes('live-response:7001:log:43'));
+  }), 'the active Poison envelope retains both log refs and the maximum applied duration');
+  assert.ok(repeated.scenarios.some(scenario => {
+    const target = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return target.poisonTurns === 0
+      && scenario.hypothesisTrace.some(row =>
+        row.evidenceRefs.includes('live-response:7001:log:42')
+          && row.evidenceRefs.includes('live-response:7001:log:43'));
+  }), 'the expired Poison alternative retains both source event refs');
+  assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [42, 43],
+    'both application rows remain visible as unmodeled clock/refresh chronology');
 }
 
-// Repeated Burn observations are all retained. The later, shorter duration is
-// not treated as a current clock or as an upper bound on the existing Burn.
+// Repeated Burn observations add one bounded upper-envelope group while
+// retaining the expired, one-turn-consumed and independent penalty-latch
+// alternatives. The latest row is shorter, so selecting its duration would
+// incorrectly erase the earlier maximum.
 {
   const repeatedBurnEvidence = {
     ...burnEvidence,
@@ -4603,15 +4628,34 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...input,
     eventEvidence: repeatedBurnEvidence
   });
-  assert.equal(repeatedBurn.coverage.hypothesisGroupCount, 0);
-  assert.equal(repeatedBurn.coverage.generatedScenarioCount, 1);
+  assert.equal(repeatedBurn.coverage.hypothesisGroupCount, 1);
+  assert.equal(repeatedBurn.coverage.generatedScenarioCount, 5);
+  assert.equal(repeatedBurn.coverage.optionCoverageComplete, true);
   assert.equal(repeatedBurn.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(repeatedBurn.scenarios.map(scenario => ({
+    option: scenario.hypothesisTrace[0].optionId,
+    burnTurns: scenario.initialState.find(unit => unit.id === 'warrior-2').burnTurns,
+    penalty: scenario.initialState.find(unit => unit.id === 'warrior-2').burnDamagePenaltyActive,
+    pending: scenario.initialState.find(unit => unit.id === 'warrior-2').burnActionPending,
+    evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+  })), [
+    { option: 'expired-before-decision-cursor', burnTurns: 0, penalty: false, pending: false,
+      evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+    { option: 'active-at-max-observed-application-duration', burnTurns: 2, penalty: true, pending: false,
+      evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+    { option: 'one-recipient-owner-turn-already-consumed', burnTurns: 1, penalty: true, pending: false,
+      evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+    { option: 'final-action-penalty-pending', burnTurns: 1, penalty: true, pending: true,
+      evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+    { option: 'outgoing-penalty-cleansed-clock-remains', burnTurns: 2, penalty: false, pending: false,
+      evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] }
+  ], 'repeated Burn rows preserve both source refs and use the max duration across the event set');
   assert.deepEqual(repeatedBurn.coverage.unmodeledMechanics.map(row => [
     row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
   ]), [[
     'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43, 44],
     ['live-response:7001:log:43', 'live-response:7001:log:44']
-  ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
+  ]], 'repeated Burn rows remain source-bound while lifecycle chronology stays unresolved');
 }
 
 // A fully joined current-response Frostfire event can seed unweighted
