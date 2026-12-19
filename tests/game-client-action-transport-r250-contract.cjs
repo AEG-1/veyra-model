@@ -5454,6 +5454,9 @@ async function main() {
   // through R244 without injecting multiplier fields, then prove R445 refuses
   // to invent a neutral value or infer one from the page.
   const currentGetHealPayload = battlePayload();
+  // The duplicate me/turn-owner token values describe the same actor in this
+  // response; keep them aligned when this fixture raises the roster balance.
+  currentGetHealPayload.me.tokens = 40;
   currentGetHealPayload.me.skills = [{
     id: 'live-heal-0',
     name: 'Heal',
