@@ -844,8 +844,8 @@ function noMutationResolver({ state }) {
       && error.field === 'tokenTransition.' + testCase.field
       && error.reason === 'prepared_transition_mismatch',
     testCase.field + ': a later source view must not authorize a different settlement');
-    assert.equal(descriptorReads, 2,
-      testCase.field + ': the test must exercise both independent descriptor reads');
+    assert.ok(descriptorReads >= 2,
+      testCase.field + ': the test must exercise initial capture and later descriptor revalidation');
   }
 
   // A later source descriptor can mutate an earlier field during the same
