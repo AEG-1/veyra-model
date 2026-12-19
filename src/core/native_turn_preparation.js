@@ -376,15 +376,27 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
       actorId: String(actor.id), field: 'meteorQueue'
     });
   }
-  for (const [index, meteor] of actor.meteorQueue.entries()) {
-    if (!meteor || typeof meteor !== 'object'
-        || typeof meteor.targetId !== 'string' || !meteor.targetId.trim()
-        || meteor.due !== 'next_owner_turn_start'
-        || typeof meteor.multiplier !== 'number' || !Number.isFinite(meteor.multiplier)
-        || meteor.multiplier <= 0) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.meteorQueue[${index}] is invalid`, {
-        actorId: String(actor.id), field: `meteorQueue[${index}]`, value: meteor
-      });
+  for (let index = 0; index < actor.meteorQueue.length; index += 1) {
+    let rowSnapshot;
+    try {
+      rowSnapshot = effects.snapshotMeteorQueueRowOwnData(actor.meteorQueue[index]);
+    } catch (error) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        `${actor.id}.meteorQueue[${index}] must expose valid own-data targetId/multiplier/due fields`, {
+          actorId: String(actor.id),
+          field: `meteorQueue[${index}].${error.field || 'row'}`,
+          reason: error.reason || 'invalid_row'
+        });
+    }
+    if (rowSnapshot.due !== 'next_owner_turn_start'
+        || typeof rowSnapshot.multiplier !== 'number'
+        || !Number.isFinite(rowSnapshot.multiplier)
+        || rowSnapshot.multiplier <= 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        `${actor.id}.meteorQueue[${index}] is invalid`, {
+          actorId: String(actor.id),
+          field: `meteorQueue[${index}].${rowSnapshot.due !== 'next_owner_turn_start' ? 'due' : 'multiplier'}`
+        });
     }
   }
 
