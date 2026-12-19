@@ -466,6 +466,10 @@ async function main() {
           assert.equal(action.outcomeStatus, undefined,
             'the scenario-specific outcome must be resolved before the world scorer receives the candidate');
           assert.equal(typeof outcome.bonusApplied, 'boolean');
+          assert.equal(action.hypothesisOutcome?.evidenceClass, 'simulator_assumption',
+            'the scenario-derived rider outcome must retain its inferred evidence class');
+          assert.equal(Object.hasOwn(action.hypothesisOutcome || {}, 'probability'), false,
+            'enumerated outcome alternatives are not probabilities');
           observedBonusStates.add(outcome.bonusApplied);
           const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(action);
           return {
@@ -479,24 +483,30 @@ async function main() {
       },
       hypothesisScoreBasis: 'test_r445_spellbreaker_world_outcome_projection',
       hypothesisAnalysisProvider: ({
-        matchId, turnNo, actorId, currentRoster, sourceCursor
-      }) => LiveHypothesisDecision.buildLiveHypothesisSet({
-        matchId,
-        turnNo,
-        actorId,
-        baselineState: currentRoster,
-        sourceCursor,
-        hypothesisGroups: [],
-        unmodeledMechanics: [{
-          mechanic: 'unrecognized_response_event',
-          targetScope: 'global',
-          recipientId: null,
-          disposition: 'unrecognized_event_kind',
-          rationale: 'The event is retained as unknown context and does not establish any mechanic.',
-          eventLogIds: [13],
-          evidenceRefs: ['live-response:7001:log:13']
-        }]
-      }),
+        matchId, turnNo, actorId, currentRoster, sourceCursor, eventEvidence
+      }) => {
+        assert.deepEqual(eventEvidence.logRows.map(row => ({
+          logId: row.logId, kind: row.kind, hasDetails: row.hasDetails
+        })), [{ logId: 13, kind: 'future_event', hasDetails: true }],
+        'the same-response R246 projection must retain the unrecognized details.kind as unknown context');
+        return LiveHypothesisDecision.buildLiveHypothesisSet({
+          matchId,
+          turnNo,
+          actorId,
+          baselineState: currentRoster,
+          sourceCursor,
+          hypothesisGroups: [],
+          unmodeledMechanics: [{
+            mechanic: 'unrecognized_response_event',
+            targetScope: 'global',
+            recipientId: null,
+            disposition: 'unrecognized_event_kind',
+            rationale: 'The event is retained as unknown context and does not establish any mechanic.',
+            eventLogIds: [13],
+            evidenceRefs: ['live-response:7001:log:13']
+          }]
+        });
+      },
       transport: {
         async submit() {
           submitCalls += 1;
@@ -514,6 +524,9 @@ async function main() {
     const ranking = result.decision.liveHypothesisAnalysis;
     assert.equal(ranking.worldCount, 32,
       'five independently expanded target outcomes produce the complete 2^5 scenario set');
+    assert.equal(ranking.hypothesisSet.probabilitiesAssigned, false);
+    assert.ok(ranking.hypothesisSet.evidenceRefs.includes('live-response:7001:log:13'),
+      'the unrecognized response event stays bound to the exact hypothesis set');
     assert.equal(ranking.providerOutcomeExpansion.status, 'no_unexpanded_provider_spellbreaker_candidates');
     assert.equal(ranking.providerOutcomeExpansion.unsupportedCandidateCount, 0);
     assert.equal(ranking.candidateSetCoverage.complete, true);
@@ -526,6 +539,7 @@ async function main() {
       'the live scorer must see both unweighted outcome alternatives');
     assert.equal(result.submission.requestSent, false);
     assert.equal(submitCalls, 0);
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.status, 'expanded');
     assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.addedGroupCount, 5);
     assert.equal(result.decision.liveHypothesisAnalysisStatus.candidateOutcomeExpansion.candidateCount, 5);
   }
