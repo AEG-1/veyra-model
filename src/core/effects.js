@@ -10020,7 +10020,10 @@ function advanceOwnerTurn(unit) {
     manaShieldLayer: unit.manaShieldLayer ? { ...unit.manaShieldLayer } : null,
     oathShieldExpired, reviveShieldExpired,
     oathShieldLayer: unit.oathShieldLayer ? { ...unit.oathShieldLayer } : null,
-    burnActionPending: unit.burnActionPending,
+    // Return the same validated write snapshot committed above. A caller Proxy
+    // may reject a post-commit [[Get]], which must not turn an applied owner-end
+    // transition into a failed receipt.
+    burnActionPending: burnUpdates.burnActionPending,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
     dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
     partyArmorPenTurns: unit.partyArmorPenTurns || 0,
