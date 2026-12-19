@@ -4416,3 +4416,469 @@ for (const captured of r382ActiveStunCaptures) {
 console.log(
   'R824 active-stun Engine/Strategic Move integration passed: two mechanics worlds × three response policies preserve the unchanged verified owner candidates and complete continuation receipts; R376 selects the lower-HP unstunned ally, R382 focuses the higher-HP active-stunned ally, and R383 excludes that stunned ally while retaining a legal alternative; synthetic-only.'
 );
+
+
+
+// R387 must remain stateful after Final Sentence spends the full resource
+// Keep the two target allies alive long enough to exercise their initiative,
+// while the 1,000-core root finishes the 2,600-HP opponent after its second
+// response. The fixture remains terminal within the declared 16-ply horizon.
+
+// meter. The first response is allowed to use the poisoned-target lifesteal
+// preference; a later same-actor response must follow the Engine's settled
+// 100 -> 25 resource state and use the now-available Slash fallback.
+{
+  const ROOT_ID = 'r824-r387-post-meter-owner-root';
+  const ENEMY_ID = 'r824-r387-post-meter-inquisitor';
+  const LOW_HP_ID = 'r824-r387-post-meter-low-hp';
+  const POISON_ID = 'r824-r387-post-meter-poisoned';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R387 post-meter multi-turn fixture; not observed opponent behavior or source-backed legality evidence';
+
+  function makePostMeterCombatant({
+    id,
+    side,
+    className,
+    position,
+    hp,
+    maxHP,
+    attackCore,
+    resource = 0,
+    poisonTurns = 0
+  }) {
+    const unit = api.effects.makeCombatant({
+      id,
+      side,
+      class: className,
+      position,
+      hp,
+      maxHP,
+      shield: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
+      resource,
+      resourceMax: 100,
+      armorPenBuff: 0,
+      attackCore,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 5,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0
+    });
+    unit.position = position;
+    unit.poisonTurns = poisonTurns;
+    unit.poisoned = poisonTurns > 0;
+    return unit;
+  }
+
+  function makePostMeterScenario(scenarioId, inquisitorResource) {
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 38771 + inquisitorResource,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENEMY_ID, LOW_HP_ID, POISON_ID],
+      initialStateCluster: 'r824-r387-post-meter-resource-transition',
+      syntheticOnly: true,
+      initialState: [
+        makePostMeterCombatant({
+          id: ROOT_ID,
+          side: 'ally',
+          className: 'Paladin',
+          position: 2,
+          // The root must survive the Inquisitor's later Slash, but deal
+          // enough damage to finish the still-healing Inquisitor on its next
+          // natural turn inside the existing 16-ply continuation bound.
+          hp: 5000,
+          maxHP: 50000,
+          attackCore: 2000
+        }),
+        makePostMeterCombatant({
+          id: ENEMY_ID,
+          side: 'enemy',
+          className: 'Inquisitor',
+          position: 1,
+          // This exceeds the root's first hit so the full-meter
+          // Final Sentence response still occurs; it remains finishable by
+          // the root after the Inquisitor's subsequent natural Slash.
+          hp: 5000,
+          maxHP: 11000,
+          attackCore: 3000,
+          resource: inquisitorResource
+        }),
+        makePostMeterCombatant({
+          id: LOW_HP_ID,
+          side: 'ally',
+          className: 'Paladin',
+          position: 1,
+          hp: 1000,
+          maxHP: 10000,
+          attackCore: 100
+        }),
+        makePostMeterCombatant({
+          id: POISON_ID,
+          side: 'ally',
+          className: 'Paladin',
+          position: 3,
+          hp: 1000,
+          maxHP: 10000,
+          attackCore: 100,
+          poisonTurns: 3
+        })
+      ]
+    };
+  }
+
+  const scenarios = [
+    makePostMeterScenario('r824-r387-post-meter-ready-world', 100),
+    makePostMeterScenario('r824-r387-post-meter-not-ready-world', 75)
+  ];
+
+  const legalActionsProvider = (roster, currentActorId, context = {}) => {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R387 post-meter fixture received an unknown Engine actor');
+
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && String(unit.side) !== String(actor.side)
+        && unit.alive === true
+        && Number(unit.hp) > 0)
+      .map(unit => String(unit.id))
+      .sort((left, right) => {
+        const leftUnit = roster.find(unit => String(unit.id) === left);
+        const rightUnit = roster.find(unit => String(unit.id) === right);
+        return Number(leftUnit.hp) - Number(rightUnit.hp)
+          || Number(leftUnit.position) - Number(rightUnit.position)
+          || left.localeCompare(right);
+      });
+
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const responseSkills = String(currentActorId) === ENEMY_ID
+      && actor.resource === 100 && actor.resourceMax === 100
+      ? ['Final Sentence', 'Slash']
+      : ['Slash'];
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !responseSkills.includes(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: skillName === 'Final Sentence'
+          ? 'r387_fixture_ultimate_meter_not_full'
+          : 'r387_fixture_inventory_exclusion',
+        reason: skillName === 'Final Sentence'
+          ? 'Final Sentence is exposed only while the Inquisitor has an explicit full 100/100 Zeal meter.'
+          : 'The bounded fixture exposes only its declared Final Sentence and Slash response slots.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r387_fixture_native_action_exclusion',
+      reason: 'This fixture models attack responses only.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+
+    const actions = [];
+    for (const skillName of responseSkills) {
+      const skill = skillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r387-post-meter:' + String(context.scenarioId || 'scenario')
+            + ':' + String(currentActorId) + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        if (skillName === 'Final Sentence') {
+          action.resourceTransition = {
+            gain: 25,
+            max: actor.resourceMax,
+            consumeAtMax: true,
+            gainOnlyIfAlive: true
+          };
+          action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits: roster
+          .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
+          .map(unit => ({
+            unitId: String(unit.id),
+            reason: String(unit.side) === String(actor.side)
+              ? 'same_side_not_attackable' : 'defeated_target',
+            evidence: FIXTURE_EVIDENCE
+          })),
+        declaredSkillNames,
+        skillNames: responseSkills.slice(),
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  };
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(scenarios[0].initialState),
+    ROOT_ID,
+    {
+      scenarioId: scenarios[0].scenarioId,
+      phase: 'r824_r387_post_meter_root_preflight',
+      ply: 0
+    }
+  );
+  const rootCandidates = runner.validateActionSet(
+    scenarios[0].initialState,
+    ROOT_ID,
+    rootProvided
+  );
+  assert.equal(rootCandidates.length, 1,
+    'the R387 post-meter comparison must preserve the single verified owner-root candidate');
+  assert.equal(rootCandidates[0].skill, 'Slash');
+  assert.equal(rootCandidates[0].targetId, ENEMY_ID);
+
+  const decisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r387-post-meter-legal-actions',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      responseActorId: ENEMY_ID,
+      responseSlots: ['Final Sentence', 'Slash'],
+      finalSentenceRequires: ['resource_equals_100', 'resourceMax_equals_100'],
+      finalSentenceResourceTransition: { consumeAtMax: true, gain: 25, max: 100 },
+      poisonedTargetPreference: 'r387_cap_safe_known_poison_only'
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r387-post-meter-state-worlds',
+    version: 'v1',
+    configSha256: DIGEST('b'),
+    sourceSha256: DIGEST('c')
+  };
+  const controlPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-post-meter-final-sentence-control',
+    version: 'r376-r387-post-meter-control-v1',
+    seed: 38771,
+    defaultProfile: {
+      rotationSlots: ['Final Sentence', 'Slash'],
+      targetType: 'st_low'
+    }
+  });
+  const r387Policy = Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r824-r387-post-meter-final-sentence-policy',
+    seed: 38771,
+    defaultProfile: {
+      rotationSlots: ['Final Sentence', 'Slash'],
+      targetType: 'st_low'
+    }
+  });
+
+  const capturedRuns = [];
+  const originalComparison = runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR387PostMeterComparison(args) {
+      const comparison = originalComparison(args);
+      capturedRuns.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: scenario.scenarioId,
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824/r387/post-meter-world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'd' : 'e')
+      })),
+      opponentPolicies: [controlPolicy, r387Policy],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 16,
+      maxCandidates: 1,
+      maxCells: 4,
+      maxTotalBranches: 4
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R387 post-meter Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.worldCells.length, 4);
+  assert.equal(capturedRuns.length, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
+  const postMeterReceiptDiagnostics = {
+    coverage: evaluation.evaluation.continuationReceiptCoverage,
+    cells: evaluation.evaluation.worldCells.map(cell => ({
+      worldId: cell.worldId,
+      policyId: cell.opponentPolicyIdentity.id,
+      candidateOutcomes: cell.candidateOutcomes.map(row => ({
+        candidateHandle: row.candidateHandle,
+        complete: row.complete,
+        completedPlies: row.completedPlies,
+        terminal: row.terminal,
+        terminalOutcome: row.terminalOutcome,
+        continuationReceiptStatus: row.continuationReceiptStatus,
+        continuationReceiptUnavailableReason: row.continuationReceiptUnavailableReason
+      }))
+    }))
+  };
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4,
+    'R387 post-meter terminal receipt matrix: ' + JSON.stringify(postMeterReceiptDiagnostics));
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+
+  for (const cell of evaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId);
+    assert.ok(scenario, 'every R387 post-meter cell must retain its exact source-state world');
+    const captured = capturedRuns.find(row =>
+      row.scenarioId === scenario.scenarioId && row.policyId === cell.opponentPolicyIdentity.id
+    );
+    assert.ok(captured, 'every R387 post-meter cell must retain its exact policy comparison');
+    assert.equal(captured.comparison.traces.length, 1);
+    const trace = captured.comparison.traces[0];
+    const events = trace.events;
+    const firstEnemyIndex = events.findIndex(event =>
+      event.type === 'attack_action' && String(event.actorId) === ENEMY_ID
+    );
+    assert.ok(firstEnemyIndex >= 0, 'the Inquisitor must execute a response in every policy/world cell');
+    const firstEnemyAction = events[firstEnemyIndex];
+    const readyWorld = scenario.initialState.find(unit => String(unit.id) === ENEMY_ID).resource === 100;
+    const usesR387 = cell.opponentPolicyIdentity.id === r387Policy.id;
+
+    if (readyWorld) {
+      assert.equal(firstEnemyAction.skill, 'Final Sentence',
+        'both policies must spend the explicitly ready Final Sentence slot in the full-meter world');
+      const expectedTarget = usesR387 ? POISON_ID : LOW_HP_ID;
+      assert.equal(firstEnemyAction.targetId, expectedTarget,
+        'R387 must choose the known poisoned target while the matched R376 control retains st_low targeting');
+      const selectedTargetBefore = firstEnemyAction.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === expectedTarget
+      );
+      assert.ok(selectedTargetBefore);
+      assert.equal(selectedTargetBefore.poisoned === true, usesR387);
+      assert.equal(selectedTargetBefore.poisonTurns > 0, usesR387);
+
+      assert.equal(firstEnemyAction.resourceTransition.consumedBeforeGain, true);
+      assert.equal(firstEnemyAction.resourceTransition.beforeAction, 100);
+      assert.equal(firstEnemyAction.resourceTransition.beforeGain, 0);
+      assert.equal(firstEnemyAction.resourceTransition.appliedGain, 25);
+      assert.equal(firstEnemyAction.resourceTransition.after, 25,
+        'the Engine must settle Final Sentence from full meter to the 25-point post-consume gain');
+      const actorAfterUltimate = firstEnemyAction.stateAfterSnapshot.find(unit =>
+        String(unit.id) === ENEMY_ID
+      );
+      assert.equal(actorAfterUltimate.resource, 25);
+
+      const nextEnemyAction = events.slice(firstEnemyIndex + 1).find(event =>
+        event.type === 'attack_action' && String(event.actorId) === ENEMY_ID
+      );
+      assert.ok(nextEnemyAction,
+        'the same Inquisitor must reach a later natural initiative slot after Final Sentence');
+      assert.equal(nextEnemyAction.skill, 'Slash',
+        'after the Engine settles the meter to 25, the next Inquisitor decision must use the legal Slash fallback');
+      const actorBeforeFallback = nextEnemyAction.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === ENEMY_ID
+      );
+      assert.equal(actorBeforeFallback.resource, 25,
+        'the later policy decision must read the Engine-produced 25-point meter, not the pre-action full meter');
+    } else {
+      assert.equal(firstEnemyAction.skill, 'Slash',
+        'neither policy may select Final Sentence from a world with only 75/100 resource');
+      assert.equal(firstEnemyAction.targetId, LOW_HP_ID,
+        'without an admitted ultimate candidate, R387 must reduce to the same legal R376 low-health target rule');
+      assert.equal(events.some(event =>
+        event.type === 'attack_action'
+          && String(event.actorId) === ENEMY_ID
+          && event.skill === 'Final Sentence'
+      ), false, 'a non-ready world must never execute Final Sentence');
+    }
+
+    const outcome = cell.candidateOutcomes[0];
+    assert.equal(outcome.candidateHandle, 'candidate:0');
+    assert.equal(outcome.complete, true);
+    assert.equal(outcome.terminal, true);
+    assert.ok(outcome.completedPlies >= 2);
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt));
+    assert.equal(outcome.continuationReceipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+  }
+
+  assert.notEqual(
+    evaluation.evaluation.worldCells.find(cell =>
+      cell.worldId === scenarios[0].scenarioId
+        && cell.opponentPolicyIdentity.id === controlPolicy.id
+    ).candidateOutcomes[0].trajectorySha256,
+    evaluation.evaluation.worldCells.find(cell =>
+      cell.worldId === scenarios[0].scenarioId
+        && cell.opponentPolicyIdentity.id === r387Policy.id
+    ).candidateOutcomes[0].trajectorySha256,
+    'the R387 poisoned-target response must retain a distinct downstream Engine trajectory'
+  );
+}
+
+console.log(
+  'R824 R387 post-meter multi-turn integration passed: matched R376/R387 policies across ready and non-ready worlds; the Engine settles Final Sentence 100 -> 25 and the same Inquisitor later selects Slash; all four cells issue terminal continuation receipts; synthetic-only.'
+);
