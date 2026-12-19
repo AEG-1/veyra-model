@@ -659,9 +659,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 // The exact Native-prepared liveness descriptor must remain authoritative
-// across the owner-start shield transaction. A queue Proxy changes the target
-// during the shield transaction's before-commit read-set confirmation, so the
-// earlier clock-only recipient write must not be published.
+// across the owner-start shield transaction. A target Proxy changes the alive
+// descriptor on the first before-commit confirmation; the second sweep must
+// reject before the source-owned Divine Barrier recipient clock can advance.
 {
   const applier = makeActor('r571-meteor-preflight-snapshot-applier', 'Saint');
   const actor = makeActor('r571-meteor-preflight-snapshot-owner', 'Warrior');
@@ -685,45 +685,45 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   effects.meteorCast(actor, target, false);
   const queueBefore = structuredClone(actor.meteorQueue);
   const targetHpBefore = target.hp;
-  const originalAlive = Object.getOwnPropertyDescriptor(target, 'alive');
-  let queueRowReads = 0;
+  let aliveDescriptorReads = 0;
   let changedAfterPreflight = false;
-  const queue = actor.meteorQueue;
-  actor.meteorQueue = new Proxy(queue, {
-    get(inner, key, receiver) {
-      if (key === '0') {
-        queueRowReads += 1;
-        // The first row read belongs to Native validation. The later Effects
-        // resolver read occurs after Divine Barrier advances its 2 -> 1 clock.
-        if (queueRowReads === 2 && !changedAfterPreflight) {
+  const targetProxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'alive') {
+        aliveDescriptorReads += 1;
+        const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+        // One snapshot read plus three Native preflight confirmation passes
+        // precede the support-shield transaction's first before-commit pass.
+        // Return the captured value on that callback but publish false behind
+        // it; the next alternating sweep must detect the descriptor drift.
+        if (aliveDescriptorReads === 5 && !changedAfterPreflight) {
           changedAfterPreflight = true;
-          // This callback runs during the shield transaction's pre-commit
-          // snapshot walk, after Native's initial preflight but before writes.
-          Object.defineProperty(target, 'alive', { ...originalAlive, value: false });
+          Object.defineProperty(inner, 'alive', { ...descriptor, value: false });
+          return descriptor;
         }
       }
-      return Reflect.get(inner, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(inner, key);
     }
   });
 
   let failure = null;
   try {
-    prepare(actor, [applier, actor, target]);
+    prepare(actor, [applier, actor, targetProxy]);
   } catch (error) {
     failure = error;
   }
   assert.equal(changedAfterPreflight, true,
-    'the second queue-row read must mutate liveness after Native preflight and the shield transaction');
-  assert.equal(queueRowReads >= 2, true,
-    'both Native queue validation and the later Effects read must observe the same queued row');
+    'the target descriptor callback must mutate liveness during the support transaction pre-commit read-set confirmation');
+  assert.equal(aliveDescriptorReads >= 6, true,
+    'a later sweep must re-read alive after the stale descriptor callback');
   assert.equal(failure?.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
-    'the before-commit validator must reject a descriptor different from the Native-prepared snapshot before publishing support writes');
+    'the before-commit validator must reject the descriptor drift before publishing support writes');
   assert.equal(target.alive, false,
     'the caller-published liveness mutation is preserved');
   assert.equal(target.hp, targetHpBefore,
-    'the stale preflight cannot authorize delayed damage to the changed target');
+    'the stale Native preflight cannot authorize delayed damage to the changed target');
   assert.deepEqual(actor.meteorQueue, queueBefore,
-    'the prepared-snapshot mismatch is rejected before queue drain');
+    'the prepared queue remains intact before resolution');
   assert.strictEqual(actor.divineBarrierLayer, barrierLayer,
     'the independent supported owner-start barrier layer remains the same source-owned object');
   assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2,
