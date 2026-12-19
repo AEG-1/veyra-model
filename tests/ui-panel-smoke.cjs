@@ -338,41 +338,50 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   pinnedActorId:'private-actor-id'
 };
 status.lastResult.currentViewerReadinessRankings = {
-  schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+  schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2',
   status:'withheld_readiness_interpretation_sensitivity',
   source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
   authority:'observational_only_not_legality',
   rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
   observationCoverage:{
-    complete:true,totalCandidateCount:2,boundCandidateCount:2,
-    fullyObservedCandidateCount:2,unknownFieldCount:0
+    complete:true,totalCandidateCount:3,boundCandidateCount:2,
+    fullyObservedCandidateCount:2,candidateSetStableAcrossMechanicsWorlds:false,
+    mechanicsExcludedCandidateCount:1,unknownFieldCount:0
   },
   readinessRankings:[
     {id:'descriptor_ignored',status:'unique_best_under_interpretation',candidateCount:2,
-      rankedCandidateCount:2,candidateRankings:[
+      mechanicsExcludedCandidateCount:1,rankedCandidateCount:2,candidateRankings:[
         {candidateIndex:0,rank:1,worstCaseScore:0.75},
         {candidateIndex:1,rank:2,worstCaseScore:0.25}
       ]},
     {id:'positive_cooldown_blocks',status:'unique_best_under_interpretation',candidateCount:1,
-      rankedCandidateCount:1,candidateRankings:[
+      mechanicsExcludedCandidateCount:1,rankedCandidateCount:1,candidateRankings:[
         {candidateIndex:1,rank:1,worstCaseScore:0.25}
       ]},
     {id:'zero_charges_blocks',status:'unique_best_under_interpretation',candidateCount:2,
-      rankedCandidateCount:2,candidateRankings:[
+      mechanicsExcludedCandidateCount:1,rankedCandidateCount:2,candidateRankings:[
         {candidateIndex:0,rank:1,worstCaseScore:0.75},
         {candidateIndex:1,rank:2,worstCaseScore:0.25}
       ]},
     {id:'explicit_unavailable_blocks',status:'withheld_incomplete_readiness_evidence',candidateCount:1,
-      rankedCandidateCount:1,candidateRankings:[
+      mechanicsExcludedCandidateCount:1,rankedCandidateCount:1,candidateRankings:[
         {candidateIndex:0,rank:1,worstCaseScore:0.75}
       ]},
     {id:'any_observed_block',status:'withheld_incomplete_readiness_evidence',candidateCount:0,
-      rankedCandidateCount:0,candidateRankings:[]}
+      mechanicsExcludedCandidateCount:1,rankedCandidateCount:0,candidateRankings:[]}
   ],
   recommendation:{
     status:'withheld_readiness_interpretation_sensitivity',
     candidateIndex:null,liveSubmissionAuthorized:false
   },
+  probabilitiesAssigned:false,liveSubmissionAuthorized:false
+};
+status.lastResult.currentViewerReadinessSelection = {
+  schema:'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2',
+  status:'withheld_no_candidate_common_to_all_mechanics_worlds',
+  reasonCode:'no_candidate_is_present_with_a_resolved_outcome_in_every_mechanics_world',
+  candidateCount:3,commonCandidateCount:0,excludedCandidateCount:3,
+  mechanicsExcludedCandidateCount:1,candidateSelected:false,
   probabilitiesAssigned:false,liveSubmissionAuthorized:false
 };
 const readsBeforePeriodicRefresh = statusReads;
@@ -467,13 +476,15 @@ for (const expected of [
   'Continuation scenarios are unweighted; no probabilities are assigned.',
   'Planner status: research-only and unqualified.',
   'Current-viewer readiness sensitivity (same-response me.skills; observational only, not legality):',
-  'Observation coverage: complete; 2/2 candidates bound; 2 fully observed; 0 unknown readiness fields.',
+  'Robust readiness selection withheld: no candidate is present in every mechanics world. A separately qualified conditional mechanics-world recommendation, when present, is reported independently.',
+  'Observation coverage: complete; 2/3 candidates present in every mechanics world and readiness-bound; 2 fully observed; 0 unknown readiness fields.',
+  '1 union candidate(s) appear only in a subset of mechanics worlds and are excluded from robust readiness rankings.',
   '  descriptor ignored: 2 eligible; unique best under this interpretation.',
   '    Candidate 1: readiness rank 1; worst-case policy score 0.75.',
   '  positive cooldown blocks: 1 eligible; unique best under this interpretation.',
   '    Candidate 2: readiness rank 1; worst-case policy score 0.25.',
   '  explicit unavailable blocks: 1 eligible; withheld: readiness evidence incomplete.',
-  'These are unweighted readiness interpretations of the same Native candidate set. They do not change legality, assign probabilities, or authorize action submission.',
+  'These are unweighted readiness interpretations over Native candidates present in every modeled mechanics world. Partial-world union candidates remain in mechanics diagnostics and are excluded from the robust readiness intersection. They do not change legality, assign probabilities, or authorize action submission.',
   'Last decoded state response: 175 ms ago (local elapsed time).',
   'Gameplay action request: not sent.'
 ]) {
