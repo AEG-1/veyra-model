@@ -1423,8 +1423,13 @@ function validateCombatant(unit, index) {
       partyArmorPenApplierId: null, miracleThreadUsed: false,
       tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
     };
-    for (const [field, expected] of Object.entries(exact)) {
-      if (unit[field] !== expected) throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must equal canonical inert value ${String(expected)}`);
+    const exactFields = R824_OBJECT_KEYS(exact);
+    for (let exactIndex = 0; exactIndex < exactFields.length; exactIndex += 1) {
+      const field = exactFields[exactIndex];
+      const expected = exact[field];
+      if (unit[field] !== expected) {
+        throw new R824_TYPE_ERROR(`vacant slot ${unit.id}.${field} must equal canonical inert value ${String(expected)}`);
+      }
     }
     for (const field of ['effects', 'frostfireEffects', 'targetMarks', 'meteorQueue', 'chaosRecoveryChains',
       'blackSkyRainQueue', 'aegisProtections']) {
@@ -1438,8 +1443,21 @@ function validateCombatant(unit, index) {
     if (R824_OBJECT_HAS_OWN(unit, 'position') === false || unit.id !== vacantSlotId(unit.side, unit.position)) {
       throw new R824_TYPE_ERROR(`vacant slot ${unit.id} must use its reserved side/position identity`);
     }
-    if (Object.keys(unit).some(field => ['advancedResource', 'advanced_resource', 'advancedResourceMax',
-      'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name', 'resource_max'].includes(field))) {
+    const alternateResourceFields = [
+      'advancedResource', 'advanced_resource', 'advancedResourceMax',
+      'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name', 'resource_max'
+    ];
+    const vacancyOwnKeys = R824_OBJECT_KEYS(unit);
+    let hasAlternateResourceField = false;
+    for (let keyIndex = 0; keyIndex < vacancyOwnKeys.length && !hasAlternateResourceField; keyIndex += 1) {
+      for (let fieldIndex = 0; fieldIndex < alternateResourceFields.length; fieldIndex += 1) {
+        if (vacancyOwnKeys[keyIndex] === alternateResourceFields[fieldIndex]) {
+          hasAlternateResourceField = true;
+          break;
+        }
+      }
+    }
+    if (hasAlternateResourceField) {
       throw new R824_TYPE_ERROR(`vacant slot ${unit.id} cannot carry alternate advanced-resource fields`);
     }
   } else if (String(unit.id).startsWith('__veyra_vacant_slot__:')) {
