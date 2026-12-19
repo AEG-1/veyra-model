@@ -2907,8 +2907,11 @@ async function runGameClientEngineTurn({
           // Arbitrary/private skill names never cross into policy input.
           ...(row.effect === 'Taunt'
             && (row.skill?.name === 'Taunt' || row.skill?.name === 'Rampage Howl')
-            ? { tauntSkill: row.skill.name } : {}),
-          rampageHowl: row.effect === 'Taunt' && row.skill?.name === 'Rampage Howl',
+            ? {
+              tauntSkill: row.skill.name,
+              rampageHowl: row.skill.name === 'Rampage Howl'
+            }
+            : {}),
           // Preserve only the typed event identity needed by the same-match
           // hypothesis consumer. Raw details, formulas, names and account
           // fields remain out of provider input.
