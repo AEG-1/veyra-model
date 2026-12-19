@@ -1,5 +1,10 @@
 
   const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+  const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
+  const CURRENT_VIEWER_SKILL_READINESS_CAPABILITY = new WeakMap();
+  const R420_WEAK_MAP_GET = WeakMap.prototype.get;
+  const R420_WEAK_MAP_SET = WeakMap.prototype.set;
+  const R420_READINESS_NUMERIC_MAX = 100000;
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
@@ -795,13 +800,174 @@
     if (JSON.stringify(currentMetadata) !== JSON.stringify(row.descriptorMetadata)) {
       mismatch('state.skillDescriptorMetadata', JSON.stringify(row.descriptorMetadata), JSON.stringify(currentMetadata));
     }
-    return {
+    const resolvedBinding = {
       schema: SCHEMA,
       source: descriptorBinding.source,
       identity: jsonValue(identity, 'descriptorBinding.identity'),
       descriptor: jsonValue(row, `descriptorBinding.skills.${skillName}`),
       limitations: descriptorBinding.limitations.slice()
     };
+    // Bind the resolved descriptor to the exact response object identity.
+    // Visible match/turn/log/actor watermarks are not sufficient: separate
+    // polls may legitimately reuse all of them while readiness has changed.
+    if (normalizedState) {
+      const sourceResponseIdentity =
+        SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalizedState);
+      // SourceResponseIdentity is cached per raw payload object, so it alone
+      // cannot distinguish an immutable transport snapshot from a later
+      // re-normalization after caller mutation. Live readiness is issued only
+      // from the exact first snapshot registered by the trusted transport.
+      const isTransportRegisteredSnapshot = state !== null && typeof state === 'object'
+        && SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+          normalizedState, state
+        );
+      if (sourceResponseIdentity && typeof sourceResponseIdentity === 'object'
+          && isTransportRegisteredSnapshot) {
+        const metadata = currentMetadata;
+        const readinessStatesDescriptor =
+          R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'readinessSourceStates');
+        if (!readinessStatesDescriptor || !own(readinessStatesDescriptor, 'value')
+            || !readinessStatesDescriptor.value
+            || typeof readinessStatesDescriptor.value !== 'object'
+            || Array.isArray(readinessStatesDescriptor.value)) {
+          throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
+            'readiness source-state snapshot is missing from the resolved descriptor');
+        }
+        const readiness = {};
+        for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+          const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, field);
+          const stateDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
+            readinessStatesDescriptor.value, field
+          );
+          if (!valueDescriptor || !own(valueDescriptor, 'value')
+              || !stateDescriptor || !own(stateDescriptor, 'value')
+              || typeof stateDescriptor.value !== 'string') {
+            throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
+              `readiness field ${field} is not a complete own-data snapshot`);
+          }
+          readiness[field] = Object.freeze({
+            value: valueDescriptor.value,
+            sourceState: stateDescriptor.value
+          });
+        }
+        const capability = Object.freeze({
+          sourceResponseIdentity,
+          matchId: identity.matchId,
+          lastLogId: identity.lastLogId,
+          turnNo: identity.turnNo,
+          actorBattleKey: identity.actorBattleKey,
+          viewerUserId: identity.viewerUserId,
+          viewerSide: identity.viewerSide,
+          pageUserId: identity.pageUserId,
+          pageUserIdType: identity.pageUserIdType,
+          actorId: R420_STRING(context.gameClientActorId ?? actorId ?? ''),
+          skillName: requestedSkillName,
+          readiness: Object.freeze(readiness)
+        });
+        R420_REFLECT_APPLY(
+          R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY,
+          [resolvedBinding, capability]
+        );
+      }
+    }
+    return resolvedBinding;
+  }
+
+  function copyCurrentViewerSkillReadinessCapability(source, target) {
+    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') return false;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
+    );
+    if (!capability) return false;
+    R420_REFLECT_APPLY(
+      R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [target, capability]
+    );
+    return true;
+  }
+
+  function readinessCategory(sourceState, value, field) {
+    if (sourceState === 'absent') return { category: 'missing', value: 0 };
+    if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
+    if (sourceState === 'multiple_aliases') return { category: 'multiple_aliases', value: 0 };
+    if (sourceState === 'non_enumerable') return { category: 'non_enumerable', value: 0 };
+    if (sourceState === 'null') return { category: 'null', value: 0 };
+    if (sourceState === 'accessor') return { category: 'accessor', value: 0 };
+    if (sourceState === 'reflection_error' || sourceState === 'not_reported') {
+      return { category: 'uninspectable', value: 0 };
+    }
+    if (field === 'available') {
+      const recognizedState = [
+        'boolean_true', 'boolean_false', 'number_zero', 'number_positive',
+        'numeric_string_zero', 'numeric_string_positive'
+      ].includes(sourceState);
+      if (!recognizedState || typeof value !== 'boolean') {
+        return { category: 'malformed', value: 0 };
+      }
+      return { category: value ? 'true' : 'false', value: 0 };
+    }
+    if (sourceState === 'number_zero' || sourceState === 'number_positive') {
+      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
+          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
+        ? { category: 'known', value }
+        : { category: 'malformed', value: 0 };
+    }
+    if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
+      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
+          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
+        ? { category: 'numeric_string', value }
+        : { category: 'malformed', value: 0 };
+    }
+    return { category: 'malformed', value: 0 };
+  }
+
+  function readBoundCurrentViewerSkillReadiness(
+    source, ownerProfileBinding, actorId, skillName
+  ) {
+    const uninspectable = {
+      bindingStatus: 'uninspectable',
+      cooldownRemaining: { category: 'uninspectable', value: 0 },
+      chargesRemaining: { category: 'uninspectable', value: 0 },
+      available: { category: 'uninspectable', value: 0 }
+    };
+    if (!source || typeof source !== 'object') return uninspectable;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
+    );
+    if (!capability) return uninspectable;
+    if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
+        || !ownerProfileBinding.sourceResponseIdentity
+        || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
+        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
+        || capability.lastLogId !== ownerProfileBinding.lastLogId
+        || capability.turnNo !== ownerProfileBinding.turnNo
+        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
+        || capability.viewerUserId !== ownerProfileBinding.viewerUserId
+        || capability.viewerSide !== ownerProfileBinding.actorSide
+        || capability.pageUserId !== ownerProfileBinding.pageUserId
+        || capability.pageUserIdType !== ownerProfileBinding.pageUserIdType
+        || capability.actorId !== R420_STRING(actorId)
+        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)) {
+      return {
+        bindingStatus: 'stale',
+        cooldownRemaining: { category: 'uninspectable', value: 0 },
+        chargesRemaining: { category: 'uninspectable', value: 0 },
+        available: { category: 'uninspectable', value: 0 }
+      };
+    }
+    if (capability.skillName !== R420_STRING(skillName)) {
+      return {
+        bindingStatus: 'skill_mismatch',
+        cooldownRemaining: { category: 'uninspectable', value: 0 },
+        chargesRemaining: { category: 'uninspectable', value: 0 },
+        available: { category: 'uninspectable', value: 0 }
+      };
+    }
+    const readiness = {};
+    for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+      const fieldValue = capability.readiness[field];
+      readiness[field] = readinessCategory(fieldValue.sourceState, fieldValue.value, field);
+    }
+    return { bindingStatus: 'bound', ...readiness };
   }
 
   // Reconcile the complete post-adapter inventory with the exact descriptor
@@ -860,5 +1026,7 @@
     normalizeDescriptorMetadata,
     createCurrentViewerSkillDescriptorBinding,
     resolveCurrentViewerSkillDescriptorBinding,
-    assertCurrentViewerSkillInventoryBinding
+    assertCurrentViewerSkillInventoryBinding,
+    copyCurrentViewerSkillReadinessCapability,
+    readBoundCurrentViewerSkillReadiness
   };
