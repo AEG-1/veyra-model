@@ -44,6 +44,7 @@ const HOST_NUMBER_IS_FINITE = Number.isFinite;
 const HOST_MATH_MAX = Math.max;
 const HOST_MATH_MIN = Math.min;
 const HOST_MATH_ROUND = Math.round;
+const HOST_MATH_ABS = Math.abs;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
 const HOST_PROMISE_THEN = Promise.prototype.then;
 // Read ambient APIs only through own data descriptors. An accessor installed
@@ -899,7 +900,27 @@ export function createVeyraBrowserShadowHost({
         }),
         rankedCandidates: HOST_OBJECT_FREEZE([])
       }) : hypothesis;
-    return HOST_OBJECT_FREEZE({ ...lastResult, sourceWatermark, selectedAction, hypothesisAnalysis });
+    const readiness = lastResult.currentViewerReadinessRankings;
+    const currentViewerReadinessRankings = readiness && typeof readiness === 'object'
+      ? HOST_OBJECT_FREEZE({
+        ...readiness,
+        status: 'withheld_unbound_source',
+        observationCoverage: HOST_OBJECT_FREEZE({
+          ...(readiness.observationCoverage || {}),
+          complete: false
+        }),
+        readinessRankings: HOST_OBJECT_FREEZE([]),
+        recommendation: HOST_OBJECT_FREEZE({
+          status: 'withheld_unbound_source',
+          candidateIndex: null,
+          liveSubmissionAuthorized: false
+        }),
+        liveSubmissionAuthorized: false
+      }) : readiness;
+    return HOST_OBJECT_FREEZE({
+      ...lastResult, sourceWatermark, selectedAction, hypothesisAnalysis,
+      ...(currentViewerReadinessRankings ? { currentViewerReadinessRankings } : {})
+    });
   }
 
   function safeDiagnosticCode(value, fallback = 'not_observed') {
@@ -1515,6 +1536,186 @@ export function createVeyraBrowserShadowHost({
     return HOST_OBJECT_FREEZE(summary);
   }
 
+  function summarizeCurrentViewerReadinessRankings(raw, rawHypothesis, sourceBindingStatus) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
+    const schema = ownDataValue(raw, 'schema');
+    const source = ownDataValue(raw, 'source');
+    const authority = ownDataValue(raw, 'authority');
+    if (schema !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1'
+        || source !== 'same-response pvp_battle_state.php me.skills; viewer-private current actor only'
+        || authority !== 'observational_only_not_legality'
+        || ownDataValue(raw, 'probabilitiesAssigned') !== false
+        || ownDataValue(raw, 'liveSubmissionAuthorized') !== false) return null;
+
+    const candidateRows = ownDataValue(rawHypothesis, 'rankedCandidates');
+    const candidateLength = boundedDiagnosticArrayLength(candidateRows, 1000000);
+    const rawCandidateIndexMap = HOST_OBJECT_CREATE(null);
+    const rawCandidateIndexCounts = HOST_OBJECT_CREATE(null);
+    let candidateOrdinalMappingComplete = candidateLength !== null;
+    if (candidateLength !== null) {
+      for (let index = 0; index < candidateLength; index += 1) {
+        const candidate = ownDataValue(candidateRows, HOST_STRING(index));
+        const handle = ownDataValue(candidate, 'candidateHandle');
+        const candidateIndex = boundedDiagnosticInteger(
+          ownDataValue(candidate, 'inputOrder'), 0, 999999);
+        if (typeof handle !== 'string'
+            || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
+            || candidateIndex === null || candidateIndex >= candidateLength) {
+          candidateOrdinalMappingComplete = false;
+          continue;
+        }
+
+        // Hypothesis rows are score-sorted, whereas inputOrder is the stable
+        // ordinal of this candidate in the source current-response union.
+        // Never substitute the sorted row's array position for that identity.
+        const priorHandle = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
+        if (priorHandle) candidateOrdinalMappingComplete = false;
+        HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexMap, handle, {
+          value: priorHandle ? null : candidateIndex,
+          enumerable: true, configurable: true, writable: true
+        });
+
+        const ordinalKey = HOST_STRING(candidateIndex);
+        const priorCount = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexCounts, ordinalKey);
+        const previousCount = priorCount
+          && HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, priorCount, ['value'])
+          && hostNumberIsSafeInteger(priorCount.value) ? priorCount.value : 0;
+        if (previousCount > 0) candidateOrdinalMappingComplete = false;
+        HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexCounts, ordinalKey, {
+          value: previousCount + 1,
+          enumerable: true, configurable: true, writable: true
+        });
+      }
+    }
+    const mapHandle = handle => {
+      if (typeof handle !== 'string' || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
+          || candidateLength === null) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
+      const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
+      if (!descriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
+          || !hostNumberIsSafeInteger(descriptor.value)) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
+      const countDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        rawCandidateIndexCounts, HOST_STRING(descriptor.value));
+      if (!countDescriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, countDescriptor, ['value'])
+          || countDescriptor.value !== 1) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
+      return descriptor.value;
+    };
+
+    const profileIds = [
+      'descriptor_ignored', 'positive_cooldown_blocks', 'zero_charges_blocks',
+      'explicit_unavailable_blocks', 'any_observed_block'
+    ];
+    const profileStatuses = [
+      'unique_best_under_interpretation', 'withheld_incomplete_readiness_evidence',
+      'withheld_incomplete_candidate_coverage', 'withheld_all_candidates_blocked',
+      'withheld_no_robust_scored_candidates', 'withheld_readiness_tie'
+    ];
+    const rawProfiles = ownDataValue(raw, 'readinessRankings');
+    const profileCount = boundedDiagnosticArrayLength(rawProfiles, 5);
+    const readinessRankings = [];
+    const seenProfiles = HOST_OBJECT_CREATE(null);
+    if (profileCount !== null && sourceBindingStatus === 'same_response_bound') {
+      for (let profileIndex = 0; profileIndex < profileCount; profileIndex += 1) {
+        const profile = ownDataValue(rawProfiles, HOST_STRING(profileIndex));
+        const id = ownDataValue(profile, 'id');
+        if (typeof id !== 'string' || !HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileIds, [id])
+            || HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, seenProfiles, [id])) continue;
+        HOST_OBJECT_DEFINE_PROPERTY(seenProfiles, id, {
+          value: true, enumerable: true, configurable: false, writable: false
+        });
+        const status = ownDataValue(profile, 'status');
+        const rawCandidateRankings = ownDataValue(profile, 'candidateRankings');
+        const rankingCount = boundedDiagnosticArrayLength(rawCandidateRankings, 1000000);
+        const candidateRankings = [];
+        if (rankingCount !== null && sourceBindingStatus === 'same_response_bound') {
+          for (let rankIndex = 0; rankIndex < Math.min(rankingCount, 10); rankIndex += 1) {
+            const row = ownDataValue(rawCandidateRankings, HOST_STRING(rankIndex));
+            const candidateIndex = boundedDiagnosticInteger(
+              ownDataValue(row, 'candidateIndex'), 0, 999999);
+            const rank = boundedDiagnosticInteger(ownDataValue(row, 'rank'), 1, 10000);
+            const score = ownDataValue(row, 'worstCaseScore');
+            const handle = ownDataValue(row, 'candidateHandle');
+            if (candidateIndex === null || mapHandle(handle) !== candidateIndex
+                || rank === null || !hostNumberIsFinite(score)
+                || HOST_MATH_ABS(score) > 1000000000) {
+              candidateOrdinalMappingComplete = false;
+              continue;
+            }
+            candidateRankings.push(HOST_OBJECT_FREEZE({
+              candidateIndex, rank, worstCaseScore: score
+            }));
+          }
+        }
+        readinessRankings.push(HOST_OBJECT_FREEZE({
+          id,
+          status: HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileStatuses, [status]) ? status : 'not_observed',
+          candidateCount: boundedDiagnosticInteger(
+            ownDataValue(profile, 'candidateCount'), 0, 1000000),
+          rankedCandidateCount: rankingCount,
+          candidateRankings: HOST_OBJECT_FREEZE(candidateRankings)
+        }));
+      }
+    }
+    const observationCoverage = ownDataValue(raw, 'observationCoverage');
+    const reportedCandidateCount = boundedDiagnosticInteger(
+      ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000);
+    if (candidateLength === null || reportedCandidateCount !== candidateLength) {
+      candidateOrdinalMappingComplete = false;
+    }
+    const recommendation = ownDataValue(raw, 'recommendation');
+    const recommendationHandle = ownDataValue(recommendation, 'candidateHandle');
+    const recommendationCandidateIndex = recommendationHandle == null
+      ? null : mapHandle(recommendationHandle);
+    if (!candidateOrdinalMappingComplete) readinessRankings.length = 0;
+    const rawStatus = ownDataValue(raw, 'status');
+    const status = sourceBindingStatus !== 'same_response_bound' ? 'withheld_unbound_source'
+      : !candidateOrdinalMappingComplete ? 'withheld_incomplete_candidate_coverage'
+      : rawStatus === 'stable_across_enumerated_readiness_interpretations'
+          || rawStatus === 'withheld_incomplete_readiness_evidence'
+          || rawStatus === 'withheld_incomplete_candidate_coverage'
+          || rawStatus === 'withheld_readiness_interpretation_sensitivity'
+        ? rawStatus : 'not_observed';
+    return HOST_OBJECT_FREEZE({
+      schema,
+      status,
+      source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+      authority: 'observational_only_not_legality',
+      rankingMetric: 'highest_worst_case_policy_score_across_mechanics_worlds',
+      observationCoverage: HOST_OBJECT_FREEZE({
+        complete: ownDataValue(observationCoverage, 'complete') === true
+          && sourceBindingStatus === 'same_response_bound'
+          && candidateOrdinalMappingComplete,
+        totalCandidateCount: boundedDiagnosticInteger(
+          ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000),
+        boundCandidateCount: boundedDiagnosticInteger(
+          ownDataValue(observationCoverage, 'boundCandidateCount'), 0, 1000000),
+        fullyObservedCandidateCount: boundedDiagnosticInteger(
+          ownDataValue(observationCoverage, 'fullyObservedCandidateCount'), 0, 1000000),
+        unknownFieldCount: boundedDiagnosticArrayLength(
+          ownDataValue(observationCoverage, 'unknownFields'), 1000000)
+      }),
+      readinessRankings: HOST_OBJECT_FREEZE(readinessRankings),
+      recommendation: HOST_OBJECT_FREEZE({
+        status: status === 'withheld_unbound_source'
+          ? 'withheld_unbound_source'
+          : safeDiagnosticCode(ownDataValue(recommendation, 'status'), 'not_observed'),
+        candidateIndex: sourceBindingStatus === 'same_response_bound'
+          ? recommendationCandidateIndex : null,
+        liveSubmissionAuthorized: false
+      }),
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false
+    });
+  }
+
   function summarizeResult(result) {
     const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
     const selectedSkill = result?.chosenAction?.skill != null;
@@ -1558,6 +1759,9 @@ export function createVeyraBrowserShadowHost({
     const decision = ownDataValue(result, 'decision');
     const rawHypothesis = ownDataValue(decision, 'liveHypothesisAnalysis');
     const rawHypothesisStatus = ownDataValue(decision, 'liveHypothesisAnalysisStatus');
+    const rawReadinessRankings = ownDataValue(decision, 'liveCurrentViewerReadinessRankings');
+    const currentViewerReadinessRankings = summarizeCurrentViewerReadinessRankings(
+      rawReadinessRankings, rawHypothesis, sourceBindingStatus);
     const multiWorldAnalysis = summarizeMultiWorldPlanner(ownDataValue(decision, 'multiWorldPlanner'));
     const hypothesisDiagnosticCode = rawHypothesis && typeof rawHypothesis === 'object'
       ? 'not_observed' : safeHypothesisDiagnosticCode(rawHypothesisStatus?.code);
@@ -1664,6 +1868,7 @@ export function createVeyraBrowserShadowHost({
       reconciliation: lastReconciliation
         ? HOST_OBJECT_FREEZE({ ...lastReconciliation }) : HOST_OBJECT_FREEZE({ status: 'not_observed' }),
       hypothesisAnalysis,
+      ...(currentViewerReadinessRankings ? { currentViewerReadinessRankings } : {}),
       multiWorldAnalysis,
       turnCycleObservation: lastTurnCycleObservation,
       turnCycleObservationError: lastTurnCycleObservationError,

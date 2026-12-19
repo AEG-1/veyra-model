@@ -337,6 +337,44 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   pinnedMatchId:'private-match-id',
   pinnedActorId:'private-actor-id'
 };
+status.lastResult.currentViewerReadinessRankings = {
+  schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+  status:'withheld_readiness_interpretation_sensitivity',
+  source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+  authority:'observational_only_not_legality',
+  rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+  observationCoverage:{
+    complete:true,totalCandidateCount:2,boundCandidateCount:2,
+    fullyObservedCandidateCount:2,unknownFieldCount:0
+  },
+  readinessRankings:[
+    {id:'descriptor_ignored',status:'unique_best_under_interpretation',candidateCount:2,
+      rankedCandidateCount:2,candidateRankings:[
+        {candidateIndex:0,rank:1,worstCaseScore:0.75},
+        {candidateIndex:1,rank:2,worstCaseScore:0.25}
+      ]},
+    {id:'positive_cooldown_blocks',status:'unique_best_under_interpretation',candidateCount:1,
+      rankedCandidateCount:1,candidateRankings:[
+        {candidateIndex:1,rank:1,worstCaseScore:0.25}
+      ]},
+    {id:'zero_charges_blocks',status:'unique_best_under_interpretation',candidateCount:2,
+      rankedCandidateCount:2,candidateRankings:[
+        {candidateIndex:0,rank:1,worstCaseScore:0.75},
+        {candidateIndex:1,rank:2,worstCaseScore:0.25}
+      ]},
+    {id:'explicit_unavailable_blocks',status:'withheld_incomplete_readiness_evidence',candidateCount:1,
+      rankedCandidateCount:1,candidateRankings:[
+        {candidateIndex:0,rank:1,worstCaseScore:0.75}
+      ]},
+    {id:'any_observed_block',status:'withheld_incomplete_readiness_evidence',candidateCount:0,
+      rankedCandidateCount:0,candidateRankings:[]}
+  ],
+  recommendation:{
+    status:'withheld_readiness_interpretation_sensitivity',
+    candidateIndex:null,liveSubmissionAuthorized:false
+  },
+  probabilitiesAssigned:false,liveSubmissionAuthorized:false
+};
 const readsBeforePeriodicRefresh = statusReads;
 scheduledRefresh();
 assert.ok(statusReads > readsBeforePeriodicRefresh,
@@ -367,12 +405,41 @@ assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
 assert.equal(decisionPreviewText.textContent.includes('candidate:0'),false,
   'opaque candidate handles stay out of the visible evidence preview');
+assert.equal(host.children[3].textContent.includes('candidate:0'),false,
+  'opaque candidate handles stay out of the host diagnostic status projection');
 assert.equal(decisionPreviewText.textContent.includes('private-target-id'),false,
   'private target identities stay out of the visible evidence preview');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
 assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),false,
   'unrecognized source-wire labels and unrelated descriptor fields are withheld');
+// The view layer independently bounds an ordinal against the same source
+// candidate-union count. A malformed or stale upstream projection must not
+// display a candidate that does not exist in the current response.
+{
+  const readiness = status.lastResult.currentViewerReadinessRankings;
+  const originalCoverage = readiness.observationCoverage;
+  const originalProfiles = readiness.readinessRankings;
+  readiness.observationCoverage = {
+    ...originalCoverage,
+    complete: true,
+    totalCandidateCount: 1
+  };
+  readiness.readinessRankings = [{
+    id: 'descriptor_ignored',
+    status: 'unique_best_under_interpretation',
+    candidateCount: 1,
+    rankedCandidateCount: 1,
+    candidateRankings: [{ candidateIndex: 1, rank: 1, worstCaseScore: 0.9 }]
+  }];
+  panel.refresh();
+  assert.doesNotMatch(decisionPreviewText.textContent, /Candidate 2: readiness rank 1/,
+    'the panel must suppress ordinals outside the source candidate union');
+  readiness.observationCoverage = originalCoverage;
+  readiness.readinessRankings = originalProfiles;
+  panel.refresh();
+}
+
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
   'Actor mapping: verified for turn 4.',
@@ -399,6 +466,14 @@ for (const expected of [
   'Cross-world comparison: maximin over enumerated cells.',
   'Continuation scenarios are unweighted; no probabilities are assigned.',
   'Planner status: research-only and unqualified.',
+  'Current-viewer readiness sensitivity (same-response me.skills; observational only, not legality):',
+  'Observation coverage: complete; 2/2 candidates bound; 2 fully observed; 0 unknown readiness fields.',
+  '  descriptor ignored: 2 eligible; unique best under this interpretation.',
+  '    Candidate 1: readiness rank 1; worst-case policy score 0.75.',
+  '  positive cooldown blocks: 1 eligible; unique best under this interpretation.',
+  '    Candidate 2: readiness rank 1; worst-case policy score 0.25.',
+  '  explicit unavailable blocks: 1 eligible; withheld: readiness evidence incomplete.',
+  'These are unweighted readiness interpretations of the same Native candidate set. They do not change legality, assign probabilities, or authorize action submission.',
   'Last decoded state response: 175 ms ago (local elapsed time).',
   'Gameplay action request: not sent.'
 ]) {
@@ -538,6 +613,8 @@ for (const expected of [
     'Source watermark: not verified for this exact response; ranked candidates and selection withheld.'));
   assert.equal(decisionPreviewText.textContent.includes('Candidate 1 ('),false,
     'a stale source never renders an actionable-looking candidate ranking');
+  assert.equal(decisionPreviewText.textContent.includes('Current-viewer readiness sensitivity'),false,
+    'readiness sensitivity is withheld with the stale source watermark');
   assert.equal(decisionPreviewText.textContent.includes('Gameplay action request: not sent.'),true);
   // Defense in depth: even if a producer leaves the status marked bound,
   // the panel independently checks the explicit local-age limit.
@@ -962,6 +1039,9 @@ assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
   accessorRows.length = 1;
   const accessorFixture = {
     ...status.lastResult,
+    // Isolate this assertion to the hypothesis candidate collection; the
+    // independent readiness summary is tested above.
+    currentViewerReadinessRankings:null,
     hypothesisAnalysis:{
       ...status.lastResult.hypothesisAnalysis,
       rankedCandidates:accessorRows

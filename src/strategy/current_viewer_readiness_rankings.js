@@ -20,6 +20,7 @@ const SAFE_SET_HAS = Set.prototype.has;
 const SAFE_REFLECT_APPLY = Reflect.apply;
 const SAFE_ERROR = Error;
 const SAFE_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_CREATE = Object.create;
 const SAFE_OBJECT_FREEZE = Object.freeze;
 
 function setAdd(set, value) {
@@ -28,6 +29,19 @@ function setAdd(set, value) {
 
 function setHas(set, value) {
   return SAFE_REFLECT_APPLY(SAFE_SET_HAS, set, [value]);
+}
+
+function safeArrayWrite(array, index, value) {
+  SAFE_DEFINE_PROPERTY(array, '' + index, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+}
+
+function safeArrayAppend(array, value) {
+  safeArrayWrite(array, array.length, value);
 }
 
 function nonemptyString(value) {
@@ -71,7 +85,7 @@ function sortByWorstCaseScore(rows) {
   const length = rows.length;
   let source = new SAFE_ARRAY(length);
   let target = new SAFE_ARRAY(length);
-  for (let index = 0; index < length; index += 1) source[index] = rows[index];
+  for (let index = 0; index < length; index += 1) safeArrayWrite(source, index, rows[index]);
 
   for (let width = 1; width < length; width *= 2) {
     for (let start = 0; start < length; start += width * 2) {
@@ -82,21 +96,21 @@ function sortByWorstCaseScore(rows) {
       let output = start;
       while (left < middle && right < end) {
         if (source[left].worstCaseScore >= source[right].worstCaseScore) {
-          target[output] = source[left];
+          safeArrayWrite(target, output, source[left]);
           left += 1;
         } else {
-          target[output] = source[right];
+          safeArrayWrite(target, output, source[right]);
           right += 1;
         }
         output += 1;
       }
       while (left < middle) {
-        target[output] = source[left];
+        safeArrayWrite(target, output, source[left]);
         left += 1;
         output += 1;
       }
       while (right < end) {
-        target[output] = source[right];
+        safeArrayWrite(target, output, source[right]);
         right += 1;
         output += 1;
       }
@@ -116,7 +130,18 @@ function sortByWorstCaseScore(rows) {
  * then sorts the remaining candidates without rescoring or changing legality.
  */
 function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
-  const analysis = ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options);
+  return projectStrategicMovesAcrossReadinessHypothesisRankings(
+    ReadinessConsumer.scoreStrategicMovesAcrossReadinessHypotheses(options));
+}
+
+// Pure projection for callers that already hold the current-response
+// readiness analysis. This keeps UI diagnostics from repeating the full
+// mechanics-world scoring pass that produced the shared candidate set.
+function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
+  if (!analysis || typeof analysis !== 'object'
+      || !analysis.baselineAnalysis || typeof analysis.baselineAnalysis !== 'object') {
+    throw new TypeError('analysis must contain the maintained current-viewer readiness result');
+  }
   const baseline = analysis.baselineAnalysis;
   const ranking = baseline && baseline.ranking;
   const candidateRows = ranking && SAFE_ARRAY_IS_ARRAY(ranking.rankedCandidates)
@@ -125,14 +150,20 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
     ? analysis.readinessHypotheses : [];
 
   const seenCandidateHandles = new SAFE_SET();
+  const seenCandidateIndexes = new SAFE_SET();
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
     const handle = candidate && candidate.candidateHandle;
-    if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)) {
+    const candidateIndex = candidate && candidate.inputOrder;
+    if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)
+        || !SAFE_NUMBER_IS_SAFE_INTEGER(candidateIndex) || candidateIndex < 0
+        || candidateIndex >= candidateRows.length
+        || setHas(seenCandidateIndexes, candidateIndex)) {
       fail('R422_READINESS_RANKING_CANDIDATE_IDENTITY_INVALID',
-        'baseline mechanics ranking contains an invalid or duplicate candidate handle');
+        'baseline mechanics ranking must retain unique candidate handles and source input ordinals');
     }
     setAdd(seenCandidateHandles, handle);
+    setAdd(seenCandidateIndexes, candidateIndex);
   }
 
   const readinessRankings = [];
@@ -160,7 +191,7 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
         fail('R422_READINESS_RANKING_CANDIDATE_SCORE_INVALID',
           'an eligible readiness candidate must retain a finite robust policy score');
       }
-      eligibleRows[eligibleRows.length] = candidate;
+      safeArrayAppend(eligibleRows, candidate);
     }
 
     const sortedRows = sortByWorstCaseScore(eligibleRows);
@@ -176,20 +207,21 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
       const candidate = sortedRows[index];
       const score = candidate.worstCaseScore;
       const rankValue = index === 0 || score !== previousScore ? index + 1 : previousRank;
-      candidateRankings[candidateRankings.length] = {
+      safeArrayAppend(candidateRankings, {
         candidateHandle: candidate.candidateHandle,
+        candidateIndex: candidate.inputOrder,
         rank: rankValue,
         worstCaseScore: score
-      };
+      });
       previousScore = score;
       previousRank = rankValue;
     }
 
-    readinessRankings[readinessRankings.length] = {
+    safeArrayAppend(readinessRankings, {
       ...profile,
       rankingMetric: RANKING_METRIC,
       candidateRankings
-    };
+    });
   }
 
   return {
@@ -211,5 +243,6 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
 module.exports = SAFE_OBJECT_FREEZE({
   RESULT_SCHEMA,
   RANKING_METRIC,
-  scoreStrategicMovesAcrossReadinessHypothesisRankings
+  scoreStrategicMovesAcrossReadinessHypothesisRankings,
+  projectStrategicMovesAcrossReadinessHypothesisRankings
 });

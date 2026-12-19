@@ -25,6 +25,10 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
+const CurrentViewerReadinessConsumer =
+  __require("src/strategy/strategic_hypothesis_policy_consumer.js");
+const CurrentViewerReadinessRankings =
+  __require("src/strategy/current_viewer_readiness_rankings.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls.js");
  
 // Capture validation primitives before caller-provided Native providers run.
@@ -2835,6 +2839,7 @@ async function runGameClientEngineTurn({
   let worldCandidateAnalysisEnabled = false;
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
   let hypothesisAnalysisStage = 'not_started';
+  let readinessSourceMechanicsRanking = null;
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
       throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
@@ -3062,6 +3067,10 @@ async function runGameClientEngineTurn({
           }),
           scenarioScoreBasis: hypothesisScoreBasis
         };
+        // Reuse the exact current-response candidate/world score matrix for the
+        // current-viewer readiness sensitivity projection. No candidate
+        // re-enumeration or second mechanics-world scoring pass is performed.
+        readinessSourceMechanicsRanking = rankedAnalysis;
         liveHypothesisAnalysisStatus = {
           status: 'evaluated',
           worldCount: rankedAnalysis.worldCount,
@@ -3231,6 +3240,35 @@ async function runGameClientEngineTurn({
           ...(liveEventSummary ? { liveHypothesisEvidence: liveEventSummary } : {})
         };
       } else if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+    }
+    if (readinessSourceMechanicsRanking) {
+      try {
+        const worldCoverage = readinessSourceMechanicsRanking.candidateSetCoverage?.allWorlds || [];
+        let worldsWithDispositionMetadata = 0;
+        for (let index = 0; index < worldCoverage.length; index += 1) {
+          if (worldCoverage[index]?.dispositionsAvailable === true) worldsWithDispositionMetadata += 1;
+        }
+        const readinessBaselineAnalysis = {
+          ranking: readinessSourceMechanicsRanking,
+          candidateProvider: {
+            mode: 'caller_supplied_per_mechanics_world_provider',
+            provenanceAuthenticatedByAdapter: false,
+            worldsWithDispositionMetadata,
+            totalWorlds: readinessSourceMechanicsRanking.worldCount
+          }
+        };
+        const readinessAnalysis =
+          CurrentViewerReadinessConsumer.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(
+            readinessBaselineAnalysis);
+        const readinessRankings =
+          CurrentViewerReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings(
+            readinessAnalysis);
+        decision = { ...decision, liveCurrentViewerReadinessRankings: readinessRankings };
+      } catch (_) {
+        // Readiness is an observational overlay. Projection failure must never
+        // change the independently computed mechanics decision or its choice.
+        decision = { ...decision, liveCurrentViewerReadinessRankingsStatus: 'unavailable' };
+      }
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
