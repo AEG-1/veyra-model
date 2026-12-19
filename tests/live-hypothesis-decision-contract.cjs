@@ -52,6 +52,48 @@ const groups = [{
   ]
 }];
 
+// Direct builder snapshots must survive an inherited numeric setter. This
+// covers roster identity, Taunt/Frostfire sidecar preflight and scenario output,
+// independently of the per-world scorer's later provider callback guard.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let result = null;
+  let failure = null;
+  try {
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      set() { setterCalls += 1; }
+    });
+    try {
+      result = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: structuredClone(baselineState),
+        sourceCursor,
+        hypothesisGroups: groups
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(failure, null,
+    'the hypothesis builder must not lose roster/scenario rows through an inherited index setter');
+  assert.equal(setterCalls, 0,
+    'all builder-owned array slots must be published as own data properties');
+  assert.equal(result?.coverage?.generatedScenarioCount, 3,
+    'the builder must preserve the complete three-scenario Taunt/Aegis envelope');
+  assert.equal(result?.coverage?.truncated, false);
+  assert.equal(result?.hiddenStateSet?.probabilitiesAssigned, false);
+}
+
+// Restore and build the ordinary baseline set used by the rest of this contract.
 const set = LiveHypothesis.buildLiveHypothesisSet({
   matchId: 7001,
   turnNo: 4,
