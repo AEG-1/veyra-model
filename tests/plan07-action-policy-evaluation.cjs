@@ -4005,7 +4005,13 @@ try {
     providerVersion: OwnerPrivateActionValueResearch.PROVIDER_VERSION,
     providerConfigSha256: OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
     modelArtifact: privateResearchModelArtifact,
+    baselineDisposition: {
+      status: 'paired_complete', reason: null, expectedRootCount: 2,
+      completeCandidateRootCount: 2, incompleteCandidateRootCount: 0,
+      selectedCount: 2, completeCandidateSetOutcomeCount: 2, evidenceScope: 'engine_simulator'
+    },
     pairedPublicR455Baseline: pairedR455Summary,
+    publicR455BaselineDiagnostic: null,
     result: syntheticResearchResult
   };
   const explicitPrivateRuntime =
@@ -4017,6 +4023,25 @@ try {
   assert.equal(explicitPrivateRuntime.productionSubmissionEligible, false);
   assert.equal(explicitPrivateRuntime.policySelectorOptions.chooseMove, explicitPrivateRuntime.chooseMove);
   assert.equal(explicitPrivateRuntime.policy.id, 'veyra.r244.owner_private_action_value');
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      baselineDisposition: {
+        status: 'nonpaired_diagnostic', reason: 'incomplete_candidate_set_coverage',
+        expectedRootCount: 2, completeCandidateRootCount: 1, incompleteCandidateRootCount: 1,
+        selectedCount: 2, completeCandidateSetOutcomeCount: 1, evidenceScope: 'engine_simulator'
+      },
+      pairedPublicR455Baseline: null,
+      publicR455BaselineDiagnostic: {
+        ...pairedR455Summary,
+        candidateSetCoverage: {
+          completeRootCount: 1, incompleteRootCount: 1, completeRate: 0.5, denominator: 2
+        }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'known-subset diagnostics are retained as nonpaired results and cannot activate the paired runtime'
+  );
   assert.throws(
     () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
       ...syntheticResearchRun,
