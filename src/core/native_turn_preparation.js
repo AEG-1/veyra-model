@@ -2241,9 +2241,20 @@ function createNativeTurnLifecycle({
     // DoTs or consume Stun. Ordinary action turns keep the decision at
     // finalizeActorTurn(), after their action has run.
     if (stunTurnsBefore > 0) {
-      const manaShieldAtStart = effects.validateManaShieldLayerState(actor, { allowAbsent: false });
+      // Reuse the descriptor-only ledger projection rather than the legacy
+      // semantic validator, which reads manaShieldLayer/counters via [[Get]].
+      // Keep the identity from that same snapshot for any unresolved receipt.
+      const manaShieldLedgerAtStart = effects.inspectShieldLedger(actor);
+      let manaShieldLayerAtStart = null;
+      for (let index = 0; index < manaShieldLedgerAtStart.layers.length; index += 1) {
+        const layer = manaShieldLedgerAtStart.layers[index];
+        if (layer.key === 'mana_shield') {
+          manaShieldLayerAtStart = layer;
+          break;
+        }
+      }
       effects.assertManaShieldResidualExpiryResolved(
-        actor, manaShieldAtStart, manaShieldResidualExpiryPolicy
+        manaShieldLedgerAtStart.unitId, manaShieldLayerAtStart, manaShieldResidualExpiryPolicy
       );
     }
 
