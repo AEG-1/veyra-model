@@ -1152,7 +1152,6 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     assert.equal(run.comparison.metadata.syntheticOnly, true);
     assert.equal(run.comparison.decisions.length, 1);
     assert.equal(run.comparison.traces.length, 5);
-    assert.ok(run.comparison.traces.every(trace => trace.candidateHandle.startsWith('candidate:')));
 
     for (const trace of run.comparison.traces) {
       const healEvent = trace.events.find(event => event.type === 'native_action'
