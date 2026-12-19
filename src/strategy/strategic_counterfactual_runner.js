@@ -88,7 +88,7 @@ const ALLOWED_UNIT_FIELDS = new Set([
   ...REQUIRED_UNIT_FIELDS, 'alive', 'position', 'slotVacant',
   'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier', 'evadeChance',
   'damageTakenMultiplier',
-  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+  'debuffCount', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
   'dotOwnerStartTicksApplied', 'burnDamagePenaltyActive', 'burnActionPending', 'effects', 'frostfireEffects', 'targetMarks', 'tokens', 'tokensMax',
   'meteorQueue', 'chaosMarks', 'chaosRecoveryTurns', 'chaosRecoveryChains', 'chaosRecoveryRate', 'witchHuntEnabled', 'witchMarks',
@@ -1212,6 +1212,24 @@ function validateCombatant(unit, index) {
   }
   if (Object.hasOwn(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
     throw new TypeError(`combatants[${index}].slotVacant must be an explicit boolean when supplied`);
+  }
+  if (Object.hasOwn(unit, 'debuffCount')) {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, 'debuffCount');
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true || !Number.isSafeInteger(descriptor.value)
+        || descriptor.value < 0 || descriptor.value > 20) {
+      throw new TypeError(`combatants[${index}].debuffCount must be an own enumerable nonnegative safe integer <= 20`);
+    }
+  } else {
+    // Engine Final Sentence reads this optional counter directly. Do not let an
+    // inherited value silently enter the model when the source row omitted it.
+    let prototype = Object.getPrototypeOf(unit);
+    while (prototype !== null) {
+      if (Object.getOwnPropertyDescriptor(prototype, 'debuffCount')) {
+        throw new TypeError(`combatants[${index}].debuffCount cannot be inherited`);
+      }
+      prototype = Object.getPrototypeOf(prototype);
+    }
   }
   if (unit.class === 'Saint' && typeof unit.miracleThreadUsed !== 'boolean') {
     throw new TypeError(`combatants[${index}].miracleThreadUsed must be explicit for Saint state`);

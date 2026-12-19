@@ -527,6 +527,52 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
   const rootCandidates = runner.validateActionSet(
     scenarios[0].initialState, ROOT_ID, rootProvided
   );
+  // The counterfactual runner must preserve the Engine-native explicit
+  // Final Sentence debuffCount input, but never accept it from an accessor,
+  // inherited property, non-enumerable descriptor or malformed value.
+  const targetUnit = scenarios[0].initialState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
+  assert.ok(targetUnit);
+  assert.ok(Number.isSafeInteger(targetUnit.debuffCount) && targetUnit.debuffCount >= 0);
+  for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '3', null]) {
+    const invalidState = structuredClone(scenarios[0].initialState);
+    const invalidTarget = invalidState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
+    invalidTarget.debuffCount = invalid;
+    assert.throws(() => runner.validateActionSet(invalidState, ROOT_ID, rootProvided),
+      /debuffCount must be an own enumerable nonnegative safe integer/);
+  }
+  {
+    const inheritedState = structuredClone(scenarios[0].initialState);
+    const inheritedTarget = inheritedState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
+    delete inheritedTarget.debuffCount;
+    Object.setPrototypeOf(inheritedTarget, { debuffCount: 3 });
+    assert.throws(() => runner.validateActionSet(inheritedState, ROOT_ID, rootProvided),
+      /debuffCount cannot be inherited/);
+  }
+  {
+    const accessorState = structuredClone(scenarios[0].initialState);
+    const accessorTarget = accessorState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
+    delete accessorTarget.debuffCount;
+    let getterCalls = 0;
+    Object.defineProperty(accessorTarget, 'debuffCount', {
+      enumerable: true,
+      get() { getterCalls += 1; return 3; }
+    });
+    assert.throws(() => runner.validateActionSet(accessorState, ROOT_ID, rootProvided),
+      /debuffCount must be an own enumerable nonnegative safe integer/);
+    assert.equal(getterCalls, 0);
+  }
+  {
+    const nonEnumerableState = structuredClone(scenarios[0].initialState);
+    const nonEnumerableTarget = nonEnumerableState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
+    Object.defineProperty(nonEnumerableTarget, 'debuffCount', {
+      value: nonEnumerableTarget.debuffCount,
+      enumerable: false,
+      configurable: true,
+      writable: true
+    });
+    assert.throws(() => runner.validateActionSet(nonEnumerableState, ROOT_ID, rootProvided),
+      /debuffCount must be an own enumerable nonnegative safe integer/);
+  }
   assert.equal(rootCandidates.length, 1);
   assert.equal(rootCandidates[0].skill, 'Slash');
   assert.equal(rootCandidates[0].targetId, ENEMY_ID);
