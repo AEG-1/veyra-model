@@ -19,7 +19,7 @@ const rosterActorIds = [
   ...Array.from({ length: 5 }, (_, i) => `enemy-${i + 1}`)
 ];
 
-function makeRoster({ actorId, actorClass, resourceName, resource, variant }) {
+function makeRoster({ actorId, actorClass, resourceName, resource, secondaryResourceName, variant }) {
   const unit = (side, index) => {
     const id = `${side}-${index + 1}`;
     const selectedActor = id === actorId;
@@ -37,6 +37,8 @@ function makeRoster({ actorId, actorClass, resourceName, resource, variant }) {
       tokensMax: 100,
       sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
       advancedResourceName: selectedActor ? resourceName : 'Oath',
+      ...(selectedActor && secondaryResourceName !== undefined
+        ? { advanced_resource_name: secondaryResourceName } : {}),
       resource: selectedActor ? resource : 0,
       resourceMax: 100,
       stunTurns: 0
@@ -100,6 +102,20 @@ const configurations = [
       { skill: 'Skullsplitter', resource: 'Rage', source: 'R182' },
       { skill: 'Power Slash', resource: 'Oath', source: 'R182' }
     ]
+  },
+  {
+    actorId: 'ally-5',
+    actorClass: 'Berserker',
+    resourceName: 'Rage',
+    secondaryResourceName: null,
+    expectedQuarantineReason: 'canonical_action_envelope_has_unresolved_inputs',
+    resource: 50,
+    skillNames: ['Skullsplitter'],
+    expectedCompleteSkills: [],
+    expectedQuarantinedSkill: 'Skullsplitter',
+    exactPairs: [
+      { skill: 'Skullsplitter', resource: 'Rage', source: 'R182' }
+    ]
   }
 ];
 
@@ -124,9 +140,9 @@ const cluster = clusterFactory({
   rootSpecs
 });
 assert.equal(cluster.schema, 'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
-assert.equal(cluster.summary.rootCount, 3);
-assert.equal(cluster.summary.distinctSeedCount, 3);
-assert.equal(cluster.summary.distinctDecisionStateCount, 3);
+assert.equal(cluster.summary.rootCount, 4);
+assert.equal(cluster.summary.distinctSeedCount, 4);
+assert.equal(cluster.summary.distinctDecisionStateCount, 4);
 assert.equal(cluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
 assert.equal(cluster.qualificationEligible, false);
 assert.equal(cluster.rootAdmissionEnabled, false);
@@ -162,7 +178,8 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   if (config.expectedQuarantinedSkill) {
     const quarantined = audit.perSkill.find(row => row.skillName === config.expectedQuarantinedSkill);
     assert.equal(quarantined.status, 'quarantined');
-    assert.equal(quarantined.reason, 'exact_skill_resource_mode_pair_not_established');
+    assert.equal(quarantined.reason,
+      config.expectedQuarantineReason || 'exact_skill_resource_mode_pair_not_established');
     assert.equal(quarantined.matched, null);
   }
   for (const skillName of config.expectedCompleteSkills) {
@@ -178,4 +195,4 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   }
 }
 
-console.log('R519 R182 5v5 pair audit passed: Berserker/Rage and Warrior/Rage are exact; wrong Berserker/Oath keeps Skullsplitter quarantined while Oath-paired Power Slash remains complete; Tier 0 remains disabled');
+console.log('R519 R182 5v5 pair audit passed: matching Rage/Oath pairs remain exact; wrong and null-conflicting resource identities quarantine their candidates; Tier 0 remains disabled');
