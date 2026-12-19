@@ -867,9 +867,9 @@ function engineAppendArrayValues(target, values) {
 const attackerFormulaFields = [];
 engineAppendArrayValues(attackerFormulaFields, ATTACKER_PROBE_FIELDS);
 engineAppendArrayValues(attackerFormulaFields, [
-  'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
-  'petAttackContribution', 'defenseCore', 'defenseEquipment',
-  'petDefenseContribution', 'petDefenseRaw',
+  'hp', 'maxHP', 'shield',
+  // Attack/defense/pet numeric channels come from the single earlier
+  // ATTACKER_DAMAGE_STAT_FIELDS read set; do not re-reflect them here.
   // armorPenBuff and backStabPenetration are inherited from ATTACKER_PROBE_FIELDS.
   'critChance', 'critMultiplier', 'outgoingMultiplier',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
