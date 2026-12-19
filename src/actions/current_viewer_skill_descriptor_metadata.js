@@ -620,19 +620,35 @@
       pageUserId: positiveIdentity(pageUserId, 'pageUserId'),
       pageUserIdType: positiveIdentity(pageUserIdType, 'pageUserIdType')
     };
-    if (!['ally', 'enemy'].includes(binding.viewerSide)) throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
-    if (!R420_ARRAY_IS_ARRAY(skills) || skills.length === 0) throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
-    const ids = new Set();
-    const names = new Set();
-    const rows = skills.map((skill, index) => {
-      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
+    if (binding.viewerSide !== 'ally' && binding.viewerSide !== 'enemy') {
+      throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
+    }
+    if (!R420_ARRAY_IS_ARRAY(skills) || skills.length === 0) {
+      throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
+    }
+    const ids = new R420_SET();
+    const names = new R420_SET();
+    const rows = [];
+    for (let index = 0; index < skills.length; index += 1) {
+      const skill = skills[index];
+      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) {
+        throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
+      }
       const id = requiredOwnSkillIdentity(skill, 'id', index);
       const name = requiredOwnSkillIdentity(skill, 'name', index);
-      if (ids.has(id) || names.has(name)) throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE', `current-viewer skill id/name is duplicated: ${id}/${name}`);
-      ids.add(id); names.add(name);
+      if (R420_REFLECT_APPLY(R420_SET_HAS, ids, [id])
+          || R420_REFLECT_APPLY(R420_SET_HAS, names, [name])) {
+        throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE',
+          `current-viewer skill id/name is duplicated: ${id}/${name}`);
+      }
+      R420_REFLECT_APPLY(R420_SET_ADD, ids, [id]);
+      R420_REFLECT_APPLY(R420_SET_ADD, names, [name]);
       const metadata = skill.descriptorMetadata || normalizeDescriptorMetadata(skill, index);
-      if (metadata.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `skills[${index}] has an unexpected descriptor metadata schema`);
-      return {
+      if (metadata.schema !== METADATA_SCHEMA) {
+        throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
+          `skills[${index}] has an unexpected descriptor metadata schema`);
+      }
+      rows[index] = {
         id, name,
         targetType: skill.targetType == null ? null : R420_STRING(skill.targetType),
         tokenCost: skill.tokenCost == null ? null : optionalNumber(skill.tokenCost, `skills[${index}].tokenCost`, { min: 0 }),
@@ -640,7 +656,7 @@
         requiresFullResource: skill.requiresFullResource === true,
         descriptorMetadata: jsonValue(metadata, `skills[${index}].descriptorMetadata`)
       };
-    });
+    }
     return {
       schema: SCHEMA,
       source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
@@ -748,13 +764,18 @@
       }
       const expectedSourceFieldState = inventoryObservation.skills.length === 0
         ? 'empty_array' : 'nonempty_array';
+      let invalidInventorySkillRow = false;
+      for (let index = 0; index < inventoryObservation.skills.length; index += 1) {
+        const row = inventoryObservation.skills[index];
+        if (!row || !Object.isFrozen(row)) invalidInventorySkillRow = true;
+      }
       if (inventoryObservation.schemaVersion !== '1.0.0'
           || inventoryObservation.source !== 'r244_normalized_me_skills'
           || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
           || inventoryObservation.sourcePath !== 'me.skills'
           || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
           || inventoryObservation.sourceFieldState !== expectedSourceFieldState
-          || inventoryObservation.skills.some(row => !row || !Object.isFrozen(row))) {
+          || invalidInventorySkillRow) {
         throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
           'normalizer-issued R244 skill inventory has an invalid same-response source schema');
       }
@@ -787,18 +808,29 @@
       inventoryRows = state.me.skills;
     }
 
-    const matches = descriptorBinding.skills.filter(row => row && row.name === R420_STRING(skillName));
+    const requestedSkillName = R420_STRING(skillName);
+    const matches = [];
+    for (let index = 0; index < descriptorBinding.skills.length; index += 1) {
+      const candidate = descriptorBinding.skills[index];
+      if (candidate && candidate.name === requestedSkillName) {
+        matches[matches.length] = candidate;
+      }
+    }
     if (matches.length !== 1) throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE', `expected exactly one current-viewer descriptor for ${skillName}; found ${matches.length}`);
     const row = matches[0];
     if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
-    const requestedSkillName = positiveIdentity(skillName, 'skillName');
-    const rawMatches = inventoryRows.map((skill, index) => {
-      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) return null;
+    const requestedSkillIdentity = positiveIdentity(skillName, 'skillName');
+    const rawMatches = [];
+    for (let index = 0; index < inventoryRows.length; index += 1) {
+      const skill = inventoryRows[index];
+      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) continue;
       const observedName = readOwnSkillIdentity(skill, 'name', index);
-      return observedName.present
-        ? { skill, index, name: positiveIdentity(observedName.value, observedName.field) }
-        : null;
-    }).filter(entry => entry && entry.name === requestedSkillName);
+      if (!observedName.present) continue;
+      const observedSkillName = positiveIdentity(observedName.value, observedName.field);
+      if (observedSkillName === requestedSkillIdentity) {
+        rawMatches[rawMatches.length] = { skill, index, name: observedSkillName };
+      }
+    }
     if (rawMatches.length !== 1) mismatch('state.skillDescriptorCount', 1, rawMatches.length);
     const rawEntry = rawMatches[0];
     const rawId = readOwnSkillIdentity(rawEntry.skill, 'id', rawEntry.index);
@@ -1078,30 +1110,56 @@
     if (!R420_ARRAY_IS_ARRAY(inventorySkillNames)) {
       mismatch('inventory.skillNames', descriptorBinding.skills.length, null);
     }
-    const expectedNames = descriptorBinding.skills.map((row, index) => {
+    const expectedNames = [];
+    for (let index = 0; index < descriptorBinding.skills.length; index += 1) {
+      const row = descriptorBinding.skills[index];
       if (!row || typeof row.name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, row.name, [])) {
         throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
           `descriptorBinding.skills[${index}].name must be a nonempty string`);
       }
-      return row.name;
-    });
-    const expectedSet = new Set(expectedNames);
-    if (expectedSet.size !== expectedNames.length
-        || inventorySkillNames.some(name => typeof name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, name, []))) {
+      expectedNames[index] = row.name;
+    }
+    const expectedSet = new R420_SET();
+    for (let index = 0; index < expectedNames.length; index += 1) {
+      R420_REFLECT_APPLY(R420_SET_ADD, expectedSet, [expectedNames[index]]);
+    }
+    let invalidInventorySkillName = false;
+    for (let index = 0; index < inventorySkillNames.length; index += 1) {
+      const name = inventorySkillNames[index];
+      if (typeof name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, name, [])) {
+        invalidInventorySkillName = true;
+      }
+    }
+    if (R420_REFLECT_APPLY(R420_SET_SIZE_GET, expectedSet, []) !== expectedNames.length
+        || invalidInventorySkillName) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
         'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
     }
-    const actualSet = new Set(inventorySkillNames);
+    const actualSet = new R420_SET();
+    for (let index = 0; index < inventorySkillNames.length; index += 1) {
+      R420_REFLECT_APPLY(R420_SET_ADD, actualSet, [inventorySkillNames[index]]);
+    }
     // Keep the established per-skill error for a callback that substitutes a
     // different skill. The new inventory-level error below is reserved for a
     // previously-bound skill silently disappearing from the later inventory.
-    if (inventorySkillNames.some(name => !expectedSet.has(name))) {
+    let unknownInventorySkillName = false;
+    for (let index = 0; index < inventorySkillNames.length; index += 1) {
+      if (!R420_REFLECT_APPLY(R420_SET_HAS, expectedSet, [inventorySkillNames[index]])) {
+        unknownInventorySkillName = true;
+      }
+    }
+    if (unknownInventorySkillName) {
       throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
         'runtime inventory contains a skill without exactly one matching pre-callback descriptor');
     }
-    if (actualSet.size !== inventorySkillNames.length
+    if (R420_REFLECT_APPLY(R420_SET_SIZE_GET, actualSet, []) !== inventorySkillNames.length
         || expectedNames.length !== inventorySkillNames.length
-        || expectedNames.some(name => !actualSet.has(name))) {
+        || (() => {
+          for (let index = 0; index < expectedNames.length; index += 1) {
+            if (!R420_REFLECT_APPLY(R420_SET_HAS, actualSet, [expectedNames[index]])) return true;
+          }
+          return false;
+        })()) {
       mismatch('inventory.skillNames', expectedNames.length, inventorySkillNames.length);
     }
 
