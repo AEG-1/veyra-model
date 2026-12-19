@@ -360,11 +360,19 @@ const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION = 'r244-owner-private-v1';
 const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256 =
   ActionValueLearning.digest({
     schema: 'veyra.owner_private_action_value_provider_config.r244.v1',
+    providerVersion: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
     featureSchema: OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     featureNames: OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
     publicModelSha256: MODEL_SHA256,
     actorProfileSchema: 'veyra.actor_observation.r244.v1',
     selectorInputSchema: 'r266_actor_observable_selector_input_v1'
+  });
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256 =
+  ActionValueLearning.digest({
+    schema: 'veyra.callback_implementation_binding_r370.v1',
+    id: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    configSha256: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+    implementationSource: Function.prototype.toString.call(buildOwnerPrivateActionValueFeatures)
   });
 
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
@@ -1680,6 +1688,9 @@ function validateOwnerPrivateActionValueResearchModel(artifact) {
   if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)
       || artifact.schema !== OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA
       || artifact.featureSchema !== OWNER_PRIVATE_ACTION_FEATURE_SCHEMA
+      || artifact.providerId !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID
+      || artifact.providerVersion !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION
+      || artifact.providerConfigSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256
       || !sameFeatureNameSchema(artifact.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)
       || !sameFeatureNameSchema(artifact.model?.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)) {
     const error = new TypeError('owner-private action-value research artifact does not match the exact versioned feature schema');
@@ -1689,7 +1700,7 @@ function validateOwnerPrivateActionValueResearchModel(artifact) {
   const binding = artifact.providerBinding;
   if (!binding || binding.id !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID
       || binding.configSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256
-      || !/^[a-f0-9]{64}$/i.test(binding.implementationSha256 || '')) {
+      || binding.implementationSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256) {
     const error = new TypeError('owner-private action-value research artifact provider identity is invalid');
     error.code = 'OWNER_PRIVATE_ACTION_MODEL_PROVIDER_MISMATCH';
     throw error;
@@ -1833,6 +1844,7 @@ module.exports = Object.freeze({
   OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
   OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
   OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
   validateOwnerPrivateActionValueResearchModel,
   createOwnerPrivateActionValueResearchChooser,
   assertActorFeatureKnownness,
