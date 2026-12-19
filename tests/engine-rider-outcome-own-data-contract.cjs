@@ -1332,4 +1332,80 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
     'an entirely absent identity reports the canonical resource-name input as unknown');
 }
 
+// A successful identity-dependent action must also use the numeric value
+// from the same original-actor snapshot as the Focus name. Change the actor's
+// meter after the detached probe has captured 50 but during the caller-owned
+// skill descriptor snapshot; the result must match a normal 75-point Focus
+// attack, proving the crit channels do not consume the stale probe value.
+{
+  const eventKey = 'deadeye-focus-atomic-meter-value';
+  const seed = 87537;
+  function resolveDeadeye(resource, skill = { name: 'Deadeye Release' }) {
+    const attacker = fighter('deadeye-focus-atomic-value-attacker', 'ally');
+    Object.assign(attacker, {
+      class: 'Archer',
+      resource,
+      resourceMax: 100,
+      advancedResourceName: 'Focus',
+      critChance: 0,
+      critMultiplier: 1
+    });
+    const defender = fighter('deadeye-focus-atomic-value-defender', 'enemy');
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill,
+      eventKey,
+      rng: new api.triggers.RandomStream(seed),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+    return { result, attacker, defender };
+  }
+
+  const expected = resolveDeadeye(75);
+  const attacker = fighter('deadeye-focus-atomic-value-attacker', 'ally');
+  Object.assign(attacker, {
+    class: 'Archer',
+    resource: 50,
+    resourceMax: 100,
+    advancedResourceName: 'Focus',
+    critChance: 0,
+    critMultiplier: 1
+  });
+  let changedAfterProbe = false;
+  const skillTarget = { name: 'Deadeye Release' };
+  const skillProxy = new Proxy(skillTarget, {
+    ownKeys(target) {
+      assert.equal(attacker.resource, 50,
+        'the detached probe is built before the skill own-key snapshot callback changes the source meter');
+      attacker.resource = 75;
+      changedAfterProbe = true;
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const defender = fighter('deadeye-focus-atomic-value-defender', 'enemy');
+  const actualResult = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: skillProxy,
+    eventKey,
+    rng: new api.triggers.RandomStream(seed),
+    procConfig: [],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(changedAfterProbe, true,
+    'the skill descriptor callback must change Focus from 50 to 75 after the detached probe is captured');
+  assert.equal(attacker.resource, 75);
+  assert.deepEqual(actualResult.damage, expected.result.damage,
+    'both Focus crit channels must use the atomic 75-point meter, not stale attackerProbe.resource=50');
+}
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
