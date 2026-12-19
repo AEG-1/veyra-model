@@ -2110,6 +2110,99 @@ function noMutationResolver({ state }) {
     'a rejected built-in Heal resolver must preserve the caller-owned participant roster');
 }
 
+// A caller action Proxy can poison Error.prototype before the later
+// attacker validation checks a state-derived crit multiplier. The maintained
+// combatant validator must preserve its exact typed error and unit identity.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'unitId'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, unitId: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const attacker = roster[0];
+  Object.assign(attacker, {
+    attackCore: 100,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    critChance: 0.5
+  });
+  delete attacker.critMultiplier;
+  Object.assign(roster[1], {
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  const attackSkill = skillRules.getSkill('Slash');
+  const attackAction = {
+    ...action(),
+    skill: attackSkill,
+    tokenTransition: {
+      cost: attackSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(attackAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(787),
+      eventKey: 'native-attacker-validator-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the action descriptor trap must poison Error.prototype before attacker validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_CRIT_MULTIPLIER_MISSING');
+  assert.equal(failure.unitId, attacker.id);
+  assert.deepEqual(setterCalls, { code: 0, unitId: 0 },
+    'combatant validation must not dispatch through inherited Error metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'combatant validation ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a failed combatant validation must preserve caller tokens, resources, HP and stats');
+}
+
 // The action snapshot must detach the entire nested caller-owned data
 // graph before structuredClone. Plain nested getters in skill, procConfig or
 // modifiers must fail before a resolver, token settlement or resource change.
