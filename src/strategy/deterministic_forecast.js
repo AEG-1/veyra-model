@@ -15,9 +15,12 @@ const REQUIRED_UNIT_FIELDS = Object.freeze([
 ]);
 // Raw pet defense is an input to the defending unit's armor channel only.
 // An attacking unit (or an unrelated roster member) must not need it merely
-// to forecast its outgoing attack.
+// to forecast its outgoing attack. Keep this literal rather than spreading
+// the shared array: the browser page may replace Array.prototype[Symbol.iterator].
 const REQUIRED_DEFENDER_UNIT_FIELDS = Object.freeze([
-  ...REQUIRED_UNIT_FIELDS, 'petDefenseRaw'
+  'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
+  'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 const REQUIRED_MECHANIC_STATE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns',
