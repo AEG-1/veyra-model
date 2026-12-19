@@ -8,16 +8,22 @@ const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
 
-const REQUIRED_UNIT_FIELDS = Object.freeze([
+// Match Engine's ATTACKER_DAMAGE_STAT_FIELDS and DEFENDER_DAMAGE_STAT_FIELDS.
+// Keep each role's exact read set separate; the browser page may replace
+// Array.prototype[Symbol.iterator], so these arrays are literal declarations.
+const REQUIRED_ATTACKER_UNIT_FIELDS = Object.freeze([
   'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
-// Raw pet defense is an input to the defending unit's armor channel only.
-// An attacking unit (or an unrelated roster member) must not need it merely
-// to forecast its outgoing attack. Keep this literal rather than spreading
-// the shared array: the browser page may replace Array.prototype[Symbol.iterator].
 const REQUIRED_DEFENDER_UNIT_FIELDS = Object.freeze([
+  'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+]);
+// An additional roster participant may be used by secondary Engine effects.
+// Retain the prior conservative union for rows that are not the exact attack
+// or defense object supplied to this preview.
+const REQUIRED_OTHER_COMBATANT_UNIT_FIELDS = Object.freeze([
   'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
@@ -167,7 +173,7 @@ function validateDeterministicMechanicState(unit, label) {
   }
 }
 
-function validateUnit(unit, label, requiredFields = REQUIRED_UNIT_FIELDS) {
+function validateUnit(unit, label, requiredFields = REQUIRED_OTHER_COMBATANT_UNIT_FIELDS) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`${label} must be a combatant object`);
   }
@@ -295,7 +301,7 @@ function resolveDeterministicAttackPreview({
   eventKey = 'deterministic-preview',
   aegisOverkillPolicy = null
 }) {
-  validateUnit(attacker, 'attacker');
+  validateUnit(attacker, 'attacker', REQUIRED_ATTACKER_UNIT_FIELDS);
   validateUnit(defender, 'defender', REQUIRED_DEFENDER_UNIT_FIELDS);
   if (attacker.side === defender.side) throw new TypeError('attacker and defender must be on opposing sides');
   if (!skill || typeof skill !== 'object' || typeof skill.name !== 'string' || !skill.name.trim()) {
@@ -308,7 +314,15 @@ function resolveDeterministicAttackPreview({
   const safeProcConfig = snapshotStatusProcConfig(procConfig);
   if (combatants != null && !Array.isArray(combatants)) throw new TypeError('combatants must be an array when supplied');
   if (Array.isArray(combatants)) {
-    for (let i = 0; i < combatants.length; i += 1) validateUnit(combatants[i], `combatants[${i}]`);
+    for (let i = 0; i < combatants.length; i += 1) {
+      const participant = combatants[i];
+      const requiredFields = participant === attacker
+        ? REQUIRED_ATTACKER_UNIT_FIELDS
+        : participant === defender
+          ? REQUIRED_DEFENDER_UNIT_FIELDS
+          : REQUIRED_OTHER_COMBATANT_UNIT_FIELDS;
+      validateUnit(participant, `combatants[${i}]`, requiredFields);
+    }
   }
 
   validateProbability(attacker.critChance, 'attacker.critChance');

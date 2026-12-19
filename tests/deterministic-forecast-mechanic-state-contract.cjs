@@ -66,6 +66,17 @@ function assertMechanicError(fn, field, reason) {
 
 {
   const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-without-attack-channels', 'enemy');
+  delete defender.attackCore;
+  delete defender.attackEquipment;
+  delete defender.petAttackContribution;
+  const result = preview(attacker, defender);
+  assert.equal(result.selectedAction.skill, 'Slash',
+    'the defender is validated against its defense read set, not attacker-private channels');
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-without-raw-pet-defense', 'enemy');
   delete defender.petDefenseRaw;
   assert.throws(
@@ -76,6 +87,21 @@ function assertMechanicError(fn, field, reason) {
       && Array.isArray(error.missingFields)
       && error.missingFields.includes('petDefenseRaw'),
     'the defending row must still provide the exact raw pet-defense input'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  const unrelated = makeUnit('unrelated-roster-participant', 'ally');
+  delete unrelated.petDefenseRaw;
+  assert.throws(
+    () => preview(attacker, defender, [attacker, defender, unrelated]),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('combatants[2]')
+      && error.missingFields.includes('petDefenseRaw'),
+    'unrelated roster participants retain the conservative full stat read set'
   );
 }
 
