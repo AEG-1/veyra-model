@@ -80,6 +80,7 @@ function activeLink(protectorId) {
   const combatants = [deadProtector, recipient, hostile];
   const linkBefore = structuredClone(recipient.aegisProtections);
   const deadProtectorBefore = structuredClone(deadProtector);
+  const recipientBefore = structuredClone(recipient);
   const recipientHPBefore = recipient.hp;
 
   const result = api.engine.resolveAttack({
@@ -98,8 +99,12 @@ function activeLink(protectorId) {
     'a known defeated protector does not intercept the incoming hit');
   assert.ok(recipient.hp < recipientHPBefore,
     'the protected recipient receives the incoming hit while its protector is dead');
-  assert.equal(deadProtector.hp, deadProtectorBefore.hp);
-  assert.equal(deadProtector.alive, deadProtectorBefore.alive);
+  assert.deepEqual(deadProtector, deadProtectorBefore,
+    'the defeated protector is not mutated by the recipient-owned incoming hit');
+  const expectedRecipientAfter = structuredClone(recipientBefore);
+  expectedRecipientAfter.hp = recipient.hp;
+  assert.deepEqual(recipient, expectedRecipientAfter,
+    'only the recipient HP changes; its shield, resources, statuses and link remain intact');
   assert.deepEqual(recipient.aegisProtections, linkBefore,
     'the Engine preserves the recorded link instead of inventing death cleanup');
   assert.deepEqual(result.lifecycleUncertainty, [
