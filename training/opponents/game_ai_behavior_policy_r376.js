@@ -264,6 +264,10 @@ function r391SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
       const key = keys[keyIndex];
       if (key === 'length') {
         hasLength = true;
+        R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + keyIndex, {
+          value: { key: 'length', descriptor: lengthDescriptor },
+          enumerable: true, configurable: true, writable: true
+        });
         continue;
       }
       if (typeof key !== 'string' || !/^(?:0|[1-9]\d*)$/.test(key)
