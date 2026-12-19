@@ -1504,6 +1504,115 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     }
     return;
   }
+  if (length === 2) {
+    if (arrayKeys.length !== 3 || !arrayKeys.includes('0')
+        || !arrayKeys.includes('1') || !arrayKeys.includes('length')) {
+      throw new TypeError('Elemental Dominion effects alternative must be a dense pair of Engine rows');
+    }
+    const pair = [];
+    const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
+    for (let index = 0; index < 2; index += 1) {
+      const rowDescriptor = arrayDescriptors[index];
+      if (!rowDescriptor || !Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')
+          || !rowDescriptor.enumerable) {
+        throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
+      }
+      const row = rowDescriptor.value;
+      if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
+        throw new TypeError('Elemental Dominion effect rows must be own-data records');
+      }
+      let descriptors;
+      try {
+        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
+      } catch (_reflectionError) {
+        throw new TypeError('Elemental Dominion effect row descriptors must be safely readable');
+      }
+      const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+      if (keys.length !== expectedKeys.length
+          || keys.some(key => typeof key !== 'string')
+          || LIVE_PROVIDER_ARRAY_SORT(keys.slice()).join('|') !== expectedKeys.join('|')) {
+        throw new TypeError('Elemental Dominion effect rows require exactly applierId, key, multiplier, source and turns');
+      }
+      const normalized = {};
+      for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+        const key = expectedKeys[keyIndex];
+        const descriptor = descriptors[key];
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || !descriptor.enumerable) {
+          throw new TypeError('Elemental Dominion effect row fields must be enumerable own data properties');
+        }
+        normalized[key] = descriptor.value;
+      }
+      pair.push(normalized);
+    }
+    const outgoing = pair.filter(row => row.key === 'outgoing_damage');
+    const sourceTaken = pair.filter(row => row.key === 'source_damage_taken');
+    const applierId = pair[0].applierId;
+    if (outgoing.length !== 1 || sourceTaken.length !== 1
+        || pair.some(row => row.source !== 'Elemental Dominion'
+          || row.turns !== 2
+          || typeof row.applierId !== 'string' || !liveProviderStringTrim(row.applierId)
+          || row.applierId !== applierId)
+        || outgoing[0].multiplier !== 0.85
+        || sourceTaken[0].multiplier !== 1.20) {
+      throw new TypeError('Elemental Dominion effects must be the exact atomic 0.85/1.20 two-applier-action pair');
+    }
+
+    function inspectLiveSourceUnit(unit) {
+      if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return null;
+      let descriptors;
+      try {
+        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
+      } catch (_reflectionError) {
+        return null;
+      }
+      const id = descriptors.id;
+      const side = descriptors.side;
+      const alive = descriptors.alive;
+      const hp = descriptors.hp;
+      const states = descriptors.sourceFieldStates;
+      if (!id || !Object.prototype.hasOwnProperty.call(id, 'value') || !id.enumerable
+          || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
+          || !side || !Object.prototype.hasOwnProperty.call(side, 'value') || !side.enumerable
+          || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
+          || !alive || !Object.prototype.hasOwnProperty.call(alive, 'value') || !alive.enumerable
+          || alive.value !== true
+          || !hp || !Object.prototype.hasOwnProperty.call(hp, 'value') || !hp.enumerable
+          || typeof hp.value !== 'number' || !LIVE_PROVIDER_NUMBER_IS_FINITE(hp.value) || hp.value <= 0
+          || !states || !Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
+          || !states.value || typeof states.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
+      let statesPrototype;
+      let stateDescriptors;
+      try {
+        statesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(states.value);
+        if (statesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && statesPrototype !== null) return null;
+        stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
+      } catch (_reflectionError) {
+        return null;
+      }
+      const aliveState = stateDescriptors.alive;
+      const hpState = stateDescriptors.hp;
+      if (!aliveState || !Object.prototype.hasOwnProperty.call(aliveState, 'value')
+          || !aliveState.enumerable || aliveState.value !== 'boolean_true'
+          || !hpState || !Object.prototype.hasOwnProperty.call(hpState, 'value')
+          || !hpState.enumerable || hpState.value !== 'number_positive') return null;
+      return { id: id.value, side: side.value };
+    }
+
+    const applier = liveProviderArrayFind(roster, unit => {
+      const identity = inspectLiveSourceUnit(unit);
+      return identity !== null && identity.id === applierId;
+    });
+    const applierIdentity = inspectLiveSourceUnit(applier);
+    const recipientIdentity = inspectLiveSourceUnit(recipient);
+    if (!applierIdentity || !recipientIdentity
+        || applierIdentity.id === recipientIdentity.id
+        || applierIdentity.side === recipientIdentity.side
+        || recipientIdentity.id !== LIVE_EMPTY_STRING(unitId)) {
+      throw new TypeError('Elemental Dominion paired effects require distinct, source-living opposing applier and recipient units');
+    }
+    return;
+  }
   if (length !== 1 || arrayKeys.length !== 2
       || !arrayKeys.includes('0') || !arrayKeys.includes('length')) {
     throw new TypeError('Judgment Seal effects alternative must contain at most one dense effect row');
