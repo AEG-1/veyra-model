@@ -4048,7 +4048,10 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scenarioForConsumer = freezeHypothesisGraph({
       scenarioId: LIVE_EMPTY_STRING(scenario.scenarioId),
       hypothesisTrace: clone(scenario.hypothesisTrace || []),
-      hypothesisOnly: true
+      hypothesisOnly: true,
+      ...(scenario.manaShieldResidualExpiryPolicy !== undefined ? {
+        manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy
+      } : {})
     });
     liveProviderWeakMapSet(trustedScenarioAegisOverkillPolicy,
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, scenario));
