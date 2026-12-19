@@ -276,14 +276,15 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
 // End-to-end R824 rollout integration: the compound descriptor is scheduled
 // beside an R376 control over the same two opponent-state worlds. The enemy
 // Assassin's canonical Venom Rend response has three current ally targets;
-// the root is poisoned and has the largest Poison-conditioned max-HP rider.
+// ROOT and LOW_HP are both poisoned; ROOT wins the canonical max-HP rank within
+// that Poison subset. FRONT stays unpoisoned as the low-HP R376 baseline control.
 // Only the compound policy should select that root. All four cells must issue
 // complete simulator continuation receipts.
 {
   const ROOT_ID = 'r824-r395-owner-root';
   const ENEMY_ID = 'r824-r395-assassin-responder';
   const FRONT_ID = 'r824-r395-front-unpoisoned';
-  const LOW_HP_ID = 'r824-r395-low-hp-unpoisoned';
+  const LOW_HP_ID = 'r824-r395-low-hp-poisoned';
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R395 compound target-value world; not observed opponent behavior or source-backed legality evidence';
 
@@ -342,9 +343,11 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
         hp: 10000, attackCore: 100
       })
     ];
-    const poisonedRoot = initialState.find(unit => String(unit.id) === ROOT_ID);
-    poisonedRoot.poisonTurns = 3;
-    poisonedRoot.poisoned = true;
+    for (const poisonedId of [ROOT_ID, LOW_HP_ID]) {
+      const candidate = initialState.find(unit => String(unit.id) === poisonedId);
+      candidate.poisonTurns = 3;
+      candidate.poisoned = true;
+    }
     return {
       scenarioId,
       sourceMatchId: 'synthetic-' + scenarioId,
@@ -596,11 +599,17 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
     const expectedTarget = expectedPolicy === descriptor ? ROOT_ID : FRONT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
       'the R395 rollout must compose Poison and maxHP rider targeting; matched R376 retains the low-HP control');
-    if (expectedTarget === ROOT_ID) {
-      const before = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
-      assert.ok(before && before.poisonTurns > 0 && before.poisoned === true,
-        'the compound target choice must be supported by same-world, same-decision public Poison state');
-    }
+    const beforeRoot = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
+    const beforeLowHp = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === LOW_HP_ID);
+    const beforeFront = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === FRONT_ID);
+    assert.ok(beforeRoot && beforeRoot.poisonTurns > 0 && beforeRoot.poisoned === true,
+      'ROOT must be Poisoned in the same-world, same-decision public state');
+    assert.ok(beforeLowHp && beforeLowHp.poisonTurns > 0 && beforeLowHp.poisoned === true,
+      'LOW_HP must also be Poisoned so R395 must apply the max-HP rank within the subset');
+    assert.ok(beforeFront && !(beforeFront.poisonTurns > 0) && beforeFront.poisoned !== true,
+      'FRONT remains unpoisoned as the low-HP matched R376 control');
+    assert.ok(beforeRoot.maxHP > beforeLowHp.maxHP,
+      'ROOT must have greater current maxHP than the other Poisoned legal target');
     const outcome = cell.candidateOutcomes[0];
     assert.equal(outcome.candidateHandle, 'candidate:0');
     assert.equal(outcome.complete, true);
