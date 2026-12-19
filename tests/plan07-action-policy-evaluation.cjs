@@ -4124,7 +4124,7 @@ try {
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-    'veyra.owner_private_action_features.r244.v6');
+    'veyra.owner_private_action_features.r244.v7');
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 416);
