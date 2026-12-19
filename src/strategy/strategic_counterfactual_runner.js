@@ -1297,7 +1297,7 @@ function validateOptionalOwnBooleanField(unit, index, field) {
 }
 
 function r824HasOwnUnitField(unit, index, field) {
-  const present = r824HasOwnUnitField(unit, index, field);
+  const present = R824_OBJECT_HAS_OWN(unit, field);
   assertR824ValidationIntrinsicsIntact(index, field);
   return present;
 }
