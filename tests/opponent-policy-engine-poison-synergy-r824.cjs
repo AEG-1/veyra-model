@@ -449,7 +449,7 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     configuration: { finalSentencePoisonedLifestealPreference: false }
   }), error => error?.code === 'R387_POLICY_CONFIGURATION_INVALID');
   assert.throws(() => Ensemble.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
-    id: 'r387-invalid-id',
+    id: 'r387 invalid id',
   }), error => error instanceof TypeError);
 
 }
