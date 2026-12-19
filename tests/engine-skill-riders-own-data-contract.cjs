@@ -340,6 +340,42 @@ function descriptorSnapshot(unit) {
     'the own-data Back Stab base must add to the Party AP aggregate');
 }
 
+// Penetration fields retain their established shield-ledger input
+// contract, but present values still must be primitive finite numbers.
+for (const [field, value] of [
+  ['armorPenBuff', '0.25'],
+  ['backStabPenetration', Number.NaN]
+]) {
+  const attacker = fighter({
+    id: 'invalid-' + field,
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'invalid-penetration-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  attacker[field] = value;
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: field === 'backStabPenetration' ? 'Back Stab' : 'Slash' },
+    eventKey: 'invalid-penetration-' + field,
+    rng: new api.triggers.RandomStream(55833),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === field
+    && error.reason === 'invalid_value');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    field + ' must fail before any participant or descriptor mutation');
+}
+
 // Back Stab's source-owned base is a separate input to the same
 // penetration scalar and must cross the same own-data boundary.
 {
@@ -375,8 +411,8 @@ function descriptorSnapshot(unit) {
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
-  }), error => error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
-    && error.role === 'attacker'
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
     && error.field === 'backStabPenetration'
     && error.reason === 'own_accessor');
   assert.equal(getterCalls, 0);
