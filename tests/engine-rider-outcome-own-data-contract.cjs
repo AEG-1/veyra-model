@@ -512,6 +512,8 @@ expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'Type
   onCall => function () { onCall(); return {}; });
 expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
   onCall => function () { onCall(); return {}; });
+expectIntrinsicPoisonRejection('Object.freeze', Object, 'freeze',
+  onCall => function (value) { onCall(); return value; });
 
 // The two Engine paths added to this branch deliberately freeze snapshots
 // after caller descriptor callbacks. Exercise those exact call sites: the
@@ -562,6 +564,9 @@ function expectCapturedFreezeAfterDescriptor(label, buildResult) {
 // per-record snapshot and the resulting list after reading event inputs.
 {
   expectCapturedFreezeAfterDescriptor('procConfig descriptor Proxy', (installPoison, countTrap) => {
+    // Warm the skill catalogue outside the poisoned interval; the assertions
+    // below isolate snapshotStatusProcConfig() and its post-callback freeze.
+    getSkill('Slash');
     let trapped = false;
     const proc = new Proxy({
       effect: 'poison',
@@ -590,6 +595,9 @@ function expectCapturedFreezeAfterDescriptor(label, buildResult) {
 // freeze but must not intercept the Engine's final snapshot operation.
 {
   expectCapturedFreezeAfterDescriptor('skill-riders descriptor Proxy', (installPoison, countTrap) => {
+    // The shared skill-book cache must already be populated so its initial
+    // data freeze does not mask the Engine snapshot freeze under test.
+    getSkill('Slash');
     let trapped = false;
     const riders = new Proxy({ bonusWhenBuffRemoved: 0.5 }, {
       getOwnPropertyDescriptor(target, key) {
