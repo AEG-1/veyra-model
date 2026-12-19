@@ -671,10 +671,14 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: true,
-      // The source-field list callback runs before rawCost is captured, so
-      // changing both values is rejected as a canonical skill-cost mismatch.
-      expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
-      expectedReason: 'canonical_skill_cost_mismatch',
+      // Native first checks its detached current-viewer identity binding, so
+      // the changed identity is the strongest earlier rejection even though
+      // the same callback also changes raw cost. StrategicPolicy rehydrates a
+      // detached scoring descriptor and independently rejects the raw cost
+      // at canonical comparison; the final cost-only case proves the later
+      // snapshot-confirmation path after capture.
+      expectedField: 'decisionSourceBinding',
+      expectedReason: 'current_viewer_identity_mismatch',
       expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
       expectedPolicyReason: 'canonical_skill_cost_mismatch'
     },
