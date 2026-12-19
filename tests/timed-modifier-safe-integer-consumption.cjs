@@ -1210,7 +1210,7 @@ for (const kind of ['mana', 'oath']) {
   assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
     error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
       && error.field === 'poisonTurns'
-      && error.reason === 'postcondition_mismatch');
+      && error.reason === 'rollback_failure');
   assert.equal(crossFieldMutation, true,
     'the phase-marker Proxy callback must run after the planned Poison decrement');
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
