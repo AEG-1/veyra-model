@@ -841,9 +841,14 @@ function validateNativeTokenReadinessEvidence({
   const hasTopLevelCurrentViewerIdentity = actionViewerIdentityDescriptor != null;
 
   if (actionViewerDescriptorDescriptor || sidecarProvided) {
+    // Bind the decision candidate's non-evidence identity and transaction
+    // inputs first. Do not require legalityEvidence in this initial snapshot:
+    // a missing evidence property must retain the explicit partial-binding
+    // diagnostic below whenever a top-level/sidecar current-viewer identity
+    // exists, rather than failing early as an ordinary missing own field.
     const actionFields = sidecarProvided
-      ? ['legalityEvidence', 'actorId', 'skill', 'tokenTransition']
-      : ['currentViewerSkillDescriptor', 'legalityEvidence', 'actorId', 'skill', 'tokenTransition'];
+      ? ['actorId', 'skill', 'tokenTransition']
+      : ['currentViewerSkillDescriptor', 'actorId', 'skill', 'tokenTransition'];
     const actionReadSet = captureOwnDataReadSet(action, actionFields, 'action');
     appendOwnArrayValues(descriptorReadSets, actionReadSet);
     if (!sidecarProvided
@@ -866,6 +871,16 @@ function validateNativeTokenReadinessEvidence({
   }
   if (legalityEvidenceDescriptor.enumerable !== true || !hasOwn(legalityEvidenceDescriptor, 'value')) {
     tokenReadinessFailure('legalityEvidence', 'not_own_enumerable_data');
+  }
+  // The own-data property check above establishes presence before this read
+  // set is captured. That preserves the partial-binding failure for absence,
+  // while still binding the evidence reference against later Proxy callbacks.
+  const legalityEvidencePropertyReadSet = captureOwnDataReadSet(
+    action, ['legalityEvidence'], 'action'
+  );
+  appendOwnArrayValues(descriptorReadSets, legalityEvidencePropertyReadSet);
+  if (legalityEvidencePropertyReadSet.values.legalityEvidence !== legalityEvidenceDescriptor.value) {
+    tokenReadinessFailure('legalityEvidence', 'source_changed_during_snapshot');
   }
   const legalityEvidence = legalityEvidenceDescriptor.value;
   if (legalityEvidence == null || typeof legalityEvidence !== 'object'
