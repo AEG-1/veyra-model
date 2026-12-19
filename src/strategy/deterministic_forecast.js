@@ -88,7 +88,10 @@ const FORECAST_SHARED_READ_SET_FIELDS = Object.freeze([
   'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
   'runeboundSlashLayer', 'radiantGuardShieldLayer', 'sacredOathShieldLayer',
   'radiantGuardSacredOathBundle', 'coGrantShieldBundle', 'manaShieldTurns',
-  'reviveShieldAmount', 'reviveShieldTurns', 'evadeChance', 'resource'
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
+const FORECAST_OPTIONAL_DEFENDER_READ_SET_FIELDS = Object.freeze([
+  'evadeChance', 'resource'
 ]);
 const MECHANIC_STATE_TYPES = Object.freeze({
   chaosMarks: 'nonnegative_safe_integer',
@@ -409,7 +412,14 @@ function captureForecastUnitReadSet(unit, label, requiredFields) {
       || FORECAST_REFLECT_APPLY(FORECAST_ARRAY_IS_ARRAY, FORECAST_GLOBAL_ARRAY, [unit])) {
     throw new FORECAST_GLOBAL_TYPE_ERROR(label + ' must be a combatant object');
   }
-  const groups = [requiredFields, REQUIRED_MECHANIC_STATE_FIELDS, FORECAST_SHARED_READ_SET_FIELDS];
+  const groups = label === 'defender'
+    ? [
+      requiredFields,
+      REQUIRED_MECHANIC_STATE_FIELDS,
+      FORECAST_SHARED_READ_SET_FIELDS,
+      FORECAST_OPTIONAL_DEFENDER_READ_SET_FIELDS
+    ]
+    : [requiredFields, REQUIRED_MECHANIC_STATE_FIELDS, FORECAST_SHARED_READ_SET_FIELDS];
   const descriptors = FORECAST_REFLECT_APPLY(
     FORECAST_OBJECT_CREATE, FORECAST_GLOBAL_OBJECT, [null]
   );
