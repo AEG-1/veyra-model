@@ -33,6 +33,7 @@ function makeCombatant({
   maxHP = hp,
   attackCore,
   attackEquipment = 0,
+  petAttackContribution = 0,
   defenseCore = 5
 }) {
   const unit = effects.makeCombatant({
@@ -56,7 +57,7 @@ function makeCombatant({
     evadeChance: 0,
     attackCore,
     attackEquipment,
-    petAttackContribution: 0,
+    petAttackContribution,
     defenseCore,
     defenseEquipment: 0,
     petDefenseContribution: 0,
@@ -98,8 +99,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       hp: position >= 4 ? 0 : position === 1 ? 140000 : 30000,
       maxHP: position === 5 ? 1000000 : position === 4 ? 250000
         : position === 1 ? 140000 : 100000,
-      attackCore: position === 1 ? 1000 : 1500,
-      attackEquipment: position === 1 ? reviverAttackEquipment : 0
+      attackCore: position === 1 ? 1000 : position === 4 ? 3000 : 1500,
+      attackEquipment: position === 1 ? reviverAttackEquipment : position === 4 ? 500 : 0,
+      petAttackContribution: position === 4 ? 500 : 0
     });
     if (position >= 4) {
       enemy.alive = false;
@@ -396,6 +398,14 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
     reviveTargetRule: 'highest_max_hp'
   }
 });
+const attackValueRevivePolicy = Ensemble.createR394ReviveAttackContributionPolicyDescriptor({
+  id: 'r824-opponent-cleric-revive-highest-declared-attack',
+  seed: 82473,
+  defaultProfile: {
+    rotationSlots: ['Revive', 'Power Slash'],
+    targetType: 'st_low'
+  }
+});
 const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-opponent-cleric-attack-response',
   version: 'r376-native-revive-response-v1',
@@ -406,7 +416,19 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   }
 });
 assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
-  'the Revive and attack response policies must have distinct immutable identities');
+  'the max-HP Revive and attack response policies must have distinct immutable identities');
+assert.notEqual(revivePolicy.configSha256, attackValueRevivePolicy.configSha256,
+  'the R394 declared-attack Revive policy must have a distinct immutable identity');
+assert.equal(attackValueRevivePolicy.version,
+  Ensemble.R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION);
+assert.notEqual(
+  scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackCore
+    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackEquipment
+    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).petAttackContribution,
+  scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackCore
+    + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackEquipment
+    + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
+  'the lower-maxHP fallen candidate deliberately has the greater declared attack-channel sum');
 
 const capturedRuns = [];
 const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
@@ -441,7 +463,7 @@ try {
       evidenceRef: 'fixture://r824-revive-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [revivePolicy, attackPolicy],
+    opponentPolicies: [revivePolicy, attackValueRevivePolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -452,21 +474,21 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 4,
-    maxCells: 4,
-    maxTotalBranches: 16
+    maxCells: 6,
+    maxTotalBranches: 24
   });
 } finally {
   runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
 }
 
 assert.deepEqual(evaluation.evaluation.coverage, {
-  expectedCellCount: 4,
-  completedCellCount: 4,
+  expectedCellCount: 6,
+  completedCellCount: 6,
   missingCellKeys: [],
   gridComplete: true
 }, 'R824 native Revive cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
-assert.equal(evaluation.evaluation.worldCells.length, 4);
-assert.equal(capturedRuns.length, 4);
+assert.equal(evaluation.evaluation.worldCells.length, 6);
+assert.equal(capturedRuns.length, 6);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === 3
     && cell.candidateOutcomes.every((row, index) =>
@@ -515,20 +537,26 @@ for (const cell of evaluation.evaluation.worldCells) {
         && event.actorId === REVIVER_ID
         && event.skill === 'Power Slash');
 
-    if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
+    if (cell.opponentPolicyIdentity.id === revivePolicy.id
+        || cell.opponentPolicyIdentity.id === attackValueRevivePolicy.id) {
+      const usesR394 = cell.opponentPolicyIdentity.id === attackValueRevivePolicy.id;
+      const expectedReviveTargetId = usesR394 ? LOWER_VALUE_FALLEN_ID : FALLEN_ID;
+      const otherFallenTargetId = usesR394 ? FALLEN_ID : LOWER_VALUE_FALLEN_ID;
       assert.ok(reviveEvent,
-        'the R376 highest-maxHP Revive profile must select a declared native support candidate when a dead same-side target exists');
-      assert.equal(reviveEvent.targetId, FALLEN_ID,
-        'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
+        'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
+      assert.equal(reviveEvent.targetId, expectedReviveTargetId,
+        usesR394
+          ? 'R394 must choose the lower-maxHP target with the greater declared attack-channel sum'
+          : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
-      const lowerValueRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
-        String(unit.id) === LOWER_VALUE_FALLEN_ID);
-      const lowerValueRecipientAfter = reviveEvent.stateAfterSnapshot.find(unit =>
-        String(unit.id) === LOWER_VALUE_FALLEN_ID);
-      assert.equal(lowerValueRecipientBefore.alive, false);
-      assert.equal(lowerValueRecipientBefore.hp, 0);
-      assert.equal(lowerValueRecipientAfter.alive, false);
-      assert.equal(lowerValueRecipientAfter.hp, 0,
+      const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
+        String(unit.id) === otherFallenTargetId);
+      const otherRecipientAfter = reviveEvent.stateAfterSnapshot.find(unit =>
+        String(unit.id) === otherFallenTargetId);
+      assert.equal(otherRecipientBefore.alive, false);
+      assert.equal(otherRecipientBefore.hp, 0);
+      assert.equal(otherRecipientAfter.alive, false);
+      assert.equal(otherRecipientAfter.hp, 0,
         'the non-selected fallen candidate must remain untouched by the Revive action');
       assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
       assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
@@ -536,7 +564,7 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(reviveEvent.reviveTransition.reviveShieldAmount,
         Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
       const revivedAfter = reviveEvent.stateAfterSnapshot.find(unit =>
-        String(unit.id) === FALLEN_ID);
+        String(unit.id) === expectedReviveTargetId);
       assert.equal(revivedAfter.alive, true);
       assert.equal(revivedAfter.hp, reviveEvent.reviveTransition.hpAfter);
       assert.equal(revivedAfter.reviveShieldAmount, reviveEvent.reviveTransition.reviveShieldAmount);
@@ -588,13 +616,13 @@ for (const cell of evaluation.evaluation.worldCells) {
       const revivedActorTurnStart = events.find((event, index) =>
         index > events.indexOf(reviveEvent)
           && event.type === 'owner_turn_start'
-          && event.actorId === FALLEN_ID);
+          && event.actorId === expectedReviveTargetId);
       assert.ok(revivedActorTurnStart,
         'the restored actor must reach its next unpassed owner-turn slot in the frozen initiative order');
       const revivedActorAction = events.find((event, index) =>
         index > events.indexOf(revivedActorTurnStart)
           && event.type === 'attack_action'
-          && event.actorId === FALLEN_ID);
+          && event.actorId === expectedReviveTargetId);
       assert.ok(revivedActorAction,
         'the restored actor must execute an attack at its next unpassed natural initiative slot: '
           + JSON.stringify(events.map((event, index) => ({
@@ -650,9 +678,9 @@ for (const cell of evaluation.evaluation.worldCells) {
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 12);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 12);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
+assert.equal(receipts.length, 18);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 18);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 18);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 // R376 applies its Taunt target preference only when the complete Engine
