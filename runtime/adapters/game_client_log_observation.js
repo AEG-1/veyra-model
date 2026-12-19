@@ -241,6 +241,9 @@ function projectDetailedLog(log, matchId) {
       actor: base.actor,
       target: base.target,
       effect: formula.effect ?? formula.curse ?? null,
+      tauntSkill: formula.effect === 'Taunt'
+        && (base.skill?.name === 'Taunt' || base.skill?.name === 'Rampage Howl')
+        ? base.skill.name : null,
       durationFullTurns: formula.duration_full_turns ?? formula.duration_turns ?? null,
       formula
     };
