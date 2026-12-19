@@ -1348,7 +1348,22 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     advanced_resource_max: classifySourceFieldState(meSource, 'advanced_resource_max'),
     advanced_resource_name: classifySourceFieldState(meSource, 'advanced_resource_name')
   });
+  const viewerUiResponseBinding = Object.freeze({
+    sourceEndpoint: 'pvp_battle_state.php',
+    responseScope: 'same_normalized_response_object',
+    matchId: matchIdentity.matchId,
+    turnNo: matchSource.turn_no == null ? null
+      : clientStateNumber(matchSource.turn_no, 'match.turn_no', { integer: true, min: 0 }),
+    lastLogId: payloadSource.last_log_id == null ? null
+      : clientStateNumber(payloadSource.last_log_id, 'last_log_id', { integer: true, min: 0 }),
+    actorBindingStatus: isViewerTurn && currentTurnUnit
+      ? 'verified_current_viewer_turn' : 'not_verified_current_viewer_turn',
+    actorUnitKey: isViewerTurn && currentTurnUnit ? currentTurnUnit.key : null,
+    actorSide: isViewerTurn && currentTurnUnit ? myBattleSide : null
+  });
   const uiResourceInputEvidence = Object.freeze({
+    schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
+    responseBinding: viewerUiResponseBinding,
     tokenBalance: Object.freeze({
       sourcePath: 'me.tokens',
       sourceState: meResourceSourceFieldStates.tokens,
@@ -1399,6 +1414,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     for (let targetIndex = 0; targetIndex < targetRows.length; targetIndex += 1) {
       const targetKey = targetRows[targetIndex];
       const clientInputEvidence = {
+        schema: uiResourceInputEvidence.schema,
+        responseBinding: uiResourceInputEvidence.responseBinding,
         tokenBalance: uiResourceInputEvidence.tokenBalance
       };
       if (isAttackPanel) {
