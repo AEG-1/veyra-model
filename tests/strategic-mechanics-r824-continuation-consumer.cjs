@@ -89,6 +89,55 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+// R244 raw pet-defense provenance is an optional own-data numeric field in
+// the R824 schema: absence remains distinct from an explicit zero, while
+// malformed, accessor-backed and inherited values are rejected without reads.
+{
+  const absent = structuredClone(baseScenario);
+  delete absent.initialState[0].petDefenseRaw;
+  assert.doesNotThrow(() => Runner.validateScenario(absent, 0),
+    'absence of optional raw pet-defense state remains valid');
+
+  const explicitZero = structuredClone(baseScenario);
+  explicitZero.initialState[0].petDefenseRaw = 0;
+  assert.doesNotThrow(() => Runner.validateScenario(explicitZero, 0),
+    'explicit own-data zero remains distinct from absent raw pet-defense state');
+
+  let getterCalls = 0;
+  const accessor = structuredClone(baseScenario);
+  Object.defineProperty(accessor.initialState[0], 'petDefenseRaw', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 0;
+    }
+  });
+  assert.throws(() => Runner.validateScenario(accessor, 0),
+    /petDefenseRaw must be an own enumerable nonnegative finite-number data property/,
+    'accessor-backed optional raw pet defense is rejected');
+  assert.equal(getterCalls, 0,
+    'optional pet-defense validation never invokes an accessor');
+
+  const inherited = structuredClone(baseScenario);
+  const inheritedUnit = inherited.initialState[0];
+  delete inheritedUnit.petDefenseRaw;
+  Object.setPrototypeOf(inheritedUnit, Object.create(Object.prototype, {
+    petDefenseRaw: { value: 0, enumerable: true, configurable: true }
+  }));
+  assert.throws(() => Runner.validateScenario(inherited, 0),
+    /petDefenseRaw must not be inherited/,
+    'inherited raw pet defense cannot satisfy an optional source channel');
+
+  for (const value of [NaN, -1, '0', null]) {
+    const malformed = structuredClone(baseScenario);
+    malformed.initialState[0].petDefenseRaw = value;
+    assert.throws(() => Runner.validateScenario(malformed, 0),
+      /petDefenseRaw must be an own enumerable nonnegative finite-number data property/,
+      'malformed optional raw pet-defense value is rejected: ' + String(value));
+  }
+}
+
 assert.equal(baseScenario.initialState.length, 10,
   'the R824 continuation fixture must retain the complete 5v5 roster');
 assert.ok(baseScenario.initialState.every(unit =>
