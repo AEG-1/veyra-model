@@ -2219,10 +2219,15 @@ function createNativeTurnLifecycle({
       'target_owned_dots'
     ];
     if (actor.alive !== true || !(actor.hp > 0)) {
+      // Owner-start death forfeits the action, but the scheduler moves on to
+      // the next actor. Finalize this turn now so recipient-owned clocks and
+      // the one-shot phase marker cannot leak into a later Revive re-entry.
+      const ownerTurnEnd = effects.advanceOwnerTurn(actor);
       return {
         skip: true, afterState: roster, events: ownerStartEvents,
-        skipReason: 'killed_by_owner_turn_dot', ownerTurnFinalized: false,
-        statusPhaseOrder: phaseOrder
+        skipReason: 'killed_by_owner_turn_dot', ownerTurnFinalized: true,
+        ownerTurnEnd,
+        statusPhaseOrder: [...phaseOrder, 'owner_turn_end']
       };
     }
 

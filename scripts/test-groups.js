@@ -16,6 +16,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/deep-equal-iterator-independent-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
     'tests/native-turn-support-shield-transaction-contract.cjs',
+    'tests/native-turn-dot-death-finalization-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
     'tests/poison-counter-own-data-contract.cjs',
     'tests/burn-counter-own-data-contract.cjs',
