@@ -428,7 +428,13 @@ assertMeteorTargetShieldAccessor({nested:true});
  assert.equal(events[0].errorCode,'STRATEGY_METEOR_TARGET_STATE_INVALID');
  assert.equal(events[0].field,'alive');
  assert.equal(events[0].reason,'post_drain_liveness_unverified');
+ assert.equal(events[0].actorId,queued.owner.id,
+  'the unresolved receipt retains the owner identity required by Native turn preparation');
  assert.equal(events[0].targetId,queued.target.id);
+ assert.equal(events[0].input,0);
+ assert.equal(events[0].blocked,0);
+ assert.equal(events[0].dealt,0);
+ assert.equal(events[0].ignored,true);
  assert.equal(queued.target.hp,originalHp,'unverified liveness must not apply delayed damage');
  assert.equal(aliveGetCalls,0,'post-drain resolution never falls back to ordinary alive reads');
  assert.equal(queued.owner.meteorQueue.length,0,'the consumed queue is drained exactly once');

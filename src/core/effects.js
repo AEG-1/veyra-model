@@ -5874,7 +5874,12 @@ function resolveMeteorAtTurnStart(owner, units) {
         source: 'Meteor Sigil',
         tag: 'delayed_explosion',
         status: 'unresolved_target_liveness',
+        actorId: EFFECTS_STRING_CONSTRUCTOR(owner.id),
         targetId: item.targetId,
+        input: 0,
+        blocked: 0,
+        dealt: 0,
+        ignored: true,
         errorCode: 'STRATEGY_METEOR_TARGET_STATE_INVALID',
         field: 'alive',
         reason: postDrainFailureReason
