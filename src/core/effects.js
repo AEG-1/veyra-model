@@ -10116,7 +10116,7 @@ function advanceOwnerTurn(unit) {
     manaShieldLayer: manaShieldLayerAfter,
     oathShieldExpired, reviveShieldExpired,
     oathShieldLayer: oathShieldLayerAfter,
-    burnActionPending: false,
+    burnActionPending: unit.burnActionPending,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
     dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
     partyArmorPenTurns: partyArmorPenTurnAfter.partyArmorPenTurns,
