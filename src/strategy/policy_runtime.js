@@ -622,9 +622,8 @@ function captureOwnerPrivateActionActor(observation) {
 }
 
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
-  // The v2 provider is deliberately opt-in. The internal base projection
-  // represents an unknown Engine maxHP with a zero placeholder plus its own
-  // scale-state one-hot; public R455 remains strict.
+  // The private provider may encode unknown Engine maxHP as explicit scale
+  // knownness. The public R455 builder below remains strict.
   const features = buildActionValueFeaturesInternal(observation, candidate, {
     allowUnknownMaxHpScale: true
   });
@@ -634,7 +633,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
 
   let engineScaleCategory = 'uninspectable';
   let engineMaxHp = null;
-  let sourceScaleCategory = 'uninspectable';
+  let sourceScaleCategory = 'missing';
   let sourceMaxHp = null;
   let profileState = 'missing';
   let profileProvenance = 'missing';
@@ -645,16 +644,16 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     const engineScaleField = publicField.status === 'data'
       ? policyReadOwnDataField(publicField.value, 'maxHP')
       : { status: publicField.status, value: undefined };
-    if (engineScaleField.status === 'data'
+    if (engineScaleField.status === 'missing') {
+      engineScaleCategory = 'missing';
+    } else if (engineScaleField.status === 'data' && engineScaleField.value === null) {
+      engineScaleCategory = 'null';
+    } else if (engineScaleField.status === 'data'
         && typeof engineScaleField.value === 'number'
         && POLICY_RUNTIME_INTRINSICS.numberIsFinite(engineScaleField.value)
         && engineScaleField.value > 0) {
       engineScaleCategory = 'known';
       engineMaxHp = engineScaleField.value;
-    } else if (engineScaleField.status === 'missing') {
-      engineScaleCategory = 'missing';
-    } else if (engineScaleField.status === 'data' && engineScaleField.value === null) {
-      engineScaleCategory = 'null';
     } else if (engineScaleField.status === 'data') {
       engineScaleCategory = 'malformed';
     } else {
@@ -683,13 +682,16 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         profileProvenance = provenanceField.value;
         channels = channelsField.value;
 
-        const sourceProfileEligible = profileProvenance === 'r244_same_response_declared'
+        const sourceProfileRequired = profileProvenance === 'r244_same_response_declared'
           || profileProvenance === 'source_field_state_projection';
-        if (!sourceProfileEligible) {
-          // An Engine-only projection must not read or inherit a source scale.
-          sourceScaleCategory = profileProvenance === 'engine_state_projection'
-            ? 'missing' : 'uninspectable';
+        if (!sourceProfileRequired) {
+          // Engine-only profiles do not expose or inherit a source scale.
+          sourceScaleCategory = profileProvenance === 'invalid_r244_profile_uninspectable'
+              || profileProvenance === 'source_ledger_uninspectable'
+            ? 'uninspectable' : 'missing';
         } else {
+          // Only source-backed projections read the response-bound hp_max
+          // proof. Engine-only rows must not execute or inherit this accessor.
           const scaleField = policyReadOwnDataField(profileField.value, 'maxHpScale');
           if (scaleField.status === 'missing') {
             sourceScaleCategory = 'missing';
@@ -698,17 +700,16 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
           } else if (scaleField.status === 'data'
               && typeof scaleField.value === 'object'
               && !runtimeArrayIsArray(scaleField.value)) {
-            const categoryField = policyReadOwnDataField(scaleField.value, 'stateCategory');
+            const scaleCategoryField = policyReadOwnDataField(scaleField.value, 'stateCategory');
             const scaleProvenanceField = policyReadOwnDataField(scaleField.value, 'provenance');
             const scaleValueField = policyReadOwnDataField(scaleField.value, 'value');
-            const proposedCategory = categoryField.status === 'data'
-              ? categoryField.value : null;
+            const proposedCategory = scaleCategoryField.status === 'data'
+              ? scaleCategoryField.value : null;
             const scaleProvenance = scaleProvenanceField.status === 'data'
               ? scaleProvenanceField.value : null;
             if (scaleProvenance !== profileProvenance
-                || !runtimeArrayIncludes([
-                  'known', 'missing', 'null', 'malformed', 'uninspectable'
-                ], proposedCategory)) {
+                || !runtimeArrayIncludes(['known', 'missing', 'null', 'malformed', 'uninspectable'],
+                  proposedCategory)) {
               sourceScaleCategory = 'uninspectable';
             } else if (proposedCategory === 'known') {
               if (scaleValueField.status === 'data'
@@ -722,9 +723,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
               }
             } else {
               sourceScaleCategory = proposedCategory;
-              if (scaleValueField.status !== 'missing') {
-                sourceScaleCategory = 'malformed';
-              }
+              if (scaleValueField.status !== 'missing') sourceScaleCategory = 'malformed';
             }
           } else {
             sourceScaleCategory = 'uninspectable';
@@ -760,7 +759,6 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   };
   const rootProvenanceClass = provenanceClass(profileProvenance);
   const allowedCategories = ['known', 'missing', 'null', 'malformed', 'uninspectable'];
-
   for (let index = 0;
       index < StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length;
       index += 1) {
@@ -780,10 +778,8 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         channelProvenanceClass = provenanceClass(proposedProvenance);
         const proposedCategory = categoryField.status === 'data' ? categoryField.value : null;
         if (proposedProvenance !== profileProvenance
-            || !runtimeArrayIncludes([
-              'r244', 'source_field_state', 'engine_state', 'invalid',
-              'uninspectable', 'missing'
-            ], channelProvenanceClass)
+            || !runtimeArrayIncludes(['r244', 'source_field_state', 'engine_state', 'invalid',
+              'uninspectable', 'missing'], channelProvenanceClass)
             || !runtimeArrayIncludes(allowedCategories, proposedCategory)) {
           category = 'uninspectable';
           channelProvenanceClass = 'invalid';
@@ -792,8 +788,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         }
         if (category === 'known') {
           if (valueField.status === 'data' && typeof valueField.value === 'number'
-              && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueField.value)
-              && valueField.value >= 0) {
+              && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueField.value) && valueField.value >= 0) {
             channelValue = valueField.value;
           } else {
             category = 'malformed';
@@ -804,16 +799,14 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
       }
     }
 
-    const sourceValue = category === 'known'
-        && sourceScaleCategory === 'known'
+    const sourceValue = category === 'known' && sourceScaleCategory === 'known'
         && (channelProvenanceClass === 'r244'
           || channelProvenanceClass === 'source_field_state')
       ? channelValue / sourceMaxHp : 0;
-    const engineValue = category === 'known'
-        && engineScaleCategory === 'known'
+    // Engine/simulator projections use only the independent Engine maxHP.
+    const engineValue = category === 'known' && engineScaleCategory === 'known'
         && channelProvenanceClass === 'engine_state'
       ? channelValue / engineMaxHp : 0;
-
     const prefix = 'actorPrivateR244_' + spec.engineField;
     features[prefix + 'SourceFractionOfMaxHP'] = sourceValue;
     features[prefix + 'EngineFractionOfMaxHP'] = engineValue;
@@ -825,8 +818,7 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     features[prefix + 'ProvenanceR244'] = channelProvenanceClass === 'r244' ? 1 : 0;
     features[prefix + 'ProvenanceSourceFieldState'] =
       channelProvenanceClass === 'source_field_state' ? 1 : 0;
-    features[prefix + 'ProvenanceEngineState'] =
-      channelProvenanceClass === 'engine_state' ? 1 : 0;
+    features[prefix + 'ProvenanceEngineState'] = channelProvenanceClass === 'engine_state' ? 1 : 0;
     features[prefix + 'ProvenanceInvalid'] = channelProvenanceClass === 'invalid' ? 1 : 0;
     features[prefix + 'ProvenanceUninspectable'] =
       channelProvenanceClass === 'uninspectable' ? 1 : 0;
@@ -841,17 +833,14 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_sourceMaxHpScaleMissing = sourceScaleCategory === 'missing' ? 1 : 0;
   features.actorPrivateR244_sourceMaxHpScaleNull = sourceScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_sourceMaxHpScaleMalformed = sourceScaleCategory === 'malformed' ? 1 : 0;
-  features.actorPrivateR244_sourceMaxHpScaleUninspectable =
-    sourceScaleCategory === 'uninspectable' ? 1 : 0;
+  features.actorPrivateR244_sourceMaxHpScaleUninspectable = sourceScaleCategory === 'uninspectable' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleKnown = engineScaleCategory === 'known' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMissing = engineScaleCategory === 'missing' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleNull = engineScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMalformed = engineScaleCategory === 'malformed' ? 1 : 0;
-  features.actorPrivateR244_engineMaxHpScaleUninspectable =
-    engineScaleCategory === 'uninspectable' ? 1 : 0;
+  features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
   return features;
 }
-
 function policyDefineDataField(record, field, value, enumerable = true) {
   POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.objectDefineProperty, Object, [record, field, {
