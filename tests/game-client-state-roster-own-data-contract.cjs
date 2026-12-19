@@ -2880,6 +2880,8 @@ function addCombatProfile(row, values = {}) {
   const knownMechanicState = {
     chaosMarks: 0,
     stunTurns: 0,
+    poisonTurns: 0,
+    poisoned: false,
     burnTurns: 0,
     burnDamagePenaltyActive: false,
     burnActionPending: true
