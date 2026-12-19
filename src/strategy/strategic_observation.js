@@ -629,6 +629,9 @@ const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
 const ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE = new ACTOR_OBSERVATION_WEAK_MAP();
 // Exact R244 normalized-response/current-viewer capability remains private across row cloning.
 const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
+// Sanitized internal-stage diagnostics for the private R244 capability transfer.
+// This WeakMap is not serialized into the observation and exposes no IDs/token.
+const ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -711,6 +714,20 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     );
     const profileBinding = inheritedProfileBinding
       || GameClientState.readNativeR244CurrentViewerProfileBinding(unit, profileDescriptor.value);
+    const bindingTrace = {
+      adapterCapabilityPresent: Boolean(profileBinding && profileBinding.sourceResponseIdentity),
+      safeUnitCapabilityPresent: Boolean(profileBinding && profileBinding.sourceResponseIdentity),
+      selectorActorIdentityMatches: null,
+      projectedUnitCapabilityPresent: false,
+      actorRowProfilePresent: false,
+      actorProfileProvenance: 'missing',
+      actorSourceSideMatchesBinding: false,
+      actorRowCapabilityPresent: false
+    };
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE,
+      [safeUnit, bindingTrace]
+    );
     if (profileBinding) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
@@ -877,6 +894,19 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
         [safeSource, sourceProfileBinding]
+      );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE,
+        [safeSource, {
+          adapterCapabilityPresent: true,
+          safeUnitCapabilityPresent: true,
+          selectorActorIdentityMatches: null,
+          projectedUnitCapabilityPresent: false,
+          actorRowProfilePresent: false,
+          actorProfileProvenance: 'missing',
+          actorSourceSideMatchesBinding: false,
+          actorRowCapabilityPresent: false
+        }]
       );
     }
   }
@@ -1465,6 +1495,15 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     const sourceRosterSide = ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
     );
+    const bindingTrace = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE, [unit]
+    );
+    if (bindingTrace) {
+      bindingTrace.actorRowProfilePresent = currentCombatProfile.status === 'data';
+      bindingTrace.actorProfileProvenance = output.actorPrivateProfile.provenance;
+      bindingTrace.actorSourceSideMatchesBinding = Boolean(responseBinding
+        && responseBinding.actorSide === sourceRosterSide);
+    }
     // The adapter validates the original profile object before this
     // snapshot. The actor-observable row intentionally contains a detached
     // own-data clone, which projectActorPrivateCombatProfile revalidates
@@ -1485,9 +1524,55 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
         ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE,
         [output, sourceRosterSide]
       );
+      if (bindingTrace) bindingTrace.actorRowCapabilityPresent = true;
+    }
+    if (bindingTrace) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE,
+        [output, bindingTrace]
+      );
     }
   }
   return output;
+}
+
+function getActorObservableR244ProfileBindingTransferDiagnostics(observation) {
+  const perspectiveField = actorObservationReadOwnDataField(observation, 'perspective');
+  const actorRefField = perspectiveField.status === 'data'
+    ? actorObservationReadOwnDataField(perspectiveField.value, 'actorRef')
+    : { status: perspectiveField.status, value: undefined };
+  const unitsField = actorObservationReadOwnDataField(observation, 'units');
+  if (actorRefField.status !== 'data' || typeof actorRefField.value !== 'string'
+      || unitsField.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(unitsField.value)) return null;
+  const lengthField = actorObservationReadOwnDataField(unitsField.value, 'length');
+  if (lengthField.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(lengthField.value)
+      || lengthField.value < 1 || lengthField.value > ACTOR_OBSERVATION_MAX_ROSTER_ROWS) return null;
+  let actorRow = null;
+  let matches = 0;
+  for (let index = 0; index < lengthField.value; index += 1) {
+    const rowField = actorObservationReadOwnDataField(unitsField.value, String(index));
+    if (rowField.status !== 'data' || !rowField.value || typeof rowField.value !== 'object') return null;
+    const refField = actorObservationReadOwnDataField(rowField.value, 'ref');
+    if (refField.status === 'data' && refField.value === actorRefField.value) {
+      actorRow = rowField.value;
+      matches += 1;
+    }
+  }
+  if (matches !== 1) return null;
+  const trace = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE, [actorRow]
+  );
+  return trace ? Object.freeze({
+    adapterCapabilityPresent: trace.adapterCapabilityPresent === true,
+    safeUnitCapabilityPresent: trace.safeUnitCapabilityPresent === true,
+    selectorActorIdentityMatches: trace.selectorActorIdentityMatches === true,
+    projectedUnitCapabilityPresent: trace.projectedUnitCapabilityPresent === true,
+    actorRowProfilePresent: trace.actorRowProfilePresent === true,
+    actorProfileProvenance: typeof trace.actorProfileProvenance === 'string'
+      ? trace.actorProfileProvenance : 'uninspectable',
+    actorSourceSideMatchesBinding: trace.actorSourceSideMatchesBinding === true,
+    actorRowCapabilityPresent: trace.actorRowCapabilityPresent === true
+  }) : null;
 }
 
 function getActorObservableR244ProfileBinding(observation) {
@@ -1977,9 +2062,22 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
     const r244ProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
       ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [safeSourceUnit]
     );
-    if (r244ProfileBinding
-        && String(safeSourceUnit.id) === String(actorId)
-        && r244ProfileBinding.actorId === String(actorId)) {
+    const bindingTrace = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE, [safeSourceUnit]
+    );
+    const selectorActorIdentityMatches = Boolean(r244ProfileBinding
+      && String(safeSourceUnit.id) === String(actorId)
+      && String(r244ProfileBinding.actorId) === String(actorId));
+    if (bindingTrace) {
+      bindingTrace.selectorActorIdentityMatches = selectorActorIdentityMatches;
+      bindingTrace.projectedUnitCapabilityPresent = selectorActorIdentityMatches
+        && Boolean(r244ProfileBinding.sourceResponseIdentity);
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE,
+        [projectedUnit, bindingTrace]
+      );
+    }
+    if (selectorActorIdentityMatches) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
         [projectedUnit, r244ProfileBinding]
@@ -2295,6 +2393,7 @@ module.exports = {
   R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS,
   PUBLIC_EVENT_FIELDS,
   getActorObservableR244ProfileBinding,
+  getActorObservableR244ProfileBindingTransferDiagnostics,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
