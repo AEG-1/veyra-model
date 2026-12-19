@@ -6,6 +6,7 @@
 const TEST_GROUPS = Object.freeze({
   mechanics: Object.freeze([
     'tests/shield-damage-formula-support.cjs',
+    'tests/engine-combat-stat-own-data-contract.cjs',
     'tests/retaliation-formula-support.cjs',
     'tests/keraunion-amount-helper-own-input-contract.cjs',
     'tests/cost-resource-formula-support.cjs',
