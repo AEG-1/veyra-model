@@ -3806,6 +3806,15 @@ assert.deepEqual(roster[1].effects, [],
   assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
     /exact atomic 0\.85\/1\.20 two-applier-action pair/,
     'both riders must share one applier-owned action clock');
+  const duplicateElementalDominionRows = structuredClone(elementalDominionDecisionGroup);
+  const duplicatedRow = duplicateElementalDominionRows.options[1].patches[0].value[0];
+  duplicateElementalDominionRows.options[1].patches[0].value[1] = duplicatedRow;
+  assert.throws(
+    () => buildElementalDominionDecision(duplicateElementalDominionRows),
+    /Elemental Dominion effects must contain two distinct row records/,
+    'the two atomic riders must originate from two distinct own-data row records'
+  );
+
   // Caller-owned effect rows may be Proxies too. A failing prototype or
   // descriptor trap must become a bounded validation failure rather than
   // escaping the decision consumer as a raw caller exception.
