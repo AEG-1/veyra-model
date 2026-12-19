@@ -8610,11 +8610,23 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     throw error;
   }
   if (!owner || !recipient) return { activated: false, reason: 'recipient_required' };
-  // Bind the identity used by the success receipt before any shield/cooldown
-  // writes. Never run a caller-owned id getter after the transition commits.
-  const recipientReceiptId = recipient.id;
-  if (!recipientReceiptId || !(recipient.maxHP > 0))
+  // Bind the success-receipt identity through an own-data descriptor.
+  // Do not invoke a caller-owned [[Get]] merely to identify the recipient.
+  let recipientIdDescriptor;
+  try {
+    recipientIdDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'id');
+  } catch (_identityReflectionError) {
     return { activated: false, reason: 'recipient_required' };
+  }
+  if (!recipientIdDescriptor || !effectsHasOwnProperty(recipientIdDescriptor, 'value')) {
+    return { activated: false, reason: 'recipient_required' };
+  }
+  const recipientReceiptId = recipientIdDescriptor.value;
+  if ((typeof recipientReceiptId !== 'string' && !(typeof recipientReceiptId === 'number'
+      && EFFECTS_NUMBER_IS_FINITE(recipientReceiptId)))
+      || !recipientReceiptId || !(recipient.maxHP > 0)) {
+    return { activated: false, reason: 'recipient_required' };
+  }
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
   if (owner.oathShieldCooldown > 0) return { activated: false, reason: 'cooldown' };
   // Absence preserves the historical defaults; explicit, inherited or accessor
