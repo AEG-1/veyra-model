@@ -4,6 +4,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const testObjectDefineProperty = Object.defineProperty;
+const testObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { getSkill } = global.__require('src/core/skill_rules.js');
 
@@ -55,6 +56,195 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
   assert.equal(readCount(), 0, label + ': accessors must never be invoked');
   assert.deepEqual([result.attacker, result.defender], result.before,
     label + ': rejection must occur before any exchange participant mutates');
+}
+
+// Ordinary Slash modifier evaluation must use descriptor-snapshotted effect
+// rows. A caller Proxy whose [[Get]] returns a different live effect list must
+// not change attacker, defender, outgoing, critical or damage-taken modifiers.
+{
+  const makePair = prefix => {
+    const attacker = fighter(prefix + '-attacker', 'ally');
+    const defender = fighter(prefix + '-defender', 'enemy');
+    attacker.effects = [{ key: 'attack_core', turns: 2, multiplier: 0.5 }];
+    defender.effects = [{ key: 'defense_core', turns: 2, multiplier: 0.75 }];
+    return { attacker, defender };
+  };
+  const plain = makePair('effects-modifier-plain');
+  const expected = api.engine.resolveAttack({
+    attacker: plain.attacker,
+    defender: plain.defender,
+    skill: { name: 'Slash' },
+    eventKey: 'effects-modifier-snapshot-control',
+    rng: new api.triggers.RandomStream(55491),
+    procConfig: [],
+    combatants: [plain.attacker, plain.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  const source = makePair('effects-modifier-proxy-read');
+  const originalAttackerRows = source.attacker.effects;
+  const originalDefenderRows = source.defender.effects;
+  const fakeAttackerEffect = { key: 'attack_core', turns: 2, multiplier: 4 };
+  const fakeDefenderEffect = { key: 'defense_core', turns: 2, multiplier: 0.1 };
+  let attackerEffectRowGetCalls = 0;
+  let defenderEffectRowGetCalls = 0;
+  const attackerEffects = new Proxy(originalAttackerRows, {
+    get(target, field, receiver) {
+      if (field === '0') {
+        attackerEffectRowGetCalls += 1;
+        return fakeAttackerEffect;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const defenderEffects = new Proxy(originalDefenderRows, {
+    get(target, field, receiver) {
+      if (field === '0') {
+        defenderEffectRowGetCalls += 1;
+        return fakeDefenderEffect;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  // Keep the Engine-owned combatants themselves ordinary and cloneable. The
+  // adversarial surface is the nested caller-owned effect array, which the
+  // modifier snapshot must inspect only through own descriptors.
+  source.attacker.effects = attackerEffects;
+  source.defender.effects = defenderEffects;
+  const actual = api.engine.resolveAttack({
+    attacker: source.attacker,
+    defender: source.defender,
+    skill: { name: 'Slash' },
+    eventKey: 'effects-modifier-snapshot-proxy',
+    rng: new api.triggers.RandomStream(55491),
+    procConfig: [],
+    combatants: [source.attacker, source.defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  assert.equal(attackerEffectRowGetCalls, 0,
+    'ordinary attacker modifier evaluation never reads a caller effect row through [[Get]]');
+  assert.equal(defenderEffectRowGetCalls, 0,
+    'ordinary defender modifier evaluation never reads a caller effect row through [[Get]]');
+  assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
+    'attacker and defender modifiers come from the descriptor-backed effect rows rather than Proxy [[Get]] alternatives');
+  assert.equal(actual.damage.retaliation.dealt, expected.damage.retaliation.dealt,
+    'retaliation formula also consumes detached defender modifier rows');
+  assert.strictEqual(source.attacker.effects, attackerEffects,
+    'the caller-owned attacker effect array remains present on the original combatant');
+  assert.strictEqual(source.defender.effects, defenderEffects,
+    'the caller-owned defender effect array remains present on the original combatant');
+}
+}
+
+// A descriptor callback while copying ordinary Slash effect rows must not
+// poison Array#filter and then reach the shared Effects modifier helper.
+{
+  const attacker = fighter('effects-modifier-intrinsic-poison-attacker', 'ally');
+  const defender = fighter('effects-modifier-intrinsic-poison-defender', 'enemy');
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  const originalFilter = testObjectGetOwnPropertyDescriptor(Array.prototype, 'filter');
+  let effectRowDescriptorCalls = 0;
+  let poisonedFilterCalls = 0;
+  const effects = new Proxy([{ key: 'attack_core', turns: 2, multiplier: 0.5 }], {
+    getOwnPropertyDescriptor(target, field) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+      if (field === '0' && effectRowDescriptorCalls === 0) {
+        effectRowDescriptorCalls += 1;
+        testObjectDefineProperty(Array.prototype, 'filter', {
+          ...originalFilter,
+          value: function (...args) {
+            poisonedFilterCalls += 1;
+            return Reflect.apply(originalFilter.value, this, args);
+          }
+        });
+      }
+      return descriptor;
+    }
+  });
+  attacker.effects = effects;
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'effects-modifier-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55493),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    testObjectDefineProperty(Array.prototype, 'filter', originalFilter);
+  }
+  assert.ok(failure, 'an effect-row descriptor callback that poisons Array#filter must fail closed');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects');
+  assert.equal(failure.reason, 'intrinsic_mutation');
+  assert.equal(effectRowDescriptorCalls, 1,
+    'the callback must occur while the modifier snapshot copies the first effect row');
+  assert.equal(poisonedFilterCalls, 0,
+    'the poisoned Array#filter replacement must never run after the descriptor callback');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'the intrinsic-mutation rejection precedes all attack participant mutation');
+}
+
+// Accessor-backed modifier sources are rejected at the shared snapshot
+// boundary without invoking the getter or mutating either participant.
+{
+  const attacker = fighter('effects-modifier-accessor-attacker', 'ally');
+  const defender = fighter('effects-modifier-accessor-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let getterCalls = 0;
+  Object.defineProperty(attacker, 'effects', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('attacker effects getter must not execute');
+    }
+  });
+  const beforeWithAccessor = Object.getOwnPropertyDescriptor(attacker, 'effects');
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'effects-modifier-accessor',
+      rng: new api.triggers.RandomStream(55492),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'an accessor-backed modifier list must fail closed');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(getterCalls, 0, 'the modifier snapshot must never invoke effects accessors');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(attacker, 'effects'), beforeWithAccessor,
+    'the failed snapshot preserves the original accessor descriptor without invoking it');
+  assert.deepEqual(defender, before[1],
+    'the rejected modifier snapshot must leave the other participant unchanged');
 }
 
 {
@@ -1406,6 +1596,359 @@ function runFocusScalingAttackAfterPoisonedErrorPrototype(resourceNameFields) {
   assert.equal(attacker.resource, 75);
   assert.deepEqual(actualResult.damage, expected.result.damage,
     'both Focus crit channels must use the atomic 75-point meter, not stale attackerProbe.resource=50');
+}
+
+
+{
+  const attacker = fighter('intrinsic-poison-attacker', 'ally');
+  const defender = fighter('intrinsic-poison-defender', 'enemy');
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  let descriptorTrapCalls = 0;
+  let poisonedDefinePropertyCalls = 0;
+  const attackerProxy = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'id' && descriptorTrapCalls === 0) {
+        descriptorTrapCalls += 1;
+        testObjectDefineProperty(Object, 'defineProperty', {
+          value: function (...args) {
+            poisonedDefinePropertyCalls += 1;
+            return Reflect.apply(originalDefineProperty.value, Object, args);
+          },
+          enumerable: originalDefineProperty.enumerable,
+          writable: true,
+          configurable: originalDefineProperty.configurable
+        });
+      }
+      return descriptor;
+    }
+  });
+  const before = structuredClone([attacker, defender]);
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker: attackerProxy, defender, skill: { name: 'Slash' },
+      eventKey: 'attack-snapshot-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55482),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    testObjectDefineProperty(Object, 'defineProperty', originalDefineProperty);
+  }
+  assert.ok(thrown, 'an attacker Proxy that mutates Object.defineProperty must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.field, 'combatant');
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(poisonedDefinePropertyCalls, 0,
+    'combatant snapshot publication must use the captured Object.defineProperty');
+  assert.deepEqual([attacker, defender], before,
+    'intrinsic mutation rejection must happen before either combatant is mutated');
+}
+
+{
+  const attacker = fighter('effect-array-poison-attacker', 'ally');
+  const defender = fighter('effect-array-poison-defender', 'enemy');
+  const originalIndexZero = testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = testObjectGetOwnPropertyDescriptor(Array.prototype, 'length');
+  let descriptorTrapCalls = 0;
+  let inheritedSetterCalls = 0;
+  const effects = new Proxy([{ key: 'proof', turns: 1, multiplier: 1 }], {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0' && descriptorTrapCalls === 0) {
+        descriptorTrapCalls += 1;
+        testObjectDefineProperty(Array.prototype, '0', {
+          set() { inheritedSetterCalls += 1; },
+          enumerable: false,
+          configurable: true
+        });
+      }
+      return descriptor;
+    }
+  });
+  attacker.effects = effects;
+  let thrown = null;
+  try {
+    api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Runebound Slash' },
+      eventKey: 'attack-effect-array-intrinsic-poison',
+      rng: new api.triggers.RandomStream(55483),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLength);
+  }
+  assert.deepEqual(
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayLength,
+    'effect-array Proxy cleanup must restore the exact Array.prototype length descriptor'
+  );
+  assert.ok(thrown, 'an effect-array Proxy that mutates Array.prototype must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(thrown.reason, 'intrinsic_mutation');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(inheritedSetterCalls, 0,
+    'detached effect row publication must not invoke a poisoned inherited array-index setter');
+}
+
+
+
+function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
+  const attacker = fighter('aegis-row-intrinsic-poison-attacker-' + ledgerOwner, 'ally');
+  const defender = fighter('aegis-row-intrinsic-poison-defender-' + ledgerOwner, 'enemy');
+  const ownerUnit = ledgerOwner === 'attacker' ? attacker : defender;
+  // Exercise the full attacker formula snapshot on both variants. An ordinary
+  // Warrior Slash does not include aegisProtections in ATTACKER_PROBE_FIELDS
+  // and would never reach the intended attacker/defender ledger boundary.
+  Object.assign(attacker, {
+    class: 'Magic Knight',
+    advancedResourceName: 'Runic Energy',
+    resource: 100,
+    resourceMax: 100
+  });
+  const originalIndexZero =
+    testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength =
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length');
+  let sourceDescriptorReads = 0;
+  let inheritedSetterCalls = 0;
+  const poisonedIndexZeroSetter = function () {
+    inheritedSetterCalls += 1;
+  };
+  const sourceRow = new Proxy({
+    protectorId: 'aegis-row-intrinsic-poison-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'source') {
+        sourceDescriptorReads += 1;
+        // The canonical ledger validator reads this once; the subsequent
+        // detached attack snapshot reads it again. Poison the inherited
+        // array-index setter during the latter caller-controlled callback.
+        if (sourceDescriptorReads === 2) {
+          testObjectDefineProperty(Array.prototype, '0', {
+            set: poisonedIndexZeroSetter,
+            enumerable: false,
+            configurable: true
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  ownerUnit.aegisProtections = [sourceRow];
+  assert.equal(sourceDescriptorReads, 0,
+    ledgerOwner + ': fixture setup must not invoke the caller-owned Aegis row descriptor trap');
+  const before = {
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  };
+  let thrown = null;
+  let indexZeroDescriptorAtFailure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Runebound Slash' },
+      eventKey: 'attack-aegis-row-intrinsic-poison-' + ledgerOwner,
+      rng: new api.triggers.RandomStream(55484),
+      procConfig: [], combatants: [attacker, defender],
+      resourceTransition: null, riderOutcomes: {}
+    });
+  } catch (error) {
+    thrown = error;
+    indexZeroDescriptorAtFailure =
+      testObjectGetOwnPropertyDescriptor(Array.prototype, '0');
+  } finally {
+    if (originalIndexZero) testObjectDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLength);
+  }
+  assert.deepEqual(
+    testObjectGetOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayLength,
+    ledgerOwner + ': Aegis Proxy cleanup must restore the exact Array.prototype length descriptor'
+  );
+
+  // Assert the typed integrity boundary first. If another preflight rejects
+  // before the Proxy callback, its actual code/field/stack remains visible
+  // instead of being hidden by a secondary zero-callback assertion.
+  assert.ok(thrown,
+    ledgerOwner + ': an Aegis row Proxy that mutates Array.prototype must be rejected');
+  assert.equal(thrown.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    ledgerOwner + ': rejection must use the Aegis snapshot integrity code; stack: '
+      + String(thrown.stack));
+  assert.equal(thrown.field, 'aegisProtections',
+    ledgerOwner + ': mutation must reject at the Aegis row boundary; stack: '
+      + String(thrown.stack) + '; integrityDetail='
+      + String(thrown.integrityDetail) + '; sourceDescriptorReads='
+      + String(sourceDescriptorReads) + '; inheritedSetterCalls='
+      + String(inheritedSetterCalls) + '; poisonedDescriptorObserved='
+      + String(indexZeroDescriptorAtFailure?.set === poisonedIndexZeroSetter));
+  assert.equal(thrown.reason, 'intrinsic_mutation',
+    ledgerOwner + ': rejection must identify the poisoned intrinsic; stack: '
+      + String(thrown.stack));
+
+  assert.equal(sourceDescriptorReads, 2,
+    ledgerOwner + ': the intended caller Proxy callback must execute twice; reads='
+      + String(sourceDescriptorReads) + '; inheritedSetterCalls=' + String(inheritedSetterCalls)
+      + '; thrown=' + String(thrown && thrown.stack));
+  assert.equal(indexZeroDescriptorAtFailure?.set, poisonedIndexZeroSetter,
+    ledgerOwner + ': the test must observe its exact poisoned Array.prototype[0] setter at failure');
+  assert.equal(inheritedSetterCalls, 0,
+    ledgerOwner + ': Aegis row snapshot publication must bypass the inherited index setter');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield,
+    resource: attacker.resource, tokens: attacker.tokens,
+    defenderHp: defender.hp, defenderShield: defender.shield
+  }, before, ledgerOwner + ': integrity rejection must happen before either combatant mutates');
+  assert.strictEqual(ownerUnit.aegisProtections[0], sourceRow,
+    ledgerOwner + ': the caller-owned Aegis ledger row must remain installed and unmodified');
+}
+
+assertAegisRowSnapshotIntrinsicMutation('attacker');
+assertAegisRowSnapshotIntrinsicMutation('defender');
+
+// Caller-owned Aegis combatants must be fully detached from own-data
+// descriptors before the generic clone. A sibling getter can otherwise run
+// after the focused Aegis preflight and mutate the ledger the preview consumes.
+{
+  const attacker = { ...fighter('aegis-sibling-accessor-attacker', 'ally') };
+  const defender = fighter('aegis-sibling-accessor-defender', 'enemy');
+  delete attacker.aegisProtections;
+  attacker.aegisProtections = [{
+    protectorId: 'aegis-sibling-accessor-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }];
+  const originalLedger = structuredClone(attacker.aegisProtections);
+  let getterCalls = 0;
+  // Rebuild the property after the accessor so structuredClone on the old
+  // implementation would reach the getter before serializing the ledger.
+  const ledger = attacker.aegisProtections;
+  delete attacker.aegisProtections;
+  Object.defineProperty(attacker, 'snapshotMutation', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      ledger[0].actionsRemaining = 0;
+      return true;
+    }
+  });
+  Object.defineProperty(attacker, 'aegisProtections', {
+    value: ledger, enumerable: true, writable: true, configurable: true
+  });
+
+  const beforeParticipants = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'aegis-sibling-accessor-mutation',
+      rng: new api.triggers.RandomStream(55485),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'caller-owned accessor fields must reject before generic cloning');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(getterCalls, 0,
+    'a sibling getter must not run after the Aegis ledger has been snapshotted');
+  assert.deepEqual(attacker.aegisProtections, originalLedger,
+    'the caller-owned Aegis ledger must remain unchanged by preview construction');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, beforeParticipants, 'rejected snapshot construction must precede combatant mutation');
+}
+
+// The bounded recursive snapshot must also reject nested getters. A
+// descriptor-clean top-level field is not permission for structuredClone to
+// execute an accessor several levels inside its value.
+{
+  const attacker = { ...fighter('aegis-nested-accessor-attacker', 'ally') };
+  attacker.aegisProtections = [{
+    protectorId: 'aegis-nested-accessor-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: null
+  }];
+  const defender = fighter('aegis-nested-accessor-defender', 'enemy');
+  let nestedGetterCalls = 0;
+  const nested = { ordinary: true };
+  Object.defineProperty(nested, 'privateNestedValue', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedGetterCalls += 1;
+      attacker.aegisProtections[0].actionsRemaining = 0;
+      return 'must-not-be-read';
+    }
+  });
+  attacker.nestedEvidence = nested;
+  const originalLedger = structuredClone(attacker.aegisProtections);
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'aegis-nested-accessor-mutation',
+      rng: new api.triggers.RandomStream(55486),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'nested caller-owned accessors must reject before generic cloning');
+  assert.equal(failure.code, 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
+  assert.equal(failure.reason, 'accessor');
+  assert.equal(nestedGetterCalls, 0,
+    'the bounded graph snapshot must reject without invoking nested caller getters');
+  assert.deepEqual(attacker.aegisProtections, originalLedger,
+    'nested getter rejection must preserve the caller-owned Aegis ledger');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'nested getter rejection must precede combatant mutation');
 }
 
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
