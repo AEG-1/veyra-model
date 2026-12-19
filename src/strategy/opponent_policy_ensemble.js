@@ -3455,7 +3455,12 @@ function createCandidateContinuationReceipt({
       evidenceRef: world.evidenceRef,
       evidenceSha256: world.evidenceSha256,
       beliefProviderIdentity: clone(world.beliefProviderIdentity),
-      scenarioMaterializationIdentity: clone(provenance.scenarioMaterializationIdentity)
+      scenarioMaterializationIdentity: clone(provenance.scenarioMaterializationIdentity),
+      // The scenario digest includes synthetic randomSeed and all materialized
+      // scenario inputs. Retain it in the simulator-issued receipt so paired
+      // policy outcomes cannot silently compare different seed instances that
+      // happen to share the same initial roster digest.
+      scenarioSha256: requiredDigest(provenance.scenarioSha256, 'sourceWorldIdentity.scenarioSha256')
     },
     opponentPolicyIdentity: {
       id: policy.id,
