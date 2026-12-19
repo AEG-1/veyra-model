@@ -376,6 +376,56 @@ for (const [field, value] of [
     field + ' must fail before any participant or descriptor mutation');
 }
 
+// The same-realm Number.isFinite method is mutable. Penetration inputs
+// must still reject infinities under the captured Engine predicate, while
+// preserving their established shield-ledger error contract.
+{
+  const attacker = fighter({
+    id: 'poisoned-number-is-finite-armor-penetration',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'poisoned-number-is-finite-armor-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  attacker.armorPenBuff = Number.POSITIVE_INFINITY;
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  const originalFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  let failure;
+  try {
+    Object.defineProperty(Number, 'isFinite', {
+      ...originalFinite,
+      value: () => true
+    });
+    try {
+      api.engine.resolveAttack({
+        attacker,
+        defender,
+        skill: { name: 'Slash' },
+        eventKey: 'poisoned-number-is-finite-armor-penetration',
+        rng: new api.triggers.RandomStream(55836),
+        combatants: [attacker, defender],
+        procConfig: [],
+        riderOutcomes: {},
+        resourceTransition: null
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Number, 'isFinite', originalFinite);
+  }
+  assert.ok(failure, 'poisoned Number.isFinite must not admit infinite armorPenBuff');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.unitId, attacker.id);
+  assert.equal(failure.field, 'armorPenBuff');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'invalid penetration must not mutate either combatant');
+}
+
 // Back Stab's source-owned base is a separate input to the same
 // penetration scalar and must cross the same own-data boundary.
 {
