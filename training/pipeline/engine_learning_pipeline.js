@@ -14,7 +14,6 @@ const DecisionBenchmark = __require('training/evaluation/strategic_decision_benc
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const HybridPolicy = __require('training/opponents/engine_hybrid_policy_r377.js');
 const Counterfactual = __require('src/strategy/strategic_counterfactual_runner.js');
-const PolicyRuntime = __require('src/strategy/policy_runtime.js');
 
 function fail(message, code = 'ENGINE_LEARNING_PIPELINE_INVALID', details = null) {
   const error = new Error(message);
@@ -2304,7 +2303,7 @@ function runEngineLearningPipeline({
   baselinePolicy = null,
   opponentPolicies = [],
   decisionBaselinePolicies = [],
-  actionFeatureProvider = null,
+  actionFeatureProvider,
   actionFeatureNames = null,
   actionFeatureProviderId = null,
   actionFeatureProviderConfigSha256 = null,
@@ -2326,17 +2325,6 @@ function runEngineLearningPipeline({
   if (typeof legalActionsProvider !== 'function') fail('legalActionsProvider is required');
   text(legalActionProviderId, 'legalActionProviderId');
   const legalActionProviderConfigHash = digest(legalActionProviderConfigSha256, 'legalActionProviderConfigSha256');
-  if (actionFeatureProvider == null) {
-    actionFeatureProvider = PolicyRuntime.buildOwnerPrivateActionValueFeatures;
-    actionFeatureNames = actionFeatureNames == null
-      ? PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES : actionFeatureNames;
-    actionFeatureProviderId = actionFeatureProviderId || 'veyra-r244-owner-private-action-features';
-    actionFeatureProviderConfigSha256 = actionFeatureProviderConfigSha256
-      || Learning.digest({
-        schema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-        featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
-      });
-  }
   if (typeof actionFeatureProvider !== 'function') fail('actionFeatureProvider is required');
   if (typeof wprFeatureProvider !== 'function') fail('wprFeatureProvider must be a function');
   const actionFeatureBinding = actionFeatureProviderId && actionFeatureProviderConfigSha256
@@ -3462,15 +3450,6 @@ function createEngineLearningPortfolioRuntimeFromArtifact(artifact, mode, {
   includeWpr = true
 } = {}) {
   validateEngineLearningPortfolioArtifact(artifact);
-  if (actionFeatureProvider == null) actionFeatureProvider = PolicyRuntime.buildOwnerPrivateActionValueFeatures;
-  if (actionFeatureProvider === PolicyRuntime.buildOwnerPrivateActionValueFeatures) {
-    actionFeatureProviderId = actionFeatureProviderId || 'veyra-r244-owner-private-action-features';
-    actionFeatureProviderConfigSha256 = actionFeatureProviderConfigSha256
-      || Learning.digest({
-        schema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
-        featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
-      });
-  }
   if (!SUPPORTED_PORTFOLIO_MODES.includes(mode)) {
     fail('runtime mode must be 1v1 or 5v5', 'SELFPLAY_MODE_PORTFOLIO_RUNTIME_MODE_INVALID', { mode });
   }
