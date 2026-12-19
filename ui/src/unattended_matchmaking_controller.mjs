@@ -330,9 +330,25 @@ export function createUnattendedMatchmakingController({
   function readAdapterResult(value, { requireMatchId = false } = {}) {
     const resultStatus = ownData(value, 'status');
     if (typeof resultStatus !== 'string' || !isAdapterStatus(resultStatus)) return null;
-    const rawMatchId = ownData(value, 'matchId');
-    const matchId = matchmakingIdIsValid(rawMatchId)
-      ? rawMatchId : null;
+    let matchIdField;
+    try {
+      const descriptor = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(value, 'matchId');
+      matchIdField = !descriptor
+        ? { present: false, valid: true, value: undefined }
+        : matchmakingHasOwn(descriptor, 'value')
+          ? { present: true, valid: true, value: descriptor.value }
+          : { present: true, valid: false, value: undefined };
+    } catch (_) {
+      matchIdField = { present: true, valid: false, value: undefined };
+    }
+    // An omitted/null echo is permitted for direct start acknowledgements.
+    // An explicitly present malformed ID or accessor is not omission: reject
+    // the adapter result rather than letting it masquerade as an unbound ack.
+    if (!matchIdField.valid
+        || (matchIdField.present && matchIdField.value != null
+          && !matchmakingIdIsValid(matchIdField.value))) return null;
+    const matchId = matchmakingIdIsValid(matchIdField.value)
+      ? matchIdField.value : null;
     if (requireMatchId && resultStatus === 'matched' && matchId === null) return null;
     return MATCHMAKING_OBJECT_FREEZE({ status: resultStatus, matchId });
   }
