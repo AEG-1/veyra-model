@@ -391,6 +391,18 @@ const ACTOR_PRIVATE_RUNTIME_FIELDS = Object.freeze([
   'armorPenBuff'
 ]);
 
+const R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA =
+  'veyra.actor_private_combat_profile_observation.r244.v1';
+const R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS = Object.freeze([
+  Object.freeze({ engineField: 'attackCore', sourceField: 'attack_core_effective' }),
+  Object.freeze({ engineField: 'attackEquipment', sourceField: 'equipment_attack' }),
+  Object.freeze({ engineField: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
+  Object.freeze({ engineField: 'defenseCore', sourceField: 'defense_core_effective' }),
+  Object.freeze({ engineField: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  Object.freeze({ engineField: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  Object.freeze({ engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+]);
+
 const PUBLIC_EVENT_FIELDS = Object.freeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
