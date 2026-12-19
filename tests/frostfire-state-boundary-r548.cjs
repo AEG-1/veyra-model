@@ -253,6 +253,54 @@ assert.equal(validExchange.defender.frostfireEffects.length,1);
 assert.equal(validExchange.defender.frostfireEffects[0].remainingDamage,100);
 assert.equal(validExchange.defender.frostfireEffects[0].turnsRemaining,2);
 
+// Frostfire is one recipient-owned active status, not one status per applier.
+// A later application from a different actor replaces the same active row.
+{
+  const exchange = makeStatusProcExchange();
+  const first = exchange.run([{
+    effect: 'frostfire', name: 'first-applier', chance: 1,
+    recipient: 'defender', totalDamage: 80, duration: 2
+  }]);
+  assert.equal(first.procs[0].applied.applied, true);
+  assert.equal(first.procs[0].applied.refreshed, false);
+  assert.equal(first.procs[0].applied.replacedActiveCount, 0);
+  assert.equal(exchange.defender.frostfireEffects.length, 1);
+  assert.equal(exchange.defender.frostfireEffects[0].remainingDamage, 80);
+
+  const secondAttacker = makeCombatant({
+    id: 'frostfire-proc-second-applier', side: 'ally',
+    maxHP: 10000000, hp: 10000000, shield: 0,
+    class: 'Archer', attackCore: 1600, attackEquipment: 320,
+    defenseCore: 500, defenseEquipment: 100,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0, resource: 0, resourceMax: 100,
+    advancedResourceName: 'Focus'
+  });
+  assert.notEqual(secondAttacker.id, exchange.attacker.id,
+    'the refresh must be issued by a distinct source actor');
+  const second = api.engine.resolveAttack({
+    attacker: secondAttacker,
+    defender: exchange.defender,
+    skill: { name: '__frostfire_proc_contract__' },
+    eventKey: 'frostfire-proc-preflight-second-applier',
+    rng: new api.triggers.RandomStream(54803),
+    procConfig: [{
+      effect: 'frostfire', name: 'second-applier-refresh', chance: 1,
+      recipient: 'defender', totalDamage: 120, duration: 3
+    }]
+  });
+  assert.equal(second.procs[0].applied.applied, true);
+  assert.equal(second.procs[0].applied.refreshed, true);
+  assert.equal(second.procs[0].applied.replacedActiveCount, 1);
+  assert.equal(second.procs[0].applied.activeEffects, 1);
+  assert.equal(exchange.defender.frostfireEffects.length, 1,
+    'cross-applier refresh must not create a second active recipient status');
+  assert.deepEqual(exchange.defender.frostfireEffects[0], {
+    remainingDamage: 120, turnsRemaining: 3, totalDamage: 120, turns: 3
+  }, 'the later applier refresh replaces the prior active damage/clock tuple');
+}
+
 // An explicit zero total remains a no-op rather than an invalid helper call.
 const zeroTotalExchange=makeStatusProcExchange();
 const zeroTotalResult=zeroTotalExchange.run([{
