@@ -9829,21 +9829,10 @@ function restoreOwnerTurnStatusDescriptors(
   dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause
 ) {
   let rollbackFailureField = null;
-  const originalDescriptors = [
-    ['tauntTurnsRemaining', tauntState.descriptors.tauntTurnsRemaining],
-    ['tauntSkipNextOwnerEnd', tauntState.descriptors.tauntSkipNextOwnerEnd],
-    ['tauntSource', tauntState.descriptors.tauntSource],
-    ['bleedStacks', bleedStatus.stacksDescriptor],
-    ['bleedTurns', bleedStatus.turnsDescriptor],
-    ['poisonTurns', poisonStatus.turnsDescriptor],
-    ['poisoned', poisonStatus.poisonedDescriptor],
-    ['burnTurns', burnStatus.descriptors.burnTurns],
-    ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
-    ['burnActionPending', burnStatus.descriptors.burnActionPending],
-    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
-    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor],
-    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
-  ];
+  const originalDescriptors = ownerTurnStatusDescriptorEntries(
+    tauntState, bleedStatus, poisonStatus, burnStatus,
+    dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
+  );
   const restore = (field, descriptor) => {
     try {
       if (descriptor === null) {
@@ -9892,6 +9881,81 @@ function restoreOwnerTurnStatusDescriptors(
     error.field = rollbackFailureField;
     error.cause = cause;
     throw error;
+  }
+}
+
+function ownerTurnStatusDescriptorFailure(field, reason = 'rollback_failure') {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Owner-turn status descriptors changed across a later lifecycle callback'
+  );
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  throw error;
+}
+
+function ownerTurnStatusDescriptorEntries(
+  tauntState, bleedStatus, poisonStatus, burnStatus,
+  dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
+) {
+  return [
+    ['tauntTurnsRemaining', tauntState.descriptors.tauntTurnsRemaining],
+    ['tauntSkipNextOwnerEnd', tauntState.descriptors.tauntSkipNextOwnerEnd],
+    ['tauntSource', tauntState.descriptors.tauntSource],
+    ['bleedStacks', bleedStatus.stacksDescriptor],
+    ['bleedTurns', bleedStatus.turnsDescriptor],
+    ['poisonTurns', poisonStatus.turnsDescriptor],
+    ['poisoned', poisonStatus.poisonedDescriptor],
+    ['burnTurns', burnStatus.descriptors.burnTurns],
+    ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
+    ['burnActionPending', burnStatus.descriptors.burnActionPending],
+    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
+    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor],
+    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
+  ];
+}
+
+function captureOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
+  const captured = [];
+  for (let index = 0; index < expectedEntries.length; index += 1) {
+    const field = expectedEntries[index][0];
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    } catch (_reflectionError) {
+      ownerTurnStatusDescriptorFailure(field);
+    }
+    if (descriptor && !effectsHasOwnProperty(descriptor, 'value')) {
+      ownerTurnStatusDescriptorFailure(field);
+    }
+    effectsAppendArrayValue(captured, [field, descriptor || null]);
+  }
+  // Descriptor traps can mutate earlier fields while the snapshot is taken.
+  // Verify the complete captured set twice after all callbacks have returned.
+  assertOwnerTurnStatusDescriptorEntries(unit, captured);
+  assertOwnerTurnStatusDescriptorEntries(unit, captured);
+  return captured;
+}
+
+function assertOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
+  for (let index = 0; index < expectedEntries.length; index += 1) {
+    const [field, expected] = expectedEntries[index];
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    } catch (_reflectionError) {
+      ownerTurnStatusDescriptorFailure(field);
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(actual, expected)) {
+      ownerTurnStatusDescriptorFailure(field);
+    }
   }
 }
 
@@ -10494,6 +10558,28 @@ function advanceOwnerTurn(unit) {
   }
   const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
     ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
+  const ownerTurnStatusBeforeDescriptors = ownerTurnStatusDescriptorEntries(
+    tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
+    dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState
+  );
+  let ownerTurnStatusAfterDescriptors = null;
+  const validateOwnerTurnStatusBefore = () =>
+    assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusBeforeDescriptors);
+  const validateOwnerTurnStatusAfter = () => {
+    if (!ownerTurnStatusAfterDescriptors) {
+      ownerTurnStatusDescriptorFailure('ownerTurnStatus', 'missing_after_snapshot');
+    }
+    assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusAfterDescriptors);
+  };
+  const validateOwnerTurnShieldAndStatusBefore = () => {
+    validateOwnerTurnShieldBefore();
+    validateOwnerTurnStatusBefore();
+  };
+  const validateOwnerTurnShieldAndStatusAfter = () => {
+    validateOwnerTurnShieldAfter();
+    validateOwnerTurnStatusAfter();
+  };
+
   let partyArmorPenTurnAfter = null;
   let recipientTimedEffectCommit = null;
   let ownerTurnShieldCommit = null;
@@ -10506,7 +10592,7 @@ function advanceOwnerTurn(unit) {
         () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
         miracleThreadHealCutAfter],
       ['ownerTurnShieldTransition', { descriptor: null, value: undefined }, null,
-        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAfter]
+        validateOwnerTurnShieldCurrent, undefined, validateOwnerTurnShieldAndStatusAfter]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10534,15 +10620,19 @@ function advanceOwnerTurn(unit) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
 
+    ownerTurnStatusAfterDescriptors = captureOwnerTurnStatusDescriptorEntries(
+      unit, ownerTurnStatusBeforeDescriptors
+    );
     ownerTurnShieldCommit = commitOwnerTurnShieldTransition(ownerTurnShieldPlan);
     ownerTurnShieldExpectedPhase = 'after';
+    validateOwnerTurnShieldAndStatusAfter();
 
     if (recipientTimedEffectPlan) {
       recipientTimedEffectCommit = commitTimedModifierPlans(
         [recipientTimedEffectPlan], {
           retainRollback: true,
-          additionalCommitValidation: validateOwnerTurnShieldAfter,
-          additionalRollbackValidation: validateOwnerTurnShieldBefore
+          additionalCommitValidation: validateOwnerTurnShieldAndStatusAfter,
+          additionalRollbackValidation: validateOwnerTurnShieldAndStatusBefore
         }
       );
     }
@@ -11049,17 +11139,6 @@ function commitTimedModifierPlans(plans, { retainRollback = false, additionalCom
             'rollback_source_changed',
             pass % 2 === 1
           );
-          if (!preconditionFailure && typeof additionalRollbackValidation === 'function') {
-            try {
-              additionalRollbackValidation();
-            } catch (cause) {
-              preconditionFailure = {
-                write: { unitIndex: 0, effectIndex: null, field: 'ownerTurnShield' },
-                reason: 'rollback_destination_changed',
-                cause
-              };
-            }
-          }
           if (preconditionFailure) break;
         }
         if (preconditionFailure) {
