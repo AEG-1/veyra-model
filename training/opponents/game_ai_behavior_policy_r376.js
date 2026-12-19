@@ -18,6 +18,7 @@
  */
 
 const { getSkill, skillBook } = __require('src/core/skill_rules.js');
+const { applySkillHeal } = __require('src/core/effects.js');
 const crypto = nativeRequire('crypto');
 
 const SKIP_DURATION_OWN_ACTIONS = Object.freeze({
@@ -41,6 +42,394 @@ const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
+const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
+
+// R391 evaluates caller-supplied selector input before applying its own-data
+// recipient read sets. Capture the intrinsic surface at module initialization
+// and detach the complete decision input before the maintained R376 selector
+// or any R391 policy helper can inspect it.
+const R391_INPUT_INTRINSICS = (() => {
+  const objectGetPrototypeOf = Object.getPrototypeOf;
+  const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const objectDefineProperty = Object.defineProperty;
+  const objectCreate = Object.create;
+  const objectIs = Object.is;
+  const reflectOwnKeys = Reflect.ownKeys;
+  const reflectApply = Reflect.apply;
+  const hasOwnProperty = Object.prototype.hasOwnProperty;
+  const arrayIsArray = Array.isArray;
+  const ArrayConstructor = Array;
+  const NumberConstructor = Number;
+  const numberIsSafeInteger = Number.isSafeInteger;
+  const ErrorConstructor = Error;
+  const TypeErrorConstructor = TypeError;
+  const objectPrototype = Object.prototype;
+  const arrayPrototype = Array.prototype;
+  const structuredClone = globalThis.structuredClone;
+
+  const arrayIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Array.prototype[Symbol.iterator], [], [])
+  );
+  const mapIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Map.prototype.entries, new Map(), [])
+  );
+  const setIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Set.prototype.values, new Set(), [])
+  );
+  const iteratorBasePrototype = objectGetPrototypeOf(arrayIteratorPrototype);
+
+  const prototypeTargets = [
+    objectPrototype, arrayPrototype, arrayIteratorPrototype,
+    Map.prototype, mapIteratorPrototype, Set.prototype, setIteratorPrototype,
+    iteratorBasePrototype, String.prototype, Number.prototype,
+    Boolean.prototype, Function.prototype, Date.prototype, RegExp.prototype,
+    Error.prototype, TypeError.prototype, RangeError.prototype, Promise.prototype
+  ];
+  const constructorTargets = [
+    Object, Array, Map, Set, String, Number, Boolean,
+    Function, Date, RegExp, Math, JSON, Reflect,
+    Error, TypeError, RangeError, Promise
+  ];
+  const globalNames = [
+    'Object', 'Array', 'Map', 'Set', 'String', 'Number', 'Boolean',
+    'Function', 'Date', 'RegExp', 'Math', 'JSON', 'Reflect',
+    'Error', 'TypeError', 'RangeError', 'Promise', 'structuredClone'
+  ];
+
+  function captureDescriptorSet(target) {
+    const keys = reflectOwnKeys(target);
+    const descriptors = new ArrayConstructor(keys.length);
+    for (let index = 0; index < keys.length; index += 1) {
+      objectDefineProperty(descriptors, '' + index, {
+        value: objectGetOwnPropertyDescriptor(target, keys[index]),
+        enumerable: true, configurable: true, writable: true
+      });
+    }
+    return { target, prototype: objectGetPrototypeOf(target), keys, descriptors };
+  }
+
+  const prototypeSnapshots = new ArrayConstructor(prototypeTargets.length);
+  for (let index = 0; index < prototypeTargets.length; index += 1) {
+    objectDefineProperty(prototypeSnapshots, '' + index, {
+      value: captureDescriptorSet(prototypeTargets[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  const constructorSnapshots = new ArrayConstructor(constructorTargets.length);
+  for (let index = 0; index < constructorTargets.length; index += 1) {
+    objectDefineProperty(constructorSnapshots, '' + index, {
+      value: captureDescriptorSet(constructorTargets[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  const globalDescriptors = new ArrayConstructor(globalNames.length);
+  for (let index = 0; index < globalNames.length; index += 1) {
+    objectDefineProperty(globalDescriptors, '' + index, {
+      value: objectGetOwnPropertyDescriptor(globalThis, globalNames[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  return {
+    objectGetPrototypeOf, objectGetOwnPropertyDescriptor, objectDefineProperty,
+    objectCreate, objectIs, reflectOwnKeys, reflectApply, hasOwnProperty,
+    arrayIsArray, ArrayConstructor, NumberConstructor, numberIsSafeInteger,
+    ErrorConstructor, TypeErrorConstructor, objectPrototype, arrayPrototype,
+    structuredClone,
+    prototypeSnapshots, constructorSnapshots, globalNames, globalDescriptors
+  };
+})();
+
+const R391_SNAPSHOT_FAILURE = Object.freeze({ r391SnapshotFailure: true });
+
+function r391HasOwn(value, key) {
+  return R391_INPUT_INTRINSICS.reflectApply(
+    R391_INPUT_INTRINSICS.hasOwnProperty, value, [key]
+  );
+}
+
+function r391Append(array, value) {
+  R391_INPUT_INTRINSICS.objectDefineProperty(array, '' + array.length, {
+    value, enumerable: true, configurable: true, writable: true
+  });
+  return array;
+}
+
+function r391SameDescriptor(current, expected) {
+  if (!current || !expected
+      || current.enumerable !== expected.enumerable
+      || current.configurable !== expected.configurable) return false;
+  const currentIsData = r391HasOwn(current, 'value');
+  const expectedIsData = r391HasOwn(expected, 'value');
+  if (currentIsData !== expectedIsData) return false;
+  if (currentIsData) {
+    return R391_INPUT_INTRINSICS.objectIs(current.value, expected.value)
+      && current.writable === expected.writable;
+  }
+  return current.get === expected.get && current.set === expected.set;
+}
+
+function r391DescriptorSetIntact(snapshot) {
+  if (R391_INPUT_INTRINSICS.objectGetPrototypeOf(snapshot.target) !== snapshot.prototype) {
+    return false;
+  }
+  const currentKeys = R391_INPUT_INTRINSICS.reflectOwnKeys(snapshot.target);
+  if (currentKeys.length !== snapshot.keys.length) return false;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    let found = false;
+    for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+      if (R391_INPUT_INTRINSICS.objectIs(currentKeys[currentIndex], snapshot.keys[index])) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+    const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      snapshot.target, snapshot.keys[index]
+    );
+    if (!r391SameDescriptor(current, snapshot.descriptors[index])) return false;
+  }
+  return true;
+}
+
+function r391InputIntrinsicsIntact() {
+  const groups = [
+    R391_INPUT_INTRINSICS.prototypeSnapshots,
+    R391_INPUT_INTRINSICS.constructorSnapshots
+  ];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const snapshots = groups[groupIndex];
+    for (let index = 0; index < snapshots.length; index += 1) {
+      if (!r391DescriptorSetIntact(snapshots[index])) return false;
+    }
+  }
+  for (let index = 0; index < R391_INPUT_INTRINSICS.globalNames.length; index += 1) {
+    const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      globalThis, R391_INPUT_INTRINSICS.globalNames[index]
+    );
+    if (!r391SameDescriptor(current, R391_INPUT_INTRINSICS.globalDescriptors[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function r391SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean'
+      || typeof value === 'number' || typeof value === 'bigint') return value;
+  if (typeof value !== 'object' || depth > 24 || budget.nodes >= 12000) {
+    return R391_SNAPSHOT_FAILURE;
+  }
+  for (let index = 0; index < ancestors.length; index += 1) {
+    if (ancestors[index] === value) return R391_SNAPSHOT_FAILURE;
+  }
+  budget.nodes += 1;
+
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = R391_INPUT_INTRINSICS.arrayIsArray(value);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(value);
+    keys = R391_INPUT_INTRINSICS.reflectOwnKeys(value);
+  } catch (_error) {
+    return R391_SNAPSHOT_FAILURE;
+  }
+
+  r391Append(ancestors, value);
+  let output;
+  const descriptors = new R391_INPUT_INTRINSICS.ArrayConstructor(keys.length);
+
+  if (isArray) {
+    if (prototype !== R391_INPUT_INTRINSICS.arrayPrototype) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+    } catch (_error) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    if (!lengthDescriptor || !r391HasOwn(lengthDescriptor, 'value')
+        || !R391_INPUT_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 10000
+        || keys.length !== lengthDescriptor.value + 1) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    const length = lengthDescriptor.value;
+    let hasLength = false;
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (key === 'length') {
+        hasLength = true;
+        R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + keyIndex, {
+          value: { key: 'length', descriptor: lengthDescriptor },
+          enumerable: true, configurable: true, writable: true
+        });
+        continue;
+      }
+      if (typeof key !== 'string' || !/^(?:0|[1-9]\d*)$/.test(key)
+          || R391_INPUT_INTRINSICS.NumberConstructor(key) >= length) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+    }
+    if (!hasLength) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    output = new R391_INPUT_INTRINSICS.ArrayConstructor(length);
+    for (let index = 0; index < length; index += 1) {
+      const key = '' + index;
+      let descriptor;
+      try {
+        descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+      } catch (_error) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      if (!descriptor || descriptor.enumerable !== true || !r391HasOwn(descriptor, 'value')) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + index, {
+        value: { key, descriptor },
+        enumerable: true, configurable: true, writable: true
+      });
+      const child = r391SnapshotOwnDataTree(
+        descriptor.value, readSet, ancestors, budget, depth + 1
+      );
+      if (child === R391_SNAPSHOT_FAILURE) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(output, key, {
+        value: child, enumerable: true, configurable: true, writable: true
+      });
+    }
+    r391Append(readSet, {
+      target: value, prototype, keys, descriptors, isArray: true
+    });
+  } else {
+    if (prototype !== R391_INPUT_INTRINSICS.objectPrototype && prototype !== null
+        || keys.length > 512) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    output = R391_INPUT_INTRINSICS.objectCreate(null);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (typeof key !== 'string') {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      let descriptor;
+      try {
+        descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+      } catch (_error) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      if (!descriptor || descriptor.enumerable !== true || !r391HasOwn(descriptor, 'value')) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + index, {
+        value: { key, descriptor },
+        enumerable: true, configurable: true, writable: true
+      });
+      const child = r391SnapshotOwnDataTree(
+        descriptor.value, readSet, ancestors, budget, depth + 1
+      );
+      if (child === R391_SNAPSHOT_FAILURE) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(output, key, {
+        value: child, enumerable: true, configurable: true, writable: true
+      });
+    }
+    r391Append(readSet, {
+      target: value, prototype, keys, descriptors, isArray: false
+    });
+  }
+
+  ancestors.length -= 1;
+  return output;
+}
+
+function r391ReadSetStillCurrent(readSet) {
+  for (let index = 0; index < readSet.length; index += 1) {
+    const entry = readSet[index];
+    try {
+      if (R391_INPUT_INTRINSICS.objectGetPrototypeOf(entry.target) !== entry.prototype) {
+        return false;
+      }
+      const keys = R391_INPUT_INTRINSICS.reflectOwnKeys(entry.target);
+      if (keys.length !== entry.keys.length) return false;
+      for (let keyIndex = 0; keyIndex < entry.keys.length; keyIndex += 1) {
+        if (!R391_INPUT_INTRINSICS.objectIs(keys[keyIndex], entry.keys[keyIndex])) return false;
+        const expected = entry.descriptors[keyIndex];
+        const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+          entry.target, expected.key
+        );
+        if (!r391SameDescriptor(current, expected.descriptor)) return false;
+      }
+    } catch (_error) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function r391SelectorInputInvalid() {
+  const error = new R391_INPUT_INTRINSICS.TypeErrorConstructor(
+    'R391 selector input must be a stable bounded plain own-data snapshot without Proxy objects'
+  );
+  R391_INPUT_INTRINSICS.objectDefineProperty(error, 'code', {
+    value: 'R391_SELECTOR_INPUT_INVALID',
+    enumerable: true, configurable: true, writable: true
+  });
+  return error;
+}
+
+function r391SnapshotSelectorInput(input) {
+  const readSet = new R391_INPUT_INTRINSICS.ArrayConstructor();
+  const snapshot = r391SnapshotOwnDataTree(input, readSet, [], { nodes: 0 }, 0);
+  if (snapshot === R391_SNAPSHOT_FAILURE
+      || !r391ReadSetStillCurrent(readSet)
+      || !r391InputIntrinsicsIntact()
+      || snapshot === null || typeof snapshot !== 'object'
+      || R391_INPUT_INTRINSICS.arrayIsArray(snapshot)) {
+    throw r391SelectorInputInvalid();
+  }
+
+  // A Proxy can mutate an already-visited descendant from a later parent
+  // descriptor callback during read-set verification. No finite ordering of
+  // descriptor rechecks can prove stability while arbitrary Proxy callbacks
+  // remain in the graph. The bounded own-data walk above rejects accessors,
+  // symbols, exotic prototypes, cycles and oversized input before this probe,
+  // so structuredClone cannot invoke caller getters here. The structured-clone
+  // algorithm rejects Proxy objects (including nested Proxies); run the
+  // captured intrinsic only after the descriptor walk has completed and fail
+  // closed when any Proxy is present. A successful probe makes the validated
+  // synchronous source graph callback-free for all subsequent reads.
+  try {
+    if (typeof R391_INPUT_INTRINSICS.structuredClone !== 'function') {
+      throw new R391_INPUT_INTRINSICS.TypeErrorConstructor('structuredClone unavailable');
+    }
+    R391_INPUT_INTRINSICS.structuredClone(input);
+  } catch (_proxyOrCloneError) {
+    throw r391SelectorInputInvalid();
+  }
+  if (!r391InputIntrinsicsIntact()) throw r391SelectorInputInvalid();
+  return snapshot;
+}
+
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -1067,7 +1456,7 @@ function makeActorProfile(profile = {}) {
   const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
-  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal'].includes(supportTargetRule)) {
+  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal', 'highest_applied_heal'].includes(supportTargetRule)) {
     const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
@@ -1149,7 +1538,8 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
 }
 function applySupportTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'heal'
-      || profile.supportTargetRule === 'first_legal') return selected;
+      || profile.supportTargetRule === 'first_legal'
+      || profile.supportTargetRule === 'highest_applied_heal') return selected;
   if (!['lowest_hp_fraction', 'highest_nominal_base_heal'].includes(profile.supportTargetRule)) {
     const error = new TypeError('unsupported support target rule in normalized actor profile');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
@@ -1275,6 +1665,273 @@ function applySupportTargetPreference(profile, input, selected) {
 // Native support targeting consumes allied public state. Detach the exact
 // scalar fields through own data descriptors so accessors, inherited values
 // and throwing proxies cannot execute caller code or masquerade as known HP.
+function appliedHealPolicyError(code, message, details = undefined) {
+  const error = new TypeError(message);
+  error.code = code;
+  if (details && typeof details === 'object') Object.assign(error, details);
+  return error;
+}
+function applyAppliedHealTargetPreference(profile, input, selected) {
+  if (!selected || String(selected.kind).toLowerCase() !== 'heal'
+      || profile.supportTargetRule !== 'highest_applied_heal') return selected;
+  const healRate = getSkill(selected.skill)?.healRate;
+  if (typeof healRate !== 'number' || !Number.isFinite(healRate) || healRate <= 0) {
+    throw appliedHealPolicyError('R391_HEAL_RATE_INVALID', 'R391 requires a positive canonical Heal rate');
+  }
+  const units = input?.observation?.units;
+  if (!Array.isArray(units)) throw appliedHealPolicyError(
+    'R391_HEAL_OBSERVATION_INVALID', 'R391 requires the actor-observable recipient roster');
+  const byRef = new Map();
+  const publicByRef = new Map();
+  const readSet = [];
+  for (const unit of units) {
+    if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
+      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+        'R391 requires unique structural recipient references');
+    }
+    byRef.set(unit.ref, unit);
+    if (unit.side === 'self') publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, readSet));
+  }
+  const confirm = () => confirmSupportRecipientPublicStateReadSet(readSet);
+  if (!confirm()) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+    'R391 recipient state changed during the roster snapshot');
+  const rows = input.candidates.filter(row => row?.skill === selected.skill
+    && String(row.kind).toLowerCase() === 'heal');
+  if (!rows.length) throw appliedHealPolicyError('R391_HEAL_CANDIDATES_MISSING',
+    'selected Heal action has no current legal support-target candidates');
+
+  let decisionMultiplier = null;
+  let unknownMiracleThreadCount = 0;
+  const unknownMiracleThreadIndexByTarget = new Map();
+  const candidates = rows.map(row => {
+    const getField = field => {
+      let descriptor;
+      try { descriptor = Object.getOwnPropertyDescriptor(row, field); }
+      catch (_error) { return undefined; }
+      return descriptor && descriptor.enumerable === true
+        && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? descriptor.value : undefined;
+    };
+    if (getField('outcomeStatus') === 'unresolved') {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_INCOMPLETE',
+        'R391 cannot rank a Heal candidate with unresolved applied-heal mechanics');
+    }
+    const multiplier = getField('healMultiplier');
+    if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier <= 0
+        || getField('healMultiplierComplete') !== true
+        || getField('healMultiplierStage') !== 'pre_poison') {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_INCOMPLETE',
+        'R391 requires a complete own-data positive pre_poison multiplier on every current Heal candidate',
+        { targetRef: row?.target ?? null });
+    }
+    if (decisionMultiplier === null) decisionMultiplier = multiplier;
+    else if (decisionMultiplier !== multiplier) {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_SCOPE_INCONSISTENT',
+        'all Heal targets in one actor decision must share the same source-bound pre_poison multiplier',
+        { targetRef: row?.target ?? null });
+    }
+
+    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const targetRef = String(row.target || '');
+    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
+    const target = byRef.get(targetRef);
+    const health = publicByRef.get(targetRef);
+    const hp = health?.hp;
+    const maxHP = health?.maxHP;
+    if (!handleMatch || !Number.isSafeInteger(candidateIndex)
+        || candidateIndex < 0 || candidateIndex >= input.candidates.length
+        || input.candidates[candidateIndex] !== row
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self' || !isRecord(health)
+        || health.alive !== true || typeof hp !== 'number' || !Number.isFinite(hp)
+        || hp <= 0 || typeof maxHP !== 'number' || !Number.isFinite(maxHP)
+        || maxHP <= 0 || hp > maxHP) {
+      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+        'R391 candidate must bind to a living same-side own-data HP/maxHP observation',
+        { candidateHandle: row?.handle ?? null, targetRef });
+    }
+    const targetRead = readSet.find(entry => entry.unit === target);
+    if (!targetRead) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+      'R391 could not bind the recipient snapshot to its own-data read set', { targetRef });
+    const unreadable = (targetRead.fieldReadFailures || [])
+      .filter(field => ['poisonTurns', 'poisoned', 'miracleThreadHealCut'].includes(field));
+    if (unreadable.length) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+      'R391 cannot score a recipient with unreadable Poison or Miracle Thread state',
+      { targetRef, unreadableFields: unreadable });
+
+    const miracleDescriptor = targetRead.fieldDescriptors.miracleThreadHealCut;
+    let miracleThreadKnown = false;
+    let miracleThreadHealCut = null;
+    if (miracleDescriptor) {
+      if (miracleDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(miracleDescriptor, 'value')
+          || typeof miracleDescriptor.value !== 'number'
+          || !Number.isSafeInteger(miracleDescriptor.value)
+          || miracleDescriptor.value < 0) {
+        throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+          'R391 requires any present Miracle Thread counter to be an own enumerable nonnegative safe integer',
+          { targetRef, field: 'miracleThreadHealCut' });
+      }
+      miracleThreadKnown = true;
+      miracleThreadHealCut = miracleDescriptor.value;
+    }
+    let unknownMiracleThreadIndex = null;
+    if (!miracleThreadKnown) {
+      if (!unknownMiracleThreadIndexByTarget.has(targetRef)) {
+        unknownMiracleThreadIndexByTarget.set(
+          targetRef, unknownMiracleThreadCount++
+        );
+      }
+      unknownMiracleThreadIndex = unknownMiracleThreadIndexByTarget.get(targetRef);
+    }
+    return {
+      candidate: row,
+      multiplier,
+      targetRef,
+      alive: health.alive,
+      hp,
+      maxHP,
+      poisonTurns: Object.prototype.hasOwnProperty.call(health, 'poisonTurns')
+        ? health.poisonTurns : undefined,
+      poisoned: Object.prototype.hasOwnProperty.call(health, 'poisoned')
+        ? health.poisoned : undefined,
+      miracleThreadKnown,
+      miracleThreadHealCut,
+      unknownMiracleThreadIndex,
+      healthFraction: hp / maxHP,
+      slot: targetSlot,
+      index: candidateIndex
+    };
+  });
+
+  // Miracle Thread is intentionally absent from the standard actor public
+  // projection. Missing state therefore remains unknown: enumerate both
+  // mechanics-equivalent cases (no cut / positive cut), without assigning a
+  // probability. Only adopt an applied-heal winner that is stable across all
+  // combinations; otherwise preserve the upstream policy selection.
+  const scenarioCount = 2 ** unknownMiracleThreadCount;
+  if (!Number.isSafeInteger(scenarioCount) || scenarioCount > 256) {
+    throw appliedHealPolicyError('R391_HEAL_HYPOTHESIS_LIMIT',
+      'R391 cannot enumerate more than 256 combinations of unknown Miracle Thread state',
+      { unknownMiracleThreadCount });
+  }
+  const robustWinners = new Set();
+  for (let scenario = 0; scenario < scenarioCount; scenario += 1) {
+    const ranked = candidates.map(candidate => {
+      const miracleThreadHealCut = candidate.miracleThreadKnown
+        ? candidate.miracleThreadHealCut
+        : ((scenario >> candidate.unknownMiracleThreadIndex) & 1);
+      const targetForHeal = {
+        id: candidate.targetRef,
+        side: 'self',
+        slotVacant: false,
+        alive: candidate.alive,
+        hp: candidate.hp,
+        maxHP: candidate.maxHP,
+        miracleThreadHealCut
+      };
+      if (candidate.poisonTurns !== undefined) {
+        targetForHeal.poisonTurns = candidate.poisonTurns;
+      }
+      if (candidate.poisoned !== undefined) {
+        targetForHeal.poisoned = candidate.poisoned;
+      }
+      let applied;
+      try {
+        applied = applySkillHeal(targetForHeal, {
+          rate: healRate,
+          healMultiplier: candidate.multiplier,
+          healMultiplierComplete: true,
+          healMultiplierStage: 'pre_poison',
+          source: 'R391 applied-heal target ranking'
+        });
+      } catch (error) {
+        throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+          'R391 requires the same explicit recipient mechanics state as the maintained Engine Heal helper',
+          {
+            targetRef: candidate.targetRef,
+            engineErrorCode: error && typeof error.code === 'string' ? error.code : 'unknown'
+          });
+      }
+      return {
+        candidate,
+        appliedHealAmount: applied.healed,
+        healthFraction: candidate.healthFraction,
+        slot: candidate.slot,
+        index: candidate.index
+      };
+    });
+    ranked.sort((left, right) => right.appliedHealAmount - left.appliedHealAmount
+      || left.healthFraction - right.healthFraction
+      || left.slot - right.slot || left.index - right.index);
+    robustWinners.add(ranked[0].index);
+    if (robustWinners.size > 1) break;
+  }
+  if (!confirm()) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+    'R391 recipient state changed while Heal candidate modifiers were inspected');
+  if (robustWinners.size !== 1) return selected;
+  const winnerIndex = robustWinners.values().next().value;
+  return candidates.find(candidate => candidate.index === winnerIndex).candidate;
+}
+
+function snapshotSupportRecipientPrototypeReadSet(publicSource, fields) {
+  const chain = [];
+  const seen = new Set();
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(publicSource);
+  } catch (_reflectionError) {
+    return null;
+  }
+  while (prototype !== null) {
+    if (chain.length >= 64 || seen.has(prototype)) return null;
+    seen.add(prototype);
+    const fieldDescriptors = Object.create(null);
+    for (const field of fields) {
+      try {
+        fieldDescriptors[field] = Object.getOwnPropertyDescriptor(prototype, field) ?? null;
+      } catch (_reflectionError) {
+        return null;
+      }
+    }
+    chain.push({ prototype, fieldDescriptors });
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return null;
+    }
+  }
+  return chain;
+}
+function sameSupportRecipientPrototypeReadSet(publicSource, captured, fields) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(publicSource);
+  } catch (_reflectionError) {
+    return false;
+  }
+  for (let index = 0; index < captured.length; index += 1) {
+    const entry = captured[index];
+    if (prototype !== entry.prototype) return false;
+    for (const field of fields) {
+      let current;
+      try {
+        current = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return false;
+    }
+  }
+  return prototype === null;
+}
 function snapshotSupportRecipientPublicState(unit, readSet) {
   let wrapperDescriptor;
   try {
@@ -1296,20 +1953,30 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
   }
   if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
+  const fields = [
+    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+  ];
+  const prototypeReadSet = snapshotSupportRecipientPrototypeReadSet(publicSource, fields);
+  if (prototypeReadSet === null) return null;
   const snapshot = Object.create(null);
   const fieldDescriptors = Object.create(null);
-  for (const field of [
-    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
-  ]) {
+  const fieldReadFailures = [];
+  for (const field of fields) {
     let descriptor = null;
+    let readFailed = false;
     try {
       descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
-      // Preserve absence as unknown. The candidate validation below will
-      // reject a missing value; the read-set confirmation also rejects any
-      // descriptor that appears after this capture.
+      readFailed = true;
     }
+    if (readFailed) fieldReadFailures.push(field);
     fieldDescriptors[field] = descriptor;
+    // An own field shadows its prototypes. When it is absent, however, an
+    // inherited status value is not an absent source observation and must not
+    // silently become R391's documented zero Miracle Thread assumption.
+    if (!descriptor && prototypeReadSet.some(entry => entry.fieldDescriptors[field] !== null)) {
+      fieldReadFailures.push(field);
+    }
     if (!descriptor || descriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
@@ -1318,7 +1985,9 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
     unit,
     wrapperDescriptor,
     publicSource,
-    fieldDescriptors
+    fieldDescriptors,
+    fieldReadFailures,
+    prototypeReadSet
   });
   return snapshot;
 }
@@ -1341,9 +2010,13 @@ function confirmSupportRecipientPublicStateReadSet(readSet) {
     if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
       return false;
     }
-    for (const field of [
-      'maxHP', 'hp', 'alive', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
-    ]) {
+    const fields = [
+      'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+    ];
+    if (!sameSupportRecipientPrototypeReadSet(
+      entry.publicSource, entry.prototypeReadSet, fields
+    )) return false;
+    for (const field of fields) {
       const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
       if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
         return false;
@@ -1664,7 +2337,8 @@ function snapshotGameAiConfiguration(configuration) {
     'poisonedTargetSynergyPreference',
     'shieldAwareTargetPreference',
     'finalSentencePoisonedLifestealPreference',
-    'maxHpRiderTargetPreference'
+    'maxHpRiderTargetPreference',
+    'appliedHealTargetPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1781,6 +2455,12 @@ function createGameAiBehaviorPolicy(options = {}) {
     r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
       'the max-HP rider target preference requires the exact R388 policy version and cannot be disabled under that version');
   }
+  const appliedHealTargetPreferenceEnabled = configuration.appliedHealTargetPreference === true;
+  const isR391AppliedHealValueVersion = version === R391_APPLIED_HEAL_POLICY_VERSION;
+  if (appliedHealTargetPreferenceEnabled !== isR391AppliedHealValueVersion) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
+  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
@@ -1798,6 +2478,18 @@ function createGameAiBehaviorPolicy(options = {}) {
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profileInputs)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfileInput);
+  if (!isR391AppliedHealValueVersion
+      && [normalizedDefault, ...Object.values(normalizedProfiles)]
+        .some(profile => profile.supportTargetRule === 'highest_applied_heal')) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'highest_applied_heal support targeting requires the exact R391 policy version');
+  }
+  if (isR391AppliedHealValueVersion
+      && [normalizedDefault, ...Object.values(normalizedProfiles)]
+        .some(profile => profile.supportTargetRule !== 'highest_applied_heal')) {
+    r391ConfigurationError('R391_POLICY_PROFILE_MISMATCH',
+      'R391 profiles must use the version-pinned highest_applied_heal support-target rule');
+  }
   const normalizedSeed = Number(seed) >>> 0;
   // Policy identity must be derived from the same normalized state the
   // simulator will actually use. Hashing caller-owned profiles here would
@@ -1821,6 +2513,9 @@ function createGameAiBehaviorPolicy(options = {}) {
     return states.get(actorRef);
   }
   function selectAction(input) {
+    const selectorInput = isR391AppliedHealValueVersion
+      ? r391SnapshotSelectorInput(input) : input;
+    input = selectorInput;
     if (!isRecord(input) || !isRecord(input.observation) || !Array.isArray(input.candidates)
         || !input.candidates.length || !isRecord(input.observation.perspective)) {
       throw new TypeError('actor-observable selector input with legal candidates is required');
@@ -1837,7 +2532,8 @@ function createGameAiBehaviorPolicy(options = {}) {
       if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
       const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
       const supportTargeted = applySupportTargetPreference(profile, input, targeted);
-      const reviveTargeted = applyReviveTargetPreference(profile, input, supportTargeted);
+      const appliedHealTargeted = applyAppliedHealTargetPreference(profile, input, supportTargeted);
+      const reviveTargeted = applyReviveTargetPreference(profile, input, appliedHealTargeted);
       advanceProfile(profile, reviveTargeted, chosen.slotIndex);
       return reviveTargeted.handle;
     } catch (error) {
@@ -1866,7 +2562,17 @@ function createGameAiBehaviorPolicy(options = {}) {
       const staged = new Map();
       for (const [actorRef, actorState] of Object.entries(snapshot.actors)) {
         if (!/^self:\d+$/.test(actorRef)) throw new TypeError(`invalid saved actor reference: ${actorRef}`);
-        staged.set(actorRef, makeActorProfile(actorState));
+        const restoredProfile = makeActorProfile(actorState);
+        if (isR391AppliedHealValueVersion && restoredProfile.supportTargetRule !== 'highest_applied_heal') {
+          r391ConfigurationError('R391_POLICY_PROFILE_MISMATCH',
+            'restored R391 actor state must retain the version-pinned highest_applied_heal support-target rule');
+        }
+        if (!isR391AppliedHealValueVersion
+            && restoredProfile.supportTargetRule === 'highest_applied_heal') {
+          r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+            'restored highest_applied_heal state requires the exact R391 policy version');
+        }
+        staged.set(actorRef, restoredProfile);
       }
       states.clear();
       for (const [actorRef, actorState] of staged.entries()) states.set(actorRef, actorState);
@@ -1907,6 +2613,17 @@ function createGameAiBehaviorPolicy(options = {}) {
         maxHpRiderTargetPreference: configuration.maxHpRiderTargetPreference === true
           ? 'prefer_candidates_with_the_largest_known_maxHP_times_the_canonical_poison_conditioned_targetMaxHpDamage_rate_only_when_every_current_legal_target_has_own_positive_numeric_maxHP_and_consistent_public_poison_state'
           : 'disabled',
+        appliedHealTargetPreference: configuration.appliedHealTargetPreference === true
+          ? 'rank_current_legal_Heal_candidates_by_the_maintained_applySkillHeal_result_using_complete_same-decision_pre_poison_multiplier_and_explicit_Poison_state'
+          : 'disabled',
+        appliedHealTargetQualification: configuration.appliedHealTargetPreference === true
+          ? 'conditional_simulator_hypothesis_only_not_observed_opponent_behavior_or_server_target_legality;missing_miracleThreadHealCut_is_unknown_not_zero'
+          : 'not_applicable',
+        appliedHealUnknownHandling: configuration.appliedHealTargetPreference === true
+          ? 'enumerate_no_cut_and_positive_cut_alternatives_for_each_missing_Miracle_Thread_counter_without_probabilities;adopt_the_applied_heal_winner_only_if_identical_across_every_combination_else_retain_upstream_policy_choice'
+          : 'not_applicable',
+        appliedHealAmountSource: configuration.appliedHealTargetPreference === true
+          ? 'src/core/effects.js applySkillHeal shared_with_native_transition' : 'not_applicable',
         maxHpRiderTargetQualification: configuration.maxHpRiderTargetPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;ranks_only_the_canonical_maxHP_rider_component_not_total_expected_damage_after_other_target_modifiers'
           : 'not_applicable',
@@ -1916,7 +2633,9 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
-        policyFamily: configuration.finalSentencePoisonedLifestealPreference === true
+        policyFamily: configuration.appliedHealTargetPreference === true
+          ? 'r391_applied_heal_value'
+          : configuration.finalSentencePoisonedLifestealPreference === true
           ? 'r387_final_sentence_poisoned_lifesteal'
           : configuration.maxHpRiderTargetPreference === true
             ? 'r388_max_hp_rider_target_value'
@@ -2113,6 +2832,48 @@ function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
   });
 }
 
+function r391ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+function createR391AppliedHealValuePolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined && safeOptions.version !== R391_APPLIED_HEAL_POLICY_VERSION) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'R391 applied-heal policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.appliedHealTargetPreference === false) {
+    r391ConfigurationError('R391_POLICY_CONFIGURATION_INVALID',
+      'R391 applied-heal target preference cannot be disabled');
+  }
+  const configuration = Object.freeze({ ...callerConfiguration, appliedHealTargetPreference: true });
+  const sourceProfiles = safeOptions.profiles === undefined
+    ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles');
+  const profiles = {};
+  for (const [actorRef, profile] of Object.entries(sourceProfiles)) {
+    profiles[actorRef] = Object.freeze({ ...profile, supportTargetRule: 'highest_applied_heal' });
+  }
+  const sourceDefault = safeOptions.defaultProfile === undefined
+    ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile');
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined ? 'veyra-r391-applied-heal-value-policy' : safeOptions.id,
+    version: R391_APPLIED_HEAL_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 39101 : safeOptions.seed,
+    profiles: Object.freeze(profiles),
+    defaultProfile: Object.freeze({ ...sourceDefault, supportTargetRule: 'highest_applied_heal' }),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id, version: R391_APPLIED_HEAL_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
@@ -2267,6 +3028,8 @@ module.exports = {
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   createR388MaxHpRiderValuePolicyDescriptor,
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
+  createR391AppliedHealValuePolicyDescriptor,
+  R391_APPLIED_HEAL_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
