@@ -638,6 +638,43 @@ assert.equal(hostileErrorGetterCalls, 0,
     'indexed WPR snapshot and validator paths must not dispatch through iterator next replacements');
 }
 
+// The R558 grid validator uses Map#size after snapshotting. Protect that
+// native accessor descriptor against a Proxy callback replacing its getter.
+{
+  const originalSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size');
+  let poisonedSizeGetterCalls = 0;
+  let snapshotError = null;
+  const mapSizePoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      Object.defineProperty(Map.prototype, 'size', {
+        get() {
+          poisonedSizeGetterCalls += 1;
+          throw new Error('poisoned Map.prototype.size getter must never run');
+        },
+        enumerable: originalSize.enumerable,
+        configurable: originalSize.configurable
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    inference.createPopulationBoundWprEvaluator({
+      boundModel: mapSizePoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } catch (error) {
+    snapshotError = error;
+  } finally {
+    Object.defineProperty(Map.prototype, 'size', originalSize);
+  }
+  assert.equal(snapshotError?.code, 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+    'a Proxy-time Map size accessor replacement must fail closed at the snapshot boundary');
+  assert.equal(poisonedSizeGetterCalls, 0,
+    'downstream world-grid validation must never dispatch through a poisoned Map size getter');
+}
+
 let providerOutputGetterCalls = 0;
 const accessorOutputProvider = (observation, context) => {
   const output = { ...featureProvider(observation, context) };
