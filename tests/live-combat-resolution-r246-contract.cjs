@@ -274,11 +274,11 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
   assert.deepEqual(boostedPrimary.splash, expectedSplash,
     'secondary splash must remain independent of primary critical/global multipliers');
   const expectedSecondaryHpDeltas = [
+    { targetId: 'astral-ally', dealt: 0 },
     { targetId: 'astral-dead-secondary', dealt: 0 },
     { targetId: 'astral-plain-secondary', dealt: 19200 },
     { targetId: 'astral-poisoned-secondary', dealt: 28800 },
-    { targetId: 'astral-stunned-secondary', dealt: 19200 },
-    { targetId: 'astral-ally', dealt: 0 }
+    { targetId: 'astral-stunned-secondary', dealt: 19200 }
   ];
   assert.deepEqual(ordinaryPrimary.secondaryHpDeltas, expectedSecondaryHpDeltas,
     'splash receipts must correspond to actual HP transitions and leave dead opponents/allies untouched');
