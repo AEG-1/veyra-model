@@ -312,6 +312,7 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
         alive: true,
         hp: 100,
         hp_max: 100,
+        shield: 0,
         role: 'Cleric',
         advanced_class_name: 'Cleric',
         tokens: 6,
