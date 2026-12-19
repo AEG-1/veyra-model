@@ -19,6 +19,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/native-turn-dot-death-finalization-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
     'tests/poison-counter-own-data-contract.cjs',
+    'tests/blessed-recovery-poison-cleanse-readset-contract.cjs',
     'tests/burn-counter-own-data-contract.cjs',
     'tests/miracle-thread-owner-turn-counter-contract.cjs',
     'tests/engine-skill-riders-own-data-contract.cjs',
