@@ -3617,8 +3617,35 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
-    assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
-      'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
+    const transferDiagnostics =
+      StrategicObservation.getActorObservableR244ProfileBindingTransferDiagnostics(observation);
+    if (typeof mutateProfile === 'function') {
+      assert.deepEqual(transferDiagnostics, {
+        adapterCapabilityPresent: true,
+        safeUnitCapabilityPresent: true,
+        selectorActorIdentityMatches: true,
+        projectedUnitCapabilityPresent: true,
+        actorRowProfilePresent: true,
+        actorProfileProvenance: 'invalid_r244_profile_uninspectable',
+        actorSourceSideMatchesBinding: true,
+        actorRowCapabilityPresent: false
+      }, 'identity-mutated profiles retain a diagnostic trace but cannot retain actor-row capability');
+      assert.equal(StrategicObservation.getActorObservableR244ProfileBinding(observation), null,
+        'a changed profile identity must fail the final capability check');
+    } else {
+      assert.deepEqual(transferDiagnostics, {
+        adapterCapabilityPresent: true,
+        safeUnitCapabilityPresent: true,
+        selectorActorIdentityMatches: true,
+        projectedUnitCapabilityPresent: true,
+        actorRowProfilePresent: true,
+        actorProfileProvenance: 'r244_same_response_declared',
+        actorSourceSideMatchesBinding: true,
+        actorRowCapabilityPresent: true
+      }, 'the exact adapter capability must survive each private roster/actor projection stage without exposing its token');
+      assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
+        'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
+    }
     // Retain the original current-response skill row for R420 test binding;
     // readiness is not fabricated from the candidate or from another actor.
     R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
