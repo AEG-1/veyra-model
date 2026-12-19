@@ -832,8 +832,7 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
 
 const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
-  'defenseCore', 'defenseEquipment', 'petDefenseContribution',
-  'armorPenBuff', 'backStabPenetration'
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
 const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
@@ -1210,20 +1209,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const skillName = skill.name;
-  // Validate the exact arithmetic inputs before the broader attacker/Aegis
-  // participant snapshot. This preserves the Aegis trust boundary while
-  // ensuring an inherited damage channel fails under its own typed contract.
+  // The established attacker probe owns armor-penetration inputs and
+  // preserves their shield-ledger typed error contract. The separate numeric
+  // snapshot owns only raw attack/defense/pet channels before formula math.
+  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
   const defenderDamageStatInputs = snapshotCombatDamageStatInputs(
     defender, 'defender', DEFENDER_DAMAGE_STAT_FIELDS
   );
-  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
-  const attackerArmorPenBuff = combatDamageStatValue(attackerDamageStatInputs, 'armorPenBuff');
-  const attackerBackStabPenetration = combatDamageStatValue(
-    attackerDamageStatInputs, 'backStabPenetration'
-  );
+  const attackerArmorPenBuff = attackerProbe.armorPenBuff == null ? 0 : attackerProbe.armorPenBuff;
+  const attackerBackStabPenetration = attackerProbe.backStabPenetration == null
+    ? 0 : attackerProbe.backStabPenetration;
   procConfig = snapshotStatusProcConfig(procConfig);
   const inspectStunCounter = unit => {
     let descriptor;
