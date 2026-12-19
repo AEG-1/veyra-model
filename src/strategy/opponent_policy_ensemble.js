@@ -5,6 +5,7 @@ const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const SkillRules = __require('src/core/skill_rules.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
+const R392FinalSentencePolicy = __require('training/opponents/r392_final_sentence_debuff_target_value_policy.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
 const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
 const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
@@ -4633,6 +4634,9 @@ module.exports = Object.freeze({
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   createR395CompoundTargetValuePolicyDescriptor,
   R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
+  createR392FinalSentenceDebuffTargetValuePolicyDescriptor:
+    R392FinalSentencePolicy.createR392FinalSentenceDebuffTargetValuePolicyDescriptor,
+  R392_POLICY_VERSION: R392FinalSentencePolicy.R392_POLICY_VERSION,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
