@@ -1489,8 +1489,18 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
           'combatant[' + index + ']', 'own_accessor', unitId
         );
       }
+      let detachedValue = descriptor.value;
+      // The Aegis-preserving clone must not forward caller-owned nested
+      // effects/target-mark Proxy arrays into the Effects graph copier. The
+      // ordinary formula modifier snapshot is not enough: this secondary
+      // continuation clone also traverses those fields before resolution.
+      if (key === 'effects' || key === 'targetMarks') {
+        detachedValue = snapshotAttackEffectRows(detachedValue, key, unitId);
+      } else if (key === 'sourceFieldStates') {
+        detachedValue = snapshotAttackResourceSourceStates(detachedValue, unitId);
+      }
       ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedParticipant, key, {
-        value: descriptor.value,
+        value: detachedValue,
         enumerable: descriptor.enumerable === true,
         writable: true,
         configurable: true
