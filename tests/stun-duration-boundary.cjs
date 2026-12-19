@@ -591,6 +591,7 @@ for (const [name, overrides, expectedCode] of [
     id: 'oathshield-array-setter-recipient', side: 'ally', maxHP: 1000, hp: 1000
   });
   const previousIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const previousArrayLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let installed = false;
   const recipient = new Proxy(rawRecipient, {
@@ -615,6 +616,9 @@ for (const [name, overrides, expectedCode] of [
     } else {
       delete Array.prototype[0];
     }
+    // Array.prototype is itself an Array: defining index 0 increments its
+    // length, and deleting/restoring the index does not shrink that length.
+    Object.defineProperty(Array.prototype, 'length', previousArrayLength);
   }
   assert.equal(installed, true,
     'the recipient descriptor callback must install the inherited setter before transaction entry capture');
