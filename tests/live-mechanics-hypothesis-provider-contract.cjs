@@ -4963,9 +4963,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   ]], 'repeated Burn rows remain source-bound while lifecycle chronology stays unresolved');
 }
 
-// A fully joined current-response Frostfire event can seed unweighted
-// historical-rate sensitivities when the source damage denominator and
-// explicit target-ledger absence are known. No current-loadout rate is inferred.
+// A fully joined Aegis-redirected Frostfire event exposes both candidate
+// damage fields, but their stage relationship is not established. Preserve
+// both arithmetic readings as separate, unweighted Engine worlds.
 {
   const frostfireObservation = {
     ...poisonObservation,
@@ -4984,19 +4984,82 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  assert.equal(result.coverage.hypothesisGroupCount, 0,
-    'an Aegis redirect must not create Frostfire sensitivity worlds without a source-bound formula-stage relationship');
-  assert.equal(result.coverage.generatedScenarioCount, 1,
-    'Aegis-redirected Frostfire remains an explicit unmodeled event over the independent baseline');
-  assert.equal(result.scenarios.every(scenario => {
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 21,
+    'one expired world plus two formula-stage readings × five Aegis rates × two remaining-clock states');
+  assert.equal(result.coverage.optionCoverageComplete, true);
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
+
+  const group = result.hypothesisGroups[0];
+  assert.equal(group.options.length, 21);
+  assert.match(group.rationale, /138 applications with one redirect denominator and 138 candidate-rate matches/);
+  assert.match(group.rationale, /neither is promoted to a source formula/);
+  const direct = group.options.find(option =>
+    option.id === 'active-historical-rate-600-aegis-target-damage-recipient-local');
+  const subtract = group.options.find(option =>
+    option.id === 'active-historical-rate-600-aegis-target-damage-includes-protector-share');
+  assert.ok(direct && subtract);
+  assert.equal(direct.evidenceClass, 'simulator_assumption');
+  assert.equal(subtract.evidenceClass, 'simulator_assumption');
+  assert.equal(direct.patches[0].value[0].totalDamage, 60);
+  assert.equal(subtract.patches[0].value[0].totalDamage, 45);
+  assert.match(direct.assumption, /target_damage_dealt as recipient-local/);
+  assert.match(subtract.assumption, /subtract aegis_redirected_protector_post_shield_hp_damage/);
+  assert.equal(group.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'), true);
+  assert.equal(group.evidenceRefs.includes('live-response:7001:log:47#formula.target_damage_dealt'), true);
+  assert.equal(group.evidenceRefs.includes(
+    'live-response:7001:log:47#formula.aegis_redirected_protector_post_shield_hp_damage'), true);
+
+  const activeWorlds = result.scenarios.filter(scenario => {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    return !recipient.frostfireEffects || recipient.frostfireEffects.length === 0;
-  }), true, 'Aegis-redirected Frostfire must not be materialized with an assumed subtraction');
+    return Array.isArray(recipient.frostfireEffects) && recipient.frostfireEffects.length === 1;
+  });
+  assert.equal(activeWorlds.length, 20);
+  const directWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local'));
+  const subtractWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share'));
+  assert.equal(directWorlds.length, 10);
+  assert.equal(subtractWorlds.length, 10);
+  assert.deepEqual([...new Set(activeWorlds.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
+  ))].sort((a, b) => a - b), [45, 60, 75, 80, 90, 100, 112, 120, 150]);
+
+  const malformedFormula = { target_damage_dealt: 1000,
+    aegis_redirected_protector_post_shield_hp_damage: '250' };
+  const malformedResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: malformedFormula }]
+    }
+  });
+  assert.equal(malformedResult.coverage.hypothesisGroupCount, 0,
+    'a malformed present Aegis redirect must not fall back to the non-Aegis denominator');
+  assert.equal(malformedResult.coverage.generatedScenarioCount, 1);
+
+  let redirectGetterCalls = 0;
+  const accessorFormula = { target_damage_dealt: 1000 };
+  Object.defineProperty(accessorFormula, 'aegis_redirected_protector_post_shield_hp_damage', {
+    enumerable: true,
+    get() { redirectGetterCalls += 1; return 250; }
+  });
+  const accessorResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: accessorFormula }]
+    }
+  });
+  assert.equal(redirectGetterCalls, 0);
+  assert.equal(accessorResult.coverage.hypothesisGroupCount, 0);
+  assert.equal(accessorResult.coverage.generatedScenarioCount, 1);
+
   assert.ok(result.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
-      && row.eventLogIds.includes(47)),
-  'the source-joined Aegis Frostfire row remains explicitly unmodeled');
+      && row.eventLogIds.includes(47)));
 }
 
 // Frostfire differs from Poison/Bleed/Burn: Effects.addFrostfire() keeps
