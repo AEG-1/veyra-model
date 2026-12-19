@@ -1551,6 +1551,7 @@ export function createVeyraBrowserShadowHost({
     const candidateLength = boundedDiagnosticArrayLength(candidateRows, 1000000);
     const rawCandidateIndexMap = HOST_OBJECT_CREATE(null);
     const rawCandidateIndexCounts = HOST_OBJECT_CREATE(null);
+    let candidateOrdinalMappingComplete = candidateLength !== null;
     if (candidateLength !== null) {
       for (let index = 0; index < candidateLength; index += 1) {
         const candidate = ownDataValue(candidateRows, HOST_STRING(index));
@@ -1559,12 +1560,16 @@ export function createVeyraBrowserShadowHost({
           ownDataValue(candidate, 'inputOrder'), 0, 999999);
         if (typeof handle !== 'string'
             || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
-            || candidateIndex === null) continue;
+            || candidateIndex === null) {
+          candidateOrdinalMappingComplete = false;
+          continue;
+        }
 
         // Hypothesis rows are score-sorted, whereas inputOrder is the stable
         // ordinal of this candidate in the source current-response union.
         // Never substitute the sorted row's array position for that identity.
         const priorHandle = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
+        if (priorHandle) candidateOrdinalMappingComplete = false;
         HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexMap, handle, {
           value: priorHandle ? null : candidateIndex,
           enumerable: true, configurable: true, writable: true
@@ -1575,6 +1580,7 @@ export function createVeyraBrowserShadowHost({
         const previousCount = priorCount
           && HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, priorCount, ['value'])
           && hostNumberIsSafeInteger(priorCount.value) ? priorCount.value : 0;
+        if (previousCount > 0) candidateOrdinalMappingComplete = false;
         HOST_OBJECT_DEFINE_PROPERTY(rawCandidateIndexCounts, ordinalKey, {
           value: previousCount + 1,
           enumerable: true, configurable: true, writable: true
@@ -1583,14 +1589,23 @@ export function createVeyraBrowserShadowHost({
     }
     const mapHandle = handle => {
       if (typeof handle !== 'string' || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
-          || candidateLength === null) return null;
+          || candidateLength === null) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
       const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
       if (!descriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
-          || !hostNumberIsSafeInteger(descriptor.value)) return null;
+          || !hostNumberIsSafeInteger(descriptor.value)) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
       const countDescriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
         rawCandidateIndexCounts, HOST_STRING(descriptor.value));
       if (!countDescriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, countDescriptor, ['value'])
-          || countDescriptor.value !== 1) return null;
+          || countDescriptor.value !== 1) {
+        candidateOrdinalMappingComplete = false;
+        return null;
+      }
       return descriptor.value;
     };
 
@@ -1630,7 +1645,10 @@ export function createVeyraBrowserShadowHost({
             const handle = ownDataValue(row, 'candidateHandle');
             if (candidateIndex === null || mapHandle(handle) !== candidateIndex
                 || rank === null || !hostNumberIsFinite(score)
-                || HOST_MATH_ABS(score) > 1000000000) continue;
+                || HOST_MATH_ABS(score) > 1000000000) {
+              candidateOrdinalMappingComplete = false;
+              continue;
+            }
             candidateRankings.push(HOST_OBJECT_FREEZE({
               candidateIndex, rank, worstCaseScore: score
             }));
@@ -1649,9 +1667,12 @@ export function createVeyraBrowserShadowHost({
     const observationCoverage = ownDataValue(raw, 'observationCoverage');
     const recommendation = ownDataValue(raw, 'recommendation');
     const recommendationHandle = ownDataValue(recommendation, 'candidateHandle');
-    const recommendationCandidateIndex = mapHandle(recommendationHandle);
+    const recommendationCandidateIndex = recommendationHandle == null
+      ? null : mapHandle(recommendationHandle);
+    if (!candidateOrdinalMappingComplete) readinessRankings.length = 0;
     const rawStatus = ownDataValue(raw, 'status');
     const status = sourceBindingStatus !== 'same_response_bound' ? 'withheld_unbound_source'
+      : !candidateOrdinalMappingComplete ? 'withheld_incomplete_candidate_coverage'
       : rawStatus === 'stable_across_enumerated_readiness_interpretations'
           || rawStatus === 'withheld_incomplete_readiness_evidence'
           || rawStatus === 'withheld_incomplete_candidate_coverage'
@@ -1665,7 +1686,8 @@ export function createVeyraBrowserShadowHost({
       rankingMetric: 'highest_worst_case_policy_score_across_mechanics_worlds',
       observationCoverage: HOST_OBJECT_FREEZE({
         complete: ownDataValue(observationCoverage, 'complete') === true
-          && sourceBindingStatus === 'same_response_bound',
+          && sourceBindingStatus === 'same_response_bound'
+          && candidateOrdinalMappingComplete,
         totalCandidateCount: boundedDiagnosticInteger(
           ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000),
         boundCandidateCount: boundedDiagnosticInteger(
