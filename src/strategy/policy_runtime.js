@@ -785,7 +785,7 @@ function policyReadR420ReadinessField(metadata, rawDescriptor, sourceFields, rea
       ? typeof rawValue === 'string'
       : typeof rawValue === 'number';
     const valid = valueKind === 'number' && typeof value === 'number'
-      && POLICY_RUNTIME_INTRINSICS.numberIsFinite(value) && value >= 0 && value <= 100000
+      && POLICY_RUNTIME_INTRINSICS.numberIsFinite(value) && value >= 0
       && rawWireTypeMatches
       && typeof rawNumeric === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(rawNumeric)
       && rawNumeric === value

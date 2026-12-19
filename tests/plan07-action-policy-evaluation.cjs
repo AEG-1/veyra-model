@@ -4133,6 +4133,18 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
 
+  const largeReadinessCandidate = makeR420ReadinessCandidate(boundObservation, r244AttackCandidate, {
+    readinessValues: { cooldown_remaining: 100001, charges_remaining: 100001 }
+  });
+  const largeReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, largeReadinessCandidate
+  );
+  assert.equal(largeReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1,
+    'finite non-negative descriptor values follow the source normalizer rather than a policy-only cap');
+  assert.equal(largeReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100001);
+  assert.equal(largeReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(largeReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100001);
+
   // The readiness value and the recorded source-state must agree about the
   // original JSON wire type. Equal Number(...) results do not erase this
   // provenance distinction.
