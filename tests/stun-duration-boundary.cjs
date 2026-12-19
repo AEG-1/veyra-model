@@ -1354,4 +1354,49 @@ for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
   assert.equal(getterCalls, 0);
 }
 
+// A descriptor-valid Proxy setter that acknowledges but drops the Stun
+// decrement must not make the standalone consumer report a consumed action.
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-noop-write', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(actor, 'stunTurns');
+  const proxy = new Proxy(actor, {
+    set(target, key, value, receiver) {
+      if (key === 'stunTurns') return true;
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.consumeStunOnOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'stunTurns'), before,
+    'no-op acknowledgement cannot consume or fabricate the positive Stun clock');
+}
+
+// A setter that mutates the counter and then throws still fails closed; the
+// observed state is retained rather than falsely reported as a successful skip.
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-throw-write', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(actor, 'stunTurns');
+  const proxy = new Proxy(actor, {
+    set(target, key, value, receiver) {
+      if (key === 'stunTurns') {
+        Reflect.defineProperty(target, key, { ...before, value });
+        throw new Error('injected Stun setter failure after mutation');
+      }
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.consumeStunOnOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.equal(actor.stunTurns, 1,
+    'the rejected callback mutation is observable but never reported as an applied Stun result');
+}
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
