@@ -29,6 +29,9 @@ const FORECAST_OBJECT_HAS_OWN = Object.hasOwn;
 const FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const FORECAST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const FORECAST_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const FORECAST_OBJECT_CREATE = Object.create;
+const FORECAST_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const FORECAST_OBJECT_IS = Object.is;
 const FORECAST_REFLECT_APPLY = Reflect.apply;
 const FORECAST_ARRAY_MAP = Array.prototype.map;
 const FORECAST_ARRAY_FILTER = Array.prototype.filter;
@@ -70,6 +73,23 @@ const REQUIRED_MECHANIC_STATE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending'
 ]);
+// Formula/effect fields read by the forecast wrapper or the maintained
+// Engine after roster validation. The role-specific required arrays above
+// supply the numeric damage channels; this shared set closes the remaining
+// cross-field read window, including status and owned-layer references.
+const FORECAST_SHARED_READ_SET_FIELDS = Object.freeze([
+  'alive', 'critChance', 'critMultiplier', 'retaliationCritChance',
+  'retaliationCritMultiplier', 'poisonTurns', 'poisoned', 'effects',
+  'targetMarks', 'aegisProtections', 'sourceFieldStates', 'armorPenBuff',
+  'backStabPenetration', 'outgoingMultiplier', 'exchangeDamageMultiplier',
+  'damageTakenMultiplier', 'exploitTrait', 'combatOutgoingMultiplier',
+  'resourceMax', 'resource_max', 'advancedResource', 'advanced_resource',
+  'advancedResourceMax', 'advanced_resource_max', 'oathShieldLayer',
+  'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
+  'runeboundSlashLayer', 'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+  'radiantGuardSacredOathBundle', 'coGrantShieldBundle', 'manaShieldTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
 const MECHANIC_STATE_TYPES = Object.freeze({
   chaosMarks: 'nonnegative_safe_integer',
   stunTurns: 'nonnegative_safe_integer',
@@ -97,6 +117,9 @@ function assertForecastIntrinsicIntegrity() {
       || FORECAST_OBJECT_PROTOTYPE.hasOwnProperty !== FORECAST_OBJECT_HAS_OWN_PROPERTY
       || FORECAST_GLOBAL_OBJECT.keys !== FORECAST_OBJECT_KEYS
       || FORECAST_GLOBAL_OBJECT.hasOwn !== FORECAST_OBJECT_HAS_OWN
+      || FORECAST_GLOBAL_OBJECT.create !== FORECAST_OBJECT_CREATE
+      || FORECAST_GLOBAL_OBJECT.defineProperty !== FORECAST_OBJECT_DEFINE_PROPERTY
+      || FORECAST_GLOBAL_OBJECT.is !== FORECAST_OBJECT_IS
       || FORECAST_GLOBAL_REFLECT.apply !== FORECAST_REFLECT_APPLY
       || FORECAST_GLOBAL_ARRAY.isArray !== FORECAST_ARRAY_IS_ARRAY
       || FORECAST_ARRAY_PROTOTYPE.includes !== FORECAST_ARRAY_INCLUDES
@@ -367,6 +390,115 @@ function validateUnit(unit, label, requiredFields = REQUIRED_OTHER_COMBATANT_UNI
   }
 }
 
+function forecastReadSetFailure(label, field, reason) {
+  const error = new FORECAST_GLOBAL_TYPE_ERROR(
+    label + '.' + field + ' changed during deterministic forecast validation'
+  );
+  error.code = 'DETERMINISTIC_INPUT_CHANGED_DURING_SNAPSHOT';
+  error.field = label + '.' + field;
+  error.reason = reason;
+  throw error;
+}
+
+// Capture every own-data input that may be validated or consumed by the
+// deterministic Engine before optional descriptor callbacks run. A later
+// Proxy descriptor trap must not be able to rewrite an earlier HP, defense,
+// mechanic or effect-ledger read and still reach cloneRosterGraph().
+function captureForecastUnitReadSet(unit, label, requiredFields) {
+  if (!unit || typeof unit !== 'object'
+      || FORECAST_REFLECT_APPLY(FORECAST_ARRAY_IS_ARRAY, FORECAST_GLOBAL_ARRAY, [unit])) {
+    throw new FORECAST_GLOBAL_TYPE_ERROR(label + ' must be a combatant object');
+  }
+  const groups = [requiredFields, REQUIRED_MECHANIC_STATE_FIELDS, FORECAST_SHARED_READ_SET_FIELDS];
+  const descriptors = FORECAST_REFLECT_APPLY(
+    FORECAST_OBJECT_CREATE, FORECAST_GLOBAL_OBJECT, [null]
+  );
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const fields = groups[groupIndex];
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      if (FORECAST_REFLECT_APPLY(FORECAST_OBJECT_HAS_OWN, FORECAST_GLOBAL_OBJECT,
+        [descriptors, field])) continue;
+      let descriptor;
+      try {
+        descriptor = FORECAST_REFLECT_APPLY(
+          FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [unit, field]
+        );
+      } catch (_reflectionError) {
+        const error = new FORECAST_GLOBAL_TYPE_ERROR(label + '.' + field + ' could not be inspected');
+        error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
+        error.field = field;
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      assertForecastIntrinsicIntegrity();
+      if (descriptor && !FORECAST_REFLECT_APPLY(
+        FORECAST_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+      )) {
+        const error = new FORECAST_GLOBAL_TYPE_ERROR(label + '.' + field + ' must be own data');
+        error.code = 'DETERMINISTIC_INPUT_INCOMPLETE';
+        error.field = field;
+        error.reason = 'own_accessor';
+        error.missingFields = [field];
+        throw error;
+      }
+      const captured = descriptor === undefined ? { present: false } : {
+        present: true,
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable,
+        writable: descriptor.writable
+      };
+      FORECAST_REFLECT_APPLY(FORECAST_OBJECT_DEFINE_PROPERTY, FORECAST_GLOBAL_OBJECT, [
+        descriptors, field,
+        { value: captured, enumerable: true, configurable: true, writable: true }
+      ]);
+    }
+  }
+  return {
+    confirm() {
+      // Alternate directions because a Proxy callback can mutate a field that
+      // an earlier descriptor read in the same pass already confirmed.
+      for (let pass = 0; pass < 3; pass += 1) {
+        const reverseGroups = pass !== 1;
+        for (let groupOffset = 0; groupOffset < groups.length; groupOffset += 1) {
+          const groupIndex = reverseGroups ? groups.length - 1 - groupOffset : groupOffset;
+          const fields = groups[groupIndex];
+          for (let fieldOffset = 0; fieldOffset < fields.length; fieldOffset += 1) {
+            const fieldIndex = reverseGroups ? fields.length - 1 - fieldOffset : fieldOffset;
+            const field = fields[fieldIndex];
+            const expected = descriptors[field];
+            if (expected === undefined) continue;
+            let current;
+            try {
+              current = FORECAST_REFLECT_APPLY(
+                FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [unit, field]
+              );
+            } catch (_reflectionError) {
+              forecastReadSetFailure(label, field, 'reflection_failure');
+            }
+            assertForecastIntrinsicIntegrity();
+            if (!expected.present) {
+              if (current !== undefined) forecastReadSetFailure(label, field, 'source_changed_during_snapshot');
+              continue;
+            }
+            if (!current || !FORECAST_REFLECT_APPLY(
+              FORECAST_OBJECT_HAS_OWN_PROPERTY, current, ['value']
+            ) || !FORECAST_REFLECT_APPLY(
+              FORECAST_OBJECT_IS, FORECAST_GLOBAL_OBJECT, [current.value, expected.value]
+            ) || current.enumerable !== expected.enumerable
+              || current.configurable !== expected.configurable
+              || current.writable !== expected.writable) {
+              forecastReadSetFailure(label, field, 'source_changed_during_snapshot');
+            }
+          }
+        }
+      }
+      return true;
+    }
+  };
+}
+
 function cloneRosterGraph({ attacker, defender, combatants }) {
   const supplied = Array.isArray(combatants) ? combatants : [];
   const originals = [...supplied];
@@ -464,8 +596,14 @@ function resolveDeterministicAttackPreview({
   eventKey = 'deterministic-preview',
   aegisOverkillPolicy = null
 }) {
+  const attackerReadSet = captureForecastUnitReadSet(attacker, 'attacker', REQUIRED_ATTACKER_UNIT_FIELDS);
+  const defenderReadSet = captureForecastUnitReadSet(defender, 'defender', REQUIRED_DEFENDER_UNIT_FIELDS);
+  attackerReadSet.confirm();
+  defenderReadSet.confirm();
   validateUnit(attacker, 'attacker', REQUIRED_ATTACKER_UNIT_FIELDS);
   validateUnit(defender, 'defender', REQUIRED_DEFENDER_UNIT_FIELDS);
+  attackerReadSet.confirm();
+  defenderReadSet.confirm();
   if (attacker.side === defender.side) throw new TypeError('attacker and defender must be on opposing sides');
   if (!skill || typeof skill !== 'object' || typeof skill.name !== 'string' || !skill.name.trim()) {
     throw new TypeError('skill.name is required');
@@ -491,7 +629,11 @@ function resolveDeterministicAttackPreview({
   validateProbability(attacker.critChance, 'attacker.critChance');
   validateProbability(defender.retaliationCritChance, 'defender.retaliationCritChance');
   const defenderEvadeSnapshot = readOptionalDefenderNumber(defender, 'evadeChance', { min: 0, max: 1 });
+  attackerReadSet.confirm();
+  defenderReadSet.confirm();
   const defenderResourceSnapshot = readOptionalDefenderNumber(defender, 'resource', { min: 0 });
+  attackerReadSet.confirm();
+  defenderReadSet.confirm();
   const defenderEvadeChance = defenderEvadeSnapshot.value;
   const defenderResource = defenderResourceSnapshot.value;
   assertForecastIntrinsicIntegrity();
@@ -514,6 +656,8 @@ function resolveDeterministicAttackPreview({
     attacker, defender, sk, defenderEvadeChance, defenderResource
   );
   validateProbability(effectiveLuck.defenderEvadeChanceEffective, 'effective defender evade chance');
+  attackerReadSet.confirm();
+  defenderReadSet.confirm();
   let graph;
 
   const deterministicProcs = [];
@@ -548,6 +692,11 @@ function resolveDeterministicAttackPreview({
     // Keep snapshot construction inside the same typed-unavailable boundary as
     // the Engine call. A Proxy can fail before resolveAttack is reached.
     graph = cloneRosterGraph({ attacker, defender, combatants });
+    // A Proxy can also mutate source fields from a descriptor callback inside
+    // cloneCombatantSnapshot(). Confirm the original validated inputs again
+    // before any detached graph is passed to Engine resolution.
+    attackerReadSet.confirm();
+    defenderReadSet.confirm();
     // The deterministic engine mutates combatants as it applies one action.
     // Work exclusively on clones so callers can safely evaluate many alternatives.
     graph.attacker.critChance = 0;
