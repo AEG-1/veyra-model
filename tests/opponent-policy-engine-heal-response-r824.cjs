@@ -1068,7 +1068,8 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     root.attackCore = 1;
     api.effects.addPoison(poisonTarget, 1);
     robustTarget.maxHP = 300000;
-    assert.equal(robustTarget.hp, 30000);
+    assert.equal(robustTarget.hp, scaledScenarioHp(30000),
+      'the response fixture retains the shared 0.75 HP scale before the max-HP Heal override');
   }
 
   const r391RootProvided = legalActionsProvider(
