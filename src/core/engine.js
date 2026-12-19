@@ -795,12 +795,47 @@ function rejectAttackModifier(field) {
   throw error;
 }
 
+function sameAttackModifierOwnDescriptor(current, captured) {
+  if (captured === undefined) return current === undefined;
+  return current !== undefined
+    && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value'])
+    && ENGINE_OBJECT_IS(current.value, captured.value)
+    && current.enumerable === captured.enumerable
+    && current.configurable === captured.configurable
+    && current.writable === captured.writable;
+}
+
+function confirmAttackModifierReadSet(source, descriptors, field, role) {
+  const captured = descriptors[field];
+  let current;
+  try {
+    current = ENGINE_REFLECT_APPLY(
+      ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, null, [source, field]
+    );
+  } catch (_reflectionError) {
+    rejectAttackModifier(field);
+  }
+  if (!sameAttackModifierOwnDescriptor(current, captured)) rejectAttackModifier(field);
+  if (captured === undefined) {
+    // Preserve the existing inherited-field rejection while confirming that
+    // an earlier/later Proxy callback has not introduced an inherited value.
+    let inherited;
+    try {
+      inherited = field in source;
+    } catch (_reflectionError) {
+      rejectAttackModifier(field);
+    }
+    if (inherited) rejectAttackModifier(field);
+  }
+}
+
 function snapshotAttackModifiers(modifiers) {
   if (modifiers == null) rejectAttackModifier('modifiers');
   // Box primitive containers so their ordinary property-read defaults remain
   // unchanged; records and functions retain their own descriptor semantics.
   const source = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_CONSTRUCTOR, null, [modifiers]);
   const snapshot = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_CREATE, null, [null]);
+  const descriptors = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_CREATE, null, [null]);
   for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
     const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
@@ -811,6 +846,7 @@ function snapshotAttackModifiers(modifiers) {
     } catch (_reflectionError) {
       rejectAttackModifier(field);
     }
+    descriptors[field] = descriptor;
     if (!descriptor) {
       let inherited;
       try {
@@ -837,6 +873,15 @@ function snapshotAttackModifiers(modifiers) {
       rejectAttackModifier(field);
     }
     snapshot[field] = value;
+  }
+  // Caller Proxy traps can change an earlier own-data modifier while a later
+  // field is being inspected. Confirm the full bounded read set in reverse
+  // and forward order before publishing the detached formula inputs.
+  for (let index = ATTACK_MODIFIER_FIELDS.length - 1; index >= 0; index -= 1) {
+    confirmAttackModifierReadSet(source, descriptors, ATTACK_MODIFIER_FIELDS[index]);
+  }
+  for (let index = 0; index < ATTACK_MODIFIER_FIELDS.length; index += 1) {
+    confirmAttackModifierReadSet(source, descriptors, ATTACK_MODIFIER_FIELDS[index]);
   }
   return ENGINE_REFLECT_APPLY(ENGINE_OBJECT_FREEZE, null, [snapshot]);
 }
