@@ -2008,6 +2008,7 @@ function mechanicsWorldSemanticFingerprint(worlds) {
       continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
       worldPolicyDiversity: world.matrix.worldPolicyDiversity,
       recommendationWithheldReasonCode: world.matrix.recommendationWithheldReasonCode,
+      pairedPolicyTerminalOutcomeComparisons: world.matrix.pairedPolicyTerminalOutcomeComparisons,
       candidates: world.matrix.candidates,
       cells: world.matrix.cells.map(cell => ({
         worldId: cell.worldId,
@@ -2191,6 +2192,33 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
   assert.equal(mechanicsWorld.candidateSetBindingReceipt.worldInventorySha256,
     Runner.hashJson({ complete: false }),
     'the strategic consumer must retain the producer receipt binding for its declared-subset inventory');
+
+  const pairedOutcomeMatrix = mechanicsWorld.matrix.pairedPolicyTerminalOutcomeComparisons;
+  assert.equal(pairedOutcomeMatrix.schema,
+    'veyra.r824.paired_policy_terminal_outcome_comparison_matrix.v1');
+  assert.equal(pairedOutcomeMatrix.status, 'complete');
+  assert.equal(pairedOutcomeMatrix.expectedCellCount, 4);
+  assert.equal(pairedOutcomeMatrix.observedCellCount, 4);
+  assert.equal(pairedOutcomeMatrix.expectedWorldCount, 2);
+  assert.equal(pairedOutcomeMatrix.expectedPolicyCount, 2);
+  assert.equal(pairedOutcomeMatrix.expectedComparisonCount, 2);
+  assert.equal(pairedOutcomeMatrix.completeComparisonCount, 2);
+  assert.equal(pairedOutcomeMatrix.incompleteComparisonCount, 0);
+  assert.equal(pairedOutcomeMatrix.comparisons.length, 2);
+  assert.ok(pairedOutcomeMatrix.comparisons.every(comparison =>
+    comparison.status === 'complete'
+      && comparison.matchedCandidateCount === mechanicsWorld.matrix.candidates.length
+      && comparison.unmatchedCandidateCount === 0
+      && comparison.utilityImprovedCount
+        + comparison.utilityRegressedCount
+        + comparison.utilityUnchangedCount === comparison.matchedCandidateCount
+      && comparison.terminalOutcomeTransitions.reduce((sum, transition) =>
+        sum + transition.count, 0) === comparison.matchedCandidateCount
+      && comparison.changedCandidateExamples.length <= 8
+      && comparison.evidenceClass === 'simulator_assumption'
+      && comparison.probabilitiesAssigned === false
+      && /^[a-f0-9]{64}$/i.test(comparison.scenarioSha256 ?? '')),
+    'paired policy outcomes must compare every exact same-seed root candidate with receipt-bound terminal results');
 }
 
 const candidateIdentityParts = row => JSON.parse(row.executionKey);
