@@ -1588,8 +1588,15 @@
       return observed('non_enumerable');
     }
     if (sourceState === 'accessor' || rawWire.status === 'accessor') return observed('accessor');
-    if (sourceState === 'reflection_error' || sourceState === 'not_reported'
-        || rawWire.status === 'uninspectable') return observed('uninspectable');
+    if (sourceState === 'reflection_error' || sourceState === 'not_reported') {
+      return observed('uninspectable');
+    }
+    if (sourceState === 'undefined' || sourceState === 'malformed_type'
+        || sourceState === 'non_numeric_string' || sourceState === 'whitespace_string'
+        || sourceState === 'number_negative' || sourceState === 'numeric_string_negative') {
+      return observed('malformed');
+    }
+    if (rawWire.status === 'uninspectable') return observed('uninspectable');
     if (sourceState === 'null') {
       return rawWire.status === 'data' && rawWire.value === null && normalizedValue === null
         ? observed('null') : observed('uninspectable');
@@ -1597,11 +1604,6 @@
     if (sourceState === 'empty_string') {
       return rawWire.status === 'data' && rawWire.value === '' && normalizedValue === null
         ? observed('empty_string') : observed('uninspectable');
-    }
-    if (sourceState === 'undefined' || sourceState === 'malformed_type'
-        || sourceState === 'non_numeric_string' || sourceState === 'whitespace_string'
-        || sourceState === 'number_negative' || sourceState === 'numeric_string_negative') {
-      return observed('malformed');
     }
     if (rawWire.status !== 'data') return observed('uninspectable');
 
