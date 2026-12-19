@@ -14,6 +14,15 @@ const liveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.
 const wprModelInference = __require('src/strategy/wpr_model_inference.js');
 const strategicHypothesisPolicyConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
 const currentViewerReadinessRankings = __require('src/strategy/current_viewer_readiness_rankings.js');
+
+// Public options may be caller-owned Proxy records whose reflection traps can
+// mutate page intrinsics. Preserve the same captured-own-data boundary as the
+// policy runtime before inspecting the detached options copy.
+const DECISION_KERNEL_REFLECT_APPLY = Reflect.apply;
+const DECISION_KERNEL_OBJECT_HAS_OWN = Object.hasOwn;
+function decisionKernelHasOwn(record, field) {
+  return DECISION_KERNEL_REFLECT_APPLY(DECISION_KERNEL_OBJECT_HAS_OWN, Object, [record, field]);
+}
 const buildLiveMechanicsHypothesisSet = options => liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   ...options,
   decisionModule: liveHypothesisDecision
@@ -25,14 +34,14 @@ function withLiveHypothesisProvider(options = {}) {
     throw new TypeError('decision kernel options must be an object');
   }
   const configured = { ...options };
-  if (!Object.prototype.hasOwnProperty.call(configured, 'hypothesisAnalysisProvider')) {
+  if (!decisionKernelHasOwn(configured, 'hypothesisAnalysisProvider')) {
     configured.hypothesisAnalysisProvider = buildLiveMechanicsHypothesisSet;
   }
   return policyRuntime.withPolicySelector(configured);
 }
 function createGameClientAutoPlayer(options = {}) {
   const configured = { ...options };
-  if (!Object.prototype.hasOwnProperty.call(configured, 'hypothesisAnalysisProvider')) {
+  if (!decisionKernelHasOwn(configured, 'hypothesisAnalysisProvider')) {
     configured.hypothesisAnalysisProvider = liveMechanicsHypotheses.createLiveMechanicsHypothesisSession({
       decisionModule: liveHypothesisDecision
     });
