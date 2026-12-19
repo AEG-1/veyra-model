@@ -585,10 +585,10 @@ for (const [name, overrides, expectedCode] of [
 // inherited Array index setter installed by recipient-controlled descriptor code.
 {
   const owner = effects.makeCombatant({
-    id: 'oathshield-array-setter-owner', side: 'ally', maxHP: 100000, hp: 100000
+    id: 'oathshield-array-setter-owner', side: 'ally', maxHP: 1000, hp: 1000
   });
   const rawRecipient = effects.makeCombatant({
-    id: 'oathshield-array-setter-recipient', side: 'ally', maxHP: 100000, hp: 100000
+    id: 'oathshield-array-setter-recipient', side: 'ally', maxHP: 1000, hp: 1000
   });
   const previousIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
   let setterCalls = 0;
