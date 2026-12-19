@@ -575,6 +575,12 @@
       configurable: false,
       writable: false
     });
+    R420_DEFINE_PROPERTY(metadata, 'resourceDescriptorSourceStates', {
+      value: resourceDescriptorSourceStates,
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
     return metadata;
   }
   
