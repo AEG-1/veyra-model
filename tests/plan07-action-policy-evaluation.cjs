@@ -3521,7 +3521,7 @@ try {
       ply: 1
     }).observation;
   }
-  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null) {
+  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null, engineMaxHpOverride = undefined) {
     const payload = {
       ok: true,
       match_id: 7001,
@@ -3560,6 +3560,7 @@ try {
     assert.equal(engineActor.shield, 0,
       'same-response Native profile fixture retains the explicit aggregate shield input');
     const sourceBoundActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    if (engineMaxHpOverride !== undefined) sourceBoundActor.maxHP = engineMaxHpOverride;
     if (typeof mutateProfile === 'function') mutateProfile(sourceBoundActor.currentCombatProfile);
     const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
     const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
@@ -3723,42 +3724,42 @@ try {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       Object.defineProperty(actor.actorPrivateProfile, 'maxHpScale', {
         configurable: true, enumerable: true,
-        get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'source_field_state_projection', value: 100 }; }
+        get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'r244_same_response_declared', value: 100 }; }
       });
     }, 'Uninspectable'],
     ['malformed', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.actorPrivateProfile.maxHpScale = {
-        stateCategory: 'malformed', provenance: 'source_field_state_projection', state: 'nonempty_string'
+        stateCategory: 'malformed', provenance: 'r244_same_response_declared', state: 'nonempty_string'
       };
     }, 'Malformed'],
     ['non_finite', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.actorPrivateProfile.maxHpScale = {
-        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_positive', value: Infinity
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_positive', value: Infinity
       };
     }, 'Malformed'],
     ['malformed_object', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.actorPrivateProfile.maxHpScale = {
-        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_positive', value: { value: 100 }
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_positive', value: { value: 100 }
       };
     }, 'Malformed'],
     ['zero', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.actorPrivateProfile.maxHpScale = {
-        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_zero', value: 0
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_zero', value: 0
       };
     }, 'Malformed'],
     ['negative', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.actorPrivateProfile.maxHpScale = {
-        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_negative', value: -100
+        stateCategory: 'known', provenance: 'r244_same_response_declared', state: 'number_negative', value: -100
       };
     }, 'Malformed']
   ];
   for (const [label, mutate, expectedSourceScaleState] of invalidScaleCases) {
-    const observation = structuredClone(r244HighObservation);
+    const observation = structuredClone(r244SameResponseObservation);
     mutate(observation);
     const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244AttackCandidate
@@ -3786,12 +3787,12 @@ try {
       label + ': source channel never populates the Engine slot');
   }
   assert.equal(invalidScaleGetterCalls, 0, 'source maxHP scale accessor is never invoked');
-  const accessorScaleObservation = structuredClone(r244HighObservation);
+  const accessorScaleObservation = structuredClone(r244SameResponseObservation);
   const accessorScaleActor = accessorScaleObservation.units.find(row =>
     row.ref === accessorScaleObservation.perspective.actorRef);
   Object.defineProperty(accessorScaleActor.actorPrivateProfile, 'maxHpScale', {
     configurable: true, enumerable: true,
-    get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'source_field_state_projection', value: 100 }; }
+    get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'r244_same_response_declared', value: 100 }; }
   });
   PolicyRuntime.buildOwnerPrivateActionValueFeatures(accessorScaleObservation, r244AttackCandidate);
   assert.equal(invalidScaleGetterCalls, 0, 'source-scale accessor remains unexecuted by the feature provider');
@@ -3891,10 +3892,10 @@ try {
   // observation projection. The private binding remains tied to the original
   // object and response; self-consistent-looking public claims cannot rewrite it.
   for (const invalidIdentity of [
-    ['matchId', ''],
-    ['turnNo', -1],
-    ['lastLogId', '91'],
-    ['actorUnitKey', '']
+    ['matchId', 7002],
+    ['turnNo', 5],
+    ['lastLogId', 13],
+    ['actorUnitKey', 'ally:2']
   ]) {
     const invalidIdentityObservation = makeSourceBoundR244TrainingObservation(200, profile => {
       profile[invalidIdentity[0]] = invalidIdentity[1];
@@ -3941,10 +3942,9 @@ try {
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
   assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleMissing, 0);
 
-  const differentEngineScaleObservation = structuredClone(boundObservation);
+  const differentEngineScaleObservation = makeSourceBoundR244TrainingObservation(200, null, 200);
   const differentEngineActor = differentEngineScaleObservation.units.find(row =>
     row.ref === differentEngineScaleObservation.perspective.actorRef);
-  differentEngineActor.public.maxHP = 200;
   const differentScaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     differentEngineScaleObservation, r244AttackCandidate
   );
