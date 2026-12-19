@@ -115,7 +115,20 @@ function tokenBoundaryArraySplice(array, start) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SPLICE, array, [start]);
 }
 function tokenBoundaryArrayPush(array, value) {
-  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_PUSH, array, [value]);
+  // Array.prototype.push uses [[Set]] for its indexed write, so capturing the
+  // method does not prevent a page-installed Array.prototype[n] setter from
+  // swallowing a newly published row. Define the next own slot directly with
+  // the captured Object.defineProperty intrinsic instead. Passing the numeric
+  // index lets the intrinsic perform property-key conversion without consulting
+  // a replaceable page-realm String binding.
+  const index = array.length;
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(array, index, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  return array.length;
 }
 
 function tokenBoundaryJsonStringify(value) {
