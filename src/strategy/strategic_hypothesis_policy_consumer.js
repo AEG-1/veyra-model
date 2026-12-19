@@ -1158,6 +1158,14 @@ const READINESS_SELECTION_PROFILE_IDS = [
   'any_observed_block'
 ];
 
+function readinessSelectionProfileIdList() {
+  const ids = [];
+  for (let index = 0; index < READINESS_SELECTION_PROFILE_IDS.length; index += 1) {
+    safeArrayPush(ids, READINESS_SELECTION_PROFILE_IDS[index]);
+  }
+  return ids;
+}
+
 /**
  * Choose only a Native candidate that survives every explicit, unweighted
  * current-viewer readiness interpretation. The score is already the
@@ -1182,8 +1190,9 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     worstCaseScore: null,
     candidateCount,
     commonCandidateCount,
-    excludedCandidateCount: Math.max(0, candidateCount - commonCandidateCount),
-    hypothesisIds: READINESS_SELECTION_PROFILE_IDS.slice(),
+    excludedCandidateCount: candidateCount > commonCandidateCount
+      ? candidateCount - commonCandidateCount : 0,
+    hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false
   });
@@ -1227,7 +1236,8 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
 
   // Candidate handles and execution keys are the stable join to the existing
   // Native provider result. Never construct a new action from descriptor data.
-  const commonCandidate = new Array(candidateRows.length).fill(true);
+  const commonCandidate = [];
+  for (let index = 0; index < candidateRows.length; index += 1) safeArrayPush(commonCandidate, true);
   for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
     const candidate = candidateRows[candidateIndex];
     if (!candidate || typeof candidate !== 'object'
@@ -1339,7 +1349,7 @@ function selectRobustCandidateAcrossReadinessHypotheses(readinessAnalysis) {
     candidateCount: candidateRows.length,
     commonCandidateCount: commonRows.length,
     excludedCandidateCount: candidateRows.length - commonRows.length,
-    hypothesisIds: READINESS_SELECTION_PROFILE_IDS.slice(),
+    hypothesisIds: readinessSelectionProfileIdList(),
     probabilitiesAssigned: false,
     liveSubmissionAuthorized: false
   };
