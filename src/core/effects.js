@@ -6381,13 +6381,17 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
   if (preDrainFailureReason !== null || preDrainQueueRowFailure !== null) {
     const unresolved = [];
     if (preDrainFailureReason !== null) {
-      effectsArrayPush(unresolved,
-        ...createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason));
+      const targetEvents = createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason);
+      for (let eventIndex = 0; eventIndex < targetEvents.length; eventIndex += 1) {
+        effectsArrayPush(unresolved, targetEvents[eventIndex]);
+      }
     }
     if (preDrainQueueRowFailure !== null) {
-      effectsArrayPush(unresolved,
-        ...createMeteorUnresolvedQueueRowEvents(owner, pending,
-          preDrainQueueRowFailure.reason, preDrainQueueRowFailure.field));
+      const queueEvents = createMeteorUnresolvedQueueRowEvents(owner, pending,
+        preDrainQueueRowFailure.reason, preDrainQueueRowFailure.field);
+      for (let eventIndex = 0; eventIndex < queueEvents.length; eventIndex += 1) {
+        effectsArrayPush(unresolved, queueEvents[eventIndex]);
+      }
     }
     return unresolved;
   }
@@ -6481,13 +6485,17 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
   if (postDrainFailureReason !== null || postDrainQueueRowFailure !== null) {
     const unresolved = [];
     if (postDrainFailureReason !== null) {
-      effectsArrayPush(unresolved,
-        ...createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason));
+      const targetEvents = createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason);
+      for (let eventIndex = 0; eventIndex < targetEvents.length; eventIndex += 1) {
+        effectsArrayPush(unresolved, targetEvents[eventIndex]);
+      }
     }
     if (postDrainQueueRowFailure !== null) {
-      effectsArrayPush(unresolved,
-        ...createMeteorUnresolvedQueueRowEvents(owner, pending,
-          postDrainQueueRowFailure.reason, postDrainQueueRowFailure.field));
+      const queueEvents = createMeteorUnresolvedQueueRowEvents(owner, pending,
+        postDrainQueueRowFailure.reason, postDrainQueueRowFailure.field);
+      for (let eventIndex = 0; eventIndex < queueEvents.length; eventIndex += 1) {
+        effectsArrayPush(unresolved, queueEvents[eventIndex]);
+      }
     }
     return unresolved;
   }
