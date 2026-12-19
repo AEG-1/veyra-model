@@ -7047,18 +7047,23 @@ async function main() {
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
     assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1,
       'the recognized earlier Taunt event retains its independent caster-owned alternatives');
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2,
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 3,
       'the incomplete same-recipient status blocks Poison worlds without suppressing the separate Taunt caster worlds');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
-    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => [
-      scenario.hypothesisTrace[0].groupId,
-      scenario.hypothesisTrace[0].optionId,
-      scenario.hypothesisTrace[0].evidenceClass,
-      scenario.initialState.find(unit => unit.id === 'game-client:enemy:1').tauntTurnsRemaining
-    ]), [
-      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0],
-      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt', 'simulator_assumption', 1]
-    ], 'only the Engine caster receives the inactive/active Taunt alternatives');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 3);
+    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => {
+      const caster = scenario.initialState.find(unit => unit.id === 'game-client:enemy:1');
+      return [
+        scenario.hypothesisTrace[0].groupId,
+        scenario.hypothesisTrace[0].optionId,
+        scenario.hypothesisTrace[0].evidenceClass,
+        caster.tauntTurnsRemaining,
+        caster.tauntSkipNextOwnerEnd
+      ];
+    }), [
+      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0, false],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption', 1, true],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption', 1, false]
+    ], 'only the Engine caster receives inactive, fresh-latch and consumed-latch Taunt alternatives');
     assert.ok(capturedPoisonHypothesisSet.scenarios.every(scenario => {
       const recipient = scenario.initialState.find(unit => unit.id === 'game-client:ally:2');
       return !Object.hasOwn(recipient, 'poisonTurns');
