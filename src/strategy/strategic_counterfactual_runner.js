@@ -1181,7 +1181,7 @@ function validateTargetMarks(unit, index) {
     assertR824ValidationIntrinsicsIntact(index, `targetMarks[${markIndex}]`);
     if ((markPrototype !== R824_OBJECT_PROTOTYPE && markPrototype !== null)
         || markKeys.length !== expectedKeys.length) {
-      throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+      throw new R824_TYPE_ERROR(`${markLabel} must contain exactly applierId, multiplier, source, turns`);
     }
     for (let keyIndex = 0; keyIndex < markKeys.length; keyIndex += 1) {
       let recognized = false;
@@ -1190,7 +1190,7 @@ function validateTargetMarks(unit, index) {
             && markKeys[keyIndex] === expectedKeys[expectedIndex]) recognized = true;
       }
       if (!recognized) {
-        throw new R824_TYPE_ERROR(`${markLabel} must contain exactly ${expectedKeys.join(', ')}`);
+        throw new R824_TYPE_ERROR(`${markLabel} must contain exactly applierId, multiplier, source, turns`);
       }
     }
 
