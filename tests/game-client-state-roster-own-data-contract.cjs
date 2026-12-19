@@ -2893,6 +2893,7 @@ function addCombatProfile(row, values = {}) {
   const outgoingActorMissingPetDefenseRow = addCombatProfile(outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1']);
   delete outgoingActorMissingPetDefenseRow.pet_defense_raw_total;
   addCombatProfile(outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1']);
+  normalize(outgoingActorMissingPetDefensePayload);
   const outgoingActorMissingPetDefenseBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: outgoingActorMissingPetDefensePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
