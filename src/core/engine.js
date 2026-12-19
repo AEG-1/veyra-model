@@ -1121,6 +1121,15 @@ function snapshotAttackCombatantFields(unit, fields) {
     }
     let value = descriptor.value;
     if (field === 'id') unitId = value;
+    // Penetration remains owned by the established attacker snapshot/error
+    // contract, but it is still a numeric arithmetic input. Validate its
+    // primitive finite representation here rather than reclassifying it as a
+    // raw attack/defense stat in the newer combat-stat boundary.
+    if ((field === 'armorPenBuff' || field === 'backStabPenetration')
+        && value !== null && value !== undefined
+        && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
+      attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
+    }
     if (field === 'effects') value = snapshotAttackEffectRows(value, field, unitId);
     if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
