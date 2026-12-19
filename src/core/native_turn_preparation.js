@@ -442,13 +442,8 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
   const hasWitchHunt = typeof hasWitchHuntAtStart === 'boolean'
     ? hasWitchHuntAtStart : validateWitchHuntOwnerFlag(actor);
 
-  const blackSkyRows = blackSkyRainQueueSnapshot && blackSkyRainQueueSnapshot.rows;
-  if (!Array.isArray(blackSkyRows)) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID',
-      `${actor.id}.blackSkyRainQueue must be an explicit own-data array`, {
-        actorId: String(actor.id), field: 'blackSkyRainQueue'
-      });
-  }
+  const blackSkyRows = blackSkyRainQueueSnapshot
+    ? blackSkyRainQueueSnapshot.rows : [];
   let hasBlackSkyRain = false;
   for (let index = 0; index < blackSkyRows.length; index += 1) {
     const rain = blackSkyRows[index].values;
@@ -1905,15 +1900,11 @@ function createNativeTurnLifecycle({
         causeCode: error && error.code || null, reason: error && error.reason || null
       });
     }
-    if (!blackSkyRainQueueSnapshot) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID',
-        actor.id + '.blackSkyRainQueue must be an explicit own-data array', {
-          actorId: String(actor.id), field: 'blackSkyRainQueue'
-        });
-    }
+    const blackSkyRainQueueRows = blackSkyRainQueueSnapshot
+      ? blackSkyRainQueueSnapshot.rows : [];
     let hasBlackSkyRainAtStart = false;
-    for (let index = 0; index < blackSkyRainQueueSnapshot.rows.length; index += 1) {
-      if (blackSkyRainQueueSnapshot.rows[index].values.turnsRemaining > 0) {
+    for (let index = 0; index < blackSkyRainQueueRows.length; index += 1) {
+      if (blackSkyRainQueueRows[index].values.turnsRemaining > 0) {
         hasBlackSkyRainAtStart = true;
       }
     }
@@ -1985,7 +1976,7 @@ function createNativeTurnLifecycle({
         effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0).length;
       const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actor.burnTurns > 0
         || actor.burnActionPending === true || sacredOathFrostfirePendingCount > 0
-        || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueSnapshot.rows.length > 0
+        || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueRows.length > 0
         || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
       // separate Frostfire-only boundary tier; never combine these categories.
@@ -2002,7 +1993,7 @@ function createNativeTurnLifecycle({
         ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
-        ...(blackSkyRainQueueSnapshot.rows.length > 0 ? ['black_sky_rain'] : []),
+        ...(blackSkyRainQueueRows.length > 0 ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
