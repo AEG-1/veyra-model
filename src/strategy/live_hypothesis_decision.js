@@ -619,11 +619,20 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         if (policy.hypothesisOnlyCandidate === true) {
-          if (!LIVE_EMPTY_ARRAY_IS_ARRAY(nativeHypothesisOnlyTokenCandidates)
-              || !nativeHypothesisOnlyTokenCandidates.some(candidate =>
-                NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
-                  candidate, policy.actorId, undefined, undefined, policy.canonicalCost)
-                && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity)) {
+          let exactNativeCandidateFound = false;
+          if (LIVE_EMPTY_ARRAY_IS_ARRAY(nativeHypothesisOnlyTokenCandidates)) {
+            for (let candidateIndex = 0;
+              candidateIndex < nativeHypothesisOnlyTokenCandidates.length; candidateIndex += 1) {
+              const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
+              if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+                candidate, policy.actorId, undefined, undefined, policy.canonicalCost)
+                  && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
+                exactNativeCandidateFound = true;
+                break;
+              }
+            }
+          }
+          if (!exactNativeCandidateFound) {
             throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
           }
         }
