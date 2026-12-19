@@ -1,8 +1,13 @@
 
   const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
+const CURRENT_VIEWER_SKILL_READINESS_CAPABILITY_BY_OBJECT = new WeakMap();
+const R420_WEAK_MAP_GET = WeakMap.prototype.get;
+const R420_WEAK_MAP_SET = WeakMap.prototype.set;
+
 
   const R420_SET = Set;
   const R420_SET_ADD = R420_SET.prototype.add;
@@ -795,13 +800,84 @@
     if (JSON.stringify(currentMetadata) !== JSON.stringify(row.descriptorMetadata)) {
       mismatch('state.skillDescriptorMetadata', JSON.stringify(row.descriptorMetadata), JSON.stringify(currentMetadata));
     }
-    return {
+    const resolvedBinding = {
       schema: SCHEMA,
       source: descriptorBinding.source,
       identity: jsonValue(identity, 'descriptorBinding.identity'),
       descriptor: jsonValue(row, `descriptorBinding.skills.${skillName}`),
       limitations: descriptorBinding.limitations.slice()
     };
+    // Issue readiness only when the full descriptor has been reconciled
+    // against the normalizer-issued same-response inventory capability.
+    // The opaque response token and values stay in this module's WeakMap;
+    // candidate-visible descriptor fields are never the feature authority.
+    if (normalizedState) {
+      const responseIdentity = SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalizedState);
+      if (responseIdentity) {
+        const readinessStates = currentMetadata.readinessSourceStates;
+        const readiness = {};
+        for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+          const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(currentMetadata, field);
+          const stateDescriptor = readinessStates && R420_GET_OWN_PROPERTY_DESCRIPTOR(readinessStates, field);
+          if (!valueDescriptor || !own(valueDescriptor, 'value')
+              || !stateDescriptor || !own(stateDescriptor, 'value')
+              || typeof stateDescriptor.value !== 'string') {
+            throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
+              `readiness metadata for ${skillName} is not an own-data snapshot`);
+          }
+          readiness[field] = valueDescriptor.value;
+          readiness[field + 'SourceState'] = stateDescriptor.value;
+        }
+        const readinessSnapshot = Object.freeze(readiness);
+        const capability = Object.freeze({
+          responseIdentity,
+          matchId: identity.matchId,
+          lastLogId: identity.lastLogId,
+          turnNo: identity.turnNo,
+          actorBattleKey: identity.actorBattleKey,
+          viewerUserId: identity.viewerUserId,
+          viewerSide: identity.viewerSide,
+          actorId: R420_STRING(actorId),
+          skillName: requestedSkillName,
+          readiness: readinessSnapshot
+        });
+        R420_REFLECT_APPLY( R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY_BY_OBJECT,
+          [resolvedBinding, capability]);
+      }
+    }
+    return resolvedBinding;
+  }
+
+  function copyCurrentViewerSkillReadinessCapability(source, target) {
+    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') return false;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY_BY_OBJECT, [source]
+    );
+    if (!capability) return false;
+    R420_REFLECT_APPLY(
+      R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY_BY_OBJECT,
+      [target, capability]
+    );
+    return true;
+  }
+
+  function readBoundCurrentViewerSkillReadiness(target, ownerProfileBinding, actorId, skillName) {
+    if (!target || typeof target !== 'object' || !ownerProfileBinding
+        || typeof ownerProfileBinding !== 'object') return null;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY_BY_OBJECT, [target]
+    );
+    if (!capability || !ownerProfileBinding.sourceResponseIdentity
+        || capability.responseIdentity !== ownerProfileBinding.sourceResponseIdentity
+        || capability.matchId !== ownerProfileBinding.matchId
+        || capability.lastLogId !== ownerProfileBinding.lastLogId
+        || capability.turnNo !== ownerProfileBinding.turnNo
+        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
+        || capability.viewerSide !== ownerProfileBinding.actorSide
+        || capability.actorId !== R420_STRING(actorId)
+        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)
+        || capability.skillName !== R420_STRING(skillName)) return null;
+    return capability.readiness;
   }
 
   // Reconcile the complete post-adapter inventory with the exact descriptor
@@ -860,5 +936,7 @@
     normalizeDescriptorMetadata,
     createCurrentViewerSkillDescriptorBinding,
     resolveCurrentViewerSkillDescriptorBinding,
-    assertCurrentViewerSkillInventoryBinding
+    assertCurrentViewerSkillInventoryBinding,
+    copyCurrentViewerSkillReadinessCapability,
+    readBoundCurrentViewerSkillReadiness
   };
