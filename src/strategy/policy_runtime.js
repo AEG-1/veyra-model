@@ -1746,7 +1746,8 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
     requireDataFunction(intrinsics.reflectObject, 'ownKeys', intrinsics.reflectOwnKeys);
     requireDataFunction(intrinsics.reflectObject, 'apply', intrinsics.reflectApply);
     const objectPrototypeDescriptor = intrinsics.reflectApply(
-      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor, ['prototype']
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor,
+      [intrinsics.objectConstructor, 'prototype']
     );
     if (!objectPrototypeDescriptor
         || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, objectPrototypeDescriptor, ['value'])
@@ -1754,7 +1755,8 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
       reject(path, 'ambient_object_constructor_prototype_mutated');
     }
     const arrayPrototypeDescriptor = intrinsics.reflectApply(
-      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.arrayConstructor, ['prototype']
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor,
+      [intrinsics.arrayConstructor, 'prototype']
     );
     if (!arrayPrototypeDescriptor
         || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, arrayPrototypeDescriptor, ['value'])
