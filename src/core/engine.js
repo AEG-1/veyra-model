@@ -2745,7 +2745,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     : cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
-    ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(allCombatants), null)
+    ? cloneAttackAegisEngineOwnedCombatants(allCombatants, null)
     : cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
