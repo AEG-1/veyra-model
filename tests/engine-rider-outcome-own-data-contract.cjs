@@ -141,6 +141,67 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
     'defender effect rows after the action match the ordinary descriptor-snapshot control');
 }
 
+// Later effect-row descriptor callbacks must not change an earlier row after
+// it has already been copied. The entire nested read set is reconfirmed before
+// any detached modifier input can reach formula evaluation.
+{
+  const attacker = fighter('effects-modifier-cross-row-attacker', 'ally');
+  const defender = fighter('effects-modifier-cross-row-defender', 'enemy');
+  const firstRow = { key: 'attack_core', turns: 2, multiplier: 0.5 };
+  const secondRowTarget = { key: 'unused_effect', turns: 2 };
+  let mutationPublished = false;
+  let laterRowDescriptorCalls = 0;
+  const secondRow = new Proxy(secondRowTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'key' && !mutationPublished) {
+        mutationPublished = true;
+        laterRowDescriptorCalls += 1;
+        Object.defineProperty(firstRow, 'multiplier', {
+          value: 4, enumerable: true, writable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  attacker.effects = [firstRow, secondRow];
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  };
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'effects-modifier-cross-row-snapshot-drift',
+      rng: new api.triggers.RandomStream(55495),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, 'a later effect-row descriptor callback must not publish a mixed detached snapshot');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects[0].multiplier');
+  assert.equal(failure.reason, 'read_set_changed');
+  assert.equal(laterRowDescriptorCalls, 1,
+    'the later row callback must run once during the initial descriptor capture');
+  assert.equal(firstRow.multiplier, 4,
+    'the caller-published row mutation is preserved rather than rolled back as Engine-owned state');
+  assert.deepEqual({
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield
+  }, before, 'mixed modifier snapshots reject before either participant mutates');
+}
+
 // A descriptor callback while copying ordinary Slash effect rows must not
 // poison Array#filter and then reach the shared Effects modifier helper.
 {

@@ -1145,17 +1145,33 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
   }
   const rows = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
   const effectFields = ATTACKER_EFFECT_ROW_FIELDS;
+  // Descriptor traps are callbacks too. Keep the exact bounded input read set,
+  // including absent slots/fields, so a later row cannot mutate an earlier one
+  // after it has already been copied into the detached formula snapshot.
+  const maxReadSetLength = 1 + lengthDescriptor.value * (effectFields.length + 1);
+  const readSet = new ENGINE_ARRAY_CONSTRUCTOR(maxReadSetLength);
+  let readSetCount = 0;
+  const remember = (owner, key, descriptor, label) => {
+    ENGINE_OBJECT_DEFINE_PROPERTY(readSet, ENGINE_STRING_CONSTRUCTOR(readSetCount), {
+      value: { owner, key, descriptor: descriptor || undefined, label },
+      enumerable: true, writable: false, configurable: false
+    });
+    readSetCount += 1;
+  };
+  remember(value, 'length', lengthDescriptor, field + '.length');
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const indexKey = ENGINE_STRING_CONSTRUCTOR(index);
     let slot;
-    try { slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index)); }
+    try { slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, indexKey); }
     catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId); }
+    remember(value, indexKey, slot, field + '[' + index + ']');
     if (!slot) continue;
     if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
     }
     const row = slot.value;
     if (!row || typeof row !== 'object') {
-      ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+      ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
         value: row, enumerable: true, writable: true, configurable: true
       });
       continue;
@@ -1166,6 +1182,7 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       let descriptor;
       try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, name); }
       catch (_reflectionError) { attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'reflection_failure', unitId); }
+      remember(row, name, descriptor, field + '[' + index + '].' + name);
       if (!descriptor) continue;
       if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         attackCombatantSnapshotFailure(field + '[' + index + '].' + name, 'own_accessor', unitId);
@@ -1175,9 +1192,28 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       });
     }
     const detachedRow = ENGINE_OBJECT_FREEZE(detached);
-    ENGINE_OBJECT_DEFINE_PROPERTY(rows, ENGINE_STRING_CONSTRUCTOR(index), {
+    ENGINE_OBJECT_DEFINE_PROPERTY(rows, indexKey, {
       value: detachedRow, enumerable: true, writable: true, configurable: true
     });
+  }
+
+  // Three alternating confirmations catch one-shot descriptor callbacks
+  // that mutate previously captured rows while later descriptors are read.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSetCount; offset += 1) {
+      const entryIndex = reverse ? readSetCount - 1 - offset : offset;
+      const entry = readSet[entryIndex];
+      let actual;
+      try {
+        actual = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(entry.label, 'reflection_failure', unitId);
+      }
+      if (!sameAttackModifierOwnDescriptor(actual || undefined, entry.descriptor)) {
+        attackCombatantSnapshotFailure(entry.label, 'read_set_changed', unitId);
+      }
+    }
   }
   assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
   return ENGINE_OBJECT_FREEZE(rows);
