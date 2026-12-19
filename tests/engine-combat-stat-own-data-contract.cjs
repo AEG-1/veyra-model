@@ -210,6 +210,50 @@ expectInheritedStatRejected(false);
 expectInheritedStatRejected(true);
 
 {
+  const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
+  assert.equal(originalPrototypeDescriptor, undefined);
+  const attacker = fighter('combat-stat-mutated-inherited-attacker', 'ally');
+  const defender = fighter('combat-stat-mutated-inherited-defender', 'enemy');
+  delete attacker.attackCore;
+  const before = unchangedState(attacker, defender);
+  let descriptorCallbacks = 0;
+  const attackerProxy = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attackEquipment') {
+        descriptorCallbacks += 1;
+        Object.defineProperty(Object.prototype, 'attackCore', {
+          value: 100,
+          enumerable: false,
+          writable: true,
+          configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let failure;
+  try {
+    resolve(attackerProxy, defender);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalPrototypeDescriptor) {
+      Object.defineProperty(Object.prototype, 'attackCore', originalPrototypeDescriptor);
+    } else {
+      delete Object.prototype.attackCore;
+    }
+  }
+  assert.ok(failure, 'a later descriptor callback must not add a previously absent inherited damage stat');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'attacker');
+  assert.equal(failure.field, 'attackCore');
+  assert.equal(failure.reason, 'inherited_value');
+  assert.equal(descriptorCallbacks, 1);
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'inherited read-set drift must be rejected before participant mutation');
+}
+
+{
   const attacker = fighter('combat-stat-null-default-attacker', 'ally');
   const defender = fighter('combat-stat-null-default-defender', 'enemy');
   delete attacker.attackCore;
