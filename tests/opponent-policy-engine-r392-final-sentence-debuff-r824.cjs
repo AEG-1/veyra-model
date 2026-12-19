@@ -239,8 +239,8 @@ for (const [label, malformed] of [
   let backingCountMutated = false;
   let descriptorReaderPoisoned = false;
   let poisonedReaderCalls = 0;
-
-  input.observation.units[2].public = new Proxy(targetPublic, {
+  let proxyPublic;
+  proxyPublic = new Proxy(targetPublic, {
     getOwnPropertyDescriptor(target, key) {
       const descriptor = originalGetOwnPropertyDescriptor(target, key);
       if (key === 'debuffCount' && !backingCountMutated) {
@@ -249,8 +249,10 @@ for (const [label, malformed] of [
         originalDefineProperty(Object, 'getOwnPropertyDescriptor', {
           ...originalReaderDescriptor,
           value(current, propertyKey) {
-            poisonedReaderCalls += 1;
-            if (current === target && propertyKey === 'debuffCount') return descriptor;
+            if (current === proxyPublic && propertyKey === 'debuffCount') {
+              poisonedReaderCalls += 1;
+              return descriptor;
+            }
             return originalGetOwnPropertyDescriptor(current, propertyKey);
           }
         });
@@ -262,6 +264,7 @@ for (const [label, malformed] of [
       return descriptor;
     }
   });
+  input.observation.units[2].public = proxyPublic;
 
   let selected;
   try {
