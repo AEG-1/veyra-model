@@ -3806,14 +3806,20 @@ assert.deepEqual(roster[1].effects, [],
   assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
     /exact atomic 0\.85\/1\.20 two-applier-action pair/,
     'both riders must share one applier-owned action clock');
-  // The paired-row own-descriptor trap runs before the exact-key projection.
-  // Poisoning page Array#join there must not affect decision validation or the
-  // immutable scenario trace; the later structuredClone boundary is expected
-  // to reject the Proxy itself, after the captured join path has completed.
+  // A paired-row descriptor callback executes before pair construction and
+  // source identity validation. Poison the page Array APIs at that exact
+  // boundary; the shared decision validator must remain on captured helpers.
   {
     const originalJoin = Object.getOwnPropertyDescriptor(Array.prototype, 'join');
-    let joinPoisonInstalled = false;
-    let poisonedJoinCalls = 0;
+    const originalPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+    const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
+    const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const poison = () => {
+      poisonedCalls += 1;
+      throw new Error('page Array intrinsics must not run after paired-row descriptors');
+    };
     const poisonRow = new Proxy({
       key: 'outgoing_damage',
       multiplier: 0.85,
@@ -3822,33 +3828,33 @@ assert.deepEqual(roster[1].effects, [],
       applierId: 'paladin-1'
     }, {
       getOwnPropertyDescriptor(target, key) {
-        if (!joinPoisonInstalled) {
-          joinPoisonInstalled = true;
-          Object.defineProperty(Array.prototype, 'join', {
-            ...originalJoin,
-            value() {
-              poisonedJoinCalls += 1;
-              throw new Error('page Array.prototype.join must not run after row descriptors');
-            }
-          });
+        if (!poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Array.prototype, 'join', { ...originalJoin, value: poison });
+          Object.defineProperty(Array.prototype, 'push', { ...originalPush, value: poison });
+          Object.defineProperty(Array.prototype, 'some', { ...originalSome, value: poison });
+          Object.defineProperty(Array, 'isArray', { ...originalArrayIsArray, value: poison });
         }
         return Reflect.getOwnPropertyDescriptor(target, key);
       }
     });
-    const poisonedJoinGroup = structuredClone(elementalDominionDecisionGroup);
-    poisonedJoinGroup.options[1].patches[0].value[0] = poisonRow;
+    const poisonedGroup = structuredClone(elementalDominionDecisionGroup);
+    poisonedGroup.options[1].patches[0].value[0] = poisonRow;
     let failure = null;
     try {
-      buildElementalDominionDecision(poisonedJoinGroup);
+      buildElementalDominionDecision(poisonedGroup);
     } catch (error) {
       failure = error;
     } finally {
       Object.defineProperty(Array.prototype, 'join', originalJoin);
+      Object.defineProperty(Array.prototype, 'push', originalPush);
+      Object.defineProperty(Array.prototype, 'some', originalSome);
+      Object.defineProperty(Array, 'isArray', originalArrayIsArray);
     }
-    assert.equal(joinPoisonInstalled, true,
+    assert.equal(poisonInstalled, true,
       'the hostile paired-row descriptor callback must execute during validation');
-    assert.equal(poisonedJoinCalls, 0,
-      'the decision validator must use its captured Array#join after caller descriptors');
+    assert.equal(poisonedCalls, 0,
+      'all post-descriptor Array operations must use module-captured intrinsics');
     assert.ok(failure && failure.name === 'DataCloneError',
       'the only expected rejection is the later immutable-copy boundary refusing a Proxy value');
   }
