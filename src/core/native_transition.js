@@ -170,18 +170,18 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   }
   if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) throw new TypeError(`${label} must be a combatant object`);
   if (typeof unit.class !== 'string' || !unit.class.trim()) {
-    const error = new Error(`${label} requires an explicit class for class-specific attack and bar rules`);
-    error.code = 'STRATEGY_COMBAT_CLASS_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_COMBAT_CLASS_MISSING',
+      `${label} requires an explicit class for class-specific attack and bar rules`);
   }
   if (role !== 'defender' && (!nativeSnapshotHasOwn(unit, 'chaosMarks')
       || typeof unit.chaosMarks !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(unit.chaosMarks)
       || unit.chaosMarks < 0)) {
-    const error = new TypeError(`${label}.chaosMarks must be an explicit nonnegative safe integer`);
-    error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
-    error.unitId = unit.id == null ? null : String(unit.id);
-    error.value = unit.chaosMarks;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_CHAOS_MARK_STATE_INVALID',
+      `${label}.chaosMarks must be an explicit nonnegative safe integer`,
+      { unitId: unit.id == null ? null : String(unit.id), value: unit.chaosMarks },
+      NATIVE_SNAPSHOT_TYPE_ERROR
+    );
   }
   const requiredStatFields = role === 'defender'
     ? REQUIRED_NATIVE_DEFENDER_STAT_FIELDS
@@ -197,30 +197,38 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     }
   }
   if (missing.length) {
-    const error = new Error(`${label} missing explicit nonnegative combat stat channels: ${missing.join(', ')}`);
-    error.code = 'STRATEGY_COMBAT_INPUT_MISSING';
-    error.missingFields = missing;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_INPUT_MISSING',
+      `${label} missing explicit nonnegative combat stat channels: ${missing.join(', ')}`,
+      { missingFields: missing }
+    );
   }
   if (typeof unit.maxHP !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.maxHP) || unit.maxHP <= 0
       || typeof unit.hp !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
-    const error = new Error(`${label} requires explicit valid hp/maxHP state`);
-    error.code = 'STRATEGY_COMBAT_HP_INPUT_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_HP_INPUT_INVALID',
+      `${label} requires explicit valid hp/maxHP state`
+    );
   }
   const shieldFields = ['shield', 'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'];
   for (let shieldIndex = 0; shieldIndex < shieldFields.length; shieldIndex += 1) {
     const field = shieldFields[shieldIndex];
     if (!nativeSnapshotHasOwn(unit, field)) {
-      const error = new Error(`${label} requires explicit ${field} shield state`);
-      error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_MISSING'; error.unitId = unit.id; error.field = field; throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_COMBAT_SHIELD_INPUT_MISSING',
+        `${label} requires explicit ${field} shield state`,
+        { unitId: unit.id, field }
+      );
     }
   }
   if (typeof unit.shield !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || typeof unit.reviveShieldAmount !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0
       || !NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0) {
-    const error = new Error(`${label} requires valid aggregate and Revive shield values`);
-    error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID'; error.unitId = unit.id; throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_SHIELD_INPUT_INVALID',
+      `${label} requires valid aggregate and Revive shield values`,
+      { unitId: unit.id }
+    );
   }
   validateAegisProtectionState(unit);
   validateOathShieldLayerState(unit, { allowAbsent: false });
@@ -235,24 +243,25 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   try {
     inspectShieldLedger(unit);
   } catch (error) {
-    const invalid = new Error(`${label} has invalid canonical shield ledger state: ${error.message}`);
-    invalid.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID';
-    invalid.unitId = unit.id;
-    invalid.field = error.field || 'shieldLedger';
-    invalid.causeCode = error.code || null;
-    throw invalid;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_COMBAT_SHIELD_INPUT_INVALID',
+      `${label} has invalid canonical shield ledger state: ${error.message}`,
+      { unitId: unit.id, field: error.field || 'shieldLedger', causeCode: error.code || null }
+    );
   }
   if (role !== 'defender' && unit.critChance != null && Number(unit.critChance) > 0
       && (typeof unit.critMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.critMultiplier))) {
-    const error = new Error(`${label} has a positive crit chance but no explicit critMultiplier`);
-    error.code = 'STRATEGY_CRIT_MULTIPLIER_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_CRIT_MULTIPLIER_MISSING',
+      `${label} has a positive crit chance but no explicit critMultiplier`
+    );
   }
   if (role !== 'attacker' && unit.retaliationCritChance != null && Number(unit.retaliationCritChance) > 0
       && (typeof unit.retaliationCritMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.retaliationCritMultiplier))) {
-    const error = new Error(`${label} has a positive retaliation crit chance but no explicit retaliationCritMultiplier`);
-    error.code = 'STRATEGY_RETALIATION_CRIT_MULTIPLIER_MISSING';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RETALIATION_CRIT_MULTIPLIER_MISSING',
+      `${label} has a positive retaliation crit chance but no explicit retaliationCritMultiplier`
+    );
   }
   return unit;
 }
@@ -2755,17 +2764,19 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       ? nativeSnapshotHasOwn(action, 'turnBonus')
       : action.turnBonusDeclared === true;
     if (!turnBonusDeclared) {
-      const error = new Error(`action ${action.skill.name} must explicitly declare turnBonus`);
-      error.code = 'STRATEGY_TURN_BONUS_UNDECLARED';
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_TURN_BONUS_UNDECLARED',
+        `action ${action.skill.name} must explicitly declare turnBonus`
+      );
     }
     const resourceTransitionDeclared = action.resourceTransitionDeclared == null
       ? nativeSnapshotHasOwn(action, 'resourceTransition')
       : action.resourceTransitionDeclared === true;
     if (!resourceTransitionDeclared) {
-      const error = new Error(`action ${action.skill.name} must explicitly declare resourceTransition (object or null)`);
-      error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOURCE_TRANSITION_UNDECLARED',
+        `action ${action.skill.name} must explicitly declare resourceTransition (object or null)`
+      );
     }
     const token = validateTokenTransition(
       actor,
@@ -2848,9 +2859,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // formula when they possess additional state inputs.
       const resolver = resolverTable[action.skill.name] || resolverTable[action.skill.kind];
       if (typeof resolver !== 'function') {
-        const error = new TypeError(`no native V4 resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
-        error.code = 'STRATEGY_UNSUPPORTED_NATIVE_ACTION';
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_UNSUPPORTED_NATIVE_ACTION',
+          `no native V4 resolver supplied for ${action.skill.kind} skill ${action.skill.name}`,
+          null,
+          NATIVE_SNAPSHOT_TYPE_ERROR
+        );
       }
       // Keep a deep immutable baseline. The resolver intentionally receives
       // the mutable working roster, so passing `roster` itself as the baseline
