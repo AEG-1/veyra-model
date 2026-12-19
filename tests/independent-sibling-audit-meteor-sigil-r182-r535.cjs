@@ -440,4 +440,28 @@ assertMeteorTargetShieldAccessor({nested:true});
  assert.equal(queued.owner.meteorQueue.length,0,'the consumed queue is drained exactly once');
 }
 
+// Direct Effects resolution must not coerce a caller-owned truthy string
+// into a live target. Native preflight already requires Boolean liveness; the
+// lower-level delayed queue boundary must enforce the same contract.
+{
+ const queued=cast({seed:53535,resource:0});
+ const originalHp=queued.target.hp;
+ const originalQueue=structuredClone(queued.owner.meteorQueue);
+ const previous=Object.getOwnPropertyDescriptor(queued.target,'alive');
+ Object.defineProperty(queued.target,'alive',{
+  configurable:true,enumerable:true,writable:true,value:'false'
+ });
+ assert.throws(
+  ()=>api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]),
+  error=>error?.code==='STRATEGY_METEOR_TARGET_STATE_INVALID'
+    && error.field==='alive' && error.reason==='invalid_value',
+  'a truthy non-Boolean own alive value must not be treated as a live Meteor target'
+ );
+ assert.equal(queued.target.hp,originalHp,
+  'malformed own liveness must fail before delayed target damage');
+ assert.deepEqual(queued.owner.meteorQueue,originalQueue,
+  'malformed own liveness must preserve the full pending queue');
+ Object.defineProperty(queued.target,'alive',previous);
+}
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
