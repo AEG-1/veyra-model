@@ -670,6 +670,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   actor.petAttackContribution = 0;
   effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
   const barrierLayer = actor.divineBarrierLayer;
+  const shieldBefore = actor.shield;
   const target = effects.makeCombatant({
     id: 'r571-meteor-preflight-snapshot-target',
     side: 'enemy',
@@ -727,8 +728,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the independent supported owner-start barrier layer remains the same source-owned object');
   assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 2,
     'the supported Divine Barrier recipient clock remains unchanged when the before-commit read set rejects');
-  assert.equal(actor.shield, barrierLayer.amount,
-    'the prior recipient-clock-only step does not alter aggregate shield');
+  assert.equal(actor.shield, shieldBefore,
+    'the rejected before-commit transaction leaves aggregate shield unchanged');
   assert.equal(actor.dotOwnerStartTicksApplied, false,
     'later DoT processing does not run after a prepared Meteor liveness mismatch');
 }
