@@ -546,7 +546,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     delete inheritedTarget.debuffCount;
     Object.setPrototypeOf(inheritedTarget, { debuffCount: 3 });
     assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: inheritedState }, 0),
-      /debuffCount cannot be inherited/);
+      /debuffCount must not be inherited/);
   }
   {
     const accessorState = structuredClone(scenarios[0].initialState);
