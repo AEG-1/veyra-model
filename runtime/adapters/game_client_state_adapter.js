@@ -1393,6 +1393,13 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     if (targetRows.length === 0) actionBaseReasons.push('client_target_pool_empty');
     for (let targetIndex = 0; targetIndex < targetRows.length; targetIndex += 1) {
       const targetKey = targetRows[targetIndex];
+      const clientInputEvidence = {
+        tokenBalance: uiResourceInputEvidence.tokenBalance
+      };
+      if (isAttackPanel) {
+        clientInputEvidence.advancedResource = uiResourceInputEvidence.advancedResource;
+        clientInputEvidence.advancedResourceMax = uiResourceInputEvidence.advancedResourceMax;
+      }
       clientActionCandidates.push({
         skillId: skill.id,
         skillName: skill.name,
@@ -1403,7 +1410,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
           : 'rule-derived-full-roster-target; visible-card-affordance-is-diagnostic-only',
         clientButtonEnabledAfterTargetSelection: actionBaseReasons.length === 0,
         clientDisableReasons: actionBaseReasons.slice(),
-        clientInputEvidence: uiResourceInputEvidence,
+        clientInputEvidence: Object.freeze(clientInputEvidence),
         evidenceScope: 'frontend optimistic checks only; not server legality'
       });
     }
