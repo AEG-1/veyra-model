@@ -406,4 +406,41 @@ expectInheritedStatRejected(true);
     'the post-hit burst must be present in the committed recipient HP result');
 }
 
+// Direct callers of the exported Effects helper receive the same own-data
+// boundary as Engine callers; a recipient maxHP accessor is never executed.
+{
+  const defender = fighter('final-wish-direct-api-accessor', 'enemy');
+  api.effects.addPoison(defender, 2);
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('direct Final Wish must not execute maxHP accessors');
+    }
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(defender, 'hp');
+  assert.throws(() => api.effects.finalWishBurst(defender), error =>
+    error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.field === 'maxHP' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(defender, 'hp'), beforeHp);
+  assert.equal(defender.poisonTurns, 2);
+}
+
+// A direct own-data Effects call keeps the 2%-maxHP formula and ignores shield.
+{
+  const defender = fighter('final-wish-direct-api-own-data', 'enemy');
+  defender.hp = 10000;
+  defender.maxHP = 10000;
+  defender.shield = 10;
+  api.effects.addPoison(defender, 2);
+  const event = api.effects.finalWishBurst(defender);
+  assert.equal(event.input, 200);
+  assert.equal(event.dealt, 200);
+  assert.equal(defender.hp, 9800);
+  assert.equal(defender.shield, 10);
+}
+
 console.log('Combat stat own-data contract passed: malformed numeric channels reject before coercion or participant mutation; missing/null defaults remain compatible.');
