@@ -2145,16 +2145,16 @@ async function main() {
     const defender = makeEngineAttackCombatant(
       'engine-non-finite-damage-defender', 'enemy'
     );
-    attacker.attackCore = Number.POSITIVE_INFINITY;
+    // Both source channels are finite, but clash/exchange addition overflows
+    // before deterministicDamage receives targetBase.
+    attacker.attackCore = Number.MAX_VALUE;
+    attacker.attackEquipment = Number.MAX_VALUE;
     const before = structuredClone([attacker, defender]);
     assert.throws(
       () => resolveEngineShieldAccessorProbe(attacker, defender),
       error => error instanceof TypeError
-        && error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
-        && error.unitRole === 'attacker'
-        && error.field === 'attackCore'
-        && error.reason === 'non_finite',
-      'resolveAttack must reject a non-finite raw actor stat before any derived damage arithmetic'
+        && error.message === 'targetBase must be a finite number',
+      'resolveAttack must reject finite raw stats whose derived damage base overflows before participant mutation'
     );
     assert.deepEqual(
       [attacker, defender],
