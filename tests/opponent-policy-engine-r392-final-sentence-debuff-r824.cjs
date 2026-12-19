@@ -134,6 +134,9 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
   assert.equal(policy.selectAction(input), 'candidate:1');
   assert.equal(policy.describe().probabilitiesAssigned, false);
   assert.equal(policy.describe().liveSubmissionAuthorized, false);
+  assert.equal(policy.describe().finalSentenceDebuffUnknownHandling,
+    'missing_or_malformed_own_data_debuffCount_preserves_upstream_R376_choice;inherited_accessor_non_enumerable_Proxy_or_uncloneable_selector_input_throws_R392_SELECTOR_INPUT_INVALID_before_R376',
+    'the public policy description must distinguish baseline fallback from unsafe-ingress rejection');
   assert.match(policy.describe().finalSentenceOwnCondemnHandling,
     /one_Condemn_mark_on_one_candidate_recipient_without_probabilities/);
 }
