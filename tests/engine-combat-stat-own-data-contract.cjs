@@ -353,6 +353,32 @@ expectInheritedStatRejected(true);
     'missing/null channels retain the existing zero-default behavior');
 }
 
+// A branded Engine-owned empty Aegis ledger is a true no-op for an
+// unrelated applier action. It must not require complete recipient HP/maxHP
+// proof when no link can be advanced. A caller-replaced empty array is not
+// the private Engine-owned ledger and must still fail closed.
+{
+  const empty = fighter('aegis-empty-ledger-no-maxhp', 'enemy');
+  delete empty.maxHP;
+  assert.deepEqual(
+    api.effects.advanceApplierAction([empty], 'unrelated-applier'),
+    [],
+    'an exact Engine-owned empty ledger has no Aegis action to advance'
+  );
+  assert.equal(Object.hasOwn(empty, 'maxHP'), false,
+    'a no-op empty-ledger expiry must not synthesize a maxHP field');
+
+  const replaced = fighter('aegis-replaced-empty-ledger', 'enemy');
+  Object.defineProperty(replaced, 'aegisProtections', {
+    value: [], writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(
+    () => api.effects.advanceApplierAction([replaced], 'unrelated-applier'),
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'an unbranded replacement array must not be mistaken for an empty Engine ledger'
+  );
+}
+
 // Final Wish's post-hit Poison burst must bind maxHP before any preview or
 // live damage. An accessor is rejected at the combat-stat boundary without
 // executing its getter or allowing the primary attack to partially commit.
