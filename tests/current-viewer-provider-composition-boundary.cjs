@@ -662,10 +662,9 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     'available:false remains descriptive and does not remove the Native-legal Heal candidate');
 
 
-  // R385 must aggregate readiness with its module-captured Array intrinsics.
-  // A callback-bound decision value can execute a Proxy trap after the
-  // adapter has loaded; replacing Array.prototype.some at that point must not
-  // turn a blocked status gate into an available action.
+  // R385 must aggregate readiness with indexed loops, not page-owned
+  // Array.prototype callbacks. A callback-bound Proxy can mutate those methods
+  // after adapter load; they may also have been modified before lazy import.
   {
     const originalSomeDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
     let poisonedSomeCalls = 0;
