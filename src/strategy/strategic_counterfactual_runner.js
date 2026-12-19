@@ -1226,7 +1226,10 @@ function validateTargetMarks(unit, index) {
     if (values.turns !== rule.turns) {
       throw new R824_TYPE_ERROR(`${markLabel}.turns must equal the native next-applier-action lifetime ${rule.turns}`);
     }
-    validatedMarks[markIndex] = { applierId, multiplier: values.multiplier, source, turns: values.turns };
+    R824_OBJECT_DEFINE_PROPERTY(validatedMarks, markIndex, {
+      value: { applierId, multiplier: values.multiplier, source, turns: values.turns },
+      enumerable: true, configurable: true, writable: true
+    });
   }
   return validatedMarks;
 }
