@@ -10664,10 +10664,10 @@ async function main() {
   assert.equal(cooldownSensitiveDecision.result.submission.requestSent, false);
   assert.equal(cooldownSensitiveDecision.submitCalls, 0);
 
-  // An own but undefined source field is unknown rather than zero/ready.
+  // A present-null source field remains unknown rather than zero/ready.
   // The readiness overlay must leave the independently selected mechanics
   // action intact when its source-completeness contract is not met.
-  const unknownReadinessDecision = await runReadinessSelectionFixture(undefined);
+  const unknownReadinessDecision = await runReadinessSelectionFixture(null);
   assert.equal(unknownReadinessDecision.fixture.legalActions.length, 1);
   assert.equal(unknownReadinessDecision.result.status, 'shadow_only');
   assert.equal(unknownReadinessDecision.result.decision.liveCurrentViewerReadinessSelection.status,
