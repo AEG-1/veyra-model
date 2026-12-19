@@ -1,6 +1,80 @@
 
 'use strict';
 
+const R385_REFLECT_APPLY = Reflect.apply;
+const R385_ARRAY_IS_ARRAY = Array.isArray;
+const R385_ARRAY_FILTER = Array.prototype.filter;
+const R385_ARRAY_MAP = Array.prototype.map;
+const R385_ARRAY_SOME = Array.prototype.some;
+const R385_ARRAY_FIND = Array.prototype.find;
+const R385_ARRAY_INCLUDES = Array.prototype.includes;
+const R385_ARRAY_JOIN = Array.prototype.join;
+const R385_OBJECT_CREATE = Object.create;
+const R385_OBJECT_FREEZE = Object.freeze;
+const R385_OBJECT_IS_FROZEN = Object.isFrozen;
+const R385_OBJECT_KEYS = Object.keys;
+const R385_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const R385_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const R385_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R385_ERROR = Error;
+const R385_NUMBER = Number;
+const R385_NUMBER_IS_FINITE = Number.isFinite;
+const R385_NUMBER_IS_INTEGER = Number.isInteger;
+const R385_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const R385_STRING = String;
+const R385_STRING_TRIM = String.prototype.trim;
+const R385_REGEXP_TEST = RegExp.prototype.test;
+const R385_NUMERIC_STRING_PATTERN = /^[-+]?(?:\d+\.?\d*|\.\d+)$/;
+
+function r385Apply(fn, receiver, args) {
+  return R385_REFLECT_APPLY(fn, receiver, args);
+}
+function r385ArrayFilter(array, callback) {
+  return r385Apply(R385_ARRAY_FILTER, array, [callback]);
+}
+function r385ArrayMap(array, callback) {
+  return r385Apply(R385_ARRAY_MAP, array, [callback]);
+}
+function r385ArraySome(array, callback) {
+  return r385Apply(R385_ARRAY_SOME, array, [callback]);
+}
+function r385ArrayFind(array, callback) {
+  return r385Apply(R385_ARRAY_FIND, array, [callback]);
+}
+function r385ArrayIncludes(array, value) {
+  return r385Apply(R385_ARRAY_INCLUDES, array, [value]);
+}
+function r385ArrayJoin(array, separator) {
+  return r385Apply(R385_ARRAY_JOIN, array, [separator]);
+}
+function r385ObjectKeys(value) {
+  return r385Apply(R385_OBJECT_KEYS, Object, [value]);
+}
+function r385Own(object, key) {
+  return r385Apply(R385_HAS_OWN_PROPERTY, object, [key]);
+}
+function r385Trim(value) {
+  return r385Apply(R385_STRING_TRIM, value, []);
+}
+function r385RegexTest(regex, value) {
+  return r385Apply(R385_REGEXP_TEST, regex, [value]);
+}
+function r385Append(array, value) {
+  R385_OBJECT_DEFINE_PROPERTY(array, array.length, {
+    value, enumerable: true, configurable: true, writable: true
+  });
+}
+function r385CopyCallbackBinding(callback) {
+  const copy = R385_OBJECT_CREATE(null);
+  for (let index = 0; index < CALLBACK_BINDING_FIELDS.length; index += 1) {
+    const field = CALLBACK_BINDING_FIELDS[index];
+    R385_OBJECT_DEFINE_PROPERTY(copy, field, {
+      value: callback[field], enumerable: true, configurable: true, writable: true
+    });
+  }
+  return copy;
+}
+
 /**
  * R385 same-response, current-viewer availability evidence adapter.
  *
@@ -15,11 +89,11 @@ const gameClientState = __require('runtime/adapters/game_client_state_adapter.js
 const currentViewerSkillDescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook, riderBook } = __require('src/core/skill_rules.js');
 
-const AVAILABILITY_GATES = Object.freeze([
+const AVAILABILITY_GATES = R385_OBJECT_FREEZE([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
 ]);
-const DECISION_IDENTITY_FIELDS = Object.freeze([
+const DECISION_IDENTITY_FIELDS = R385_OBJECT_FREEZE([
   'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256'
 ]);
 // This adapter may be imported lazily after page code has poisoned the
@@ -33,16 +107,16 @@ const CALLBACK_BINDING_FIELDS = (() => {
   fields[fields.length] = 'callbackKind';
   fields[fields.length] = 'callbackInvocation';
   fields[fields.length] = 'requestSha256';
-  return Object.freeze(fields);
+  return R385_OBJECT_FREEZE(fields);
 })();
 const CURRENT_RESPONSE_EVIDENCE = 'same-response pvp_battle_state.php me.skills descriptor; frontend-consumed field contract only; backend legality is not authenticated';
-const COOLDOWN_FIELDS = Object.freeze(['cooldownRemaining', 'cooldown_remaining']);
-const CHARGE_FIELDS = Object.freeze(['chargesRemaining', 'charges_remaining']);
-const RESOURCE_COST_FIELDS = Object.freeze(['resource_cost', 'resCost']);
-const REQUIRE_FULL_FIELDS = Object.freeze(['requires_full_resource', 'full']);
-const RESOURCE_CURRENT_FIELDS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
-const RESOURCE_MAX_FIELDS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
-const SKILL_ACTIVATION_GATE_RULE_FIELDS = Object.freeze([
+const COOLDOWN_FIELDS = R385_OBJECT_FREEZE(['cooldownRemaining', 'cooldown_remaining']);
+const CHARGE_FIELDS = R385_OBJECT_FREEZE(['chargesRemaining', 'charges_remaining']);
+const RESOURCE_COST_FIELDS = R385_OBJECT_FREEZE(['resource_cost', 'resCost']);
+const REQUIRE_FULL_FIELDS = R385_OBJECT_FREEZE(['requires_full_resource', 'full']);
+const RESOURCE_CURRENT_FIELDS = R385_OBJECT_FREEZE(['resource', 'advancedResource', 'advanced_resource']);
+const RESOURCE_MAX_FIELDS = R385_OBJECT_FREEZE(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
+const SKILL_ACTIVATION_GATE_RULE_FIELDS = R385_OBJECT_FREEZE([
   'cooldown', 'cooldownTurns', 'cooldown_turns', 'charges', 'chargeLimit', 'maxCharges', 'max_charges',
   'available', 'availability', 'availabilityRule', 'availability_rule',
   'allowedModes', 'allowed_modes', 'modeRestriction', 'mode_restriction',
@@ -56,7 +130,7 @@ const SKILL_ACTIVATION_GATE_RULE_FIELDS = Object.freeze([
 // consumes the page-owned Array iterator, which may be poisoned before this
 // lazily imported provider is called.
 function projectAliasValues(present, values) {
-  const result = Object.create(null);
+  const result = R385_OBJECT_CREATE(null);
   for (let index = 0; index < present.length; index += 1) {
     result[present[index]] = values[index];
   }
@@ -67,8 +141,8 @@ function assertCanonicalSkillActivationGateInventory(skillName) {
   const row = skillBook().skills[skillName];
   if (!row) fail('R441_CANONICAL_SKILL_RULE_MISSING', `canonical skill rules do not define ${skillName}`);
   const rider = riderBook().skills[skillName] || {};
-  const unsupported = SKILL_ACTIVATION_GATE_RULE_FIELDS.filter(key =>
-    Object.prototype.hasOwnProperty.call(row, key) || Object.prototype.hasOwnProperty.call(rider, key));
+  const unsupported = r385ArrayFilter(SKILL_ACTIVATION_GATE_RULE_FIELDS, key =>
+    r385Own(row, key) || r385Own(rider, key));
   if (unsupported.length) {
     fail('R441_UNIMPLEMENTED_CANONICAL_SKILL_GATE_RULE',
       `canonical skill ${skillName} now declares activation-gate rule fields that need a native evaluator`,
@@ -78,35 +152,47 @@ function assertCanonicalSkillActivationGateInventory(skillName) {
 }
 
 function fail(code, message, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
+  const error = new R385_ERROR(message);
+  R385_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, enumerable: true, configurable: true, writable: true
+  });
+  const keys = r385ObjectKeys(details);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = R385_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, key);
+    if (!descriptor || !r385Own(descriptor, 'value') || descriptor.enumerable !== true) continue;
+    R385_OBJECT_DEFINE_PROPERTY(error, key, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+  }
   throw error;
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !R385_ARRAY_IS_ARRAY(value);
 }
 
 function own(object, key) {
-  return Object.prototype.hasOwnProperty.call(object, key);
+  return r385Own(object, key);
 }
 
 function readNumericAlias(record, fields, label, { integer = false, min = 0 } = {}) {
-  const present = fields.filter(field => own(record, field));
+  const present = r385ArrayFilter(fields, field => own(record, field));
   if (!present.length) return { present: false, value: null, fields: [] };
-  const values = present.map(field => {
+  const values = r385ArrayMap(present, field => {
     const raw = record[field];
-    const numericString = typeof raw === 'string' && raw.trim() !== '' && /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw.trim());
-    const value = typeof raw === 'number' ? raw : numericString ? Number(raw.trim()) : NaN;
-    if (!Number.isFinite(value) || (integer && !Number.isInteger(value)) || value < min) {
+    const rawText = typeof raw === 'string' ? r385Trim(raw) : '';
+    const numericString = typeof raw === 'string' && rawText !== ''
+      && r385RegexTest(R385_NUMERIC_STRING_PATTERN, rawText);
+    const value = typeof raw === 'number' ? raw : numericString ? R385_NUMBER(rawText) : NaN;
+    if (!R385_NUMBER_IS_FINITE(value) || (integer && !R385_NUMBER_IS_INTEGER(value)) || value < min) {
       fail('R385_AVAILABILITY_NUMERIC_FIELD_INVALID', `${label}.${field} must be a finite ${integer ? 'integer' : 'number'} >= ${min}`, {
         field, value: raw
       });
     }
     return value;
   });
-  if (values.some(value => value !== values[0])) {
+  if (r385ArraySome(values, value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
       fields: projectAliasValues(present, values)
     });
@@ -115,9 +201,9 @@ function readNumericAlias(record, fields, label, { integer = false, min = 0 } = 
 }
 
 function readBooleanLikeAlias(record, fields, label) {
-  const present = fields.filter(field => own(record, field));
+  const present = r385ArrayFilter(fields, field => own(record, field));
   if (!present.length) return { present: false, value: null, fields: [] };
-  const values = present.map(field => {
+  const values = r385ArrayMap(present, field => {
     const raw = record[field];
     if (raw === true || raw === 1 || raw === '1') return true;
     if (raw === false || raw === 0 || raw === '0') return false;
@@ -125,7 +211,7 @@ function readBooleanLikeAlias(record, fields, label) {
       field, value: raw
     });
   });
-  if (values.some(value => value !== values[0])) {
+  if (r385ArraySome(values, value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
       fields: projectAliasValues(present, values)
     });
@@ -137,27 +223,27 @@ function readBooleanLikeAlias(record, fields, label) {
 // The detached record prevents later ordinary reads from executing a source getter
 // or a Proxy [[Get]] trap, and reflection failures remain an unresolved gate.
 function captureOwnDataAliasValues(record, fields) {
-  const values = Object.create(null);
+  const values = R385_OBJECT_CREATE(null);
   const present = [];
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(record, field);
+      descriptor = R385_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
     } catch (_reflectionError) {
       return { status: 'reflection_error', field };
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!r385Own(descriptor, 'value')) {
       return { status: 'accessor', field };
     }
-    Object.defineProperty(values, field, {
+    R385_OBJECT_DEFINE_PROPERTY(values, field, {
       value: descriptor.value,
       enumerable: true,
       configurable: true,
       writable: true
     });
-    present.push(field);
+    r385Append(present, field);
   }
   return { status: 'valid', values, present };
 }
@@ -166,8 +252,8 @@ function gate(status, evidence, reason = null) {
 }
 
 function aggregateStatus(gates) {
-  if (AVAILABILITY_GATES.some(name => gates[name].status === 'blocked')) return 'unavailable';
-  if (AVAILABILITY_GATES.some(name => gates[name].status === 'unknown')) return 'unknown';
+  if (r385ArraySome(AVAILABILITY_GATES, name => gates[name].status === 'blocked')) return 'unavailable';
+  if (r385ArraySome(AVAILABILITY_GATES, name => gates[name].status === 'unknown')) return 'unknown';
   return 'available';
 }
 
@@ -178,21 +264,21 @@ function validateCallbackBinding(context, actorId, skillName) {
     fail('R385_AVAILABILITY_DECISION_BINDING_MISSING',
       `R385 availability for ${actorId}:${skillName} requires the native catalog's strict callback and decision bindings`);
   }
-  const missing = CALLBACK_BINDING_FIELDS.filter(field => !own(callback, field));
-  const unknown = Object.keys(callback).filter(field => !CALLBACK_BINDING_FIELDS.includes(field));
+  const missing = r385ArrayFilter(CALLBACK_BINDING_FIELDS, field => !own(callback, field));
+  const unknown = r385ArrayFilter(r385ObjectKeys(callback), field => !r385ArrayIncludes(CALLBACK_BINDING_FIELDS, field));
   if (missing.length || unknown.length || callback.callbackKind !== 'availabilityProvider'
-      || DECISION_IDENTITY_FIELDS.some(field => callback[field] !== decision[field])) {
+      || r385ArraySome(DECISION_IDENTITY_FIELDS, field => callback[field] !== decision[field])) {
     fail('R385_AVAILABILITY_DECISION_BINDING_INVALID',
       `R385 availability callback binding is malformed or belongs to a different decision for ${actorId}:${skillName}`,
       { missingFields: missing, unknownFields: unknown, callbackKind: callback.callbackKind ?? null });
   }
-  return structuredClone(callback);
+  return r385CopyCallbackBinding(callback);
 }
 
 function resolveCurrentViewerDescriptor({ roster, actor, skill, context, currentViewerSkillDescriptor = null }) {
-  if (!Array.isArray(roster)) fail('R385_AVAILABILITY_ROSTER_INVALID', 'current-viewer availability requires the native roster');
-  const actorId = String(actor?.id ?? '');
-  const actorMatches = roster.filter(unit => String(unit?.id ?? '') === actorId);
+  if (!R385_ARRAY_IS_ARRAY(roster)) fail('R385_AVAILABILITY_ROSTER_INVALID', 'current-viewer availability requires the native roster');
+  const actorId = R385_STRING(actor?.id ?? '');
+  const actorMatches = r385ArrayFilter(roster, unit => R385_STRING(unit?.id ?? '') === actorId);
   if (!actorId || actorMatches.length !== 1) {
     fail('R385_AVAILABILITY_ACTOR_NOT_UNIQUE', 'the availability actor must occur exactly once in the supplied decision roster', {
       actorId, matches: actorMatches.length
@@ -201,16 +287,16 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   const side = context.gameClientBattleSide;
   const payload = context.gameClientState;
   const normalizedSnapshot = context.gameClientNormalizedState;
-  if (!['ally', 'enemy'].includes(side)
+  if (!r385ArrayIncludes(['ally', 'enemy'], side)
       || (!isRecord(payload) && (!normalizedSnapshot || typeof normalizedSnapshot !== 'object'))) {
     fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
       'current-viewer state payload or normalizer-issued R244 snapshot and explicit ally/enemy side are required');
   }
-  const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
-  if (String(context.gameClientActorId ?? '') !== actorId
-      || !mappedActorBattleKey.trim()
+  const mappedActorBattleKey = R385_STRING(context.gameClientActorBattleKey ?? '');
+  if (R385_STRING(context.gameClientActorId ?? '') !== actorId
+      || !r385Trim(mappedActorBattleKey)
       || context.gameClientPageUserId == null
-      || String(context.gameClientActorUserId ?? '') === '') {
+      || R385_STRING(context.gameClientActorUserId ?? '') === '') {
     fail('R385_AVAILABILITY_ACTOR_MAPPING_MISMATCH', 'native actor ID, source battle key, account ID and page user ID must be explicit', {
       actorId,
       mappedActorId: context.gameClientActorId ?? null,
@@ -224,8 +310,8 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
     const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedSnapshot);
     inventoryObservation = gameClientState.readNormalizedR244SkillInventoryObservation(normalizedSnapshot);
     if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
-        || !inventoryObservation || !Object.isFrozen(inventoryObservation)
-        || !Object.isFrozen(inventoryObservation.skills)
+        || !inventoryObservation || !R385_OBJECT_IS_FROZEN(inventoryObservation)
+        || !R385_OBJECT_IS_FROZEN(inventoryObservation.skills)
         || inventoryObservation.source !== 'r244_normalized_me_skills'
         || inventoryObservation.sourcePath !== 'me.skills'
         || inventoryObservation.matchId !== normalizedSnapshot.match?.matchId
@@ -252,27 +338,27 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
       || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
-      || String(normalized.me.userId) !== String(context.gameClientActorUserId)
-      || String(normalized.me.userId) !== String(context.gameClientPageUserId)
-      || String(actor.side) !== side || actor.alive !== true) {
+      || R385_STRING(normalized.me.userId) !== R385_STRING(context.gameClientActorUserId)
+      || R385_STRING(normalized.me.userId) !== R385_STRING(context.gameClientPageUserId)
+      || R385_STRING(actor.side) !== side || actor.alive !== true) {
     fail('R385_AVAILABILITY_CURRENT_VIEWER_DECISION_MISMATCH',
       'the same-response me.skills descriptor is usable only for the living current viewer actor on the exact page-owned turn', {
         actorId, actorSide: actor.side, turnKey: normalized.turn.key, turnSide: normalized.turn.side,
         currentViewer: normalized.decision.isViewerTurn, viewerAlive: normalized.me.alive
       });
   }
-  const viewerUnit = normalized.teams[side].find(unit => unit.key === mappedActorBattleKey);
+  const viewerUnit = r385ArrayFind(normalized.teams[side], unit => unit.key === mappedActorBattleKey);
   if (!viewerUnit) {
     fail('R385_AVAILABILITY_VIEWER_UNIT_MISSING', 'current turn unit must exist in the same-response side roster');
   }
-  if (!viewerUnit.advancedClassName || String(viewerUnit.advancedClassName) !== String(actor.class)) {
+  if (!viewerUnit.advancedClassName || R385_STRING(viewerUnit.advancedClassName) !== R385_STRING(actor.class)) {
     fail('R385_AVAILABILITY_CLASS_IDENTITY_MISMATCH', 'native actor class must match the same-response advanced_class_name', {
       actorClass: actor.class ?? null, observedClass: viewerUnit.advancedClassName ?? null
     });
   }
   if (hasBoundDescriptor) {
     const bound = resolveBoundCurrentViewerDescriptor(
-      currentViewerSkillDescriptor, String(skill.name), normalized, context
+      currentViewerSkillDescriptor, R385_STRING(skill.name), normalized, context
     );
     return { actorId, normalized, descriptor: bound.descriptor, descriptorId: bound.descriptorId };
   }
@@ -280,22 +366,22 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   // native catalog/R420 callback. It remains limited to same-response own data.
   const rawRows = inventoryObservation
     ? inventoryObservation.skills
-    : (Array.isArray(payload?.me?.skills) ? payload.me.skills : null);
-  if (!Array.isArray(rawRows)) {
+    : (R385_ARRAY_IS_ARRAY(payload?.me?.skills) ? payload.me.skills : null);
+  if (!R385_ARRAY_IS_ARRAY(rawRows)) {
     fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'same-response me.skills must be an explicit array');
   }
-  const matching = rawRows.filter(row => isRecord(row) && String(row.name ?? '') === String(skill.name));
+  const matching = r385ArrayFilter(rawRows, row => isRecord(row) && R385_STRING(row.name ?? '') === R385_STRING(skill.name));
   if (matching.length !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_NOT_UNIQUE', `expected exactly one same-response skill descriptor for ${skill.name}`, {
       skillName: skill.name, matchingDescriptors: matching.length
     });
   }
   const descriptor = matching[0];
-  if (descriptor.id == null || String(descriptor.id).trim() === '') {
+  if (descriptor.id == null || r385Trim(R385_STRING(descriptor.id)) === '') {
     fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING', `same-response descriptor for ${skill.name} requires its exact client skill ID`);
   }
-  const descriptorId = String(descriptor.id);
-  const sameIdCount = rawRows.filter(row => isRecord(row) && String(row.id ?? '') === descriptorId).length;
+  const descriptorId = R385_STRING(descriptor.id);
+  const sameIdCount = r385ArrayFilter(rawRows, row => isRecord(row) && R385_STRING(row.id ?? '') === descriptorId).length;
   if (sameIdCount !== 1) {
     fail('R385_AVAILABILITY_DESCRIPTOR_ID_AMBIGUOUS', `same-response descriptor ID ${descriptorId} is not unique`, {
       skillName: skill.name, descriptorId, sameIdCount
@@ -317,7 +403,7 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
   }
   const row = binding.descriptor;
   const metadata = row.descriptorMetadata;
-  if (typeof row.id !== 'string' || !row.id.trim()
+  if (typeof row.id !== 'string' || !r385Trim(row.id)
       || row.name !== skillName
       || !isRecord(metadata)
       || metadata.schema !== currentViewerSkillDescriptorMetadata.METADATA_SCHEMA
@@ -325,13 +411,13 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     invalid('descriptorMetadata');
   }
   const identity = binding.identity;
-  const identityMatches = String(identity.matchId ?? '') === String(normalized.match.matchId ?? '')
+  const identityMatches = R385_STRING(identity.matchId ?? '') === R385_STRING(normalized.match.matchId ?? '')
     && identity.lastLogId === normalized.stream.lastLogId
     && identity.turnNo === normalized.match.turnNo
-    && String(identity.actorBattleKey ?? '') === String(normalized.turn.key ?? '')
-    && String(identity.viewerUserId ?? '') === String(normalized.me.userId ?? '')
-    && String(identity.viewerSide ?? '') === String(normalized.turn.side ?? '')
-    && String(identity.pageUserId ?? '') === String(context.gameClientPageUserId ?? '')
+    && R385_STRING(identity.actorBattleKey ?? '') === R385_STRING(normalized.turn.key ?? '')
+    && R385_STRING(identity.viewerUserId ?? '') === R385_STRING(normalized.me.userId ?? '')
+    && R385_STRING(identity.viewerSide ?? '') === R385_STRING(normalized.turn.side ?? '')
+    && R385_STRING(identity.pageUserId ?? '') === R385_STRING(context.gameClientPageUserId ?? '')
     && identity.pageUserIdType === typeof context.gameClientPageUserId;
   if (!identityMatches) invalid('identity');
   const snapshot = metadata.rawDescriptor;
@@ -340,11 +426,11 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     const field = identityFields[index];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(snapshot, field);
+      descriptor = R385_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, field);
     } catch (_reflectionError) {
       invalid('rawDescriptor.' + field);
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!descriptor || !r385Own(descriptor, 'value')) {
       invalid('rawDescriptor.' + field);
     }
     const expected = field === 'id' ? row.id : row.name;
@@ -365,13 +451,13 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   if (costAliases.status !== 'valid') {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require own JSON-number data properties`,
-      `resource readiness for ${skill.name} is unresolved because ${costAliases.field || RESOURCE_COST_FIELDS.join('/')} is not a safe own data field (${costAliases.status})`);
+      `resource readiness for ${skill.name} is unresolved because ${costAliases.field || r385ArrayJoin(RESOURCE_COST_FIELDS, '/')} is not a safe own data field (${costAliases.status})`);
   }
   const fullAliases = captureOwnDataAliasValues(descriptor, REQUIRE_FULL_FIELDS);
   if (fullAliases.status !== 'valid') {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; full-resource descriptor fields require own data properties`,
-      `resource readiness for ${skill.name} is unresolved because ${fullAliases.field || REQUIRE_FULL_FIELDS.join('/')} is not a safe own data field (${fullAliases.status})`);
+      `resource readiness for ${skill.name} is unresolved because ${fullAliases.field || r385ArrayJoin(REQUIRE_FULL_FIELDS, '/')} is not a safe own data field (${fullAliases.status})`);
   }
   const cost = readNumericAlias(costAliases.values, RESOURCE_COST_FIELDS, 'me.skills resource cost');
   const full = readBooleanLikeAlias(fullAliases.values, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
@@ -381,12 +467,12 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   }
   // R420 may normalize numeric strings for diagnostics; R385 requires the
   // original own data values to be JSON numbers before they can gate readiness.
-  const nonJsonNumberCostFields = cost.fields.filter(field =>
+  const nonJsonNumberCostFields = r385ArrayFilter(cost.fields, field =>
     typeof costAliases.values[field] !== 'number');
   if (nonJsonNumberCostFields.length) {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,
-      `resource readiness for ${skill.name} is unresolved because ${nonJsonNumberCostFields.join(', ')} is not a JSON-number field`);
+      `resource readiness for ${skill.name} is unresolved because ${r385ArrayJoin(nonJsonNumberCostFields, ', ')} is not a JSON-number field`);
   }
   const current = readNumericAlias(actor, RESOURCE_CURRENT_FIELDS, 'native actor advanced resource');
   const maximum = readNumericAlias(actor, RESOURCE_MAX_FIELDS, 'native actor advanced resource maximum');
@@ -398,11 +484,11 @@ function resolveResourceReadiness(descriptor, actor, skill) {
     ? sourceStates.advanced_resource : null;
   const maximumSourceState = sourceStates && own(sourceStates, 'advanced_resource_max')
     ? sourceStates.advanced_resource_max : null;
-  if (!['number_zero', 'number_positive'].includes(currentSourceState)) {
+  if (!r385ArrayIncludes(['number_zero', 'number_positive'], currentSourceState)) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; actor resource must retain an explicit JSON-number source state`,
       `current advanced resource for ${skill.name} is absent or was normalized from a non-number wire value`);
   }
-  if (maximum.present && !['number_zero', 'number_positive'].includes(maximumSourceState)) {
+  if (maximum.present && !r385ArrayIncludes(['number_zero', 'number_positive'], maximumSourceState)) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; actor resource maximum must retain an explicit JSON-number source state`,
       `maximum advanced resource for ${skill.name} is absent or was normalized from a non-number wire value`);
   }
@@ -431,19 +517,19 @@ function resolveResourceReadiness(descriptor, actor, skill) {
 }
 
 function resolveTokenCostEvidence(descriptor, skill) {
-  const sourceField = Object.getOwnPropertyDescriptor(descriptor, 'cost');
-  if (!sourceField || !Object.prototype.hasOwnProperty.call(sourceField, 'value')) {
+  const sourceField = R385_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(descriptor, 'cost');
+  if (!sourceField || !r385Own(sourceField, 'value')) {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; me.skills.cost must be an own JSON-number data field`,
       `token cost for ${skill.name} is unresolved because the same-response descriptor cost is absent or accessor-backed`);
   }
   const observedCost = sourceField.value;
-  if (typeof observedCost !== 'number' || !Number.isSafeInteger(observedCost) || observedCost < 0) {
+  if (typeof observedCost !== 'number' || !R385_NUMBER_IS_SAFE_INTEGER(observedCost) || observedCost < 0) {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; me.skills.cost must be a nonnegative safe-integer JSON number`,
       `token cost for ${skill.name} is unresolved because the same-response descriptor cost is not a nonnegative safe-integer JSON number`);
   }
-  if (!Number.isSafeInteger(skill.cost) || skill.cost < 0) {
+  if (!R385_NUMBER_IS_SAFE_INTEGER(skill.cost) || skill.cost < 0) {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; canonical skill-book token cost must be a nonnegative safe integer`,
       `token cost for ${skill.name} is unresolved because its canonical fixed token cost is unavailable`);
@@ -463,7 +549,7 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
   // Judgment Bash alone has separately bounded R188/R190 resource scopes.
   if (skill.name === 'Judgment Bash') {
     const mode = context.mode;
-    if (typeof mode !== 'string' || !mode.trim()) {
+    if (typeof mode !== 'string' || !r385Trim(mode)) {
       return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
     }
     // This provider may run after the page realm poisons Array iteration.
@@ -478,7 +564,7 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
       if (!unit || unit.side == null) {
         return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
       }
-      const key = String(unit.side);
+      const key = R385_STRING(unit.side);
       let sideIndex = -1;
       for (let side = 0; side < sideNames.length; side += 1) {
         if (sideNames[side] === key) {
@@ -507,20 +593,20 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
       counts[cursor + 1] = value;
     }
     const isSoloScope = mode === 'solo' && sideNames.length === 2 && counts[0] === 1 && counts[1] === 1;
-    const isTeamScope = ['team', '5v5'].includes(mode) && sideNames.length === 2 && counts[0] === 5 && counts[1] === 5;
+    const isTeamScope = r385ArrayIncludes(['team', '5v5'], mode) && sideNames.length === 2 && counts[0] === 5 && counts[1] === 5;
     if (isSoloScope || isTeamScope) {
       return gate('satisfied', `R188/R190 Judgment Bash mode and exact ${isSoloScope ? '1v1' : '5v5'} roster scope`);
     }
     return gate('blocked', 'R188/R190 Judgment Bash mode and roster scopes',
-      `Judgment Bash is outside the captured solo/1v1 or team/5v5 mode-roster scopes (${mode}; roster ${counts.join('v')})`);
+      `Judgment Bash is outside the captured solo/1v1 or team/5v5 mode-roster scopes (${mode}; roster ${r385ArrayJoin(counts, 'v')})`);
   }
 
   return gate('not_applicable', 'R384 captured/native skill-rule inventory declares no additional per-skill mode predicate for this skill');
 }
 
 function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, currentViewerSkillDescriptor = null }) {
-  const actorId = String(actor?.id ?? '');
-  const skillName = String(skill?.name ?? '');
+  const actorId = R385_STRING(actor?.id ?? '');
+  const skillName = R385_STRING(skill?.name ?? '');
   if (!actorId || !skillName) fail('R385_AVAILABILITY_REQUEST_INVALID', 'availability request requires actor.id and skill.name');
   const decisionBinding = validateCallbackBinding(context, actorId, skillName);
   const { descriptor, descriptorId, normalized } = resolveCurrentViewerDescriptor({
@@ -532,7 +618,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, curre
   // activation gates. No canonical active skill or rider defines these fields.
   // Likewise, the R244 page candidate logic does not consume descriptor.available.
   const stunIsPresent = actor.stunTurns != null;
-  const stunIsValid = stunIsPresent && Number.isInteger(actor.stunTurns) && actor.stunTurns >= 0;
+  const stunIsValid = stunIsPresent && R385_NUMBER_IS_INTEGER(actor.stunTurns) && actor.stunTurns >= 0;
 
   const gates = {
     cooldown: gate('not_applicable', 'R441 canonical skill/rider rules: no active-skill cooldown predicate; passive Oathshield cooldown is modeled as an effect clock'),
@@ -570,7 +656,7 @@ function createCurrentViewerAvailabilityEvidenceProviderR385() {
   };
 }
 
-module.exports = Object.freeze({
+module.exports = R385_OBJECT_FREEZE({
   AVAILABILITY_GATES,
   assessSkillAvailabilityR385,
   createCurrentViewerAvailabilityEvidenceProviderR385
