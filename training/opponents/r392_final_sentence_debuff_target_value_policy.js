@@ -146,8 +146,12 @@ function r392RobustCondemnWinner(targetRows, maxDebuffStacks) {
     let tied = false;
     for (let index = 0; index < targetRows.length; index += 1) {
       const hasOwnCondemn = index === markedIndex;
-      const adjustedCount = Math.max(0, targetRows[index].debuffCount - (hasOwnCondemn ? 1 : 0));
-      const score = Math.min(maxDebuffStacks, adjustedCount);
+      // Engine.resolveAttack caps the raw debuff count first, then subtracts
+      // this Inquisitor's own Condemn mark. Reversing these operations changes
+      // the score for targets above the rider cap and can invent a false
+      // robust winner when the real Engine scores tie.
+      const cappedDebuffCount = Math.min(maxDebuffStacks, targetRows[index].debuffCount);
+      const score = Math.max(0, cappedDebuffCount - (hasOwnCondemn ? 1 : 0));
       if (score > bestScore) {
         bestIndex = index;
         bestScore = score;
@@ -367,7 +371,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
       finalSentenceDebuffUnknownHandling:
         'when_any_current_legal_target_count_is_missing_inherited_accessor_malformed_or_unreadable_preserve_the_upstream_R376_choice',
       finalSentenceDebuffScore:
-        'min(maxDebuffStacks,max(0,debuffCount-ownCondemnMark));ranks_only_this_skill_rider_component_not_total_expected_damage',
+        'max(0,min(maxDebuffStacks,debuffCount)-ownCondemnMark);ranks_only_this_skill_rider_component_not_total_expected_damage',
       finalSentenceMaximumUnknownRecipients: R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS,
       probabilitiesAssigned: false,
       liveSubmissionAuthorized: false
