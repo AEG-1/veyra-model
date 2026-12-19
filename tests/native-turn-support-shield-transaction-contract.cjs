@@ -727,6 +727,72 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'neither preflight nor post-drain resolution may use target.alive [[Get]]');
 }
 
+// A queue-drain callback cannot delete a previously prepared live target's
+// own alive field and have the post-drain helper downgrade it to "dead".
+{
+  const applier = makeActor('r570-meteor-post-drain-alive-applier', 'Saint');
+  const actor = makeActor('r570-meteor-post-drain-alive-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const barrierLayer = actor.divineBarrierLayer;
+  const target = effects.makeCombatant({
+    id: 'r570-meteor-post-drain-alive-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, target, false);
+  const targetHpBefore = target.hp;
+  let queueDrainCallback = false;
+  let deleteSucceeded = false;
+  let aliveGetCalls = 0;
+  const queue = actor.meteorQueue;
+  actor.meteorQueue = new Proxy(queue, {
+    set(inner, key, value, receiver) {
+      if (key === 'length' && value === 0 && !queueDrainCallback) {
+        queueDrainCallback = true;
+        deleteSucceeded = Reflect.deleteProperty(target, 'alive');
+      }
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+
+  const result = prepare(actor, [applier, actor, target]);
+  assert.equal(queueDrainCallback, true,
+    'the callback must occur at the actual Effects Meteor queue drain boundary');
+  assert.equal(deleteSucceeded, true,
+    'the adversarial queue callback must remove the previously prepared own alive descriptor');
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.skip, true);
+  assert.equal(result.skipReason, 'meteor_target_liveness_unresolved');
+  assert.equal(result.actionReady, false,
+    'the prepared live target cannot be reclassified as an ordinary dead target after drain');
+  assert.equal(result.ownerTurnFinalized, false,
+    'the unresolved delayed target does not invent owner-turn consumption');
+  assert.equal(result.reason, 'post_drain_liveness_unverified');
+  assert.ok(result.events.some(event =>
+    event.status === 'unresolved_target_liveness'
+      && event.targetId === target.id
+      && event.errorCode === 'STRATEGY_METEOR_TARGET_STATE_INVALID'));
+  assert.equal(target.hp, targetHpBefore,
+    'a target whose prepared liveness descriptor disappears must receive no delayed damage');
+  assert.equal(actor.meteorQueue.length, 0,
+    'the already-drained queue is represented by an explicit unresolved receipt');
+  assert.equal(actor.dotOwnerStartTicksApplied, false,
+    'later target-owned DoTs do not run after the unresolved Meteor receipt');
+  assert.ok(barrierLayer.recipientOwnerTurnsRemaining === 1,
+    'the independent supported Divine Barrier clock phase remains committed before Meteor resolution');
+  assert.equal(aliveGetCalls, 0,
+    'all Meteor liveness remains own-descriptor based through post-drain rejection');
+}
+
 // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
  // clock. The first recipient start decrements only the layer; after that turn
  // is finalized, the second recipient start expires the residual aggregate.
