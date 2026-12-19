@@ -763,25 +763,27 @@ lifecycle.finalizeActorTurn(rig,firstCast.owner.id);
 
 // Native owner-start preflight rejects queue/DOT overlaps and does not silently
 // expire rain for defeated or missing target identities.
-function makeQueuedOwner(targetId){
+function makeQueuedOwner(target){
  const owner=fighter({id:'queued-owner',side:'ally',className:'Archer'});
- owner.blackSkyRainQueue=[{targetId,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
  return owner;
 }
-const overlapOwner=makeQueuedOwner('live-enemy');
-overlapOwner.poisonTurns=1;
 const overlapTarget=fighter({id:'live-enemy',side:'enemy',className:'Paladin'});
+const overlapOwner=makeQueuedOwner(overlapTarget);
+overlapOwner.poisonTurns=1;
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([overlapOwner,overlapTarget],overlapOwner.id),
  error=>error.code==='NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED');
-const deadOwner=makeQueuedOwner('dead-enemy');
 const deadTarget=fighter({id:'dead-enemy',side:'enemy',className:'Paladin',hp:0});
 deadTarget.alive=false;
+const deadOwner=makeQueuedOwner(deadTarget);
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([deadOwner,deadTarget],deadOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_UNRESOLVED');
-const missingOwner=makeQueuedOwner('missing-enemy');
+const missingTarget=fighter({id:'missing-enemy',side:'enemy',className:'Paladin'});
+const missingOwner=makeQueuedOwner(missingTarget);
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([missingOwner],missingOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_INVALID');
-const conflictingOwner=makeQueuedOwner('conflicting-enemy');
+const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
+const conflictingOwner=makeQueuedOwner(conflictingTarget);
 const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
 conflictingTarget.poisonTurns=1;
 conflictingTarget.poisoned=false;
@@ -795,7 +797,7 @@ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareA
 function assertBlackSkyTargetShieldAccessor({ nested }) {
  const owner=fighter({id:'black-sky-accessor-owner',side:'ally',className:'Archer',resource:0});
  const target=fighter({id:'black-sky-accessor-target',side:'enemy',className:'Paladin',resource:25});
- owner.blackSkyRainQueue=[{targetId:target.id,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
  api.effects.applyRadiantGuardShield(target,{connectedHit:true});
  const originalHp=target.hp, originalQueue=structuredClone(owner.blackSkyRainQueue);
  const layer=target.radiantGuardShieldLayer;
