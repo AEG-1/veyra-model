@@ -1997,7 +1997,7 @@ const aegisObservedLogIds = [];
           value: 'uninspectable', enumerable: true, configurable: true, writable: true
         });
       }
-      output[rowIndex] = snapshot;
+      liveMechanicsArrayAppend(output, snapshot);
     }
     return output;
   }
