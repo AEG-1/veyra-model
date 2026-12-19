@@ -189,6 +189,70 @@ assert.deepEqual(expandedSet.hiddenStateSet.evidenceRefs, [
   assert.deepEqual(poisonedExpandedResult, expandedSet,
     'the multi-group, multi-patch, unmodeled-evidence materializer remains identical under iterator poisoning');
 }
+// A caller-owned source-row Proxy cannot replace the descriptor membership
+// check after reflection, nor make an accessor-backed log identity disappear
+// from the contiguous source batch.
+{
+  const savedHasOwnDescriptor = Object.getOwnPropertyDescriptor(
+    Object.prototype, 'hasOwnProperty'
+  );
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const savedDefineProperty = Object.defineProperty;
+  let accessorCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  const sourceRow = {};
+  savedDefineProperty(sourceRow, 'logId', {
+    get() {
+      accessorCalls += 1;
+      return 41;
+    },
+    enumerable: true,
+    configurable: true
+  });
+  const hostileRow = new Proxy(sourceRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'logId') {
+        savedDefineProperty(Object.prototype, 'hasOwnProperty', {
+          ...savedHasOwnDescriptor,
+          value() {
+            poisonedHasOwnCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result = 'not-run';
+  let thrown = null;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...input.eventEvidence,
+        logRows: [hostileRow]
+      }
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    savedDefineProperty(Object.prototype, 'hasOwnProperty', savedHasOwnDescriptor);
+  }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    savedHasOwnDescriptor,
+    'the poisoned hasOwnProperty descriptor is restored exactly'
+  );
+  assert.equal(thrown, null,
+    'an unreadable source row is withheld rather than leaking an implementation error');
+  assert.equal(result, null,
+    'an accessor-backed source log identity invalidates the batch instead of being silently dropped');
+  assert.equal(accessorCalls, 0,
+    'the accessor-backed log identity is never invoked');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'the provider never dispatches through the Proxy-poisoned hasOwnProperty replacement');
+}
+
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);
@@ -5314,6 +5378,63 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     .some(row => row.evidenceRefs.some(ref => ref ===
       'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
   'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+
+  // The token-candidate conversion builds two local arrays after consuming
+  // Native-issued source actions: the candidate identity bindings and the
+  // resulting per-candidate settlement options. A hostile page prototype
+  // setter must not silently discard either array's first new row.
+  const originalArrayZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
+  let inheritedSetterCalls = 0;
+  let setterGuardedTokenSet = null;
+  let setterGuardError = null;
+  const inheritedIndexSetter = function () {
+    inheritedSetterCalls += 1;
+  };
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      set: inheritedIndexSetter,
+      enumerable: false,
+      configurable: true
+    });
+    Object.defineProperty(Array.prototype, '1', {
+      set: inheritedIndexSetter,
+      enumerable: false,
+      configurable: true
+    });
+    setterGuardedTokenSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: tokenRoster,
+      currentLegalActions: tokenCandidates
+    });
+  } catch (error) {
+    setterGuardError = error;
+  } finally {
+    if (originalArrayZero) Object.defineProperty(Array.prototype, '0', originalArrayZero);
+    else delete Array.prototype[0];
+    if (originalArrayOne) Object.defineProperty(Array.prototype, '1', originalArrayOne);
+    else delete Array.prototype[1];
+  }
+  assert.equal(setterGuardError, null,
+    'Native token candidate materialization must complete while inherited numeric setters are installed; error='
+      + String(setterGuardError && setterGuardError.stack));
+  assert.equal(inheritedSetterCalls, 0,
+    'candidate bindings and settlement options must be published through captured own-data writes');
+  assert.ok(setterGuardedTokenSet,
+    'the setter-guarded provider must return a complete token hypothesis set');
+  const setterGuardedPolicies = [];
+  for (const scenario of setterGuardedTokenSet.scenarios) {
+    for (const trace of scenario.hypothesisTrace) {
+      if (trace.engineAssumptions?.tokenTransitionPolicy) {
+        setterGuardedPolicies.push(trace.engineAssumptions.tokenTransitionPolicy);
+      }
+    }
+  }
+  assert.equal(setterGuardedPolicies.length, 8,
+    'both current token candidates must retain all four candidate-specific zero-gain settlement alternatives');
+  assert.equal(new Set(setterGuardedPolicies.map(policy =>
+    policy.candidateExecutionIdentity)).size, 2,
+  'the inherited-setter guard must retain both exact Native action identities');
 }
  
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');

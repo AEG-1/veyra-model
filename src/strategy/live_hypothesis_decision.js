@@ -1,5 +1,7 @@
 'use strict';
 
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
+
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 
@@ -38,6 +40,20 @@ const LIVE_EMPTY_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 
 function liveEmptyJsonStringify(value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_JSON_STRINGIFY, LIVE_EMPTY_JSON, [value]);
+}
+
+// Array slot publication must not use [[Set]] after caller-owned Proxy traps.
+// An inherited numeric setter on Array.prototype can otherwise swallow a
+// detached roster or scenario row even when every source read was descriptor-safe.
+function liveEmptyArrayWrite(array, index, value) {
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(array, LIVE_EMPTY_STRING(index), {
+    value, enumerable: true, configurable: true, writable: true
+  });
+  return value;
+}
+function liveEmptyArrayAppend(array, value) {
+  liveEmptyArrayWrite(array, array.length, value);
+  return array.length;
 }
 
  // Capture the complete synchronous scorer boundary before any per-world
@@ -108,7 +124,7 @@ function liveProviderArraySlice(array, start, end) {
     LIVE_PROVIDER_ARRAY_SLICE, array, end === undefined ? [start] : [start, end]);
 }
 function liveProviderArrayPush(array, value) {
-  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_PUSH, array, [value]);
+  return liveEmptyArrayAppend(array, value);
 }
 function liveProviderArraySort(array, compare) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_SORT, array, [compare]);
@@ -178,10 +194,10 @@ function captureLiveProviderIntrinsicSnapshot(target, label) {
   const entries = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(keys.length);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    entries[index] = {
+    liveEmptyArrayWrite(entries, index, {
       key,
       descriptor: LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(target, key)
-    };
+    });
   }
   return { target, label, entries };
 }
@@ -216,8 +232,8 @@ const LIVE_PROVIDER_INTRINSIC_SNAPSHOTS =
   new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
 for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
   const target = LIVE_PROVIDER_INTRINSIC_TARGETS[index];
-  LIVE_PROVIDER_INTRINSIC_SNAPSHOTS[index] =
-    captureLiveProviderIntrinsicSnapshot(target[0], target[1]);
+  liveEmptyArrayWrite(LIVE_PROVIDER_INTRINSIC_SNAPSHOTS, index,
+    captureLiveProviderIntrinsicSnapshot(target[0], target[1]));
 }
 const LIVE_PROVIDER_GLOBAL_BINDING_NAMES = [
   'Array', 'Object', 'Set', 'Map', 'WeakSet', 'WeakMap', 'Number',
@@ -227,8 +243,8 @@ const LIVE_PROVIDER_GLOBAL_BINDING_NAMES = [
 const LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS =
   new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
 for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
-  LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS[index] = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
-    globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]);
+  liveEmptyArrayWrite(LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS, index,
+    LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]));
 }
 
 function sameLiveProviderDescriptor(actual, expected) {
@@ -276,12 +292,12 @@ function captureLiveProviderIntegrityBaseline() {
   const snapshots = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
   for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
     const target = LIVE_PROVIDER_INTRINSIC_TARGETS[index];
-    snapshots[index] = captureLiveProviderIntrinsicSnapshot(target[0], target[1]);
+    liveEmptyArrayWrite(snapshots, index, captureLiveProviderIntrinsicSnapshot(target[0], target[1]));
   }
   const globalBindings = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
   for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
-    globalBindings[index] = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
-      globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]);
+    liveEmptyArrayWrite(globalBindings, index,
+      LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]));
   }
   return { snapshots, globalBindings };
 }
@@ -540,6 +556,8 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedScenarioTokenTransitionPolicy = new WeakMap();
 const trustedBuiltScenarioTokenTransitionPolicy = new WeakMap();
+const trustedHypothesisSetNativeDecisionKeys = new WeakMap();
+const EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS = Object.freeze([]);
 const trustedScenarioActionRiderOutcomes = new WeakMap();
 const trustedBuiltScenarioActionRiderOutcomes = new WeakMap();
 const trustedHypothesisOutcomeCandidates = new LIVE_PROVIDER_WEAK_SET();
@@ -560,7 +578,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   return LIVE_PROVIDER_OBJECT_FREEZE(value);
 }
 
- function engineAssumptionsFromTrustedTrace(trace) {
+ function engineAssumptionsFromTrustedTrace(trace, nativeHypothesisOnlyTokenCandidates = []) {
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) {
     throw new TypeError('trusted hypothesis trace must be an array');
   }
@@ -600,8 +618,10 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         }
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
-            || Object.keys(policy).sort().join('|')
-              !== 'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+            || ![
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
+            ].includes(Object.keys(policy).sort().join('|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
@@ -611,8 +631,34 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || !['canonical', 'free_proc'].includes(policy.costMode)
             || !['before_action', 'after_action'].includes(policy.costPhase)
             || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
-            || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
+            || typeof policy.gainOnlyIfActorAlive !== 'boolean'
+            || (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true)
+            || (policy.hypothesisOnlyCandidate === true
+              && (policy.costMode !== 'free_proc' || policy.costPhase !== 'before_action'
+                || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true
+                || typeof policy.nativeDecisionKey !== 'string'
+                || !liveProviderStringTrim(policy.nativeDecisionKey)
+                || policy.nativeDecisionKey.length > 1024))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
+        }
+        if (policy.hypothesisOnlyCandidate === true) {
+          let exactNativeCandidateFound = false;
+          if (LIVE_EMPTY_ARRAY_IS_ARRAY(nativeHypothesisOnlyTokenCandidates)) {
+            for (let candidateIndex = 0;
+              candidateIndex < nativeHypothesisOnlyTokenCandidates.length; candidateIndex += 1) {
+              const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
+              if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+                candidate, policy.actorId, undefined, undefined, policy.canonicalCost,
+                policy.nativeDecisionKey)
+                  && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
+                exactNativeCandidateFound = true;
+                break;
+              }
+            }
+          }
+          if (!exactNativeCandidateFound) {
+            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
+          }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
           actorId: policy.actorId,
@@ -621,7 +667,11 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           costMode: policy.costMode,
           costPhase: policy.costPhase,
           gainMode: policy.gainMode,
-          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive
+          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive,
+          ...(policy.hypothesisOnlyCandidate === true ? {
+            hypothesisOnlyCandidate: true,
+            nativeDecisionKey: policy.nativeDecisionKey
+          } : {})
         });
         continue;
       }
@@ -655,6 +705,15 @@ function resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario) {
     throw new TypeError('token transition policy requires an exact scenario issued by the maintained live hypothesis scorer');
   }
   return liveProviderWeakMapGet(trustedScenarioTokenTransitionPolicy, scenario);
+}
+
+function getTrustedHypothesisSetNativeDecisionKeys(hypothesisSet) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null
+      || !liveProviderWeakMapHas(trustedHypothesisSetNativeDecisionKeys, hypothesisSet)) {
+    return EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS;
+  }
+  return liveProviderWeakMapGet(trustedHypothesisSetNativeDecisionKeys, hypothesisSet);
 }
 
 
@@ -700,7 +759,7 @@ function snapshotHypothesisPatchPath(path) {
         || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path entries must be enumerable own data');
     }
-    detachedPath[index] = descriptor.value;
+    liveEmptyArrayWrite(detachedPath, index, descriptor.value);
   }
   return detachedPath;
 }
@@ -848,7 +907,7 @@ function rosterIdentity(roster) {
         throw new TypeError('hypothesis world roster requires unique ids and ally/enemy sides');
       }
     }
-    identity[index] = { id, side, position: unit.position ?? unit.slot ?? null };
+    liveEmptyArrayWrite(identity, index, { id, side, position: unit.position ?? unit.slot ?? null });
   }
   // Roster sizes are bounded by the game team capacity. A simple insertion
   // sort avoids dispatch through caller-poisonable Array.prototype.sort.
@@ -856,10 +915,10 @@ function rosterIdentity(roster) {
     const value = identity[index];
     let cursor = index;
     while (cursor > 0 && identity[cursor - 1].id > value.id) {
-      identity[cursor] = identity[cursor - 1];
+      liveEmptyArrayWrite(identity, cursor, identity[cursor - 1]);
       cursor -= 1;
     }
-    identity[cursor] = value;
+    liveEmptyArrayWrite(identity, cursor, value);
   }
   return identity;
 }
@@ -1818,13 +1877,13 @@ function preflightSourceFieldStatesForClone(roster) {
   for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
     const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
     if (!hasValueDescriptor(rowDescriptor)) {
-      detachedRoster[rowIndex] = undefined;
+      liveEmptyArrayWrite(detachedRoster, rowIndex, undefined);
       changed = true;
       continue;
     }
     const row = rowDescriptor.value;
     if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
-      detachedRoster[rowIndex] = row;
+      liveEmptyArrayWrite(detachedRoster, rowIndex, row);
       continue;
     }
 
@@ -1999,7 +2058,7 @@ function preflightSourceFieldStatesForClone(roster) {
     // row. Otherwise build a plain own-data row so clone cannot erase inherited
     // Taunt state before the explicit 'unverified' tags are materialized.
     if (!safeSidecar && !frostfireKnownnessUnknown && !currentCombatProfileSnapshot.present) {
-      detachedRoster[rowIndex] = row;
+      liveEmptyArrayWrite(detachedRoster, rowIndex, row);
       continue;
     }
 
@@ -2041,7 +2100,7 @@ function preflightSourceFieldStatesForClone(roster) {
         value: currentCombatProfileSnapshot.status, enumerable: true, configurable: true, writable: true
       });
     }
-    detachedRoster[rowIndex] = safeRow;
+    liveEmptyArrayWrite(detachedRoster, rowIndex, safeRow);
     changed = true;
   }
 
@@ -2056,7 +2115,8 @@ function buildLiveHypothesisSet({
   sourceCursor,
   hypothesisGroups,
   unmodeledMechanics = [],
-  maxScenarioCount = 64
+  maxScenarioCount = 64,
+  nativeHypothesisOnlyTokenCandidates = []
 } = {}) {
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(matchId)) || LIVE_EMPTY_NUMBER(matchId) < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(turnNo)) || LIVE_EMPTY_NUMBER(turnNo) < 0
@@ -2140,14 +2200,14 @@ function buildLiveHypothesisSet({
         const patch = snapshotHypothesisPatchEnvelope(option.patches[patchIndex]);
         const normalizedValue = validateHypothesisPatch({ ...patch, roster: baseline });
         if (patch.path[0] === 'frostfireEffects') {
-          normalizedPatches[patchIndex] = {
+          liveEmptyArrayWrite(normalizedPatches, patchIndex, {
             unitId: patch.unitId,
             path: ['frostfireEffects'],
             op: patch.op,
             value: normalizedValue
-          };
+          });
         } else {
-          normalizedPatches[patchIndex] = clone(patch);
+          liveEmptyArrayWrite(normalizedPatches, patchIndex, clone(patch));
         }
       }
       return clone({ ...option, patches: normalizedPatches });
@@ -2263,7 +2323,9 @@ function buildLiveHypothesisSet({
       hypothesisOnly: true,
       hypothesisTrace: trace
     };
-    const engineAssumptions = engineAssumptionsFromTrustedTrace(trace);
+    const engineAssumptions = engineAssumptionsFromTrustedTrace(
+      trace, nativeHypothesisOnlyTokenCandidates
+    );
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, engineAssumptions.aegisOverkillPolicy
     );
@@ -2286,7 +2348,7 @@ function buildLiveHypothesisSet({
     }
     const group = groups[index];
     for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
-      selected[selected.length] = { group, option: group.options[optionIndex] };
+      liveEmptyArrayAppend(selected, { group, option: group.options[optionIndex] });
       visit(index + 1);
       selected.length -= 1;
     }
@@ -2370,6 +2432,22 @@ function buildLiveHypothesisSet({
     },
     scenarios
   };
+  const nativeDecisionKeys = [];
+  for (let scenarioIndex = 0; scenarioIndex < scenarios.length; scenarioIndex += 1) {
+    const tokenPolicy = liveProviderWeakMapGet(
+      trustedBuiltScenarioTokenTransitionPolicy, scenarios[scenarioIndex]
+    );
+    if (tokenPolicy?.hypothesisOnlyCandidate === true
+        && !liveProviderArrayIncludes(nativeDecisionKeys, tokenPolicy.nativeDecisionKey)) {
+      liveEmptyArrayAppend(nativeDecisionKeys, tokenPolicy.nativeDecisionKey);
+    }
+  }
+  if (nativeDecisionKeys.length > 1) {
+    throw new TypeError('one live hypothesis set cannot combine conditional Native candidates from different decisions');
+  }
+  trustedHypothesisSetNativeDecisionKeys.set(
+    hypothesisSet, LIVE_PROVIDER_OBJECT_FREEZE(nativeDecisionKeys)
+  );
   trustedHypothesisSets.add(hypothesisSet);
   return freezeHypothesisGraph(hypothesisSet);
 }
@@ -2700,7 +2778,7 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
     }
     liveProviderSetAdd(usedGroupIds, groupId);
     group.id = groupId;
-    groups[groups.length] = group;
+    liveEmptyArrayAppend(groups, group);
   }
   assertLiveProviderIntrinsicsIntact('conditional outcome candidate enumeration', integrityBaseline);
   if (!groups.length) return {
@@ -2841,7 +2919,7 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
       if (validateR445SpellbreakerOutcomeCandidate(action, actorId, index)) {
         uncoveredSpellbreakerCandidateCount += 1;
       }
-      output[index] = action;
+      liveEmptyArrayWrite(output, index, action);
       continue;
     }
     // The execution key binds actor/skill/target/mode/variant but deliberately
@@ -2860,7 +2938,7 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
       ]) : null;
     if (currentRiderContractIdentity !== policy.riderContractIdentity) {
       uncoveredSpellbreakerCandidateCount += 1;
-      output[index] = action;
+      liveEmptyArrayWrite(output, index, action);
       continue;
     }
     if (action.actorId !== actorId || action.skill?.name !== 'Spellbreaker Cut'
@@ -2888,7 +2966,7 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
       evidenceClass: 'simulator_assumption'
     };
     liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, resolved);
-    output[index] = resolved;
+    liveEmptyArrayWrite(output, index, resolved);
   }
   return { actions: output, uncoveredSpellbreakerCandidateCount };
 }
@@ -3539,6 +3617,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
   }
   const excludedSkillDispositions = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
   const excludedSkillNames = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
+  let hypothesisOnlyTokenCandidateCount = 0;
   for (let index = 0; index < dispositionCount; index += 1) {
     const reportEntry = ownArrayValue(report, index);
     if (!reportEntry.valid || !reportEntry.value || typeof reportEntry.value !== 'object'
@@ -3567,13 +3646,34 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
       && row.evidence.inventoryEvidence?.complete === true
       && row.evidence.inventoryEvidence.actorId === actorId
       && row.evidence.inventoryEvidence.decisionKey === decisionKey;
+    const actionEnvelopeBindingCount = callbacks && typeof callbacks === 'object'
+      && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
+      ? ownArrayLength(callbacks.actionEnvelopes) : null;
+    let actionEnvelopeBindingsValid = actionEnvelopeBindingCount !== null;
+    for (let bindingIndex = 0; bindingIndex < (actionEnvelopeBindingCount || 0); bindingIndex += 1) {
+      const bindingEntry = ownArrayValue(callbacks.actionEnvelopes, bindingIndex);
+      if (!bindingEntry.valid
+          || !callbackBindingIsCurrent(bindingEntry.value, 'actionEnvelopeProvider')) {
+        actionEnvelopeBindingsValid = false;
+        break;
+      }
+    }
+    const conditionalTokenCandidateDisposition = row.reasonCode === 'token_affordability_blocked'
+      && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(row.hypothesisOnlyTokenCandidateCount)
+      && row.hypothesisOnlyTokenCandidateCount > 0
+      && row.hypothesisOnlyTokenCandidateCount === row.targetCandidateCount
+      && row.evidence?.candidatePool === 'Native-issued-simulator-only; never part of the ordinary legal-action set'
+      && row.evidence?.nonTokenGates === 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+      && isEmptyArray(row.envelopeRejections)
+      && actionEnvelopeBindingCount === row.targetCandidateCount
+      && actionEnvelopeBindingsValid;
     const callbackBindingsComplete = callbacks && typeof callbacks === 'object'
       && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
       && (callbacks.availability === null
         || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
       && (callbacks.target === null
         || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-      && isEmptyArray(callbacks.actionEnvelopes);
+      && (isEmptyArray(callbacks.actionEnvelopes) || conditionalTokenCandidateDisposition);
     if (row.status !== 'excluded'
         || !isNonEmptyString(row.reasonCode)
         || !isNonEmptyString(row.reason)
@@ -3586,6 +3686,9 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
         || row.outcomeStatus === 'unresolved'
         || (!callbackBindingsComplete && !callbackFreeInventoryExclusion)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
+    }
+    if (conditionalTokenCandidateDisposition) {
+      hypothesisOnlyTokenCandidateCount += row.hypothesisOnlyTokenCandidateCount;
     }
     LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {
       value: skillName, enumerable: true, configurable: true, writable: true
@@ -3605,6 +3708,13 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     }
     if (!found) return incomplete('native_skill_disposition_inventory_mismatch');
   }
+  const declaredHypothesisOnlyTokenCandidates = ownArrayLength(metadata.hypothesisOnlyTokenCandidates);
+  if ((declaredHypothesisOnlyTokenCandidates === null
+        && hypothesisOnlyTokenCandidateCount !== 0)
+      || (declaredHypothesisOnlyTokenCandidates !== null
+        && declaredHypothesisOnlyTokenCandidates !== hypothesisOnlyTokenCandidateCount)) {
+    return incomplete('native_hypothesis_only_token_candidate_inventory_mismatch');
+  }
   return {
     status: 'explicit_complete_native_empty_set',
     actorId,
@@ -3617,7 +3727,8 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     dispositionCount,
     excludedSkillNames,
     excludedSkillDispositions,
-    unresolvedSkillCount: 0
+    unresolvedSkillCount: 0,
+    hypothesisOnlyTokenCandidateCount
   };
 }
 
@@ -3696,8 +3807,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     liveProviderSetAdd(baselineKeySet, key);
     liveProviderSetAdd(baselineExecutionKeySet, executionKey);
-    baselineKeys[index] = key;
-    baselineExecutionKeys[index] = executionKey;
+    liveEmptyArrayWrite(baselineKeys, index, key);
+    liveEmptyArrayWrite(baselineExecutionKeys, index, executionKey);
     liveProviderMapSet(baselineActionByExecution, executionKey, action);
   }
 
@@ -3874,8 +3985,8 @@ function scoreLiveCandidatesAcrossHypotheses({
       }
       liveProviderSetAdd(executionKeys, executionKey);
       liveProviderSetAdd(contractKeys, contractKey);
-      executionKeyList[executionKeyList.length] = executionKey;
-      contractKeyList[contractKeyList.length] = contractKey;
+      liveEmptyArrayAppend(executionKeyList, executionKey);
+      liveEmptyArrayAppend(contractKeyList, contractKey);
       let aggregate = liveProviderMapGet(union, executionKey);
       if (!aggregate) {
         aggregate = {
@@ -3891,7 +4002,7 @@ function scoreLiveCandidatesAcrossHypotheses({
           firstAction: action
         };
         liveProviderMapSet(union, executionKey, aggregate);
-        unionRows[unionRows.length] = aggregate;
+        liveEmptyArrayAppend(unionRows, aggregate);
       }
       if (!liveProviderSetHas(aggregate.contractKeys, contractKey)) {
         liveProviderSetAdd(aggregate.contractKeys, contractKey);
@@ -3979,7 +4090,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scoreableRows = [];
     for (let rowIndex = 0; rowIndex < worldRows.length; rowIndex += 1) {
       const row = worldRows[rowIndex];
-      if (!row.unresolved) scoreableRows[scoreableRows.length] = row;
+      if (!row.unresolved) liveEmptyArrayAppend(scoreableRows, row);
     }
     worldCandidateSet.scoreableCandidateCount = scoreableRows.length;
     if (scoreableRows.length === 0) {
@@ -3995,7 +4106,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       legalActions: (() => {
         const output = new LIVE_PROVIDER_ARRAY(scoreableRows.length);
         for (let rowIndex = 0; rowIndex < scoreableRows.length; rowIndex += 1) {
-          output[rowIndex] = cloneCandidateActionForScoring(scoreableRows[rowIndex].action);
+          liveEmptyArrayWrite(output, rowIndex, cloneCandidateActionForScoring(scoreableRows[rowIndex].action));
         }
         return output;
       })(),
@@ -4423,5 +4534,6 @@ module.exports = {
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy,
+  getTrustedHypothesisSetNativeDecisionKeys,
   extendLiveHypothesisSetWithCandidateOutcomeAlternatives
 };
