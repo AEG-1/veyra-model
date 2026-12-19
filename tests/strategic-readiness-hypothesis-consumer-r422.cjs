@@ -22,6 +22,11 @@ assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings,
   ReadinessRankings.scoreStrategicMovesAcrossReadinessHypothesisRankings);
 assert.equal(typeof ConsumerModule.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis, 'function');
 assert.equal(typeof ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings, 'function');
+assert.equal(Consumer.READINESS_SELECTION_RESULT_SCHEMA,
+  ConsumerModule.READINESS_SELECTION_RESULT_SCHEMA);
+assert.equal(Consumer.selectRobustCandidateAcrossReadinessHypotheses,
+  ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses,
+  'the browser DecisionKernel exposes the maintained robust readiness selector');
 
 const baselineState = [
   {
@@ -691,7 +696,7 @@ assert.equal(typeof ConsumerModule.selectRobustCandidateAcrossReadinessHypothese
 const intersectionSelection =
   ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(reusedReadinessAnalysis);
 assert.equal(intersectionSelection.schema,
-  'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1');
+  'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2');
 assert.equal(intersectionSelection.status, 'selected_robust_candidate');
 assert.equal(intersectionSelection.commonCandidateCount, 1);
 assert.equal(intersectionSelection.excludedCandidateCount, 1);
@@ -739,6 +744,52 @@ assert.equal(positiveCooldownSelection.status,
 assert.equal(positiveCooldownSelection.candidateHandle, null);
 assert.equal(positiveCooldownSelection.liveSubmissionAuthorized, false);
 
+// One candidate may be excluded by several independent readiness profiles.
+// The selector must validate its membership against the immutable all-world
+// candidate set, not against an intersection map already mutated by an earlier
+// profile; repeated blocking is expected, not malformed evidence.
+{
+  const blockedAcrossProfiles = {
+    ...descriptorAction({
+      cooldownRemaining: 2,
+      cooldownSourceState: 'number_positive',
+      chargesRemaining: 0,
+      chargesSourceState: 'number_zero',
+      available: false,
+      availableSourceState: 'boolean_false'
+    }),
+    actionId: 'readiness-blocked-across-profiles',
+    targetId: 'recipient'
+  };
+  const blockedAnalysis = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+    hypothesisSet: tieHypothesisSet,
+    actorId: 'actor',
+    legalActions: [blockedAcrossProfiles],
+    candidateSetProvider: () => ({ legalActions: [blockedAcrossProfiles], complete: true }),
+    policyOptions
+  });
+  const byId = Object.fromEntries(blockedAnalysis.readinessHypotheses.map(profile =>
+    [profile.id, profile]));
+  for (const profileId of [
+    'positive_cooldown_blocks',
+    'zero_charges_blocks',
+    'explicit_unavailable_blocks',
+    'any_observed_block'
+  ]) {
+    assert.deepEqual(byId[profileId].blockedCandidateHandles, [
+      blockedAnalysis.baselineAnalysis.ranking.rankedCandidates[0].candidateHandle
+    ]);
+  }
+  const blockedSelection =
+    Consumer.selectRobustCandidateAcrossReadinessHypotheses(blockedAnalysis);
+  assert.equal(blockedSelection.status, 'withheld_no_candidate_common_to_all_interpretations');
+  assert.equal(blockedSelection.reasonCode,
+    'every_all_world_candidate_is_blocked_in_at_least_one_readiness_interpretation');
+  assert.equal(blockedSelection.candidateCount, 1);
+  assert.equal(blockedSelection.commonCandidateCount, 0);
+  assert.equal(blockedSelection.liveSubmissionAuthorized, false);
+}
+
 // Two equally scored candidates that both survive every interpretation are
 // still ambiguous; no array order is used as a strategic tie-break.
 const rankedRecipientTwoReady = {
@@ -772,6 +823,123 @@ assert.equal(tiedReadySelection.status, 'withheld_robust_candidate_tie');
 assert.equal(tiedReadySelection.commonCandidateCount, 2);
 assert.equal(tiedReadySelection.candidateHandle, null);
 assert.equal(tiedReadySelection.liveSubmissionAuthorized, false);
+
+// The per-mechanics-world provider may propose a union whose members are not
+// present in every world. A candidate present, scored and readiness-observed in
+// every world must remain selectable; a second candidate that exists in only
+// one world must stay in the union diagnostics but be excluded from the robust
+// readiness intersection.
+{
+  const partialWorldReadiness = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+    hypothesisSet: tieHypothesisSet,
+    actorId: 'actor',
+    legalActions: [rankedRecipientOne, rankedRecipientTwoReady],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 1
+          ? [rankedRecipientOne, rankedRecipientTwoReady]
+          : [rankedRecipientOne],
+        complete: true
+      };
+    },
+    policyOptions
+  });
+  const ranking = partialWorldReadiness.baselineAnalysis.ranking;
+  assert.equal(ranking.candidateSetCoverage.complete, true);
+  assert.equal(ranking.candidateSetCoverage.variesAcrossWorlds, true);
+  assert.equal(ranking.rankedCandidates.length, 2);
+  const common = ranking.rankedCandidates.find(row =>
+    row.availability.presentWorldCount === 3);
+  const partial = ranking.rankedCandidates.find(row =>
+    row.availability.presentWorldCount === 1);
+  assert.ok(common && partial);
+  assert.deepEqual(common.availability.presentWorldIndexes, [0, 1, 2]);
+  assert.deepEqual(partial.availability.presentWorldIndexes, [1]);
+  assert.deepEqual(partial.availability.absentWorldIndexes, [0, 2]);
+
+  assert.equal(partialWorldReadiness.observationCoverage.complete, true,
+    'complete per-world candidate coverage can coexist with a world-specific union member');
+  assert.equal(partialWorldReadiness.observationCoverage.candidateSetStableAcrossMechanicsWorlds, false,
+    'the receipt continues to report that candidate sets vary by mechanics world');
+  assert.equal(partialWorldReadiness.observationCoverage.totalCandidateCount, 2);
+  assert.equal(partialWorldReadiness.observationCoverage.boundCandidateCount, 1);
+  assert.equal(partialWorldReadiness.observationCoverage.fullyObservedCandidateCount, 1);
+  assert.equal(partialWorldReadiness.observationCoverage.mechanicsExcludedCandidateCount, 1);
+  assert.deepEqual(partialWorldReadiness.observationCoverage.mechanicsExcludedCandidateHandles,
+    [partial.candidateHandle]);
+  assert.deepEqual(partialWorldReadiness.observationCoverage.unknownFields, []);
+
+  for (const profile of partialWorldReadiness.readinessHypotheses) {
+    assert.equal(profile.candidateCount, 1);
+    assert.deepEqual(profile.mechanicsExcludedCandidateHandles, [partial.candidateHandle]);
+    assert.deepEqual(profile.unknownCandidateHandles, []);
+    assert.deepEqual(profile.unscoredCandidateHandles, []);
+  }
+
+  const partialWorldRankings =
+    ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings(partialWorldReadiness);
+  for (const profile of partialWorldRankings.readinessRankings) {
+    assert.equal(profile.candidateCount, 1);
+    assert.equal(profile.candidateRankings.length, 1);
+    assert.equal(profile.candidateRankings[0].candidateHandle, common.candidateHandle,
+      'R422 ranking must not try to rank a candidate absent from some mechanics worlds');
+  }
+
+  const partialWorldSelection =
+    Consumer.selectRobustCandidateAcrossReadinessHypotheses(partialWorldReadiness);
+  assert.equal(partialWorldSelection.status, 'selected_robust_candidate');
+  assert.equal(partialWorldSelection.candidateHandle, common.candidateHandle);
+  assert.equal(partialWorldSelection.candidateCount, 2,
+    'the selection receipt counts the union rather than silently deleting partial-world candidates');
+  assert.equal(partialWorldSelection.commonCandidateCount, 1);
+  assert.equal(partialWorldSelection.excludedCandidateCount, 1);
+  assert.equal(partialWorldSelection.mechanicsExcludedCandidateCount, 1);
+  assert.equal(partialWorldSelection.probabilitiesAssigned, false);
+  assert.equal(partialWorldSelection.liveSubmissionAuthorized, false);
+
+  // The per-candidate presence rows are bound to the exact canonical world
+  // identities. A forged or stale scenario ID cannot manufacture a common
+  // candidate by editing only the availability projection.
+  const mismatchedScenarioReceipt = structuredClone(partialWorldReadiness);
+  const mismatchedCandidate = mismatchedScenarioReceipt.baselineAnalysis.ranking.rankedCandidates
+    .find(row => row.availability.presentWorldCount === 3);
+  mismatchedCandidate.availabilityByWorld[0].scenarioId = 'unrelated-mechanics-world';
+  const mismatchedScenarioSelection =
+    Consumer.selectRobustCandidateAcrossReadinessHypotheses(mismatchedScenarioReceipt);
+  assert.equal(mismatchedScenarioSelection.status, 'withheld_incomplete_candidate_coverage');
+  assert.equal(mismatchedScenarioSelection.reasonCode,
+    'native_candidate_identity_or_mechanics_coverage_unstable');
+  assert.equal(mismatchedScenarioSelection.candidateHandle, null);
+}
+
+// When the union contains only candidates present in subsets of mechanics
+// worlds, no candidate may be promoted to an all-world readiness choice.
+{
+  const noCommonWorldReadiness = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+    hypothesisSet: tieHypothesisSet,
+    actorId: 'actor',
+    legalActions: [rankedRecipientOne, rankedRecipientTwoReady],
+    candidateSetProvider({ worldIndex }) {
+      return {
+        legalActions: worldIndex === 0 ? [rankedRecipientOne]
+          : worldIndex === 1 ? [rankedRecipientOne, rankedRecipientTwoReady]
+            : [rankedRecipientTwoReady],
+        complete: true
+      };
+    },
+    policyOptions
+  });
+  assert.equal(noCommonWorldReadiness.observationCoverage.complete, true);
+  assert.equal(noCommonWorldReadiness.observationCoverage.mechanicsExcludedCandidateCount, 2);
+  assert.equal(noCommonWorldReadiness.observationCoverage.boundCandidateCount, 0);
+  const noCommonSelection =
+    Consumer.selectRobustCandidateAcrossReadinessHypotheses(noCommonWorldReadiness);
+  assert.equal(noCommonSelection.status, 'withheld_no_candidate_common_to_all_mechanics_worlds');
+  assert.equal(noCommonSelection.candidateHandle, null);
+  assert.equal(noCommonSelection.candidateCount, 2);
+  assert.equal(noCommonSelection.mechanicsExcludedCandidateCount, 2);
+  assert.equal(noCommonSelection.liveSubmissionAuthorized, false);
+}
 
 // Unknown readiness stays diagnostic. It is neither promoted to ready nor
 // turned into a synthetic block that would discard a Native candidate.
