@@ -939,6 +939,88 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']
     'cross-recipient descriptor drift must not advance or mutate support policy state');
 }
 
+// R390 must reject a split own-data HP snapshot when a later field's
+// descriptor trap mutates an earlier captured field. No property getter may
+// run, and a rejected recipient snapshot must leave the policy cursor intact.
+{
+  const input = makeHealTargetSelectionInput();
+  const target = input.observation.units.find(unit => unit.ref === 'self:2');
+  const publicState = target.public;
+  let mutated = false;
+  let propertyGets = 0;
+  target.public = new Proxy(publicState, {
+    get(inner, key, receiver) {
+      if (key === 'alive' || key === 'hp' || key === 'maxHP') propertyGets += 1;
+      return Reflect.get(inner, key, receiver);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+      if (key === 'maxHP' && !mutated) {
+        mutated = true;
+        const hpDescriptor = Reflect.getOwnPropertyDescriptor(inner, 'hp');
+        Reflect.defineProperty(inner, 'hp', { ...hpDescriptor, value: 95 });
+      }
+      return descriptor;
+    }
+  });
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-effective-heal-split-recipient-snapshot',
+    version: 'r390-effective-heal-snapshot-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+    'R390 must reject HP/maxHP captured from different points in a descriptor callback sequence');
+  assert.equal(mutated, true,
+    'the maxHP descriptor callback must change the previously captured own-data hp value');
+  assert.equal(propertyGets, 0,
+    'split-snapshot validation must not invoke alive/hp/maxHP property getters');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'a split recipient snapshot must not advance actor policy state');
+}
+
+// The roster-level confirmation must also catch a later recipient whose
+// reflection callback mutates an earlier recipient after its row was captured.
+{
+  const input = makeHealTargetSelectionInput();
+  const firstTarget = input.observation.units.find(unit => unit.ref === 'self:2');
+  const firstPublicState = firstTarget.public;
+  const laterTarget = input.observation.units.find(unit => unit.ref === 'self:3');
+  let mutatedEarlierRecipient = false;
+  let propertyGets = 0;
+  laterTarget.public = new Proxy(laterTarget.public, {
+    get(inner, key, receiver) {
+      if (key === 'alive' || key === 'hp' || key === 'maxHP') propertyGets += 1;
+      return Reflect.get(inner, key, receiver);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+      if (key === 'maxHP' && !mutatedEarlierRecipient) {
+        mutatedEarlierRecipient = true;
+        const hpDescriptor = Reflect.getOwnPropertyDescriptor(firstPublicState, 'hp');
+        Reflect.defineProperty(firstPublicState, 'hp', { ...hpDescriptor, value: 95 });
+      }
+      return descriptor;
+    }
+  });
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-effective-heal-cross-recipient-snapshot',
+    version: 'r390-effective-heal-snapshot-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+    'R390 must reject a later-recipient callback that changes an earlier captured recipient');
+  assert.equal(mutatedEarlierRecipient, true,
+    'the later recipient descriptor trap must change the earlier recipient hp');
+  assert.equal(propertyGets, 0,
+    'roster-level snapshot confirmation must not invoke public HP property getters');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'cross-recipient snapshot drift must not advance actor policy state');
+}
+
 assert.ok(r380DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 assert.ok(r390DistinguishedEngineTargets > 0,
