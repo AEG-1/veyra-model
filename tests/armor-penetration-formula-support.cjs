@@ -243,6 +243,14 @@ const poisonedOverflowFailure = captureDamageFailureWithPoisonedObjectEntries({
 assert.ok(poisonedOverflowFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
 assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
+const poisonedTreeFailure = captureDamageFailureWithPoisonedObjectEntries({
+  target: { stages: { afterSkill: Infinity } }
+});
+assert.ok(poisonedTreeFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass recursive finite-tree validation');
+assert.equal(poisonedTreeFailure.message,
+  'Non-finite value at root.target.stages.afterSkill',
+  'finite-tree diagnostics must preserve the nested failing path');
 
 // Finite-returning replacements of Math intrinsics can silently alter combat
 // scores without producing NaN/Infinity. The deterministic helper and critical
