@@ -28,6 +28,7 @@ const SAFE_ARRAY_SLICE = Array.prototype.slice;
 const SAFE_ARRAY_PUSH = Array.prototype.push;
 const SAFE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const SAFE_OBJECT_IS_FROZEN = Object.isFrozen;
 const SAFE_ARRAY_CONSTRUCTOR = Array;
 const SAFE_ARRAY_PROTOTYPE = Array.prototype;
 const SAFE_STRING_CONSTRUCTOR = String;
@@ -229,7 +230,8 @@ function conditionalCandidateIdentityFromOwnData(action, label) {
       const descriptor = targetIdsDescriptors[SAFE_STRING_CONSTRUCTOR(index)];
       if (!descriptor || !safeObjectHasOwn(descriptor, 'value')
           || descriptor.enumerable !== true
-          || !['string', 'number', 'bigint', 'boolean'].includes(typeof descriptor.value)) {
+          || !(typeof descriptor.value === 'string' || typeof descriptor.value === 'number'
+            || typeof descriptor.value === 'bigint' || typeof descriptor.value === 'boolean')) {
         fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
           label + '.targetIds must contain primitive own-data identities');
       }
@@ -245,7 +247,8 @@ function conditionalCandidateIdentityFromOwnData(action, label) {
   const variant = read(descriptors, 'variant');
   for (const [key, value] of [['actorId', actorId], ['targetId', targetId], ['mode', mode], ['variant', variant]]) {
     if (value !== undefined && value !== null
-        && !['string', 'number', 'bigint', 'boolean'].includes(typeof value)) {
+        && !(typeof value === 'string' || typeof value === 'number'
+          || typeof value === 'bigint' || typeof value === 'boolean')) {
       fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
         label + '.' + key + ' must be a primitive identity value');
     }
@@ -320,7 +323,7 @@ function validateConditionalNativeCandidateProviderResult(providerResult, issued
     }
   }
   if (exactIssuedCandidateCount !== 1
-      || !Object.isFrozen(issuedCandidate)
+      || !SAFE_OBJECT_IS_FROZEN(issuedCandidate)
       || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
         issuedCandidate, tokenTransitionPolicy.actorId, undefined, undefined,
         tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey)
@@ -330,6 +333,16 @@ function validateConditionalNativeCandidateProviderResult(providerResult, issued
     fail('STRATEGIC_HYPOTHESIS_NATIVE_CANDIDATE_MISMATCH',
       'conditional candidate provider must preserve the exact frozen Native-issued candidate exactly once');
   }
+  const detachedActions = new SAFE_ARRAY_CONSTRUCTOR(length);
+  for (let index = 0; index < length; index += 1) {
+    SAFE_OBJECT_DEFINE_PROPERTY(detachedActions, SAFE_STRING_CONSTRUCTOR(index), {
+      value: arrayDescriptors[SAFE_STRING_CONSTRUCTOR(index)].value,
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  SAFE_OBJECT_DEFINE_PROPERTY(result, 'legalActions', {
+    value: detachedActions, enumerable: true, configurable: true, writable: true
+  });
   return result;
 }
 
