@@ -5779,6 +5779,8 @@ async function main() {
     includesOther: false,
     valueCount: 1
   }, 'R422 preserves a source-bound page mode list as a bounded observation');
+  assert.equal(Object.isFrozen(teamOnlyPageMode.allowedModes), true,
+    'the bound page-mode observation cannot be mutated after source-response validation');
   assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesBindingBound, 1);
   assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesKnown, 1);
   assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesIncludesTeam, 1);
