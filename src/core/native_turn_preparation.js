@@ -1001,6 +1001,7 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
 function validateMeteorResolutionInput(actor, roster) {
   if (!actor.meteorQueue.length) return [];
   const ownerFields = ['attackCore', 'attackEquipment', 'petAttackContribution'];
+  const targetAliveReadSet = [];
   for (const field of ownerFields) {
     if (typeof actor[field] !== 'number' || !Number.isFinite(actor[field]) || actor[field] < 0) {
       fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${actor.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {
@@ -1016,12 +1017,19 @@ function validateMeteorResolutionInput(actor, roster) {
           actorId: String(actor.id), field: `meteorQueue[${index}].targetId`, targetId: meteor.targetId
         });
     }
-    if (typeof target.alive !== 'boolean') {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.alive must be explicit for Meteor Sigil`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
-      });
-    }
-    if (!target.alive) return;
+    // Use the same descriptor-only trust boundary as the eventual Effects
+    // resolver. This runs before the support-shield owner-start transaction;
+    // an accessor or reflection failure must not pass preflight and fail only
+    // after shield clocks have already committed.
+    const aliveSnapshot = effects.snapshotMeteorTargetAliveOwnData(
+      target, String(meteor.targetId)
+    );
+    targetAliveReadSet.push({
+      target,
+      targetId: String(meteor.targetId),
+      snapshot: aliveSnapshot
+    });
+    if (!aliveSnapshot.alive) return;
 
     preflightTargetShieldLedger(
       actor, target, 'Meteor Sigil', String(actor.id), String(meteor.targetId), index);
@@ -1066,6 +1074,21 @@ function validateMeteorResolutionInput(actor, roster) {
       });
     }
   });
+
+  // Descriptor reads above may invoke Proxy callbacks. Reconfirm the complete
+  // target liveness set after all target/queue validation and before the
+  // support-shield owner-start transaction is allowed to commit. Alternating
+  // direction catches a later target callback mutating an earlier target.
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let offset = 0; offset < targetAliveReadSet.length; offset += 1) {
+      const index = pass % 2 === 0
+        ? offset : targetAliveReadSet.length - 1 - offset;
+      const entry = targetAliveReadSet[index];
+      effects.confirmMeteorTargetAliveOwnData(
+        entry.target, entry.targetId, entry.snapshot
+      );
+    }
+  }
 }
 
 function validateWitchHuntResolutionInput(actor, roster) {
