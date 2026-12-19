@@ -20,10 +20,16 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   numberConstructor: Number,
   objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
   objectGetPrototypeOf: Object.getPrototypeOf,
+  objectConstructor: Object,
   objectPrototype: Object.prototype,
   arrayPrototype: Array.prototype,
   objectCreate: Object.create,
   objectFreeze: Object.freeze,
+  objectKeys: Object.keys,
+  arraySome: Array.prototype.some,
+  arrayReduce: Array.prototype.reduce,
+  arraySort: Array.prototype.sort,
+  reflectObject: Reflect,
   typeErrorConstructor: TypeError,
   objectDefineProperty: Object.defineProperty,
   reflectOwnKeys: Reflect.ownKeys,
@@ -1710,14 +1716,60 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
         POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']);
   }
 
+  function assertCapturedArtifactIntrinsics(path) {
+    const intrinsics = POLICY_RUNTIME_INTRINSICS;
+    function requireDataFunction(target, key, expected) {
+      const descriptor = intrinsics.reflectApply(
+        intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor, [target, key]
+      );
+      if (!descriptor
+          || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, descriptor, ['value'])
+          || descriptor.value !== expected) {
+        reject(path, 'ambient_intrinsic_mutated');
+      }
+    }
+    requireDataFunction(intrinsics.objectConstructor, 'getOwnPropertyDescriptor',
+      intrinsics.objectGetOwnPropertyDescriptor);
+    requireDataFunction(intrinsics.objectConstructor, 'getPrototypeOf',
+      intrinsics.objectGetPrototypeOf);
+    requireDataFunction(intrinsics.objectConstructor, 'defineProperty',
+      intrinsics.objectDefineProperty);
+    requireDataFunction(intrinsics.objectConstructor, 'create', intrinsics.objectCreate);
+    requireDataFunction(intrinsics.objectConstructor, 'freeze', intrinsics.objectFreeze);
+    requireDataFunction(intrinsics.objectConstructor, 'keys', intrinsics.objectKeys);
+    requireDataFunction(intrinsics.arrayConstructor, 'isArray', intrinsics.arrayIsArray);
+    requireDataFunction(intrinsics.arrayPrototype, 'slice', intrinsics.arraySlice);
+    requireDataFunction(intrinsics.arrayPrototype, 'map', intrinsics.arrayMap);
+    requireDataFunction(intrinsics.arrayPrototype, 'some', intrinsics.arraySome);
+    requireDataFunction(intrinsics.arrayPrototype, 'reduce', intrinsics.arrayReduce);
+    requireDataFunction(intrinsics.arrayPrototype, 'sort', intrinsics.arraySort);
+    requireDataFunction(intrinsics.reflectObject, 'ownKeys', intrinsics.reflectOwnKeys);
+    requireDataFunction(intrinsics.reflectObject, 'apply', intrinsics.reflectApply);
+    const objectPrototype = intrinsics.reflectApply(
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor, ['prototype']
+    );
+    const arrayPrototype = intrinsics.reflectApply(
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.arrayConstructor, ['prototype']
+    );
+    if (!objectPrototype
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, objectPrototype, ['value'])
+        || objectPrototype.value !== intrinsics.objectPrototype
+        || !arrayPrototype
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, arrayPrototype, ['value'])
+        || arrayPrototype.value !== intrinsics.arrayPrototype) {
+      reject(path, 'ambient_intrinsic_prototype_mutated');
+    }
+  }
+
   function ownKeys(value, path, maximum) {
     let keys;
     try {
       keys = POLICY_RUNTIME_INTRINSICS.reflectApply(
-        POLICY_RUNTIME_INTRINSICS.reflectOwnKeys, Reflect, [value]);
+        POLICY_RUNTIME_INTRINSICS.reflectOwnKeys, POLICY_RUNTIME_INTRINSICS.reflectObject, [value]);
     } catch (_error) {
       reject(path, 'reflection_failure');
     }
+    assertCapturedArtifactIntrinsics(path);
     if (!keys || keys.length > maximum) reject(path, 'own_key_limit');
     for (let index = 0; index < keys.length; index += 1) {
       if (typeof keys[index] !== 'string') reject(path, 'symbol_key');
@@ -1762,6 +1814,7 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
       } catch (_error) {
         reject(path, 'prototype_reflection_failure');
       }
+      assertCapturedArtifactIntrinsics(path);
       if (isArray) {
         if (prototype !== POLICY_RUNTIME_INTRINSICS.arrayPrototype) reject(path, 'exotic_array_prototype');
         let lengthDescriptor;
@@ -1770,6 +1823,7 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
         } catch (_error) {
           reject(path + '.length', 'reflection_failure');
         }
+        assertCapturedArtifactIntrinsics(path + '.length');
         if (!descriptorIsOwnData(lengthDescriptor, false)
             || !POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
             || lengthDescriptor.value < 0 || lengthDescriptor.value > maximumArrayLength) {
@@ -1789,8 +1843,9 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
           } catch (_error) {
             reject(path + '[' + index + ']', 'reflection_failure');
           }
+          assertCapturedArtifactIntrinsics(path + '[' + index + ']');
           if (!descriptorIsOwnData(descriptor, true)) reject(path + '[' + index + ']', 'accessor_or_non_enumerable');
-          sourceValues[index] = descriptor.value;
+          policyDefineDataField(sourceValues, POLICY_RUNTIME_INTRINSICS.stringConstructor(index), descriptor.value);
           policyDefineDataField(detached, key, snapshot(descriptor.value, depth + 1, path + '[' + index + ']'));
         }
         const currentKeys = ownKeys(value, path, maximumArrayLength + 1);
@@ -1801,6 +1856,7 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
         } catch (_error) {
           reject(path + '.length', 'reflection_failure');
         }
+        assertCapturedArtifactIntrinsics(path + '.length');
         if (!descriptorIsOwnData(currentLength, false) || currentLength.value !== length
             || POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(value) !== prototype) {
           reject(path, 'array_shape_changed_during_snapshot');
@@ -1813,12 +1869,14 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
           } catch (_error) {
             reject(path + '[' + index + ']', 'reflection_failure');
           }
+          assertCapturedArtifactIntrinsics(path + '[' + index + ']');
           if (!descriptorIsOwnData(current, true) || current.value !== sourceValues[index]) {
             reject(path + '[' + index + ']', 'array_value_changed_during_snapshot');
           }
         }
+        assertCapturedArtifactIntrinsics(path);
         return POLICY_RUNTIME_INTRINSICS.reflectApply(
-          POLICY_RUNTIME_INTRINSICS.objectFreeze, Object, [detached]);
+          POLICY_RUNTIME_INTRINSICS.objectFreeze, POLICY_RUNTIME_INTRINSICS.objectConstructor, [detached]);
       }
 
       if (prototype !== POLICY_RUNTIME_INTRINSICS.objectPrototype && prototype !== null) {
@@ -1836,8 +1894,9 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
         } catch (_error) {
           reject(path + '.' + key, 'reflection_failure');
         }
+        assertCapturedArtifactIntrinsics(path + '.' + key);
         if (!descriptorIsOwnData(descriptor, true)) reject(path + '.' + key, 'accessor_or_non_enumerable');
-        sourceValues[index] = descriptor.value;
+        policyDefineDataField(sourceValues, POLICY_RUNTIME_INTRINSICS.stringConstructor(index), descriptor.value);
         policyDefineDataField(detached, key, snapshot(descriptor.value, depth + 1, path + '.' + key));
       }
       const currentKeys = ownKeys(value, path, maximumRecordKeys);
@@ -1852,12 +1911,14 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
         } catch (_error) {
           reject(path + '.' + keys[index], 'reflection_failure');
         }
+        assertCapturedArtifactIntrinsics(path + '.' + keys[index]);
         if (!descriptorIsOwnData(current, true) || current.value !== sourceValues[index]) {
           reject(path + '.' + keys[index], 'record_value_changed_during_snapshot');
         }
       }
+      assertCapturedArtifactIntrinsics(path);
       return POLICY_RUNTIME_INTRINSICS.reflectApply(
-        POLICY_RUNTIME_INTRINSICS.objectFreeze, Object, [detached]);
+        POLICY_RUNTIME_INTRINSICS.objectFreeze, POLICY_RUNTIME_INTRINSICS.objectConstructor, [detached]);
     } finally {
       active = frame.parent;
     }
