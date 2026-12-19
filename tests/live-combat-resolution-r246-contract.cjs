@@ -257,8 +257,8 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
   assert.notEqual(ordinaryPrimary.primaryDamage, boostedPrimary.primaryDamage,
     'the primary exchange must respond to its critical/global formula inputs');
   const expectedSplash = [
-    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
     { targetId: 'astral-plain-secondary', dealt: 19200 },
+    { targetId: 'astral-poisoned-secondary', dealt: 28800 },
     { targetId: 'astral-stunned-secondary', dealt: 19200 }
   ];
   assert.deepEqual(ordinaryPrimary.splash, expectedSplash);
