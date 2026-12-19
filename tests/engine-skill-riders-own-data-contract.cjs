@@ -900,7 +900,11 @@ for (const [field, value] of [
 }
 
 // A Magic Knight's full-meter Runic check must bind identity to the numeric
-// meter from the original actor, not the already-copied attacker probe.
+// meter from the original actor, not the already-copied attacker probe. When
+// the resource alias changes during that combined read, the detached Runic
+// snapshot must not authorize the Runic formula/shield path. The raw Proxy is
+// intentionally rejected later by the ordinary combatant clone boundary;
+// that fail-closed result is acceptable, but no Runic transition may occur.
 {
   const attacker = fighter({
     id: 'runic-original-actor-resource-readset-race',
@@ -915,8 +919,11 @@ for (const [field, value] of [
     className: 'Warrior',
     critChance: 0
   });
+  const before = structuredClone([attacker, defender]);
   let resourceDescriptorReads = 0;
   let changedIdentity = false;
+  let result = null;
+  let failure = null;
   const proxiedAttacker = new Proxy(attacker, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'resource') {
@@ -930,24 +937,41 @@ for (const [field, value] of [
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
-  const result = api.engine.resolveAttack({
-    attacker: proxiedAttacker,
-    defender,
-    skill: { name: 'Power Slash' },
-    eventKey: 'runic-original-actor-resource-readset-race',
-    rng: new api.triggers.RandomStream(55817),
-    combatants: [proxiedAttacker, defender],
-    procConfig: [],
-    riderOutcomes: {},
-    resourceTransition: null
-  });
+  try {
+    result = api.engine.resolveAttack({
+      attacker: proxiedAttacker,
+      defender,
+      skill: { name: 'Power Slash' },
+      eventKey: 'runic-original-actor-resource-readset-race',
+      rng: new api.triggers.RandomStream(55817),
+      combatants: [proxiedAttacker, defender],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    // Restore the deliberate page-side mutation before verifying Engine writes.
+    attacker.advancedResourceName = 'Runic Energy';
+  }
   assert.equal(changedIdentity, true,
     'the original-actor resource descriptor callback must change identity during Runic qualification');
-  assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
-    'a mixed Runic Energy/Rage snapshot must not grant the Runic Momentum shield');
+  assert.ok(resourceDescriptorReads >= 2,
+    'the Runic decision must re-read the original actor after the detached probe snapshot');
+  assert.notEqual(failure?.code, 'STRATEGY_RUNIC_MOMENTUM_RESOURCE_TRANSITION_UNRESOLVED',
+    'a stale Runic Energy probe must not select the Runic-only resource-consumption gate');
   assert.equal(attacker.runicMomentumLayer, null,
     'a resource identity race cannot create a Runic shield layer');
-  attacker.advancedResourceName = 'Runic Energy';
+  if (failure) {
+    assert.equal(failure.code, 'STRATEGY_STUN_STATUS_STATE_INVALID',
+      'if the ordinary action cannot clone a caller Proxy graph, it must still fail closed before mutation');
+    assert.deepEqual([attacker, defender], before,
+      'the refused Proxy action must leave both combatants unchanged after restoring the simulated page-side identity change');
+  } else {
+    assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
+      'a mixed Runic Energy/Rage snapshot must not grant the Runic Momentum shield');
+  }
 }
 
 // Direct Runic and Runebound actions must establish the descriptor-safe ledger
