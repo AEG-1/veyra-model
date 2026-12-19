@@ -520,8 +520,7 @@ assert.equal(hostileErrorGetterCalls, 0,
           },
           enumerable: entry.original.enumerable,
           configurable: entry.original.configurable,
-          writable: Object.prototype.hasOwnProperty.call(entry.original, 'writable')
-            ? entry.original.writable : true
+          writable: entry.original.writable === undefined ? true : entry.original.writable
         });
       }
       return Reflect.ownKeys(target);
