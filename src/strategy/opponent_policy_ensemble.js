@@ -456,6 +456,10 @@ function policyDecisionPairKey(row) {
   ]);
 }
 
+function requirePairedPolicyEquality(actual, expected, message) {
+  if (actual !== expected) throw new TypeError(message);
+}
+
 function buildPairedOpponentPolicyDecisionComparisons({ worldCells, worlds, policies }) {
   const byWorldPolicy = new Map(worldCells.map(cell => [
     JSON.stringify([cell.worldId, opponentPolicyIdentityKey(cell.opponentPolicyIdentity)]),
@@ -491,20 +495,20 @@ function buildPairedOpponentPolicyDecisionComparisons({ worldCells, worlds, poli
       }
 
       pairedWorldCount += 1;
-      assert.equal(baselineCell.worldStateSha256, comparisonCell.worldStateSha256,
+      requirePairedPolicyEquality(baselineCell.worldStateSha256, comparisonCell.worldStateSha256,
         'paired opponent decisions must consume the same producer-bound world state');
-      assert.equal(baselineCell.knownnessSha256, comparisonCell.knownnessSha256,
+      requirePairedPolicyEquality(baselineCell.knownnessSha256, comparisonCell.knownnessSha256,
         'paired opponent decisions must consume the same typed-knownness identity');
-      assert.equal(baselineCell.candidateOutcomes.length, comparisonCell.candidateOutcomes.length,
+      requirePairedPolicyEquality(baselineCell.candidateOutcomes.length, comparisonCell.candidateOutcomes.length,
         'paired policies must retain the same controlled-owner root candidate denominator');
       for (let index = 0; index < baselineCell.candidateOutcomes.length; index += 1) {
-        assert.equal(baselineCell.candidateOutcomes[index].candidateHandle,
+        requirePairedPolicyEquality(baselineCell.candidateOutcomes[index].candidateHandle,
           comparisonCell.candidateOutcomes[index].candidateHandle,
           'paired policies must retain the same ordered controlled-owner root candidate handles');
       }
       if (baselineCell.rootCandidateSetSha256 != null
           || comparisonCell.rootCandidateSetSha256 != null) {
-        assert.equal(baselineCell.rootCandidateSetSha256, comparisonCell.rootCandidateSetSha256,
+        requirePairedPolicyEquality(baselineCell.rootCandidateSetSha256, comparisonCell.rootCandidateSetSha256,
           'paired policies must consume the same per-world root candidate set');
       }
 
