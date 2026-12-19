@@ -197,7 +197,6 @@ for (let profileIndex = 0;
   }
 }
 Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
-const OWNER_PRIVATE_ACTION_FEATURE_NAMES_SET = runtimeBuildSet(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
   Object.freeze(runtimeArrayConcat(model.featureNames, OWNER_PRIVATE_ACTION_FEATURE_NAMES));
 
