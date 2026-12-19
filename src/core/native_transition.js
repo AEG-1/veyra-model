@@ -29,6 +29,7 @@ const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("
 // insertion and cleanup.
 const NATIVE_SNAPSHOT_WEAKSET = WeakSet;
 const NATIVE_SNAPSHOT_TYPE_ERROR = TypeError;
+const NATIVE_SNAPSHOT_ERROR_CONSTRUCTOR = Error;
 const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
 const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
 const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
@@ -543,6 +544,34 @@ for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fi
   nativeSnapshotSetAdd(IMMUTABLE_RESOLVER_FIELDS, IMMUTABLE_RESOLVER_FIELD_VALUES[fieldIndex]);
 }
 
+const NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS = [
+  'unitId', 'field', 'reason', 'expected', 'actual', 'cause'
+];
+
+function nativeErrorWithOwnData(code, message, details = null,
+  ErrorConstructor = NATIVE_SNAPSHOT_ERROR_CONSTRUCTOR) {
+  const error = new ErrorConstructor(message);
+  // Caller-owned action/resolver Proxy callbacks may install setters on
+  // Error.prototype before a later token failure is constructed. Publish the
+  // typed code and diagnostic fields as own data so reporting the rejection
+  // cannot dispatch into caller-controlled inherited setters.
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, writable: true, enumerable: true, configurable: true
+  });
+  if (details && typeof details === 'object') {
+    for (let index = 0; index < NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS.length; index += 1) {
+      const field = NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS[index];
+      const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, field);
+      if (!descriptor || !nativeSnapshotHasOwn(descriptor, 'value')
+          || descriptor.enumerable !== true) continue;
+      NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, field, {
+        value: descriptor.value, writable: true, enumerable: true, configurable: true
+      });
+    }
+  }
+  return error;
+}
+
 function tokenLedgerError(code, field, reason, cause = null) {
   const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
     `Native token ledger ${field} failed its ${reason} contract`
@@ -698,11 +727,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       const field = row.fields[fieldIndex];
       if (typeof field !== 'string' || !field.trim()) throw new TypeError(`resolver mutation for ${id} contains an invalid field`);
       if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
-        const error = new Error(`resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`);
-        error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION',
+          `resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`,
+          { unitId: id, field }
+        );
       }
       if (nativeSnapshotSetHas(fields, field)) throw new TypeError(`resolver mutation repeats ${id}.${field}`);
       nativeSnapshotSetAdd(fields, field);
@@ -776,29 +805,32 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax);
     if (tokenDescriptorChanged || tokenMaxDescriptorChanged) {
       const field = tokenDescriptorChanged ? 'tokens' : 'tokensMax';
-      const error = tokenLedgerError(
-        'STRATEGY_RESOLVER_TOKEN_MUTATION', field, 'descriptor_changed'
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION',
+        `Native token ledger ${field} failed its descriptor_changed contract`,
+        { unitId: id, field, reason: 'descriptor_changed' },
+        NATIVE_SNAPSHOT_TYPE_ERROR
       );
-      error.unitId = id;
-      throw error;
     }
     if (afterTokens.writable !== true) {
       readTokenLedgerDescriptor(after, 'tokens', { writable: true });
     }
     if (typeof afterTokens.value !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(afterTokens.value)
         || afterTokens.value < 0 || !NATIVE_SNAPSHOT_OBJECT_IS(afterTokens.value, beforeTokens.value)) {
-      const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_TOKEN_MUTATION';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION',
+        `resolver for ${action.skill.name} changed or invalidated token balance for ${id}`,
+        { unitId: id }
+      );
     }
     const beforeResource = resourceSignature(before, `pre-resolver ${id}`);
     const afterResource = resourceSignature(after, `post-resolver ${id}`);
     if (beforeResource.value !== afterResource.value || beforeResource.max !== afterResource.max) {
-      const error = new Error(`resolver for ${action.skill.name} changed advanced resource outside the native resource ledger for ${id}`);
-      error.code = 'STRATEGY_RESOLVER_RESOURCE_MUTATION';
-      error.unitId = id;
-      throw error;
+      throw nativeErrorWithOwnData(
+        'STRATEGY_RESOLVER_RESOURCE_MUTATION',
+        `resolver for ${action.skill.name} changed advanced resource outside the native resource ledger for ${id}`,
+        { unitId: id }
+      );
     }
 
     const beforeKeys = NATIVE_SNAPSHOT_OBJECT_KEYS(before);
@@ -835,18 +867,18 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       const changed = beforeHas !== afterHas || !isDeepStrictEqual(beforeValue, afterValue);
       if (!changed) continue;
       if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
-        const error = new Error(`resolver for ${action.skill.name} changed protected field ${id}.${field}`);
-        error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION',
+          `resolver for ${action.skill.name} changed protected field ${id}.${field}`,
+          { unitId: id, field }
+        );
       }
       if (!nativeSnapshotSetHas(declared, field)) {
-        const error = new Error(`resolver for ${action.skill.name} changed undeclared field ${id}.${field}`);
-        error.code = 'STRATEGY_RESOLVER_UNDECLARED_MUTATION';
-        error.unitId = id;
-        error.field = field;
-        throw error;
+        throw nativeErrorWithOwnData(
+          'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
+          `resolver for ${action.skill.name} changed undeclared field ${id}.${field}`,
+          { unitId: id, field }
+        );
       }
     }
   }
@@ -856,11 +888,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
   const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
   if (!actorTokenSnapshot || !NATIVE_SNAPSHOT_OBJECT_IS(actualActorTokens, expectedTokens)) {
-    const error = new Error(`resolver for ${action.skill.name} changed actor token ledger before settlement`);
-    error.code = 'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT';
-    error.expected = expectedTokens;
-    error.actual = actualActorTokens;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_RESOLVER_TOKEN_LEDGER_CONFLICT',
+      `resolver for ${action.skill.name} changed actor token ledger before settlement`,
+      { expected: expectedTokens, actual: actualActorTokens }
+    );
   }
   return afterRoster;
 }
@@ -986,9 +1018,10 @@ function validateTokenTransition(
     tokenTransitionInputErrorCode: 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
   });
   if (!prepared.affordable) {
-    const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
-    error.code = 'STRATEGY_TOKEN_COST_UNAFFORDABLE';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+      `action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`
+    );
   }
   return Object.freeze({
     before: prepared.before,
@@ -1008,19 +1041,19 @@ function applyTokenGain(actor, token) {
   const expectedBeforeSettlement = token.costPhase === 'before_action'
     ? token.afterCost : token.before;
   if (!NATIVE_SNAPSHOT_OBJECT_IS(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
-    const error = new Error(`actor ${actor.id} token value changed outside the declared action ledger`);
-    error.code = 'STRATEGY_TOKEN_LEDGER_CONFLICT';
-    error.expected = expectedBeforeSettlement;
-    error.actual = tokensBeforeDescriptor.value;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_LEDGER_CONFLICT',
+      `actor ${actor.id} token value changed outside the declared action ledger`,
+      { expected: expectedBeforeSettlement, actual: tokensBeforeDescriptor.value }
+    );
   }
   if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
       && tokensMaxBeforeDescriptor.value !== token.max) {
-    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-    error.expected = token.max;
-    error.actual = tokensMaxBeforeDescriptor.value;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_MAX_MISMATCH',
+      `actor ${actor.id} token maximum conflicts with the action ledger`,
+      { expected: token.max, actual: tokensMaxBeforeDescriptor.value }
+    );
   }
   const aliveDescriptor = token.gainOnlyIfActorAlive
     ? readTokenLedgerDescriptor(actor, 'alive') : null;
