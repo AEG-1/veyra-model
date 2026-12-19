@@ -9,6 +9,7 @@ const {
   effectivePenetration,
   armorChannels,
   deterministicDamage,
+  makeUnitProfile,
   resolveCrit
 } = require('../src/core/combat_math.js');
 
@@ -260,9 +261,11 @@ assert.equal(unpoisonedDamage.retaliation.dealt, 27);
 const originalMathDescriptors = Object.fromEntries(
   ['min', 'max', 'floor'].map(name => [name, Object.getOwnPropertyDescriptor(Math, name)])
 );
+const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
 let poisonedDamage;
 let poisonedArmor;
 let poisonedCrit;
+let poisonedProfileFailure = null;
 try {
   for (const name of ['min', 'max', 'floor']) {
     Object.defineProperty(Math, name, {
@@ -270,13 +273,23 @@ try {
       value: () => 0
     });
   }
+  Object.defineProperty(Number, 'isFinite', {
+    ...originalFiniteDescriptor,
+    value: () => true
+  });
   poisonedDamage = deterministicDamage(arithmeticPoisonInput);
   poisonedArmor = armorChannels({ core: 100, equipment: 20, pet: 10 }, 0.2);
   poisonedCrit = resolveCrit(10, true, 1.5);
+  try {
+    makeUnitProfile({ attackCore: Infinity });
+  } catch (error) {
+    poisonedProfileFailure = error;
+  }
 } finally {
   for (const name of ['min', 'max', 'floor']) {
     Object.defineProperty(Math, name, originalMathDescriptors[name]);
   }
+  Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
 }
 assert.deepEqual(poisonedDamage, unpoisonedDamage,
   'page-replaced Math min/max/floor must not alter deterministic damage');
@@ -287,5 +300,10 @@ assert.deepEqual(poisonedArmor, {
 }, 'page-replaced Math min/max must not alter armor-channel calculations');
 assert.equal(poisonedCrit, 15,
   'page-replaced Math.floor must not alter critical rounding');
+assert.ok(poisonedProfileFailure instanceof TypeError,
+  'page-replaced Number.isFinite must not allow an infinite unit-profile stat');
+assert.equal(poisonedProfileFailure.message,
+  'Invalid non-negative unit stat: attackCore',
+  'unit profile validation must use the captured finite predicate');
 
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
