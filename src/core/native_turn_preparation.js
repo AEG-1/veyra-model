@@ -1089,6 +1089,10 @@ function validateMeteorResolutionInput(actor, roster) {
       );
     }
   }
+  // Carry the exact preflight snapshot across unrelated owner-start writes.
+  // The Effects resolver must compare against these original descriptors,
+  // not accept a changed descriptor merely because it later stabilizes.
+  return targetAliveReadSet;
 }
 
 function validateWitchHuntResolutionInput(actor, roster) {
@@ -2099,7 +2103,7 @@ function createNativeTurnLifecycle({
       hasChaosRecovery: hasChaosRecoveryAtStart,
       hasChaosEruption: hasChaosEruptionAtStart
     } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot);
-    validateMeteorResolutionInput(actor, roster);
+    const meteorTargetAliveReadSet = validateMeteorResolutionInput(actor, roster);
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
     if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
       // Research.277: 55 isolated Radiant Guard timelines show a positive
@@ -2292,7 +2296,9 @@ function createNativeTurnLifecycle({
       recipientOwnerTurnsRemaining: divineBarrierExpiry.recipientOwnerTurnsRemaining,
       expiryClock: divineBarrierExpiry.expiryClock
     }] : [];
-    const meteorRawEvents = effects.resolveMeteorAtTurnStart(actor, roster);
+    const meteorRawEvents = effects.resolveMeteorAtTurnStart(
+      actor, roster, meteorTargetAliveReadSet
+    );
     const meteorEvents = meteorRawEvents.map(event => {
       if (String(event.actorId) !== String(actor.id)
           || !roster.some(unit => String(unit.id) === String(event.targetId))) {
@@ -2303,17 +2309,46 @@ function createNativeTurnLifecycle({
       }
       return { ...event, phase: 'meteor_delayed_explosion' };
     });
-    const dotEvents = effects.tickStartOfOwnerTurn(actor, { burnOutgoingPenaltyForAction });
-    const ownerStartEvents = [...radiantGuardEvents, ...supportBundleEvents, ...sacredOathEvents, ...divineBarrierEvents, ...meteorEvents, ...dotEvents];
-    const phaseOrder = [
+    const preDotOwnerStartEvents = [
+      ...radiantGuardEvents, ...supportBundleEvents, ...sacredOathEvents,
+      ...divineBarrierEvents, ...meteorEvents
+    ];
+    const preDotPhaseOrder = [
       ...(radiantGuardExpiry.expired ? ['radiant_guard_shield_owner_turn_start_expiry'] : []),
       ...(supportBundleExpiry.expired ? ['radiant_guard_sacred_oath_bundle_owner_turn_start_expiry'] : []),
       ...(sacredOathExpiry.expired ? ['sacred_oath_recipient_owner_turn_start_expiry'] : []),
       ...(divineBarrierExpiry.expired ? ['divine_barrier_owner_turn_start_expiry'] : []),
       ...(divineBarrierExpiry.decremented ? ['divine_barrier_recipient_turn_clock_advance'] : []),
-      ...(hasMeteorAtStart ? ['meteor_delayed_explosion'] : []),
-      'target_owned_dots'
+      ...(hasMeteorAtStart ? ['meteor_delayed_explosion'] : [])
     ];
+    const unresolvedMeteorEvents = meteorEvents.filter(event =>
+      event.status === 'unresolved_target_liveness'
+    );
+    if (unresolvedMeteorEvents.length > 0) {
+      // The delayed event was consumed but its target state could not be
+      // established. Do not publish an action-ready roster or proceed into
+      // later owner-start ticks. The owner-turn consumption decision remains
+      // unresolved; this result deliberately does not finalize the turn.
+      const firstUnresolved = unresolvedMeteorEvents[0];
+      return {
+        skip: true,
+        afterState: roster,
+        events: preDotOwnerStartEvents,
+        skipReason: 'meteor_target_liveness_unresolved',
+        status: 'unresolved',
+        actionReady: false,
+        ownerTurnFinalized: false,
+        ownerTurnEndRequired: false,
+        errorCode: 'NATIVE_TURN_METEOR_RESOLUTION_UNRESOLVED',
+        field: 'alive',
+        reason: firstUnresolved.reason,
+        unresolvedMeteorEvents,
+        statusPhaseOrder: preDotPhaseOrder
+      };
+    }
+    const dotEvents = effects.tickStartOfOwnerTurn(actor, { burnOutgoingPenaltyForAction });
+    const ownerStartEvents = [...preDotOwnerStartEvents, ...dotEvents];
+    const phaseOrder = [...preDotPhaseOrder, 'target_owned_dots'];
     if (actor.alive !== true || !(actor.hp > 0)) {
       // Owner-start death forfeits the action, but the scheduler moves on to
       // the next actor. Finalize this turn now so recipient-owned clocks and
