@@ -207,4 +207,38 @@ assert.throws(
   /critical damage result must be finite/
 );
 
+// The live-page realm can replace Object.entries. Damage validation must not
+// become an empty pass for invalid input or overflowed intermediate stages.
+function captureDamageFailureWithPoisonedObjectEntries(input) {
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  let failure = null;
+  try {
+    Object.defineProperty(Object, 'entries', {
+      ...originalEntries,
+      value: () => []
+    });
+    try {
+      deterministicDamage(input);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Object, 'entries', originalEntries);
+  }
+  return failure;
+}
+const poisonedInputFailure = captureDamageFailureWithPoisonedObjectEntries({
+  targetBase: Infinity
+});
+assert.ok(poisonedInputFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass scalar input validation');
+assert.match(poisonedInputFailure.message, /targetBase must be a finite number/);
+const poisonedOverflowFailure = captureDamageFailureWithPoisonedObjectEntries({
+  targetBase: Number.MAX_VALUE,
+  skillMultiplier: Number.MAX_VALUE
+});
+assert.ok(poisonedOverflowFailure instanceof TypeError,
+  'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
+assert.match(poisonedOverflowFailure.message, /damage\\.stages\\.afterSkill must be a finite number/);
+
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
