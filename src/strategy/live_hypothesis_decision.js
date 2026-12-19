@@ -2524,7 +2524,7 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
   const seen = new LIVE_PROVIDER_SET();
   const usedGroupIds = new LIVE_PROVIDER_SET();
   const existingCoverage = baseCoverage.optionCoverageByGroup || {};
-  const existingGroupIds = LIVE_EMPTY_OBJECT_KEYS(existingCoverage);
+  const existingGroupIds = LIVE_EMPTY_REFLECT_OWN_KEYS(existingCoverage);
   for (let index = 0; index < existingGroupIds.length; index += 1) {
     liveProviderSetAdd(usedGroupIds, existingGroupIds[index]);
   }
