@@ -776,8 +776,17 @@ function policyReadR420ReadinessField(metadata, rawDescriptor, sourceFields, rea
         rawNumeric = NaN;
       }
     }
+    const numericStringState = sourceState === 'numeric_string_zero'
+      || sourceState === 'numeric_string_positive';
+    // The source-state label must agree with the exact JSON wire type. A
+    // numeric value cannot be relabelled as a numeric string (or vice versa)
+    // merely because Number(value) would produce the same magnitude.
+    const rawWireTypeMatches = numericStringState
+      ? typeof rawValue === 'string'
+      : typeof rawValue === 'number';
     const valid = valueKind === 'number' && typeof value === 'number'
       && POLICY_RUNTIME_INTRINSICS.numberIsFinite(value) && value >= 0 && value <= 100000
+      && rawWireTypeMatches
       && typeof rawNumeric === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(rawNumeric)
       && rawNumeric === value
       && (sourceState === 'number_zero' || sourceState === 'numeric_string_zero' ? value === 0 : value > 0);
