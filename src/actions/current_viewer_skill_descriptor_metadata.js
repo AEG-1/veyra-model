@@ -925,7 +925,7 @@
     if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
         || !ownerProfileBinding.sourceResponseIdentity
         || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
-        || capability.matchId !== ownerProfileBinding.matchId
+        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
         || capability.lastLogId !== ownerProfileBinding.lastLogId
         || capability.turnNo !== ownerProfileBinding.turnNo
         || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
