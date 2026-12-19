@@ -1509,7 +1509,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const a = left?.descriptor;
     const b = right?.descriptor;
     return !!a && !!b
-      && Object.is(a.value, b.value)
+      && ENGINE_OBJECT_IS(a.value, b.value)
       && a.writable === b.writable
       && a.enumerable === b.enumerable
       && a.configurable === b.configurable;
