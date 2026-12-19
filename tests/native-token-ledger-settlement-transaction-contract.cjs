@@ -639,14 +639,13 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: true,
-      // Both consumers retain a detached full identity. When the callback
-      // changes the nested decision identity, the policy sidecar cross-binding
-      // guard rejects before the raw-cost read-set; only the separate cost-only
-      // case below should reach rawDescriptor.cost confirmation in both paths.
+      // Native sees the detached top-level/nested identity mismatch first;
+      // StrategicPolicy's scoring-sidecar read order confirms the raw cost
+      // before its identity pair check. Both reject before resolver execution.
       expectedField: 'decisionSourceBinding',
       expectedReason: 'current_viewer_identity_mismatch',
-      expectedPolicyField: 'decisionSourceBinding',
-      expectedPolicyReason: 'current_viewer_identity_mismatch'
+      expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
+      expectedPolicyReason: 'source_changed_during_snapshot'
     },
     {
       mutateIdentity: false,
