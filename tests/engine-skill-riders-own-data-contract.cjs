@@ -440,8 +440,9 @@ for (const field of [
   assert.ok(nullDefaults && typeof nullDefaults === 'object');
 }
 
-// Replacing the page-realm descriptor helper is rejected by the earlier
-// rider-outcome intrinsic guard, before caller modifier validation begins.
+// Replacing the page-realm descriptor helper after the Engine module has
+// captured its intrinsic baseline is rejected by the shared attack-snapshot
+// integrity guard, before caller modifier validation begins.
 {
   const attacker = fighter({
     id: 'poisoned-descriptor-attack-modifier',
@@ -488,8 +489,10 @@ for (const field of [
     Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
   }
   assert.ok(failure, 'same-realm descriptor poisoning must fail closed');
-  assert.equal(failure.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
-    'rider snapshot intrinsic validation rejects before attack modifier parsing');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    'the shared attack-snapshot integrity guard rejects the poisoned intrinsic first');
+  assert.equal(failure.reason, 'intrinsic_mutation',
+    'the retained regression must assert the earlier integrity boundary, not a later rider parse error');
   assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
     'the earlier intrinsic guard must not change either combatant');
 }
