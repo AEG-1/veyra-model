@@ -587,7 +587,9 @@ function noMutationResolver({ state }) {
     };
   }
 
-  function runDescriptorReadSetDriftCase({ mutateIdentity, mutateCost, expectedField, invoke }) {
+  function runDescriptorReadSetDriftCase({
+    mutateIdentity, mutateCost, expectedField, expectedReason = 'source_changed_during_snapshot', invoke
+  }) {
     const setup = makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost });
     let failure = null;
     try {
@@ -604,7 +606,7 @@ function noMutationResolver({ state }) {
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
     assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
     assert.equal(failure.field, expectedField);
-    assert.equal(failure.reason, 'source_changed_during_snapshot');
+    assert.equal(failure.reason, expectedReason);
     assert.deepEqual(setup.candidate, setup.before,
       'restore the exact caller-owned candidate graph after the adversarial callback');
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'push'),
@@ -616,7 +618,11 @@ function noMutationResolver({ state }) {
     {
       mutateIdentity: true,
       mutateCost: true,
-      expectedField: 'currentViewerSkillDescriptor.identity.matchId'
+      // The same-response pair check may reject this earlier than the final
+      // descriptor sweep. Both outcomes are fail-closed; the cost-only case
+      // below must reach and prove the raw-cost descriptor confirmation path.
+      expectedField: 'decisionSourceBinding',
+      expectedReason: 'current_viewer_identity_mismatch'
     },
     {
       mutateIdentity: false,
