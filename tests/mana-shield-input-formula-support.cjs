@@ -658,6 +658,7 @@ function freshManaResidualExpiryOwner(id) {
 // be read through caller-owned Proxy getters before the residual rejection.
 {
   const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-proxy');
+  const actorId = actor.id;
   api.effects.addPoison(actor, 1);
   actor.stunTurns = 1;
   const before = structuredClone(actor);
@@ -685,7 +686,7 @@ function freshManaResidualExpiryOwner(id) {
   });
   let failure = null;
   try {
-    createNativeTurnLifecycle().prepareActorTurn([hostileActor], actor.id);
+    createNativeTurnLifecycle().prepareActorTurn([hostileActor], actorId);
   } catch (error) {
     failure = error;
   } finally {
@@ -705,6 +706,7 @@ function freshManaResidualExpiryOwner(id) {
  // rechecks its original own-data read set before the Native turn proceeds.
  {
    const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-descriptor-drift');
+   const actorId = actor.id;
    api.effects.addPoison(actor, 1);
    actor.stunTurns = 1;
    const before = structuredClone(actor);
@@ -730,7 +732,7 @@ function freshManaResidualExpiryOwner(id) {
    });
    let failure = null;
    try {
-     createNativeTurnLifecycle().prepareActorTurn([driftingActor], actor.id);
+     createNativeTurnLifecycle().prepareActorTurn([driftingActor], actorId);
    } catch (error) {
      failure = error;
    }
