@@ -22,7 +22,188 @@ const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_feat
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
-const WPR_SNAPSHOT_ERRORS = new WeakSet();
+// WPR model inputs can be caller-owned page objects. Capture the descriptor and
+// collection primitives before any such object is inspected, and verify that a
+// Proxy callback did not mutate the same-realm intrinsics before control returns
+// to the rest of this module (which intentionally uses the normal built-ins).
+const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
+  globalObject: globalThis,
+  arrayConstructor: Array,
+  arrayIsArray: Array.isArray,
+  arrayPrototype: Array.prototype,
+  arrayEvery: Array.prototype.every,
+  arrayFilter: Array.prototype.filter,
+  arrayIncludes: Array.prototype.includes,
+  arrayJoin: Array.prototype.join,
+  arrayMap: Array.prototype.map,
+  arrayPush: Array.prototype.push,
+  arrayReduce: Array.prototype.reduce,
+  arraySlice: Array.prototype.slice,
+  arraySome: Array.prototype.some,
+  arraySort: Array.prototype.sort,
+  arrayValues: Array.prototype.values,
+  arrayIterator: Array.prototype[Symbol.iterator],
+  functionConstructor: Function,
+  functionPrototype: Function.prototype,
+  functionCall: Function.prototype.call,
+  numberConstructor: Number,
+  numberIsFinite: Number.isFinite,
+  numberIsInteger: Number.isInteger,
+  numberIsSafeInteger: Number.isSafeInteger,
+  objectConstructor: Object,
+  objectCreate: Object.create,
+  objectDefineProperty: Object.defineProperty,
+  objectFreeze: Object.freeze,
+  objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  objectGetPrototypeOf: Object.getPrototypeOf,
+  objectKeys: Object.keys,
+  objectPrototype: Object.prototype,
+  objectHasOwnProperty: Object.prototype.hasOwnProperty,
+  reflectConstructor: Reflect,
+  reflectApply: Reflect.apply,
+  reflectOwnKeys: Reflect.ownKeys,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapHas: WeakMap.prototype.has,
+  weakMapSet: WeakMap.prototype.set,
+  weakSetConstructor: WeakSet,
+  weakSetAdd: WeakSet.prototype.add,
+  weakSetDelete: WeakSet.prototype.delete,
+  weakSetHas: WeakSet.prototype.has,
+  setConstructor: Set,
+  setAdd: Set.prototype.add,
+  setDelete: Set.prototype.delete,
+  setHas: Set.prototype.has,
+  setValues: Set.prototype.values,
+  mapConstructor: Map,
+  mapDelete: Map.prototype.delete,
+  mapGet: Map.prototype.get,
+  mapHas: Map.prototype.has,
+  mapSet: Map.prototype.set,
+  mapValues: Map.prototype.values,
+  stringConstructor: String,
+  stringPrototype: String.prototype,
+  stringToLowerCase: String.prototype.toLowerCase,
+  stringTrim: String.prototype.trim,
+  regexpConstructor: RegExp,
+  regexpTest: RegExp.prototype.test,
+  mathObject: Math,
+  mathExp: Math.exp,
+  mathLog: Math.log,
+  mathMax: Math.max,
+  mathMin: Math.min,
+  errorConstructor: Error,
+  symbolConstructor: Symbol,
+  symbolIterator: Symbol.iterator
+});
+
+const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
+  [globalThis, 'Array', Array],
+  [globalThis, 'Number', Number],
+  [globalThis, 'Object', Object],
+  [globalThis, 'Reflect', Reflect],
+  [globalThis, 'WeakMap', WeakMap],
+  [globalThis, 'WeakSet', WeakSet],
+  [globalThis, 'Set', Set],
+  [globalThis, 'Map', Map],
+  [globalThis, 'String', String],
+  [globalThis, 'RegExp', RegExp],
+  [globalThis, 'Math', Math],
+  [globalThis, 'Error', Error],
+  [globalThis, 'Function', Function],
+  [globalThis, 'Symbol', Symbol],
+  [Array, 'prototype', Array.prototype],
+  [Array, 'isArray', Array.isArray],
+  [Array.prototype, 'every', Array.prototype.every],
+  [Array.prototype, 'filter', Array.prototype.filter],
+  [Array.prototype, 'includes', Array.prototype.includes],
+  [Array.prototype, 'join', Array.prototype.join],
+  [Array.prototype, 'map', Array.prototype.map],
+  [Array.prototype, 'push', Array.prototype.push],
+  [Array.prototype, 'reduce', Array.prototype.reduce],
+  [Array.prototype, 'slice', Array.prototype.slice],
+  [Array.prototype, 'some', Array.prototype.some],
+  [Array.prototype, 'sort', Array.prototype.sort],
+  [Array.prototype, 'values', Array.prototype.values],
+  [Array.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]],
+  [Function, 'prototype', Function.prototype],
+  [Function.prototype, 'call', Function.prototype.call],
+  [Number, 'isFinite', Number.isFinite],
+  [Number, 'isInteger', Number.isInteger],
+  [Number, 'isSafeInteger', Number.isSafeInteger],
+  [Object, 'prototype', Object.prototype],
+  [Object, 'create', Object.create],
+  [Object, 'defineProperty', Object.defineProperty],
+  [Object, 'freeze', Object.freeze],
+  [Object, 'getOwnPropertyDescriptor', Object.getOwnPropertyDescriptor],
+  [Object, 'getPrototypeOf', Object.getPrototypeOf],
+  [Object, 'keys', Object.keys],
+  [Object.prototype, 'hasOwnProperty', Object.prototype.hasOwnProperty],
+  [Reflect, 'apply', Reflect.apply],
+  [Reflect, 'ownKeys', Reflect.ownKeys],
+  [WeakMap, 'prototype', WeakMap.prototype],
+  [WeakMap.prototype, 'get', WeakMap.prototype.get],
+  [WeakMap.prototype, 'has', WeakMap.prototype.has],
+  [WeakMap.prototype, 'set', WeakMap.prototype.set],
+  [WeakSet, 'prototype', WeakSet.prototype],
+  [WeakSet.prototype, 'add', WeakSet.prototype.add],
+  [WeakSet.prototype, 'delete', WeakSet.prototype.delete],
+  [WeakSet.prototype, 'has', WeakSet.prototype.has],
+  [Set, 'prototype', Set.prototype],
+  [Set.prototype, 'add', Set.prototype.add],
+  [Set.prototype, 'delete', Set.prototype.delete],
+  [Set.prototype, 'has', Set.prototype.has],
+  [Set.prototype, 'values', Set.prototype.values],
+  [Set.prototype, Symbol.iterator, Set.prototype[Symbol.iterator]],
+  [Map, 'prototype', Map.prototype],
+  [Map.prototype, 'delete', Map.prototype.delete],
+  [Map.prototype, 'get', Map.prototype.get],
+  [Map.prototype, 'has', Map.prototype.has],
+  [Map.prototype, 'set', Map.prototype.set],
+  [Map.prototype, 'values', Map.prototype.values],
+  [Map.prototype, Symbol.iterator, Map.prototype[Symbol.iterator]],
+  [String, 'prototype', String.prototype],
+  [String.prototype, 'toLowerCase', String.prototype.toLowerCase],
+  [String.prototype, 'trim', String.prototype.trim],
+  [RegExp, 'prototype', RegExp.prototype],
+  [RegExp.prototype, 'test', RegExp.prototype.test],
+  [Math, 'exp', Math.exp],
+  [Math, 'log', Math.log],
+  [Math, 'max', Math.max],
+  [Math, 'min', Math.min]
+]);
+
+function wprSnapshotHasOwn(record, field) {
+  return WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.objectHasOwnProperty, record, [field]);
+}
+
+function wprSnapshotErrorIsRegistered(error) {
+  return WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.weakSetHas, WPR_SNAPSHOT_ERRORS, [error]);
+}
+
+function wprSnapshotRegisterError(error) {
+  WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.weakSetAdd, WPR_SNAPSHOT_ERRORS, [error]);
+}
+
+function wprSnapshotIntrinsicsIntact() {
+  for (let index = 0; index < WPR_SNAPSHOT_INTRINSIC_CHECKS.length; index += 1) {
+    const check = WPR_SNAPSHOT_INTRINSIC_CHECKS[index];
+    let descriptor;
+    try {
+      descriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(check[0], check[1]);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!descriptor || !wprSnapshotHasOwn(descriptor, 'value')
+        || descriptor.value !== check[2]) return false;
+  }
+  return true;
+}
+
+const WPR_SNAPSHOT_ERRORS = new WPR_SNAPSHOT_INTRINSICS.weakSetConstructor();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -36,102 +217,135 @@ function isRecord(value) {
 // are copied so getters/accessors are never invoked while taking a trusted
 // model/calibration snapshot. Proxy reflection failures become one stable error.
 function immutableSnapshot(value) {
-  const copies = new WeakMap();
-  const active = new WeakSet();
+  const intrinsics = WPR_SNAPSHOT_INTRINSICS;
+  const copies = new intrinsics.weakMapConstructor();
+  const active = new intrinsics.weakSetConstructor();
   const invalid = () => {
-    const error = new Error(
+    const error = new intrinsics.errorConstructor(
       'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes'
     );
-    error.code = 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID';
-    WPR_SNAPSHOT_ERRORS.add(error);
+    intrinsics.objectDefineProperty(error, 'code', {
+      value: 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    wprSnapshotRegisterError(error);
     throw error;
   };
+  const mapHas = (map, key) => intrinsics.reflectApply(intrinsics.weakMapHas, map, [key]);
+  const mapGet = (map, key) => intrinsics.reflectApply(intrinsics.weakMapGet, map, [key]);
+  const mapSet = (map, key, item) => intrinsics.reflectApply(intrinsics.weakMapSet, map, [key, item]);
+  const setHas = (set, key) => intrinsics.reflectApply(intrinsics.weakSetHas, set, [key]);
+  const setAdd = (set, key) => intrinsics.reflectApply(intrinsics.weakSetAdd, set, [key]);
+  const setDelete = (set, key) => intrinsics.reflectApply(intrinsics.weakSetDelete, set, [key]);
+  const define = (record, key, descriptor) =>
+    intrinsics.objectDefineProperty(record, key, descriptor);
   const clone = input => {
     if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
-    if (typeof input === 'number' && Number.isFinite(input)) return input;
+    if (typeof input === 'number' && intrinsics.numberIsFinite(input)) return input;
     if (typeof input !== 'object') return invalid();
-    if (active.has(input)) return invalid();
-    if (copies.has(input)) return copies.get(input);
+    if (setHas(active, input)) return invalid();
+    if (mapHas(copies, input)) return mapGet(copies, input);
 
     let array;
     let prototype;
     let keys;
     try {
-      array = Array.isArray(input);
-      prototype = Object.getPrototypeOf(input);
-      keys = Reflect.ownKeys(input);
-      if (keys.length > MAX_WPR_SNAPSHOT_ENTRIES + 1) return invalid();
-    } catch (_) {
+      array = intrinsics.arrayIsArray(input);
+      prototype = intrinsics.objectGetPrototypeOf(input);
+      keys = intrinsics.reflectOwnKeys(input);
+    } catch (_reflectionError) {
       return invalid();
     }
+    if (keys.length > MAX_WPR_SNAPSHOT_ENTRIES + 1) return invalid();
 
     if (array) {
-      if (prototype !== Array.prototype || keys.some(key => typeof key !== 'string')) return invalid();
+      if (prototype !== intrinsics.arrayPrototype) return invalid();
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        if (typeof keys[keyIndex] !== 'string') return invalid();
+      }
       let lengthDescriptor;
       try {
-        lengthDescriptor = Object.getOwnPropertyDescriptor(input, 'length');
-      } catch (_) {
+        lengthDescriptor = intrinsics.objectGetOwnPropertyDescriptor(input, 'length');
+      } catch (_reflectionError) {
         return invalid();
       }
-      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+      if (!lengthDescriptor || !wprSnapshotHasOwn(lengthDescriptor, 'value')
+          || !intrinsics.numberIsSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
           || lengthDescriptor.value > MAX_WPR_SNAPSHOT_ENTRIES
           || keys.length !== lengthDescriptor.value + 1) return invalid();
-      const copy = new Array(lengthDescriptor.value);
-      copies.set(input, copy);
-      active.add(input);
+      const copy = new intrinsics.arrayConstructor(lengthDescriptor.value);
+      mapSet(copies, input, copy);
+      setAdd(active, input);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(input, String(index));
-        } catch (_) {
+          descriptor = intrinsics.objectGetOwnPropertyDescriptor(input, intrinsics.stringConstructor(index));
+        } catch (_reflectionError) {
           return invalid();
         }
         if (!descriptor || !descriptor.enumerable
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || Object.prototype.hasOwnProperty.call(descriptor, 'get')
-            || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
-        copy[index] = clone(descriptor.value);
+            || !wprSnapshotHasOwn(descriptor, 'value')
+            || wprSnapshotHasOwn(descriptor, 'get')
+            || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
+        define(copy, index, {
+          value: clone(descriptor.value),
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
       }
-      active.delete(input);
-      return Object.freeze(copy);
+      setDelete(active, input);
+      return intrinsics.objectFreeze(copy);
     }
 
-    if (prototype !== Object.prototype && prototype !== null
-        || keys.some(key => typeof key !== 'string')) return invalid();
-    const copy = Object.create(null);
-    copies.set(input, copy);
-    active.add(input);
-    for (const key of keys) {
+    if (prototype !== intrinsics.objectPrototype && prototype !== null) return invalid();
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      if (typeof keys[keyIndex] !== 'string') return invalid();
+    }
+    const copy = intrinsics.objectCreate(null);
+    mapSet(copies, input, copy);
+    setAdd(active, input);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(input, key);
-      } catch (_) {
+        descriptor = intrinsics.objectGetOwnPropertyDescriptor(input, key);
+      } catch (_reflectionError) {
         return invalid();
       }
       if (!descriptor || !descriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          || Object.prototype.hasOwnProperty.call(descriptor, 'get')
-          || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
-      Object.defineProperty(copy, key, {
+          || !wprSnapshotHasOwn(descriptor, 'value')
+          || wprSnapshotHasOwn(descriptor, 'get')
+          || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
+      define(copy, key, {
         value: clone(descriptor.value),
         enumerable: true,
         writable: false,
         configurable: false
       });
     }
-    active.delete(input);
-    return Object.freeze(copy);
+    setDelete(active, input);
+    return intrinsics.objectFreeze(copy);
   };
+
+  if (!wprSnapshotIntrinsicsIntact()) return invalid();
+  let snapshot;
   try {
-    return clone(value);
+    snapshot = clone(value);
   } catch (error) {
     // Never inspect a caller-thrown value: it may itself be a Proxy or expose
-    // a hostile code getter. Only errors created by this snapshotter pass.
-    if (error !== null && (typeof error === 'object' || typeof error === 'function')
-        && WPR_SNAPSHOT_ERRORS.has(error)) throw error;
+    // a hostile code getter. Only our branded snapshot errors pass through.
+    if (wprSnapshotErrorIsRegistered(error)) throw error;
     return invalid();
   }
+  // The traversal above uses captured primitives exclusively. If any Proxy
+  // trap changed a built-in, stop before downstream validators use the normal
+  // same-realm intrinsics; do not dispatch through the poisoned implementation.
+  if (!wprSnapshotIntrinsicsIntact()) return invalid();
+  return snapshot;
 }
 
 // Feature vectors prepared from an exact, validated provider implementation
