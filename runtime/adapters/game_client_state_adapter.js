@@ -2121,6 +2121,23 @@ function buildGameClientNativeEngineInput({
           combatStatChannelsComplete: combatProfileComplete,
           fields: combatProfileFieldEvidence
         };
+        const profileChannelSnapshots = Object.freeze(applicableCombatProfileFields.map(({ spec, snapshot }) => {
+          const channel = {
+            engineField: spec.nativeField,
+            sourceField: spec.sourceField,
+            state: snapshot.state
+          };
+          // Pin only finite numeric observations to the opaque response token.
+          // Malformed object/function values remain represented by knownness,
+          // never by a retained mutable source reference.
+          if ((snapshot.state === 'number_zero' || snapshot.state === 'number_positive')
+              && snapshot.hasOwnDataValue === true
+              && typeof snapshot.value === 'number' && Number.isFinite(snapshot.value)
+              && snapshot.value >= 0) {
+            channel.value = snapshot.value;
+          }
+          return Object.freeze(channel);
+        }));
         if (nativeProfileResponseBindingReady
             && currentViewerBinding.unitKey === battleKey
             && currentViewerBinding.side === side
@@ -2131,6 +2148,7 @@ function buildGameClientNativeEngineInput({
           R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(nativeUnit, Object.freeze({
             sourceResponseIdentity,
             profile: nativeUnit.currentCombatProfile,
+            profileChannelSnapshots,
             actorId: nativeId,
             actorUnitKey: battleKey,
             actorSide: side,
