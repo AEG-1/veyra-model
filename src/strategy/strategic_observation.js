@@ -1825,6 +1825,7 @@ function cloneActorObservableLegalAction(action) {
   actorObservationAssertIntrinsicsIntact();
 
   const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  let currentViewerSkillDescriptorBinding = null;
   // Object.keys() invokes [[GetOwnProperty]] for every own key and would call a
   // reflection-failing resourceTransition Proxy trap a second time. The
   // transition slot has already been classified above, so enumerate keys
@@ -1843,9 +1844,7 @@ function cloneActorObservableLegalAction(action) {
       // manufacture same-response readiness knownness.
       if (descriptor && descriptor.enumerable === true
           && actorObservationHasOwn(descriptor, 'value')) {
-        CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
-          descriptor.value, safe
-        );
+        currentViewerSkillDescriptorBinding = descriptor.value;
       }
       actorObservationAssertIntrinsicsIntact();
       continue;
@@ -1867,6 +1866,11 @@ function cloneActorObservableLegalAction(action) {
   // changed globals before the captured clone intrinsic is used.
   actorObservationAssertIntrinsicsIntact();
   const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
+  if (currentViewerSkillDescriptorBinding) {
+    CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
+      currentViewerSkillDescriptorBinding, safe
+    );
+  }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
