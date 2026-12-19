@@ -1512,109 +1512,90 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     return;
   }
   if (length === 2) {
-    if (arrayKeys.length !== 3 || !liveProviderArrayIncludes(arrayKeys, '0')
-        || !liveProviderArrayIncludes(arrayKeys, '1')
-        || !liveProviderArrayIncludes(arrayKeys, 'length')) {
+    if (arrayKeys.length !== 3 || !arrayKeys.includes('0')
+        || !arrayKeys.includes('1') || !arrayKeys.includes('length')) {
       throw new TypeError('Elemental Dominion effects alternative must be a dense pair of Engine rows');
     }
     const pair = [];
     const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
-    const hasOwnValue = descriptor => descriptor != null
-      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
     for (let index = 0; index < 2; index += 1) {
       const rowDescriptor = arrayDescriptors[index];
-      if (!hasOwnValue(rowDescriptor) || !rowDescriptor.enumerable) {
+      if (!rowDescriptor || !rowDescriptor.enumerable
+          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object'
+          || Array.isArray(rowDescriptor.value)) {
         throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
       }
-      const row = rowDescriptor.value;
-      if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
-        throw new TypeError('Elemental Dominion effect rows must be own-data records');
-      }
-      let descriptors;
-      try {
-        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
-      } catch (_reflectionError) {
-        throw new TypeError('Elemental Dominion effect row descriptors must be safely readable');
-      }
+      const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(rowDescriptor.value);
       const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
-      if (keys.length !== expectedKeys.length
-          || liveProviderArraySome(keys, key => typeof key !== 'string')
-          || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(keys, 0)), '|')
-            !== liveProviderArrayJoin(expectedKeys, '|')) {
-        throw new TypeError('Elemental Dominion effect rows require exactly applierId, key, multiplier, source and turns');
+      if (keys.length !== expectedKeys.length) {
+        throw new TypeError('Elemental Dominion effect rows require exactly five own data fields');
+      }
+      for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+        let found = false;
+        for (let descriptorIndex = 0; descriptorIndex < keys.length; descriptorIndex += 1) {
+          if (keys[descriptorIndex] === expectedKeys[keyIndex]) found = true;
+        }
+        if (!found) throw new TypeError('Elemental Dominion effect row fields are incomplete');
       }
       const normalized = {};
       for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
         const key = expectedKeys[keyIndex];
         const descriptor = descriptors[key];
-        if (!hasOwnValue(descriptor) || !descriptor.enumerable) {
+        if (!descriptor || !descriptor.enumerable || descriptor.value === undefined) {
           throw new TypeError('Elemental Dominion effect row fields must be enumerable own data properties');
         }
         normalized[key] = descriptor.value;
       }
-      liveProviderArrayPush(pair, normalized);
+      pair.push(normalized);
     }
-    const outgoing = liveProviderArrayFilter(pair, row => row.key === 'outgoing_damage');
-    const sourceTaken = liveProviderArrayFilter(pair, row => row.key === 'source_damage_taken');
+    const outgoing = pair[0].key === 'outgoing_damage' ? pair[0]
+      : pair[1].key === 'outgoing_damage' ? pair[1] : null;
+    const sourceTaken = pair[0].key === 'source_damage_taken' ? pair[0]
+      : pair[1].key === 'source_damage_taken' ? pair[1] : null;
     const applierId = pair[0].applierId;
-    if (outgoing.length !== 1 || sourceTaken.length !== 1
-        || liveProviderArraySome(pair, row => row.source !== 'Elemental Dominion'
-          || row.turns !== 2
-          || typeof row.applierId !== 'string' || !liveProviderStringTrim(row.applierId)
-          || row.applierId !== applierId)
-        || outgoing[0].multiplier !== 0.85
-        || sourceTaken[0].multiplier !== 1.20) {
+    if (!outgoing || !sourceTaken || outgoing === sourceTaken
+        || pair.some(row => row.source !== 'Elemental Dominion'
+          || row.turns !== 2 || typeof row.applierId !== 'string'
+          || row.applierId.length === 0 || row.applierId !== applierId)
+        || outgoing.multiplier !== 0.85 || sourceTaken.multiplier !== 1.20) {
       throw new TypeError('Elemental Dominion effects must be the exact atomic 0.85/1.20 two-applier-action pair');
     }
 
     function inspectLiveSourceUnit(unit) {
-      if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return null;
-      let descriptors;
-      try {
-        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
-      } catch (_reflectionError) {
-        return null;
-      }
+      if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
+      const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(unit);
       const id = descriptors.id;
       const side = descriptors.side;
       const alive = descriptors.alive;
       const hp = descriptors.hp;
       const states = descriptors.sourceFieldStates;
-      if (!hasOwnValue(id) || !id.enumerable
-          || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
-          || !hasOwnValue(side) || !side.enumerable
-          || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
-          || !hasOwnValue(alive) || !alive.enumerable || alive.value !== true
-          || !hasOwnValue(hp) || !hp.enumerable
-          || typeof hp.value !== 'number' || !LIVE_PROVIDER_NUMBER_IS_FINITE(hp.value) || hp.value <= 0
-          || !hasOwnValue(states) || !states.enumerable
-          || !states.value || typeof states.value !== 'object'
-          || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
-      let statesPrototype;
-      let stateDescriptors;
-      try {
-        statesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(states.value);
-        if (statesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && statesPrototype !== null) return null;
-        stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
-      } catch (_reflectionError) {
-        return null;
-      }
+      if (!id || !id.enumerable || typeof id.value !== 'string' || id.value.length === 0
+          || !side || !side.enumerable || typeof side.value !== 'string' || side.value.length === 0
+          || !alive || !alive.enumerable || alive.value !== true
+          || !hp || !hp.enumerable || typeof hp.value !== 'number'
+          || hp.value !== hp.value || hp.value === Infinity || hp.value === -Infinity || hp.value <= 0
+          || !states || !states.enumerable || !states.value
+          || typeof states.value !== 'object' || Array.isArray(states.value)) return null;
+      const stateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(states.value);
       const aliveState = stateDescriptors.alive;
       const hpState = stateDescriptors.hp;
-      if (!hasOwnValue(aliveState) || !aliveState.enumerable || aliveState.value !== 'boolean_true'
-          || !hasOwnValue(hpState) || !hpState.enumerable || hpState.value !== 'number_positive') return null;
+      if (!aliveState || !aliveState.enumerable || aliveState.value !== 'boolean_true'
+          || !hpState || !hpState.enumerable || hpState.value !== 'number_positive') return null;
       return { id: id.value, side: side.value };
     }
 
-    const applier = liveProviderArrayFind(roster, unit => {
-      const identity = inspectLiveSourceUnit(unit);
-      return identity !== null && identity.id === applierId;
-    });
-    const applierIdentity = inspectLiveSourceUnit(applier);
+    let applier = null;
+    for (let index = 0; index < roster.length; index += 1) {
+      const identity = inspectLiveSourceUnit(roster[index]);
+      if (identity && identity.id === applierId) {
+        applier = identity;
+        break;
+      }
+    }
     const recipientIdentity = inspectLiveSourceUnit(recipient);
-    if (!applierIdentity || !recipientIdentity
-        || applierIdentity.id === recipientIdentity.id
-        || applierIdentity.side === recipientIdentity.side
+    if (!applier || !recipientIdentity
+        || applier.id === recipientIdentity.id
+        || applier.side === recipientIdentity.side
         || recipientIdentity.id !== LIVE_EMPTY_STRING(unitId)) {
       throw new TypeError('Elemental Dominion paired effects require distinct, source-living opposing applier and recipient units');
     }
