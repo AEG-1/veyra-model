@@ -2105,6 +2105,56 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
     loggedTargetHasTaunt: false
   }
 ]);
+
+// A hostile source actor descriptor can install an inherited numeric setter
+// before the attack-observation Taunt event is appended. Publish the event as
+// an own data slot and preserve the exact five-world Rampage Howl envelope.
+{
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const defineProperty = Object.defineProperty;
+  let inheritedSetterCalls = 0;
+  const proxiedActor = new Proxy({ unitKey: 'enemy:1', side: 'enemy' }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (key === 'side') {
+        defineProperty(Array.prototype, '0', {
+          set() { inheritedSetterCalls += 1; },
+          enumerable: false,
+          configurable: true
+        });
+      }
+      return descriptor;
+    }
+  });
+  const poisonedAttackEvidence = {
+    ...rampageHowlEvidence,
+    attackObservations: [{
+      ...rampageHowlAttackObservation,
+      actor: proxiedActor
+    }]
+  };
+  let projected;
+  try {
+    projected = buildLiveMechanicsHypothesisSet({
+      ...tauntInput, eventEvidence: poisonedAttackEvidence
+    });
+  } finally {
+    if (originalIndexZero) defineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(inheritedSetterCalls, 0,
+    'the attack-observation candidate append must not dispatch an inherited numeric setter');
+  assert.equal(projected.coverage.hypothesisGroupCount, 1,
+    'the attack-observation Taunt candidate must survive an inherited index setter');
+  assert.equal(projected.coverage.generatedScenarioCount, 5,
+    'safe publication must preserve all five Rampage Howl lifecycle alternatives');
+  assert.deepEqual(
+    projected.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
+    rampageHowlOnly.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
+    'the hostile descriptor does not alter the candidate's reachable Taunt tuple set'
+  );
+}
+
 // A caller-owned actor/target descriptor trap may mutate page-realm intrinsics
 // after the R246 observation is issued. The Rampage Howl path must continue to
 // resolve the same five alternatives without dispatching through those globals.
