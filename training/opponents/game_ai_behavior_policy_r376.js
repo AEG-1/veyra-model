@@ -43,6 +43,363 @@ const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1'
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
 const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
+
+// R391 evaluates caller-supplied selector input before applying its own-data
+// recipient read sets. Capture the intrinsic surface at module initialization
+// and detach the complete decision input before the maintained R376 selector
+// or any R391 policy helper can inspect it.
+const R391_INPUT_INTRINSICS = (() => {
+  const objectGetPrototypeOf = Object.getPrototypeOf;
+  const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const objectDefineProperty = Object.defineProperty;
+  const objectCreate = Object.create;
+  const objectIs = Object.is;
+  const reflectOwnKeys = Reflect.ownKeys;
+  const reflectApply = Reflect.apply;
+  const hasOwnProperty = Object.prototype.hasOwnProperty;
+  const arrayIsArray = Array.isArray;
+  const ArrayConstructor = Array;
+  const NumberConstructor = Number;
+  const numberIsSafeInteger = Number.isSafeInteger;
+  const ErrorConstructor = Error;
+  const TypeErrorConstructor = TypeError;
+  const objectPrototype = Object.prototype;
+  const arrayPrototype = Array.prototype;
+
+  const arrayIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Array.prototype[Symbol.iterator], [], [])
+  );
+  const mapIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Map.prototype.entries, new Map(), [])
+  );
+  const setIteratorPrototype = objectGetPrototypeOf(
+    reflectApply(Set.prototype.values, new Set(), [])
+  );
+  const iteratorBasePrototype = objectGetPrototypeOf(arrayIteratorPrototype);
+
+  const prototypeTargets = [
+    objectPrototype, arrayPrototype, arrayIteratorPrototype,
+    Map.prototype, mapIteratorPrototype, Set.prototype, setIteratorPrototype,
+    iteratorBasePrototype, String.prototype, Number.prototype,
+    Boolean.prototype, Function.prototype, Date.prototype, RegExp.prototype,
+    Error.prototype, TypeError.prototype, RangeError.prototype, Promise.prototype
+  ];
+  const constructorTargets = [
+    Object, Array, Map, Set, String, Number, Boolean,
+    Function, Date, RegExp, Math, JSON, Reflect,
+    Error, TypeError, RangeError, Promise
+  ];
+  const globalNames = [
+    'Object', 'Array', 'Map', 'Set', 'String', 'Number', 'Boolean',
+    'Function', 'Date', 'RegExp', 'Math', 'JSON', 'Reflect',
+    'Error', 'TypeError', 'RangeError', 'Promise', 'structuredClone'
+  ];
+
+  function captureDescriptorSet(target) {
+    const keys = reflectOwnKeys(target);
+    const descriptors = new ArrayConstructor(keys.length);
+    for (let index = 0; index < keys.length; index += 1) {
+      objectDefineProperty(descriptors, '' + index, {
+        value: objectGetOwnPropertyDescriptor(target, keys[index]),
+        enumerable: true, configurable: true, writable: true
+      });
+    }
+    return { target, prototype: objectGetPrototypeOf(target), keys, descriptors };
+  }
+
+  const prototypeSnapshots = new ArrayConstructor(prototypeTargets.length);
+  for (let index = 0; index < prototypeTargets.length; index += 1) {
+    objectDefineProperty(prototypeSnapshots, '' + index, {
+      value: captureDescriptorSet(prototypeTargets[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  const constructorSnapshots = new ArrayConstructor(constructorTargets.length);
+  for (let index = 0; index < constructorTargets.length; index += 1) {
+    objectDefineProperty(constructorSnapshots, '' + index, {
+      value: captureDescriptorSet(constructorTargets[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  const globalDescriptors = new ArrayConstructor(globalNames.length);
+  for (let index = 0; index < globalNames.length; index += 1) {
+    objectDefineProperty(globalDescriptors, '' + index, {
+      value: objectGetOwnPropertyDescriptor(globalThis, globalNames[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  return {
+    objectGetPrototypeOf, objectGetOwnPropertyDescriptor, objectDefineProperty,
+    objectCreate, objectIs, reflectOwnKeys, reflectApply, hasOwnProperty,
+    arrayIsArray, ArrayConstructor, NumberConstructor, numberIsSafeInteger,
+    ErrorConstructor, TypeErrorConstructor, objectPrototype, arrayPrototype,
+    prototypeSnapshots, constructorSnapshots, globalNames, globalDescriptors
+  };
+})();
+
+const R391_SNAPSHOT_FAILURE = Object.freeze({ r391SnapshotFailure: true });
+
+function r391HasOwn(value, key) {
+  return R391_INPUT_INTRINSICS.reflectApply(
+    R391_INPUT_INTRINSICS.hasOwnProperty, value, [key]
+  );
+}
+
+function r391Append(array, value) {
+  R391_INPUT_INTRINSICS.objectDefineProperty(array, '' + array.length, {
+    value, enumerable: true, configurable: true, writable: true
+  });
+  return array;
+}
+
+function r391SameDescriptor(current, expected) {
+  if (!current || !expected
+      || current.enumerable !== expected.enumerable
+      || current.configurable !== expected.configurable) return false;
+  const currentIsData = r391HasOwn(current, 'value');
+  const expectedIsData = r391HasOwn(expected, 'value');
+  if (currentIsData !== expectedIsData) return false;
+  if (currentIsData) {
+    return R391_INPUT_INTRINSICS.objectIs(current.value, expected.value)
+      && current.writable === expected.writable;
+  }
+  return current.get === expected.get && current.set === expected.set;
+}
+
+function r391DescriptorSetIntact(snapshot) {
+  if (R391_INPUT_INTRINSICS.objectGetPrototypeOf(snapshot.target) !== snapshot.prototype) {
+    return false;
+  }
+  const currentKeys = R391_INPUT_INTRINSICS.reflectOwnKeys(snapshot.target);
+  if (currentKeys.length !== snapshot.keys.length) return false;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    let found = false;
+    for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+      if (R391_INPUT_INTRINSICS.objectIs(currentKeys[currentIndex], snapshot.keys[index])) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+    const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      snapshot.target, snapshot.keys[index]
+    );
+    if (!r391SameDescriptor(current, snapshot.descriptors[index])) return false;
+  }
+  return true;
+}
+
+function r391InputIntrinsicsIntact() {
+  const groups = [
+    R391_INPUT_INTRINSICS.prototypeSnapshots,
+    R391_INPUT_INTRINSICS.constructorSnapshots
+  ];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const snapshots = groups[groupIndex];
+    for (let index = 0; index < snapshots.length; index += 1) {
+      if (!r391DescriptorSetIntact(snapshots[index])) return false;
+    }
+  }
+  for (let index = 0; index < R391_INPUT_INTRINSICS.globalNames.length; index += 1) {
+    const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      globalThis, R391_INPUT_INTRINSICS.globalNames[index]
+    );
+    if (!r391SameDescriptor(current, R391_INPUT_INTRINSICS.globalDescriptors[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function r391SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean'
+      || typeof value === 'number' || typeof value === 'bigint') return value;
+  if (typeof value !== 'object' || depth > 24 || budget.nodes >= 12000) {
+    return R391_SNAPSHOT_FAILURE;
+  }
+  for (let index = 0; index < ancestors.length; index += 1) {
+    if (ancestors[index] === value) return R391_SNAPSHOT_FAILURE;
+  }
+  budget.nodes += 1;
+
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = R391_INPUT_INTRINSICS.arrayIsArray(value);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(value);
+    keys = R391_INPUT_INTRINSICS.reflectOwnKeys(value);
+  } catch (_error) {
+    return R391_SNAPSHOT_FAILURE;
+  }
+
+  r391Append(ancestors, value);
+  let output;
+  const descriptors = new R391_INPUT_INTRINSICS.ArrayConstructor(keys.length);
+
+  if (isArray) {
+    if (prototype !== R391_INPUT_INTRINSICS.arrayPrototype) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+    } catch (_error) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    if (!lengthDescriptor || !r391HasOwn(lengthDescriptor, 'value')
+        || !R391_INPUT_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 10000
+        || keys.length !== lengthDescriptor.value + 1) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    const length = lengthDescriptor.value;
+    let hasLength = false;
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (key === 'length') {
+        hasLength = true;
+        continue;
+      }
+      if (typeof key !== 'string' || !/^(?:0|[1-9]\d*)$/.test(key)
+          || R391_INPUT_INTRINSICS.NumberConstructor(key) >= length) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+    }
+    if (!hasLength) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    output = new R391_INPUT_INTRINSICS.ArrayConstructor(length);
+    for (let index = 0; index < length; index += 1) {
+      const key = '' + index;
+      let descriptor;
+      try {
+        descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+      } catch (_error) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      if (!descriptor || descriptor.enumerable !== true || !r391HasOwn(descriptor, 'value')) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + index, {
+        value: { key, descriptor },
+        enumerable: true, configurable: true, writable: true
+      });
+      const child = r391SnapshotOwnDataTree(
+        descriptor.value, readSet, ancestors, budget, depth + 1
+      );
+      if (child === R391_SNAPSHOT_FAILURE) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(output, key, {
+        value: child, enumerable: true, configurable: true, writable: true
+      });
+    }
+    r391Append(readSet, {
+      target: value, prototype, keys, descriptors, isArray: true
+    });
+  } else {
+    if (prototype !== R391_INPUT_INTRINSICS.objectPrototype && prototype !== null
+        || keys.length > 512) {
+      ancestors.length -= 1;
+      return R391_SNAPSHOT_FAILURE;
+    }
+    output = R391_INPUT_INTRINSICS.objectCreate(null);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (typeof key !== 'string') {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      let descriptor;
+      try {
+        descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+      } catch (_error) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      if (!descriptor || descriptor.enumerable !== true || !r391HasOwn(descriptor, 'value')) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(descriptors, '' + index, {
+        value: { key, descriptor },
+        enumerable: true, configurable: true, writable: true
+      });
+      const child = r391SnapshotOwnDataTree(
+        descriptor.value, readSet, ancestors, budget, depth + 1
+      );
+      if (child === R391_SNAPSHOT_FAILURE) {
+        ancestors.length -= 1;
+        return R391_SNAPSHOT_FAILURE;
+      }
+      R391_INPUT_INTRINSICS.objectDefineProperty(output, key, {
+        value: child, enumerable: true, configurable: true, writable: true
+      });
+    }
+    r391Append(readSet, {
+      target: value, prototype, keys, descriptors, isArray: false
+    });
+  }
+
+  ancestors.length -= 1;
+  return output;
+}
+
+function r391ReadSetStillCurrent(readSet) {
+  for (let index = 0; index < readSet.length; index += 1) {
+    const entry = readSet[index];
+    try {
+      if (R391_INPUT_INTRINSICS.objectGetPrototypeOf(entry.target) !== entry.prototype) {
+        return false;
+      }
+      const keys = R391_INPUT_INTRINSICS.reflectOwnKeys(entry.target);
+      if (keys.length !== entry.keys.length) return false;
+      for (let keyIndex = 0; keyIndex < entry.keys.length; keyIndex += 1) {
+        if (!R391_INPUT_INTRINSICS.objectIs(keys[keyIndex], entry.keys[keyIndex])) return false;
+        const expected = entry.descriptors[keyIndex];
+        const current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(
+          entry.target, expected.key
+        );
+        if (!r391SameDescriptor(current, expected.descriptor)) return false;
+      }
+    } catch (_error) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function r391SnapshotSelectorInput(input) {
+  const readSet = new R391_INPUT_INTRINSICS.ArrayConstructor();
+  const snapshot = r391SnapshotOwnDataTree(input, readSet, [], { nodes: 0 }, 0);
+  if (snapshot === R391_SNAPSHOT_FAILURE
+      || !r391ReadSetStillCurrent(readSet)
+      || !r391InputIntrinsicsIntact()
+      || snapshot === null || typeof snapshot !== 'object'
+      || R391_INPUT_INTRINSICS.arrayIsArray(snapshot)) {
+    const error = new R391_INPUT_INTRINSICS.TypeErrorConstructor(
+      'R391 selector input must be a stable bounded plain own-data snapshot'
+    );
+    R391_INPUT_INTRINSICS.objectDefineProperty(error, 'code', {
+      value: 'R391_SELECTOR_INPUT_INVALID',
+      enumerable: true, configurable: true, writable: true
+    });
+    throw error;
+  }
+  return snapshot;
+}
+
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -2126,6 +2483,9 @@ function createGameAiBehaviorPolicy(options = {}) {
     return states.get(actorRef);
   }
   function selectAction(input) {
+    const selectorInput = isR391AppliedHealValueVersion
+      ? r391SnapshotSelectorInput(input) : input;
+    input = selectorInput;
     if (!isRecord(input) || !isRecord(input.observation) || !Array.isArray(input.candidates)
         || !input.candidates.length || !isRecord(input.observation.perspective)) {
       throw new TypeError('actor-observable selector input with legal candidates is required');
