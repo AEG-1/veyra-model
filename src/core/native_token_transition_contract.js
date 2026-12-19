@@ -385,14 +385,8 @@ function captureTokenTransitionReadSet(record, label) {
       tokenReadinessFailure(label + '.' + field,
         descriptor ? 'not_own_enumerable_data' : 'missing_own_data');
     }
-    // The descriptor callback above is caller-controlled. Populate these
-    // private maps with own data definitions so an inherited Object.prototype
-    // setter cannot intercept a later field write in this same snapshot.
     DEFINE_PROPERTY(values, field, {
-      value: descriptor.value,
-      enumerable: true,
-      configurable: true,
-      writable: true
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
     });
     DEFINE_PROPERTY(descriptors, field, {
       value: {
@@ -401,44 +395,188 @@ function captureTokenTransitionReadSet(record, label) {
         configurable: descriptor.configurable,
         writable: descriptor.writable
       },
-      enumerable: true,
-      configurable: true,
-      writable: true
+      enumerable: true, configurable: true, writable: true
     });
+  }
+
+  function revalidatePass(reverse) {
+    for (let index = 0; index < FIELDS.length; index += 1) {
+      const field = reverse ? TOKEN_TRANSITION_REVALIDATION_ORDER[index] : FIELDS[index];
+      const expected = descriptors[field];
+      let current;
+      try {
+        current = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+      } catch (_reflectionError) {
+        tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
+      }
+      if (!current || current.enumerable !== true || !hasOwn(current, 'value')
+          || !OBJECT_IS(current.value, expected.value)
+          || current.enumerable !== expected.enumerable
+          || current.configurable !== expected.configurable
+          || current.writable !== expected.writable) {
+        tokenReadinessFailure(label + '.' + field, 'source_changed_during_snapshot');
+      }
+    }
   }
 
   return {
     values,
+    revalidatePass,
     revalidate() {
-      // A Proxy descriptor callback can mutate a field already checked in the
-      // current sweep. Confirm in reverse, forward, then reverse order so a
-      // mutation triggered at the end of either direction is observed by the
-      // next bounded sweep before this read set is accepted.
-      for (let pass = 0; pass < 3; pass += 1) {
-        const reverse = pass !== 1;
-        for (let index = 0; index < FIELDS.length; index += 1) {
-          const field = reverse
-            ? TOKEN_TRANSITION_REVALIDATION_ORDER[index]
-            : FIELDS[index];
-          const expected = descriptors[field];
-          let current;
-          try {
-            current = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
-          } catch (_reflectionError) {
-            tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
-          }
-          if (!current || current.enumerable !== true || !hasOwn(current, 'value')
-              || !OBJECT_IS(current.value, expected.value)
-              || current.enumerable !== expected.enumerable
-              || current.configurable !== expected.configurable
-              || current.writable !== expected.writable) {
-            tokenReadinessFailure(label + '.' + field, 'source_changed_during_snapshot');
-          }
-        }
-      }
+      for (let pass = 0; pass < 3; pass += 1) revalidatePass(pass !== 1);
       return true;
     }
   };
+}
+
+function captureOwnDataReadSet(record, fields, label) {
+  if (!record || typeof record !== 'object' || ARRAY_IS_ARRAY(record)) {
+    tokenReadinessFailure(label, 'missing_or_invalid');
+  }
+  const values = {};
+  const descriptors = {};
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    let descriptor;
+    try {
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    } catch (_reflectionError) {
+      tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')) {
+      tokenReadinessFailure(label + '.' + field,
+        descriptor ? 'not_own_enumerable_data' : 'missing_own_data');
+    }
+    DEFINE_PROPERTY(values, field, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+    DEFINE_PROPERTY(descriptors, field, {
+      value: {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable,
+        writable: descriptor.writable
+      },
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  function revalidatePass(reverse) {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = reverse ? fields[fields.length - 1 - index] : fields[index];
+      const expected = descriptors[field];
+      let current;
+      try {
+        current = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+      } catch (_reflectionError) {
+        tokenReadinessFailure(label + '.' + field, 'descriptor_reflection_failed');
+      }
+      if (!current || current.enumerable !== true || !hasOwn(current, 'value')
+          || !OBJECT_IS(current.value, expected.value)
+          || current.enumerable !== expected.enumerable
+          || current.configurable !== expected.configurable
+          || current.writable !== expected.writable) {
+        tokenReadinessFailure(label + '.' + field, 'source_changed_during_snapshot');
+      }
+    }
+  }
+
+  return { values, revalidatePass };
+}
+
+function captureOwnStringArrayReadSet(value, label) {
+  if (!ARRAY_IS_ARRAY(value)) tokenReadinessFailure(label, 'not_array');
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  } catch (_reflectionError) {
+    tokenReadinessFailure(label + '.length', 'descriptor_reflection_failed');
+  }
+  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
+      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 1 || lengthDescriptor.value > 256) {
+    tokenReadinessFailure(label + '.length', 'invalid_bounded_length');
+  }
+  const values = [];
+  const descriptors = [];
+  DEFINE_PROPERTY(descriptors, 'length', {
+    value: {
+      value: lengthDescriptor.value,
+      enumerable: lengthDescriptor.enumerable,
+      configurable: lengthDescriptor.configurable,
+      writable: lengthDescriptor.writable
+    },
+    enumerable: true, configurable: true, writable: true
+  });
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const key = REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [index]);
+    let descriptor;
+    try {
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    } catch (_reflectionError) {
+      tokenReadinessFailure(label + '[' + index + ']', 'descriptor_reflection_failed');
+    }
+    if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')
+        || typeof descriptor.value !== 'string' || !isNonEmptyString(descriptor.value)) {
+      tokenReadinessFailure(label + '[' + index + ']', 'not_own_nonempty_string');
+    }
+    for (let prior = 0; prior < values.length; prior += 1) {
+      if (values[prior] === descriptor.value) {
+        tokenReadinessFailure(label + '[' + index + ']', 'duplicate_source_field');
+      }
+    }
+    DEFINE_PROPERTY(values, key, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+    DEFINE_PROPERTY(descriptors, key, {
+      value: {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable,
+        writable: descriptor.writable
+      },
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  function revalidatePass(reverse) {
+    const count = lengthDescriptor.value + 1;
+    for (let index = 0; index < count; index += 1) {
+      const offset = reverse ? count - 1 - index : index;
+      const key = offset === 0
+        ? 'length'
+        : REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [offset - 1]);
+      const expected = descriptors[key];
+      let current;
+      try {
+        current = GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+      } catch (_reflectionError) {
+        tokenReadinessFailure(label + '.' + key, 'descriptor_reflection_failed');
+      }
+      if (!current || !hasOwn(current, 'value')
+          || !OBJECT_IS(current.value, expected.value)
+          || current.enumerable !== expected.enumerable
+          || current.configurable !== expected.configurable
+          || current.writable !== expected.writable) {
+        tokenReadinessFailure(label + '.' + key, 'source_changed_during_snapshot');
+      }
+    }
+  }
+  return { values, revalidatePass };
+}
+
+function confirmOwnDataReadSets(readSets) {
+  // Every Proxy-capable descriptor callback can mutate a record whose read
+  // set was already checked in this same pass. Three alternating sweeps make
+  // the last callback in one direction observable in the next direction.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass !== 1;
+    for (let index = 0; index < readSets.length; index += 1) {
+      const readSet = readSets[reverse ? readSets.length - 1 - index : index];
+      readSet.revalidatePass(reverse);
+    }
+  }
+  return true;
 }
 
 function ownEnumerableDataValue(record, field, label) {
@@ -454,45 +592,11 @@ function ownEnumerableDataValue(record, field, label) {
   return descriptor.value;
 }
 
-function ownStringArray(record, field, label) {
+function ownStringArray(record, field, label, readSets) {
   const value = ownEnumerableDataValue(record, field, label);
-  if (!ARRAY_IS_ARRAY(value)) tokenReadinessFailure(label, 'not_array');
-  let lengthDescriptor;
-  try {
-    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
-  } catch (_reflectionError) {
-    tokenReadinessFailure(label + '.length', 'descriptor_reflection_failed');
-  }
-  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
-      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-      || lengthDescriptor.value < 1 || lengthDescriptor.value > 256) {
-    tokenReadinessFailure(label + '.length', 'invalid_bounded_length');
-  }
-  const result = [];
-  for (let index = 0; index < lengthDescriptor.value; index += 1) {
-    const indexLabel = label + '[' + index + ']';
-    let descriptor;
-    try {
-      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(
-        value, REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [index])
-      );
-    } catch (_reflectionError) {
-      tokenReadinessFailure(indexLabel, 'descriptor_reflection_failed');
-    }
-    if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')
-        || typeof descriptor.value !== 'string' || !isNonEmptyString(descriptor.value)) {
-      tokenReadinessFailure(indexLabel, 'not_own_nonempty_string');
-    }
-    for (let prior = 0; prior < result.length; prior += 1) {
-      if (result[prior] === descriptor.value) {
-        tokenReadinessFailure(indexLabel, 'duplicate_source_field');
-      }
-    }
-    DEFINE_PROPERTY(result, REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [index]), {
-      value: descriptor.value, enumerable: true, configurable: true, writable: true
-    });
-  }
-  return result;
+  const readSet = captureOwnStringArrayReadSet(value, label);
+  readSets.push(readSet);
+  return readSet.values;
 }
 
 function sameStringArray(left, right) {
@@ -520,105 +624,125 @@ function validateCurrentViewerSkillDescriptorCost({
   action,
   actionViewerDescriptor,
   evidenceDescriptor,
-  transition
+  transition,
+  readSets
 } = {}) {
   const label = 'currentViewerSkillDescriptor';
   if (!actionViewerDescriptor || typeof actionViewerDescriptor !== 'object'
       || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
     tokenReadinessFailure(label, 'full_descriptor_snapshot_missing');
   }
-  if (ownEnumerableDataValue(actionViewerDescriptor, 'schema', label + '.schema')
-      !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA) {
+
+  // Capture all identity, source and cost-bearing references/values before
+  // traversing the caller-controlled sourceFieldsPresent arrays. Their Proxy
+  // descriptor traps may mutate any other object reachable from the candidate.
+  const bindingReadSet = captureOwnDataReadSet(
+    actionViewerDescriptor, ['schema', 'identity', 'source', 'descriptor'], label
+  );
+  readSets.push(bindingReadSet);
+  const evidenceReadSet = captureOwnDataReadSet(
+    evidenceDescriptor, ['source', 'descriptorSchema', 'sourceFieldsPresent', 'identity'],
+    'legalityEvidence.currentViewerSkillDescriptor'
+  );
+  readSets.push(evidenceReadSet);
+
+  const binding = bindingReadSet.values;
+  const evidence = evidenceReadSet.values;
+  if (binding.schema !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA) {
     tokenReadinessFailure(label + '.schema', 'schema_mismatch');
   }
-  const fullIdentity = ownEnumerableDataValue(actionViewerDescriptor, 'identity', label + '.identity');
+  const fullIdentity = binding.identity;
   if (!fullIdentity || typeof fullIdentity !== 'object' || ARRAY_IS_ARRAY(fullIdentity)) {
     tokenReadinessFailure(label + '.identity', 'missing_or_invalid');
   }
-  const fullSource = ownEnumerableDataValue(actionViewerDescriptor, 'source', label + '.source');
-  const evidenceSource = ownEnumerableDataValue(evidenceDescriptor, 'source', 'legalityEvidence.currentViewerSkillDescriptor.source');
-  if (!isNonEmptyString(fullSource) || fullSource !== evidenceSource) {
+  if (!isNonEmptyString(binding.source) || binding.source !== evidence.source) {
     tokenReadinessFailure(label + '.source', 'source_binding_mismatch');
   }
 
-  const skillDescriptor = ownEnumerableDataValue(actionViewerDescriptor, 'descriptor', label + '.descriptor');
+  const skillDescriptor = binding.descriptor;
   if (!skillDescriptor || typeof skillDescriptor !== 'object' || ARRAY_IS_ARRAY(skillDescriptor)) {
     tokenReadinessFailure(label + '.descriptor', 'missing_or_invalid');
   }
-  const metadata = ownEnumerableDataValue(
-    skillDescriptor, 'descriptorMetadata', label + '.descriptor.descriptorMetadata'
+  const skillDescriptorReadSet = captureOwnDataReadSet(
+    skillDescriptor, ['name', 'descriptorMetadata'], label + '.descriptor'
   );
+  readSets.push(skillDescriptorReadSet);
+  const row = skillDescriptorReadSet.values;
+  const metadata = row.descriptorMetadata;
   if (!metadata || typeof metadata !== 'object' || ARRAY_IS_ARRAY(metadata)) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata', 'missing_or_invalid');
   }
-  if (ownEnumerableDataValue(metadata, 'schema', label + '.descriptor.descriptorMetadata.schema')
-      !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) {
+  const metadataReadSet = captureOwnDataReadSet(
+    metadata, ['schema', 'descriptorSchema', 'sourceFieldsPresent', 'rawDescriptor'],
+    label + '.descriptor.descriptorMetadata'
+  );
+  readSets.push(metadataReadSet);
+  const metadataValues = metadataReadSet.values;
+  if (metadataValues.schema !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.schema', 'schema_mismatch');
   }
-  const descriptorSchema = ownEnumerableDataValue(
-    metadata, 'descriptorSchema', label + '.descriptor.descriptorMetadata.descriptorSchema'
-  );
-  if (!isNonEmptyString(descriptorSchema)
-      || ownEnumerableDataValue(evidenceDescriptor, 'descriptorSchema',
-        'legalityEvidence.currentViewerSkillDescriptor.descriptorSchema') !== descriptorSchema) {
+  if (!isNonEmptyString(metadataValues.descriptorSchema)
+      || evidence.descriptorSchema !== metadataValues.descriptorSchema) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.descriptorSchema',
       'descriptor_schema_binding_mismatch');
   }
 
+  const rawDescriptor = metadataValues.rawDescriptor;
+  if (!rawDescriptor || typeof rawDescriptor !== 'object' || ARRAY_IS_ARRAY(rawDescriptor)) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor', 'missing_or_invalid');
+  }
+  const rawDescriptorReadSet = captureOwnDataReadSet(
+    rawDescriptor, ['name', 'cost'], label + '.descriptor.descriptorMetadata.rawDescriptor'
+  );
+  readSets.push(rawDescriptorReadSet);
+  const raw = rawDescriptorReadSet.values;
+
+  const actionReadSet = captureOwnDataReadSet(action, ['skill'], 'action');
+  readSets.push(actionReadSet);
+  const skill = actionReadSet.values.skill;
+  if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
+    tokenReadinessFailure('action.skill', 'missing_or_invalid');
+  }
+  const skillReadSet = captureOwnDataReadSet(skill, ['name', 'cost'], 'action.skill');
+  readSets.push(skillReadSet);
+  const skillValues = skillReadSet.values;
+  if (!isNonEmptyString(raw.name) || raw.name !== row.name || row.name !== skillValues.name) {
+    tokenReadinessFailure(label + '.descriptor.name', 'skill_name_binding_mismatch');
+  }
+
+  const rawCost = raw.cost;
+  if (!NUMBER_IS_SAFE_INTEGER(rawCost) || rawCost < 0) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'not_nonnegative_safe_integer');
+  }
+  // tokenCost is an optional adapter convenience projection. Some R244
+  // evidence paths deliberately leave it null to preserve source typing.
+  const actionSkillCost = skillValues.cost;
+  if (!NUMBER_IS_SAFE_INTEGER(actionSkillCost) || actionSkillCost < 0 || actionSkillCost !== rawCost) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'canonical_skill_cost_mismatch');
+  }
+  const transitionReadSet = captureOwnDataReadSet(transition, ['cost'], 'transition');
+  readSets.push(transitionReadSet);
+  const ledgerCost = transitionReadSet.values.cost;
+  if (!NUMBER_IS_SAFE_INTEGER(ledgerCost) || ledgerCost < 0 || ledgerCost !== rawCost) {
+    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
+      'source_cost_mismatch');
+  }
+
   const metadataFields = ownStringArray(
-    metadata, 'sourceFieldsPresent', label + '.descriptor.descriptorMetadata.sourceFieldsPresent'
+    metadata, 'sourceFieldsPresent', label + '.descriptor.descriptorMetadata.sourceFieldsPresent',
+    readSets
   );
   const evidenceFields = ownStringArray(
     evidenceDescriptor, 'sourceFieldsPresent',
-    'legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent'
+    'legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent', readSets
   );
   if (!sameStringArray(metadataFields, evidenceFields)
       || !stringArrayIncludes(metadataFields, 'cost')
       || !stringArrayIncludes(metadataFields, 'name')) {
     tokenReadinessFailure(label + '.descriptor.descriptorMetadata.sourceFieldsPresent',
       'source_field_presence_mismatch');
-  }
-
-  const rawDescriptor = ownEnumerableDataValue(
-    metadata, 'rawDescriptor', label + '.descriptor.descriptorMetadata.rawDescriptor'
-  );
-  if (!rawDescriptor || typeof rawDescriptor !== 'object' || ARRAY_IS_ARRAY(rawDescriptor)) {
-    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor', 'missing_or_invalid');
-  }
-  const rawName = ownEnumerableDataValue(
-    rawDescriptor, 'name', label + '.descriptor.descriptorMetadata.rawDescriptor.name'
-  );
-  const rowName = ownEnumerableDataValue(skillDescriptor, 'name', label + '.descriptor.name');
-  const skill = ownEnumerableDataValue(action, 'skill', 'action.skill');
-  if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
-    tokenReadinessFailure('action.skill', 'missing_or_invalid');
-  }
-  const actionSkillName = ownEnumerableDataValue(skill, 'name', 'action.skill.name');
-  if (!isNonEmptyString(rawName) || rawName !== rowName || rowName !== actionSkillName) {
-    tokenReadinessFailure(label + '.descriptor.name', 'skill_name_binding_mismatch');
-  }
-
-  const rawCost = ownEnumerableDataValue(
-    rawDescriptor, 'cost', label + '.descriptor.descriptorMetadata.rawDescriptor.cost'
-  );
-  if (!NUMBER_IS_SAFE_INTEGER(rawCost) || rawCost < 0) {
-    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
-      'not_nonnegative_safe_integer');
-  }
-  // tokenCost is an optional adapter convenience projection. Some R244
-  // evidence paths deliberately leave it null to preserve raw descriptor
-  // typing; it is not an authority or a condition for accepting raw JSON data.
-  // Bind the preserved wire cost directly to the canonical action skill and
-  // the prepared transaction instead.
-  const actionSkillCost = ownEnumerableDataValue(skill, 'cost', 'action.skill.cost');
-  if (!NUMBER_IS_SAFE_INTEGER(actionSkillCost) || actionSkillCost < 0 || actionSkillCost !== rawCost) {
-    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
-      'canonical_skill_cost_mismatch');
-  }
-  const ledgerCost = ownEnumerableDataValue(transition, 'cost', 'transition.cost');
-  if (!NUMBER_IS_SAFE_INTEGER(ledgerCost) || ledgerCost < 0 || ledgerCost !== rawCost) {
-    tokenReadinessFailure(label + '.descriptor.descriptorMetadata.rawDescriptor.cost',
-      'source_cost_mismatch');
   }
   return true;
 }
