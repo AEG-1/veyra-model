@@ -1251,7 +1251,11 @@ export function createVeyraBrowserShadowHost({
         || (sinceLogId !== null && (!hostNumberIsSafeInteger(sinceLogId) || sinceLogId < 0))
         || cursorLastLogId !== sourceLastLogId
         || !hostSetHas(RESPONSE_EVENT_CURSOR_STATUSES, cursorStatus)
-        || ownDataValue(responseCursor, 'assessed') !== true
+        || (sinceLogId === null
+          ? ownDataValue(responseCursor, 'assessed') !== false
+            || cursorStatus !== 'unassessed_no_since_log_id'
+          : ownDataValue(responseCursor, 'assessed') !== true
+            || cursorStatus === 'unassessed_no_since_log_id')
         || ownDataValue(ordering, 'ordinalField') !== 'responseOrdinal'
         || ownDataValue(ordering, 'ordinalBase') !== 0
         || ownDataValue(ordering, 'ordinalSource') !== 'new_logs_array_position'
