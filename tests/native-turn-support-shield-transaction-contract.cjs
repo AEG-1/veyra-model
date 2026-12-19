@@ -935,6 +935,101 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'later target-owned DoTs do not run after the unresolved Meteor receipt');
 }
 
+// Native Meteor must bind queued multiplier own-data before the resolver. A
+// Proxy [[Get]] that reports 3 during preflight and 30 at resolution cannot
+// replace the captured value on the no-active-shield-expiry path.
+{
+  const actor = makeActor('r573-meteor-multiplier-get-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  const target = effects.makeCombatant({
+    id: 'r573-meteor-multiplier-get-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 100000,
+    maxHP: 100000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, target, false);
+  const row = actor.meteorQueue[0];
+  let multiplierGetCalls = 0;
+  actor.meteorQueue[0] = new Proxy(row, {
+    get(inner, key, receiver) {
+      if (key === 'multiplier') {
+        multiplierGetCalls += 1;
+        return multiplierGetCalls === 1 ? 3 : 30;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const hpBefore = target.hp;
+  const result = prepare(actor, [actor, target]);
+  const meteorEvent = result.events.find(event =>
+    event.source === 'Meteor Sigil' && event.tag === 'delayed_explosion');
+  assert.ok(meteorEvent, 'the captured queued Meteor resolves as the delayed event');
+  assert.equal(multiplierGetCalls, 0,
+    'Native and Effects must never use queued multiplier [[Get]] after row preflight');
+  assert.equal(meteorEvent.input, 3600,
+    'the resolver must use the captured multiplier 3 rather than the Proxy [[Get]] value 30');
+  assert.equal(target.hp, hpBefore - 3600);
+  assert.equal(actor.meteorQueue.length, 0);
+  assert.equal(result.actionReady, true);
+}
+
+// A changed own-data multiplier descriptor between Native preflight and the
+// resolver is unresolved, non-actionable and leaves the queued row untouched.
+{
+  const actor = makeActor('r573-meteor-multiplier-descriptor-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  const target = effects.makeCombatant({
+    id: 'r573-meteor-multiplier-descriptor-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 100000,
+    maxHP: 100000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, target, false);
+  const row = actor.meteorQueue[0];
+  let multiplierDescriptorReads = 0;
+  actor.meteorQueue[0] = new Proxy(row, {
+    getOwnPropertyDescriptor(inner, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
+      if (key === 'multiplier') {
+        multiplierDescriptorReads += 1;
+        if (multiplierDescriptorReads >= 5 && descriptor) {
+          return { ...descriptor, value: 30 };
+        }
+      }
+      return descriptor;
+    }
+  });
+  const hpBefore = target.hp;
+  const result = prepare(actor, [actor, target]);
+  assert.ok(multiplierDescriptorReads >= 5,
+    'the adversarial descriptor changes only after Native has completed preflight');
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.actionReady, false);
+  assert.ok(result.events.some(event =>
+    event.status === 'unresolved_queue_row'
+      && event.errorCode === 'STRATEGY_METEOR_QUEUE_ROW_STATE_INVALID'
+      && event.field === 'multiplier'
+      && event.reason === 'read_set_changed'));
+  assert.equal(target.hp, hpBefore,
+    'a changed queued multiplier cannot cause delayed damage');
+  assert.equal(actor.meteorQueue.length, 1,
+    'a pre-drain row mismatch preserves the queued event for safe retry');
+}
+
 // Divine Barrier granted by a teammate has a recipient-relative two-owner-turn
  // clock. The first recipient start decrements only the layer; after that turn
  // is finalized, the second recipient start expires the residual aggregate.
