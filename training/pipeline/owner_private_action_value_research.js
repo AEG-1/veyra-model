@@ -147,10 +147,37 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
       'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID');
   }
   const pairedBaseline = researchRun.pairedPublicR455Baseline;
+  const oracleRows = researchRun.result.evaluation?.oracleRows;
+  const baselineSelection = pairedBaseline?.selection;
+  const resultBaselines = researchRun.result.evaluation?.decisionBaselines;
+  const resultBaseline = Array.isArray(resultBaselines)
+    ? resultBaselines.find(row => row?.policy?.id === R455_BASELINE_ID
+      && row.policy.version === R455_BASELINE_VERSION
+      && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256)
+    : null;
+  const resultBaselineSelection = resultBaseline?.selection;
+  const baselineIsComplete = Number.isSafeInteger(oracleRows) && oracleRows > 0
+    && pairedBaseline?.policy?.id === R455_BASELINE_ID
+    && pairedBaseline.policy.version === R455_BASELINE_VERSION
+    && pairedBaseline.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
+    && pairedBaseline.rootCount === oracleRows
+    && baselineSelection?.attemptCount === oracleRows
+    && baselineSelection.selectedCount === oracleRows
+    && baselineSelection.observedSynchronousOutcomeCount === oracleRows
+    && baselineSelection.outOfSetCount === 0
+    && baselineSelection.invalidSelectionCount === 0
+    && baselineSelection.asyncCount === 0
+    && baselineSelection.failureCount === 0
+    && resultBaseline?.rootCount === oracleRows
+    && resultBaselineSelection?.attemptCount === oracleRows
+    && resultBaselineSelection.selectedCount === oracleRows
+    && resultBaselineSelection.observedSynchronousOutcomeCount === oracleRows
+    && resultBaselineSelection.outOfSetCount === 0
+    && resultBaselineSelection.invalidSelectionCount === 0
+    && resultBaselineSelection.asyncCount === 0
+    && resultBaselineSelection.failureCount === 0;
   const resultBinding = researchRun.result.providerBindings?.actionFeatures;
-  if (!pairedBaseline || pairedBaseline.policy?.id !== R455_BASELINE_ID
-      || pairedBaseline.rootCount !== researchRun.result.evaluation?.oracleRows
-      || pairedBaseline.selection?.attemptCount !== researchRun.result.evaluation?.oracleRows
+  if (!baselineIsComplete
       || !resultBinding || resultBinding.id !== PROVIDER_ID
       || resultBinding.configSha256 !== PROVIDER_CONFIG_SHA256
       || resultBinding.implementationSha256
