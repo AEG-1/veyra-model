@@ -10277,7 +10277,9 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
     ['reviveShieldAmount', false, undefined]
   ];
   for (let index = 0; index < rootFields.length; index += 1) {
-    const [field, checkValue, expectedValue] = rootFields[index];
+    const field = rootFields[index][0];
+    const checkValue = rootFields[index][1];
+    const expectedValue = rootFields[index][2];
     root[field] = addRead(unit, field, rootDescriptors[field], field, expectedValue, checkValue);
   }
 
@@ -10285,7 +10287,8 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
     if (!layer) return;
     const rows = EFFECTS_OBJECT_CREATE(null);
     for (let index = 0; index < fields.length; index += 1) {
-      const [field, expectedValue] = fields[index];
+      const field = fields[index][0];
+      const expectedValue = fields[index][1];
       let descriptor;
       try {
         descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(layer, field);
