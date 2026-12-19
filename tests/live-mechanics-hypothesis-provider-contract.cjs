@@ -189,6 +189,70 @@ assert.deepEqual(expandedSet.hiddenStateSet.evidenceRefs, [
   assert.deepEqual(poisonedExpandedResult, expandedSet,
     'the multi-group, multi-patch, unmodeled-evidence materializer remains identical under iterator poisoning');
 }
+// A caller-owned source-row Proxy cannot replace the descriptor membership
+// check after reflection, nor make an accessor-backed log identity disappear
+// from the contiguous source batch.
+{
+  const savedHasOwnDescriptor = Object.getOwnPropertyDescriptor(
+    Object.prototype, 'hasOwnProperty'
+  );
+  const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const savedDefineProperty = Object.defineProperty;
+  let accessorCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  const sourceRow = {};
+  savedDefineProperty(sourceRow, 'logId', {
+    get() {
+      accessorCalls += 1;
+      return 41;
+    },
+    enumerable: true,
+    configurable: true
+  });
+  const hostileRow = new Proxy(sourceRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'logId') {
+        savedDefineProperty(Object.prototype, 'hasOwnProperty', {
+          ...savedHasOwnDescriptor,
+          value() {
+            poisonedHasOwnCalls += 1;
+            return true;
+          }
+        });
+      }
+      return savedGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result = 'not-run';
+  let thrown = null;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      eventEvidence: {
+        ...input.eventEvidence,
+        logRows: [hostileRow]
+      }
+    });
+  } catch (error) {
+    thrown = error;
+  } finally {
+    savedDefineProperty(Object.prototype, 'hasOwnProperty', savedHasOwnDescriptor);
+  }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'),
+    savedHasOwnDescriptor,
+    'the poisoned hasOwnProperty descriptor is restored exactly'
+  );
+  assert.equal(thrown, null,
+    'an unreadable source row is withheld rather than leaking an implementation error');
+  assert.equal(result, null,
+    'an accessor-backed source log identity invalidates the batch instead of being silently dropped');
+  assert.equal(accessorCalls, 0,
+    'the accessor-backed log identity is never invoked');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'the provider never dispatches through the Proxy-poisoned hasOwnProperty replacement');
+}
+
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);
@@ -1455,9 +1519,132 @@ const judgmentSealEvidence = {
     { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
+// Bound status-event source actors can be confirmed defeated at the current
+// response cursor. Keep death cleanup distinct from natural expiry and active
+// persistence, and only specialize a group when its complete event set has one
+// unique, verified-dead applier.
+{
+  const defeatedApplierRoster = structuredClone(input.currentRoster);
+  const defeatedApplier = defeatedApplierRoster.find(unit => unit.id === 'rogue-1');
+  defeatedApplier.alive = false;
+  defeatedApplier.hp = 0;
+  defeatedApplier.sourceFieldStates = {
+    alive: 'boolean_false',
+    hp: 'number_zero'
+  };
+
+  const cases = [
+    {
+      mechanic: 'Poison',
+      evidence: poisonEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-persists-after-applier-death'
+      ]
+    },
+    {
+      mechanic: 'Bleed',
+      evidence: bleedEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-1-stack-persists-after-applier-death',
+        'active-2-stack-persists-after-applier-death',
+        'active-3-stack-persists-after-applier-death'
+      ]
+    },
+    {
+      mechanic: 'Burn',
+      evidence: burnEvidence,
+      options: [
+        'inactive-or-cleared-after-applier-death',
+        'active-persists-after-applier-death',
+        'one-recipient-owner-turn-consumed-and-persists-after-applier-death',
+        'final-action-penalty-pending-after-applier-death',
+        'outgoing-penalty-cleansed-clock-persists-after-applier-death'
+      ]
+    }
+  ];
+
+  for (const entry of cases) {
+    const result = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: structuredClone(defeatedApplierRoster),
+      eventEvidence: entry.evidence
+    });
+    assert.equal(result.coverage.hypothesisGroupCount, 1,
+      entry.mechanic + ' keeps one lifecycle group for a unique defeated applier');
+    assert.deepEqual(result.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId),
+      entry.options,
+      entry.mechanic + ' distinguishes inactive/death-cleanup from active persistence after applier defeat');
+    assert.equal(result.hiddenStateSet.probabilitiesAssigned, false,
+      entry.mechanic + ' death alternatives remain unweighted');
+    assert.equal(result.coverage.mechanicCoverageComplete, false,
+      entry.mechanic + ' death alternatives do not promote source or lifecycle coverage');
+    assert.ok(result.coverage.unmodeledMechanics.some(row =>
+      row.mechanic === entry.mechanic
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'applier_death_cleanup_unresolved'),
+    entry.mechanic + ' retains the defeated-applier cleanup gap as unmodeled evidence');
+    assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
+      /defeated|defeat|applier/i,
+      entry.mechanic + ' scenario trace identifies the applier-death assumption');
+    assert.match(result.scenarios[0].hypothesisTrace[0].assumption,
+      /sole source applier|source applier.*defeated/i,
+      entry.mechanic + ' scenario assumption identifies its single defeated applier');
+  }
+  assert.equal(input.currentRoster.find(unit => unit.id === 'rogue-1').alive, true,
+    'defeated-applier status worlds must not mutate the source roster');
+
+  const incompleteDeathRoster = structuredClone(defeatedApplierRoster);
+  incompleteDeathRoster.find(unit => unit.id === 'rogue-1').sourceFieldStates = {
+    alive: 'boolean_false',
+    hp: 'number_positive'
+  };
+  const unverifiedDeath = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: incompleteDeathRoster,
+    eventEvidence: poisonEvidence
+  });
+  assert.deepEqual(unverifiedDeath.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId), [
+    'expired-before-decision-cursor',
+    'active-at-applied-duration'
+  ], 'contradictory applier life provenance must not create a death-cleanup interpretation');
+
+  const mixedApplierRoster = structuredClone(defeatedApplierRoster);
+  mixedApplierRoster.push({
+    id: 'rogue-2', side: 'enemy', position: 2, hp: 80, alive: true,
+    sourceFieldStates: { alive: 'boolean_true', hp: 'number_positive' }
+  });
+  const mixedEvidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+    logRows: [41, 42].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [
+      poisonObservation,
+      { ...poisonObservation, logId: 42, actor: { key: 'enemy:2', side: 'enemy' } }
+    ]
+  };
+  const mixedAppliers = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: mixedApplierRoster,
+    nativeIdToBattleKey: {
+      ...input.nativeIdToBattleKey,
+      'rogue-2': 'enemy:2'
+    },
+    eventEvidence: mixedEvidence
+  });
+  assert.deepEqual(mixedAppliers.scenarios.map(scenario => scenario.hypothesisTrace[0].optionId), [
+    'expired-before-decision-cursor',
+    'active-at-max-observed-application-duration'
+  ], 'mixed source actors must not be collapsed into one defeated-applier lifecycle rule');
+}
+
 // The maintained Effects/Engine owner-end transition consumes the fresh
 // skip latch during the caster's own action, leaving one active action for
-// the opposing response; the next caster owner-end expires the aura.
+// the opposing response; the next caster owner-end expires the aura;
 {
   const caster = effects.makeCombatant({
     id: 'taunt-engine-caster',
@@ -5314,6 +5501,77 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     .some(row => row.evidenceRefs.some(ref => ref ===
       'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
   'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+
+  // The token-candidate conversion builds two local arrays after consuming
+  // Native-issued source actions: the candidate identity bindings and the
+  // resulting per-candidate settlement options. A hostile page prototype
+  // setter must not silently discard either array's first new row.
+  const originalArrayZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
+  let inheritedSetterCalls = 0;
+  let setterGuardedTokenSet = null;
+  let setterGuardError = null;
+  let setterCallSamples = '';
+  const makeInheritedIndexSetter = index => function () {
+    inheritedSetterCalls += 1;
+    if (inheritedSetterCalls <= 8) {
+      setterCallSamples += '\n--- inherited Array.prototype[' + index + '] write ---\n'
+        + String(new Error().stack);
+    }
+  };
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      set: makeInheritedIndexSetter(0),
+      enumerable: false,
+      configurable: true
+    });
+    Object.defineProperty(Array.prototype, '1', {
+      set: makeInheritedIndexSetter(1),
+      enumerable: false,
+      configurable: true
+    });
+    setterGuardedTokenSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: tokenRoster,
+      currentLegalActions: tokenCandidates
+    });
+  } catch (error) {
+    setterGuardError = error;
+  } finally {
+    if (originalArrayZero) Object.defineProperty(Array.prototype, '0', originalArrayZero);
+    else delete Array.prototype[0];
+    if (originalArrayOne) Object.defineProperty(Array.prototype, '1', originalArrayOne);
+    else delete Array.prototype[1];
+  }
+  assert.equal(setterGuardError, null,
+    'Native token candidate materialization must complete while inherited numeric setters are installed; error='
+      + String(setterGuardError && setterGuardError.stack));
+  assert.equal(inheritedSetterCalls, 0,
+    'candidate bindings and settlement options must be published through captured own-data writes; samples='
+      + setterCallSamples);
+  assert.ok(setterGuardedTokenSet,
+    'the setter-guarded provider must return a complete token hypothesis set');
+  const setterGuardedPolicies = [];
+  for (const scenario of setterGuardedTokenSet.scenarios) {
+    for (const trace of scenario.hypothesisTrace) {
+      if (trace.engineAssumptions?.tokenTransitionPolicy) {
+        setterGuardedPolicies.push(trace.engineAssumptions.tokenTransitionPolicy);
+      }
+    }
+  }
+  const setterGuardedPolicySignatures = new Set(setterGuardedPolicies.map(signature));
+  assert.equal(setterGuardedTokenSet.coverage.generatedScenarioCount,
+    tokenSet.coverage.generatedScenarioCount,
+    'the inherited-setter guard must preserve the complete Frostfire × token world product');
+  assert.equal(setterGuardedPolicySignatures.size, 8,
+    'both current token candidates must retain all four distinct zero-gain settlement alternatives');
+  assert.deepEqual([...setterGuardedPolicySignatures].sort(), distinct.slice().sort(),
+    'the setter-guarded materializer must preserve the exact baseline policy alternatives');
+  assert.equal(setterGuardedPolicies.length, policyRows.length,
+    'canonical baseline worlds remain policy-free in both guarded and unguarded products');
+  assert.equal(new Set(setterGuardedPolicies.map(policy =>
+    policy.candidateExecutionIdentity)).size, 2,
+  'the inherited-setter guard must retain both exact Native action identities');
 }
  
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh clocks and defeated-applier cleanup remain unweighted; Judgment Seal source-death clocks remain unmodeled.');
