@@ -202,6 +202,12 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
 const policyOptions = {
   actionResolvers: {
     Heal({ state, action }) {
+      const binding = action.currentViewerSkillDescriptor;
+      assert.ok(binding, 'StrategicPolicy scoring must preserve the validated current-viewer descriptor binding');
+      assert.equal(
+        binding.descriptor.descriptorMetadata.rawDescriptor.cost, 5,
+        'the scorer clone must retain the exact raw same-response skill cost'
+      );
       const afterState = structuredClone(state);
       const target = afterState.find(unit => String(unit.id) === String(action.targetId));
       assert.ok(target);
