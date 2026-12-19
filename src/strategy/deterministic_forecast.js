@@ -5,7 +5,27 @@
 // strategic_policy.js; this module remains the single-action mechanics primitive.
 const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
-// Capture own-data reflection primitives before caller-owned source callbacks.
+// Capture own-data reflection and the downstream clone-graph intrinsics before
+// caller-owned source callbacks. A Proxy callback during optional defender
+// input inspection must not poison the subsequent roster clone and preview.
+const FORECAST_GLOBAL_OBJECT = Object;
+const FORECAST_GLOBAL_ARRAY = Array;
+const FORECAST_GLOBAL_MAP = Map;
+const FORECAST_GLOBAL_SET = Set;
+const FORECAST_GLOBAL_NUMBER = Number;
+const FORECAST_GLOBAL_REFLECT = Reflect;
+const FORECAST_GLOBAL_SYMBOL = Symbol;
+const FORECAST_GLOBAL_TYPE_ERROR = TypeError;
+const FORECAST_OBJECT_PROTOTYPE = Object.prototype;
+const FORECAST_ARRAY_PROTOTYPE = Array.prototype;
+const FORECAST_MAP_PROTOTYPE = Map.prototype;
+const FORECAST_SET_PROTOTYPE = Set.prototype;
+const FORECAST_SYMBOL_ITERATOR = Symbol.iterator;
+const FORECAST_ARRAY_IS_ARRAY = Array.isArray;
+const FORECAST_ARRAY_INCLUDES = Array.prototype.includes;
+const FORECAST_ARRAY_PUSH = Array.prototype.push;
+const FORECAST_OBJECT_KEYS = Object.keys;
+const FORECAST_OBJECT_HAS_OWN = Object.hasOwn;
 const FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const FORECAST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const FORECAST_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
@@ -59,11 +79,29 @@ const MECHANIC_STATE_TYPES = Object.freeze({
 });
 
 function assertForecastIntrinsicIntegrity() {
-  if (Object.getOwnPropertyDescriptor !== FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
-      || Object.getPrototypeOf !== FORECAST_OBJECT_GET_PROTOTYPE_OF
-      || Object.prototype.hasOwnProperty !== FORECAST_OBJECT_HAS_OWN_PROPERTY
-      || Reflect.apply !== FORECAST_REFLECT_APPLY
-      || Array.prototype.map !== FORECAST_ARRAY_MAP
+  if (Object !== FORECAST_GLOBAL_OBJECT
+      || Array !== FORECAST_GLOBAL_ARRAY
+      || Map !== FORECAST_GLOBAL_MAP
+      || Set !== FORECAST_GLOBAL_SET
+      || Number !== FORECAST_GLOBAL_NUMBER
+      || Reflect !== FORECAST_GLOBAL_REFLECT
+      || Symbol !== FORECAST_GLOBAL_SYMBOL
+      || TypeError !== FORECAST_GLOBAL_TYPE_ERROR
+      || FORECAST_GLOBAL_OBJECT.prototype !== FORECAST_OBJECT_PROTOTYPE
+      || FORECAST_GLOBAL_ARRAY.prototype !== FORECAST_ARRAY_PROTOTYPE
+      || FORECAST_GLOBAL_MAP.prototype !== FORECAST_MAP_PROTOTYPE
+      || FORECAST_GLOBAL_SET.prototype !== FORECAST_SET_PROTOTYPE
+      || FORECAST_GLOBAL_SYMBOL.iterator !== FORECAST_SYMBOL_ITERATOR
+      || FORECAST_GLOBAL_OBJECT.getOwnPropertyDescriptor !== FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+      || FORECAST_GLOBAL_OBJECT.getPrototypeOf !== FORECAST_OBJECT_GET_PROTOTYPE_OF
+      || FORECAST_OBJECT_PROTOTYPE.hasOwnProperty !== FORECAST_OBJECT_HAS_OWN_PROPERTY
+      || FORECAST_GLOBAL_OBJECT.keys !== FORECAST_OBJECT_KEYS
+      || FORECAST_GLOBAL_OBJECT.hasOwn !== FORECAST_OBJECT_HAS_OWN
+      || FORECAST_GLOBAL_REFLECT.apply !== FORECAST_REFLECT_APPLY
+      || FORECAST_GLOBAL_ARRAY.isArray !== FORECAST_ARRAY_IS_ARRAY
+      || FORECAST_ARRAY_PROTOTYPE.includes !== FORECAST_ARRAY_INCLUDES
+      || FORECAST_ARRAY_PROTOTYPE.push !== FORECAST_ARRAY_PUSH
+      || FORECAST_ARRAY_PROTOTYPE.map !== FORECAST_ARRAY_MAP
       || Array.prototype.filter !== FORECAST_ARRAY_FILTER
       || Array.prototype.forEach !== FORECAST_ARRAY_FOR_EACH
       || Array.prototype[Symbol.iterator] !== FORECAST_ARRAY_ITERATOR
@@ -73,8 +111,10 @@ function assertForecastIntrinsicIntegrity() {
       || Map.prototype[Symbol.iterator] !== FORECAST_MAP_ITERATOR
       || Set.prototype.add !== FORECAST_SET_ADD
       || Set.prototype.has !== FORECAST_SET_HAS
-      || Number.isFinite !== FORECAST_NUMBER_IS_FINITE) {
-    const error = new TypeError('Deterministic forecast caller mutated captured runtime intrinsics');
+      || FORECAST_GLOBAL_NUMBER.isFinite !== FORECAST_NUMBER_IS_FINITE) {
+    const error = new FORECAST_GLOBAL_TYPE_ERROR(
+      'Deterministic forecast caller mutated captured runtime intrinsics'
+    );
     error.code = 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED';
     throw error;
   }
@@ -102,7 +142,7 @@ function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
   assertForecastIntrinsicIntegrity();
   try {
     descriptor = FORECAST_REFLECT_APPLY(
-      FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [defender, field]
+      FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [defender, field]
     );
   } catch (reflectionError) {
     assertForecastIntrinsicIntegrity();
@@ -116,7 +156,7 @@ function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
     let prototype;
     try {
       prototype = FORECAST_REFLECT_APPLY(
-        FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [defender]
+        FORECAST_OBJECT_GET_PROTOTYPE_OF, FORECAST_GLOBAL_OBJECT, [defender]
       );
     } catch (reflectionError) {
       assertForecastIntrinsicIntegrity();
@@ -130,7 +170,7 @@ function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
       let inherited;
       try {
         inherited = FORECAST_REFLECT_APPLY(
-          FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [prototype, field]
+          FORECAST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, FORECAST_GLOBAL_OBJECT, [prototype, field]
         );
       } catch (reflectionError) {
         assertForecastIntrinsicIntegrity();
@@ -141,7 +181,7 @@ function readOptionalDefenderNumber(defender, field, { min, max } = {}) {
       if (inherited !== undefined) defenderOptionalInputFailure(field, 'inherited_value');
       try {
         prototype = FORECAST_REFLECT_APPLY(
-          FORECAST_OBJECT_GET_PROTOTYPE_OF, Object, [prototype]
+          FORECAST_OBJECT_GET_PROTOTYPE_OF, FORECAST_GLOBAL_OBJECT, [prototype]
         );
       } catch (reflectionError) {
         assertForecastIntrinsicIntegrity();
