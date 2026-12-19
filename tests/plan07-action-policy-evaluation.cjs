@@ -3859,6 +3859,48 @@ try {
   assert.equal(PolicyRuntime.getCompactPolicyInfo().id, PolicyRuntime.model.policyVersion,
     'the public R455 descriptor remains the default; private research is opt-in only');
   assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66);
+
+  // This synthetic fixture verifies only the versioned chooser contract;
+  // it is not used as evidence of training lift. The maintained R369 runner
+  // below accepts Engine-generated counterfactual rows for all model claims.
+  const privateResearchTrainingRows = Array.from({ length: 5 }, (_, index) => {
+    const row = makeRow('private-research-contract-' + index, { complete: true });
+    for (const action of row.actions) {
+      const features = Object.fromEntries(
+        PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.map(name => [name, 0])
+      );
+      features.actorPrivateR244_attackCoreKnown =
+        action.actionId === 'high-utility-action' ? 1 : 0;
+      action.features = features;
+    }
+    return row;
+  });
+  const privateResearchTestModel = Learning.trainActionValueModel({
+    rows: privateResearchTrainingRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    lambda: 1,
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'complete_catalog_only'
+  });
+  assert.deepEqual(privateResearchTestModel.featureNames.slice().sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  const privateResearchChooser = PolicyRuntime.createOwnerPrivateActionValueResearchChooser({
+    schema: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
+    featureSchema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    providerBinding: {
+      id: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+      configSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+      implementationSha256: 'a'.repeat(64)
+    },
+    model: privateResearchTestModel
+  });
+  assert.equal(typeof privateResearchChooser, 'function',
+    'a schema-bound private model can construct its separate opt-in chooser');
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
+    'constructing a private chooser does not replace or widen the public R455 model');
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
   assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
   assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
