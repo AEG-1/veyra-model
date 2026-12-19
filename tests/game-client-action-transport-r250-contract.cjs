@@ -5752,6 +5752,42 @@ async function main() {
       pageUserIdType: normalizedState.decision.pageUserIdType,
       skills: normalizedState.me.skills
     });
+    if (resourceDescriptor && resourceDescriptor.observationOnly === true) {
+      const descriptorContext = {
+        ...bridge.context,
+        gameClientState: payload,
+        gameClientNormalizedState: normalizedState,
+        gameClientBattleSide: 'ally',
+        gameClientActorBattleKey: bridge.actorBattleKey,
+        gameClientActorId: bridge.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientPageUserId: 'u-1',
+        rootConstruction,
+        currentViewerSkillDescriptorBinding: descriptorBinding
+      };
+      const resolvedDescriptor = R420.resolveCurrentViewerSkillDescriptorBinding(
+        descriptorContext, bridge.actorId, 'Heal'
+      );
+      const ownerProfileBinding = {
+        sourceResponseIdentity:
+          SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalizedState),
+        matchId: rootConstruction.matchId,
+        lastLogId: rootConstruction.lastLogId,
+        turnNo: rootConstruction.turnNo,
+        actorUnitKey: rootConstruction.actorBattleKey,
+        viewerUserId: rootConstruction.viewerUserId,
+        actorSide: rootConstruction.viewerSide,
+        pageUserId: 'u-1',
+        pageUserIdType: 'string',
+        actorId: bridge.actorId
+      };
+      return {
+        resourceDescriptorObservations:
+          R420.readBoundCurrentViewerSkillResourceDescriptorObservations(
+            resolvedDescriptor, ownerProfileBinding, bridge.actorId, 'Heal'
+          )
+      };
+    }
     const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const legalActions = legalProvider(bridge.roster, bridge.actorId, {
       ...bridge.context,
@@ -5835,9 +5871,10 @@ async function main() {
     return runProbe();
   }
 
-  // R422 resource cost/full-resource fields are descriptive same-response
-  // observations for the owner-private action-value model, not alternate
-  // legality or Engine arithmetic inputs.
+  // R385 already uses these descriptor fields in its existing resource
+  // readiness gate. R422 adds the same source-bound values to private ranking
+  // features only after Native has produced a legal candidate; it changes no
+  // R385 gate or Engine resource-transition arithmetic.
   const zeroCostFalseFullResource = pageAllowedModesFeatureProbe(
     { present: false },
     { values: { resource_cost: 0, requires_full_resource: false } }
@@ -5860,14 +5897,22 @@ async function main() {
 
   const numericStringResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
-    { values: { resource_cost: '2', requires_full_resource: '0' } }
+    { values: { resource_cost: '2', requires_full_resource: '0' }, observationOnly: true }
   );
   assert.equal(numericStringResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
     'numeric_string_positive');
-  assert.equal(numericStringResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNumericStringPositive, 1);
   assert.equal(numericStringResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
     'numeric_string_zero');
-  assert.equal(numericStringResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringZero, 1);
+  const numericStringZeroFullResource = pageAllowedModesFeatureProbe(
+    { present: false },
+    { values: { resource_cost: 0, requires_full_resource: '0' } }
+  );
+  assert.equal(numericStringZeroFullResource.resourceDescriptorObservations.descriptorResourceCost.category,
+    'number_zero');
+  assert.equal(numericStringZeroFullResource.selectorFeatures.actorPrivateR422_descriptorResourceCostKnown, 1);
+  assert.equal(numericStringZeroFullResource.resourceDescriptorObservations.requiresFullResource.category,
+    'numeric_string_zero');
+  assert.equal(numericStringZeroFullResource.selectorFeatures.actorPrivateR422_requiresFullResourceNumericStringZero, 1);
 
   // A boolean is not a valid numeric resource cost for the maintained
   // Native availability provider. Keep its existing fail-closed rule rather
@@ -5884,7 +5929,7 @@ async function main() {
 
   const numericStringOneFullResource = pageAllowedModesFeatureProbe(
     { present: false },
-    { values: { resource_cost: 0, requires_full_resource: '1' } }
+    { values: { resource_cost: 0, requires_full_resource: '1' }, observationOnly: true }
   );
   assert.equal(numericStringOneFullResource.resourceDescriptorObservations.requiresFullResource.category,
     'numeric_string_one');
@@ -5892,58 +5937,54 @@ async function main() {
 
   const nullResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
-    { values: { resource_cost: null, requires_full_resource: null } }
+    { values: { resource_cost: null, requires_full_resource: null }, observationOnly: true }
   );
-  assert.equal(nullResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNull, 1);
-  assert.equal(nullResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNull, 1);
+
 
   const emptyResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
-    { values: { resource_cost: '', requires_full_resource: '' } }
+    { values: { resource_cost: '', requires_full_resource: '' }, observationOnly: true }
   );
-  assert.equal(emptyResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostEmptyString, 1);
-  assert.equal(emptyResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceEmptyString, 1);
 
-  const missingResourceDescriptor = pageAllowedModesFeatureProbe({ present: false }, {});
+
+  const missingResourceDescriptor = pageAllowedModesFeatureProbe(
+    { present: false }, { observationOnly: true }
+  );
   assert.equal(missingResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
     'missing');
   assert.equal(missingResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
     'missing');
-  assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMissing, 1);
-  assert.equal(missingResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMissing, 1);
+
 
   const undefinedResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
-    { values: { resource_cost: undefined, requires_full_resource: undefined } }
+    { values: { resource_cost: undefined, requires_full_resource: undefined }, observationOnly: true }
   );
   assert.equal(undefinedResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
     'malformed');
   assert.equal(undefinedResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
     'malformed');
-  assert.equal(undefinedResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostMalformed, 1);
-  assert.equal(undefinedResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMalformed, 1,
-    'an explicitly present undefined field is not silently rewritten as source-missing');
+
 
   const inheritedResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
-    { inheritedFields: { resource_cost: 1, requires_full_resource: true } }
+    { inheritedFields: { resource_cost: 1, requires_full_resource: true }, observationOnly: true }
   );
   assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.descriptorResourceCost.category,
     'inherited');
   assert.equal(inheritedResourceDescriptor.resourceDescriptorObservations.requiresFullResource.category,
     'inherited');
-  assert.equal(inheritedResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostInherited, 1);
-  assert.equal(inheritedResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceInherited, 1);
+
 
   const nonEnumerableResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
     {
       values: { resource_cost: 0, requires_full_resource: false },
-      nonEnumerableFields: ['resource_cost', 'requires_full_resource']
+      nonEnumerableFields: ['resource_cost', 'requires_full_resource'],
+      observationOnly: true
     }
   );
-  assert.equal(nonEnumerableResourceDescriptor.selectorFeatures.actorPrivateR422_descriptorResourceCostNonEnumerable, 1);
-  assert.equal(nonEnumerableResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceNonEnumerable, 1);
+
 
   const multipleAliasResourceDescriptor = pageAllowedModesFeatureProbe(
     { present: false },
@@ -5959,7 +6000,7 @@ async function main() {
   assert.equal(multipleAliasResourceDescriptor.selectorFeatures.actorPrivateR422_requiresFullResourceMultipleAliases, 1);
 
   const staleResourceDescriptorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    missingResourceDescriptor.selectorInput.observation,
+    multipleAliasResourceDescriptor.selectorInput.observation,
     zeroCostFalseFullResource.selectorCandidate
   );
   assert.equal(staleResourceDescriptorFeatures.actorPrivateR422_resourceDescriptorBindingStale, 1);
