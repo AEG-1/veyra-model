@@ -683,6 +683,105 @@ assert.deepEqual(
 assert.equal(reusedReadinessRankings.liveSubmissionAuthorized, false);
 assert.equal(reusedReadinessRankings.probabilitiesAssigned, false);
 
+assert.equal(typeof ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses, 'function');
+
+// The readiness policy takes the intersection of all five unweighted
+// interpretations. A candidate blocked by any interpretation is excluded;
+// a remaining uniquely best Native candidate can still be selected.
+const intersectionSelection =
+  ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(reusedReadinessAnalysis);
+assert.equal(intersectionSelection.schema,
+  'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1');
+assert.equal(intersectionSelection.status, 'selected_robust_candidate');
+assert.equal(intersectionSelection.commonCandidateCount, 1);
+assert.equal(intersectionSelection.excludedCandidateCount, 1);
+assert.equal(intersectionSelection.probabilitiesAssigned, false);
+assert.equal(intersectionSelection.liveSubmissionAuthorized, false);
+
+// Candidate intersection bookkeeping must remain correct if a page-controlled
+// descriptor trap installs an inherited numeric setter before policy output.
+const originalArrayIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+let readinessArrayIndexSetterCalls = 0;
+let poisonedArrayReadinessSelection;
+try {
+  Object.defineProperty(Array.prototype, '0', {
+    configurable: true,
+    set() { readinessArrayIndexSetterCalls += 1; }
+  });
+  poisonedArrayReadinessSelection =
+    ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(reusedReadinessAnalysis);
+} finally {
+  if (originalArrayIndexZero) {
+    Object.defineProperty(Array.prototype, '0', originalArrayIndexZero);
+  } else {
+    delete Array.prototype[0];
+  }
+}
+assert.equal(readinessArrayIndexSetterCalls, 0,
+  'readiness intersection and published profile IDs must define own array slots');
+assert.equal(poisonedArrayReadinessSelection.status, 'selected_robust_candidate');
+assert.equal(poisonedArrayReadinessSelection.candidateHandle, intersectionSelection.candidateHandle);
+
+const intersectionCandidate = rankingResult.baselineAnalysis.ranking.rankedCandidates.find(row =>
+  row.candidateHandle === intersectionSelection.candidateHandle);
+assert.ok(intersectionCandidate);
+assert.equal(intersectionSelection.executionKey,
+  LiveHypothesis.candidateExecutionIdentity(rankedRecipientOne),
+  'the robust choice resolves to the exact first Native action, not a synthesized descriptor action');
+
+// A complete descriptor with an explicitly positive cooldown has no candidate
+// in the all-interpretations intersection. The policy withholds rather than
+// silently falling back to the descriptor-ignored action.
+const positiveCooldownSelection =
+  ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(cooldownResult);
+assert.equal(positiveCooldownSelection.status,
+  'withheld_no_candidate_common_to_all_interpretations');
+assert.equal(positiveCooldownSelection.candidateHandle, null);
+assert.equal(positiveCooldownSelection.liveSubmissionAuthorized, false);
+
+// Two equally scored candidates that both survive every interpretation are
+// still ambiguous; no array order is used as a strategic tie-break.
+const rankedRecipientTwoReady = {
+  ...descriptorAction({
+    cooldownRemaining: 0,
+    cooldownSourceState: 'number_zero',
+    chargesRemaining: 2,
+    chargesSourceState: 'number_positive',
+    available: true,
+    availableSourceState: 'boolean_true'
+  }),
+  actionId: 'readiness-heal-recipient-two-ready',
+  targetId: 'recipient-2'
+};
+const tiedReadyRanking = Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings({
+  hypothesisSet: tieHypothesisSet,
+  actorId: 'actor',
+  legalActions: [rankedRecipientOne, rankedRecipientTwoReady],
+  candidateSetProvider: () => ({
+    legalActions: [rankedRecipientOne, rankedRecipientTwoReady],
+    complete: true
+  }),
+  policyOptions
+});
+const tiedReadyAnalysis =
+  ConsumerModule.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(
+    tiedReadyRanking.baselineAnalysis);
+const tiedReadySelection =
+  ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(tiedReadyAnalysis);
+assert.equal(tiedReadySelection.status, 'withheld_robust_candidate_tie');
+assert.equal(tiedReadySelection.commonCandidateCount, 2);
+assert.equal(tiedReadySelection.candidateHandle, null);
+assert.equal(tiedReadySelection.liveSubmissionAuthorized, false);
+
+// Unknown readiness stays diagnostic. It is neither promoted to ready nor
+// turned into a synthetic block that would discard a Native candidate.
+const incompleteReadinessSelection =
+  ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(noKnownBlockResult);
+assert.equal(incompleteReadinessSelection.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(incompleteReadinessSelection.candidateHandle, null);
+assert.equal(incompleteReadinessSelection.probabilitiesAssigned, false);
+
+
 // Readiness order is score-sorted, but each displayed ordinal must continue
 // to address the original current-response candidate array, not the sorted
 // row position. This catches an easy-to-miss identity swap when scores differ.
