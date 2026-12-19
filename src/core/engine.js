@@ -1408,7 +1408,8 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
     // validates the participant identity/ledger before the detached record is
     // handed to Effects. A row Proxy can poison same-realm intrinsics here;
     // snapshotAttackCombatantFields checks the captured baseline immediately.
-    snapshotAttackCombatantFields(participant, ['id', 'aegisProtections']);
+    const aegisBoundarySnapshot =
+      snapshotAttackCombatantFields(participant, ['id', 'aegisProtections']);
     let participantPrototype;
     try { participantPrototype = ENGINE_OBJECT_GET_PROTOTYPE_OF(participant); }
     catch (_reflectionError) {
@@ -1443,7 +1444,12 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
       const key = keys[keyIndex];
       let descriptor;
       try {
-        descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+        // Reuse the already detached, validated identity and Aegis ledger.
+        // Re-reading the caller ledger here would reopen its Proxy descriptor
+        // callbacks after the Engine's own-data boundary had completed.
+        descriptor = key === 'id' || key === 'aegisProtections'
+          ? ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(aegisBoundarySnapshot, key)
+          : ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
       } catch (_reflectionError) {
         attackCombatantSnapshotFailure(
           'combatant[' + index + ']', 'reflection_failure', unitId
