@@ -129,6 +129,7 @@ function preflightOwnerShieldLedger(actor) {
     }
     fail('NATIVE_TURN_STATUS_STATE_INVALID', actorLabel + ' has invalid canonical shield ledger state', {
       actorId, field: error.field || 'shieldLedger',
+      reason: typeof error.reason === 'string' ? error.reason : null,
       causeCode: error.code || null
     });
   }
