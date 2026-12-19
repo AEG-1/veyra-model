@@ -537,7 +537,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     const invalidState = structuredClone(scenarios[0].initialState);
     const invalidTarget = invalidState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
     invalidTarget.debuffCount = invalid;
-    assert.throws(() => runner.validateActionSet(invalidState, ROOT_ID, rootProvided),
+    assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: invalidState }, 0),
       /debuffCount must be an own enumerable nonnegative safe integer/);
   }
   {
@@ -545,7 +545,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     const inheritedTarget = inheritedState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
     delete inheritedTarget.debuffCount;
     Object.setPrototypeOf(inheritedTarget, { debuffCount: 3 });
-    assert.throws(() => runner.validateActionSet(inheritedState, ROOT_ID, rootProvided),
+    assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: inheritedState }, 0),
       /debuffCount cannot be inherited/);
   }
   {
@@ -557,7 +557,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       enumerable: true,
       get() { getterCalls += 1; return 3; }
     });
-    assert.throws(() => runner.validateActionSet(accessorState, ROOT_ID, rootProvided),
+    assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: accessorState }, 0),
       /debuffCount must be an own enumerable nonnegative safe integer/);
     assert.equal(getterCalls, 0);
   }
@@ -570,7 +570,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       configurable: true,
       writable: true
     });
-    assert.throws(() => runner.validateActionSet(nonEnumerableState, ROOT_ID, rootProvided),
+    assert.throws(() => runner.validateScenario({ ...scenarios[0], initialState: nonEnumerableState }, 0),
       /debuffCount must be an own enumerable nonnegative safe integer/);
   }
   assert.equal(rootCandidates.length, 1);
