@@ -175,11 +175,16 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
   delete absent.initialState[0].petDefenseRaw;
   assert.doesNotThrow(() => Runner.validateScenario(absent, 0),
     'raw pet defense is optional for the initial counterfactual roster');
+  assert.equal(Object.hasOwn(absent.initialState[0], 'petDefenseRaw'), false,
+    'validation must preserve genuine absence rather than filling in zero');
 
   const explicitZero = structuredClone(baseScenario);
   explicitZero.initialState[0].petDefenseRaw = 0;
   assert.doesNotThrow(() => Runner.validateScenario(explicitZero, 0),
     'an explicit own-data zero remains distinct from absence');
+  assert.equal(Object.hasOwn(explicitZero.initialState[0], 'petDefenseRaw'), true);
+  assert.equal(explicitZero.initialState[0].petDefenseRaw, 0,
+    'validation must preserve an explicit zero as an own data value');
 
   let getterCalls = 0;
   const accessor = structuredClone(baseScenario);
@@ -196,6 +201,14 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
     'an accessor-backed optional raw pet-defense field is rejected');
   assert.equal(getterCalls, 0,
     'optional raw pet-defense validation never invokes a caller getter');
+
+  const nonEnumerable = structuredClone(baseScenario);
+  Object.defineProperty(nonEnumerable.initialState[0], 'petDefenseRaw', {
+    value: 0, enumerable: false, configurable: true
+  });
+  assert.throws(() => Runner.validateScenario(nonEnumerable, 0),
+    /petDefenseRaw must be an own enumerable data property/,
+    'non-enumerable raw pet-defense values are not source-owned state');
 
   const inherited = structuredClone(baseScenario);
   const inheritedUnit = inherited.initialState[0];
