@@ -45,23 +45,50 @@ const R824_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const R824_MAP_CONSTRUCTOR = Map;
 const R824_MAP_PROTOTYPE = Map.prototype;
 
-function captureR824IntrinsicSurface(target) {
-  const keys = R824_REFLECT_OWN_KEYS(target);
-  const descriptors = new R824_ARRAY_CONSTRUCTOR(keys.length);
-  for (let index = 0; index < keys.length; index += 1) {
-    R824_OBJECT_DEFINE_PROPERTY(descriptors, index, {
-      value: R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
+function r824IsCanonicalArrayIndexKey(key) {
+  if (typeof key !== 'string' || key.length === 0) return false;
+  if (key === '0') return true;
+  if (key.length > 10 || key[0] < '1' || key[0] > '9') return false;
+  for (let index = 1; index < key.length; index += 1) {
+    if (key[index] < '0' || key[index] > '9') return false;
+  }
+  // Array index properties end at 2^32 - 2; 2^32 - 1 is not an array index.
+  return key.length < 10 || key <= '4294967294';
+}
+
+function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false) {
+  const observedKeys = R824_REFLECT_OWN_KEYS(target);
+  let keyCount = 0;
+  for (let index = 0; index < observedKeys.length; index += 1) {
+    if (!ignoreArrayIndexProperties || !r824IsCanonicalArrayIndexKey(observedKeys[index])) {
+      keyCount += 1;
+    }
+  }
+  const keys = new R824_ARRAY_CONSTRUCTOR(keyCount);
+  const descriptors = new R824_ARRAY_CONSTRUCTOR(keyCount);
+  let snapshotIndex = 0;
+  for (let index = 0; index < observedKeys.length; index += 1) {
+    const key = observedKeys[index];
+    if (ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)) continue;
+    R824_OBJECT_DEFINE_PROPERTY(keys, snapshotIndex, {
+      value: key, enumerable: true, configurable: true, writable: true
+    });
+    R824_OBJECT_DEFINE_PROPERTY(descriptors, snapshotIndex, {
+      value: R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, key),
       enumerable: true, configurable: true, writable: true
     });
+    snapshotIndex += 1;
   }
-  return { target, keys, descriptors };
+  return { target, keys, descriptors, ignoreArrayIndexProperties };
 }
 
 // Array/Map prototype methods are used after caller-owned target-mark Proxy
-// callbacks during roster ownership validation. Snapshot their complete own
-// descriptor surfaces, including Symbol.iterator and Map#get, before input is
-// inspected so a Proxy cannot replace an unguarded continuation operation.
-const R824_ARRAY_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_ARRAY_PROTOTYPE);
+// callbacks during roster ownership validation. Snapshot their callable and
+// iterator descriptor surfaces before input is inspected. Numeric properties
+// on Array.prototype are deliberately excluded: the supported publisher uses
+// captured Object.defineProperty for every slot, so inherited numeric setters
+// are inert and are independently covered by the own-slot publication test.
+const R824_ARRAY_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_ARRAY_PROTOTYPE, true);
 const R824_MAP_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_MAP_PROTOTYPE);
 const R824_MAP_GLOBAL_DESCRIPTOR =
   R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(R824_GLOBAL_THIS, 'Map');
@@ -1381,15 +1408,17 @@ function r824SameOwnPropertyDescriptor(current, expected) {
 }
 
 function r824IntrinsicSurfaceIntact(snapshot) {
-  const keys = R824_REFLECT_OWN_KEYS(snapshot.target);
-  if (keys.length !== snapshot.keys.length) return false;
-  for (let index = 0; index < snapshot.keys.length; index += 1) {
-    const key = snapshot.keys[index];
-    if (keys[index] !== key) return false;
+  const observedKeys = R824_REFLECT_OWN_KEYS(snapshot.target);
+  let snapshotIndex = 0;
+  for (let index = 0; index < observedKeys.length; index += 1) {
+    const key = observedKeys[index];
+    if (snapshot.ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)) continue;
+    if (snapshotIndex >= snapshot.keys.length || key !== snapshot.keys[snapshotIndex]) return false;
     const descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
-    if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.descriptors[index])) return false;
+    if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.descriptors[snapshotIndex])) return false;
+    snapshotIndex += 1;
   }
-  return true;
+  return snapshotIndex === snapshot.keys.length;
 }
 
 function r824ValidationIntrinsicsIntact() {
