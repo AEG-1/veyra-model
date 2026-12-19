@@ -1387,6 +1387,27 @@ async function main() {
   let diagnosticOnResult=null;
   const diagnosticKillSwitch = createTestKillSwitch();
   let ownedLegalProviderCalls=0;
+  const readinessUnboundFixture = {
+    schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+    status:'stable_across_enumerated_readiness_interpretations',
+    source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+    authority:'observational_only_not_legality',
+    observationCoverage:{
+      complete:true,totalCandidateCount:1,boundCandidateCount:1,
+      fullyObservedCandidateCount:1,unknownFields:[]
+    },
+    readinessRankings:[{
+      id:'descriptor_ignored',status:'unique_best_under_interpretation',
+      candidateCount:1,candidateRankings:[
+        {candidateHandle:'candidate:0',candidateIndex:0,rank:1,worstCaseScore:0.5}
+      ]
+    }],
+    recommendation:{
+      status:'stable_across_enumerated_readiness_interpretations',
+      candidateHandle:'candidate:0',liveSubmissionAuthorized:false
+    },
+    probabilitiesAssigned:false,liveSubmissionAuthorized:false
+  };
   const diagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
     production:{submissionEnabled:false,modelAccepted:false},
@@ -1871,7 +1892,8 @@ async function main() {
           candidateHandle:'candidate:0',status:'ranked',
           scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
         }]
-      }
+      },
+      liveCurrentViewerReadinessRankings:readinessUnboundFixture
     },
     submission:{status:'disabled',requestSent:false}
   });
@@ -1912,7 +1934,8 @@ async function main() {
           candidateHandle:'candidate:0',status:'ranked',
           scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
         }]
-      }
+      },
+      liveCurrentViewerReadinessRankings:readinessUnboundFixture
     },
     submission:{status:'disabled',requestSent:false}
   });
