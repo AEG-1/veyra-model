@@ -3623,6 +3623,123 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'the declared-gain world uses the exact candidate amount and caps it at the observed Native maximum');
   assert.equal(survivingDeclaredGain.overflow, 3);
 
+  // A scenario token policy belongs to the single root candidate it describes.
+  // The same actor may choose the same skill again in a later reply; that
+  // continuation must use its own canonical transition, not inherit the root's
+  // after-action phase or refund/free-proc alternative.
+  {
+    const continuationResolverBalances = [];
+    const continuationDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          continuationResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[1]
+    });
+    assert.deepEqual(continuationResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost * 2
+    ],
+    'the root uses its after-action hypothesis, but a repeated continuation action uses the canonical before-action debit');
+    assert.equal(continuationDecision.rankedActions[0].search.status, 'deterministic_reply_search');
+    assert.equal(continuationDecision.rankedActions[0].search.nodes, 1,
+      'the exact same candidate is evaluated once as a later reply under its own canonical transition');
+
+    const scheduledResolverBalances = [];
+    const scheduledDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          scheduledResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      maxPlies: 2,
+      turnProvider() {
+        return { actorId: tokenActor.id, legalActions: [tokenAction] };
+      },
+      advanceState(roster) {
+        return { afterState: roster, events: [] };
+      },
+      hypothesisScenario: trustedTokenScenarios[1]
+    });
+    assert.deepEqual(scheduledResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost * 2
+    ],
+    'scheduled continuations also apply only their own canonical token transition after a root-only hypothesis');
+    assert.equal(scheduledDecision.rankedActions[0].search.status,
+      'deterministic_minimax_with_caller_scheduler');
+    assert.equal(scheduledDecision.rankedActions[0].search.nodes, 1,
+      'the scheduled continuation resolves once under its canonical transition');
+
+    const freeProcResolverBalances = [];
+    const freeProcDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          freeProcResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[2]
+    });
+    assert.deepEqual(freeProcResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost
+    ],
+    'a root-only free-proc alternative must not waive the repeated continuation action cost');
+    assert.equal(freeProcDecision.rankedActions[0].search.nodes, 1);
+
+    const refundResolverBalances = [];
+    const refundDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          refundResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id, tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[4]
+    });
+    assert.deepEqual(refundResolverBalances, [
+      tokenActor.tokens - tokenSkill.cost,
+      tokenActor.tokens - tokenSkill.cost,
+      tokenActor.tokensMax - tokenSkill.cost
+    ],
+    'later actions use their own declared +10 gain, capped at tokensMax, rather than reusing the root refund alternative');
+    assert.equal(refundDecision.rankedActions[0].search.status, 'deterministic_reply_search');
+    assert.equal(refundDecision.rankedActions[0].search.nodes, 2,
+      'both repeated continuation actions settle canonically after the one root refund alternative');
+  }
+
   const unaffordableBaseline = structuredClone(tokenBaseline);
   unaffordableBaseline.find(unit => unit.id === tokenActor.id).tokens = tokenSkill.cost - 1;
   let unaffordableResolverCalls = 0;
