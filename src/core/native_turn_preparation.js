@@ -2038,7 +2038,7 @@ function createNativeTurnLifecycle({
       blackSkyRainQueueSnapshot = effects.inspectBlackSkyRainQueue(actor);
     } catch (error) {
       const field = error && error.field || 'blackSkyRainQueue';
-      const code = /\\.damage$|\\.poisonedMultiplier$/.test(field)
+      const code = /\.damage$|\.poisonedMultiplier$/.test(field)
         ? 'NATIVE_TURN_BLACK_SKY_INPUT_INVALID' : 'NATIVE_TURN_STATUS_STATE_INVALID';
       fail(code, actor.id + '.blackSkyRainQueue failed its own-data snapshot', {
         actorId: String(actor.id), field,
