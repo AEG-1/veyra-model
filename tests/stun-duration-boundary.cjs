@@ -622,8 +622,9 @@ for (const [name, overrides, expectedCode] of [
     'the transaction destination array must publish each entry as an own data slot');
   assert.equal(applied.activated, true);
   assert.equal(applied.recipientId, rawRecipient.id);
-  assert.equal(rawRecipient.shield, 12000);
-  assert.equal(rawRecipient.oathShieldLayer.remaining, 12000);
+  assert.equal(rawRecipient.shield, 120,
+    'the owner-safe transaction retains the 12% grant for a 1,000 HP recipient');
+  assert.equal(rawRecipient.oathShieldLayer.remaining, 120);
   assert.equal(owner.oathShieldCooldown, 3);
 }
 
