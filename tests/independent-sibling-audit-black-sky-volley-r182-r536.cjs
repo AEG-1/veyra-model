@@ -400,6 +400,11 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
  assert.equal(failure.reason,'read_set_changed_after_preflight');
  assert.equal(failure.field,'hp');
+ assert.deepEqual(
+  failure.blackSkyRainTargetReadSetConflicts.map(conflict=>conflict.field),
+  ['hp','shield'],
+  'the abort receipt must capture every descriptor changed on the affected sibling'
+ );
  assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstBefore.hp,
   'the first target HP write is rolled back after the sibling drift');
  assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive);
