@@ -11,6 +11,7 @@ const MATH_MIN = Math.min;
 const MATH_MAX = Math.max;
 const MATH_FLOOR = Math.floor;
 const FINITE_MATH_IS_FINITE = Number.isFinite;
+const OBJECT_ENTRIES = Object.entries;
 const clamp = (x, lo, hi) => MATH_MAX(lo, MATH_MIN(hi, x));
 const jsRound = x => MATH_FLOOR(x + 0.5);
 const n0 = x => x == null ? 0 : x;
@@ -222,9 +223,15 @@ function resolveCrit(baseDamage, triggered, multiplier) {
 }
 
 function assertFiniteTree(o, path = 'root') {
-  for (const [k, v] of Object.entries(o)) {
-    if (typeof v === 'number' && !FINITE_MATH_IS_FINITE(v)) throw new TypeError(`Non-finite value at ${path}.${k}`);
-    if (v && typeof v === 'object') assertFiniteTree(v, `${path}.${k}`);
+  const entries = OBJECT_ENTRIES(o);
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const key = entry[0];
+    const value = entry[1];
+    if (typeof value === 'number' && !FINITE_MATH_IS_FINITE(value)) {
+      throw new TypeError(`Non-finite value at ${path}.${key}`);
+    }
+    if (value && typeof value === 'object') assertFiniteTree(value, `${path}.${key}`);
   }
 }
 
