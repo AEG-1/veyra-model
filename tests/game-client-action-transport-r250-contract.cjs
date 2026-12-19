@@ -5707,7 +5707,8 @@ async function main() {
       }
     }
 
-    const normalizedState = gameClientState.normalizeGameClientBattleState(payload, {
+    const runProbe = () => {
+      const normalizedState = gameClientState.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
@@ -5803,7 +5804,35 @@ async function main() {
       selectorAllowedModes,
       selectorFeatures,
       resourceDescriptorObservations
+      };
     };
+    if (resourceDescriptor && resourceDescriptor.poisonFreeze === true) {
+      const originalFreeze = Object.freeze;
+      let poisonedDuringDescriptorRead = false;
+      let poisonedFreezeCalls = 0;
+      payload.me.skills[0] = new Proxy(skillDescriptor, {
+        getOwnPropertyDescriptor(target, property) {
+          if (property === 'resource_cost' && !poisonedDuringDescriptorRead) {
+            poisonedDuringDescriptorRead = true;
+            Object.freeze = function () {
+              poisonedFreezeCalls += 1;
+              throw new Error('poisoned ambient Object.freeze during R244/R266 descriptor projection');
+            };
+          }
+          return Reflect.getOwnPropertyDescriptor(target, property);
+        }
+      });
+      try {
+        return {
+          ...runProbe(),
+          poisonedDuringDescriptorRead,
+          poisonedFreezeCalls
+        };
+      } finally {
+        Object.freeze = originalFreeze;
+      }
+    }
+    return runProbe();
   }
 
   // R422 resource cost/full-resource fields are descriptive same-response
