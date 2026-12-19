@@ -2136,8 +2136,8 @@ function reserveAndWriteMarker(args) {
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
-  validateSelectionPlan(plan, training, lock, runtime, args.training);
-  return reserveSelectionAttempt(plan, args.attemptMarker, runtime);
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);
+  return reserveSelectionAttempt(frozenPlan, args.attemptMarker, runtime);
 }
 function reserveAndExecute(args) {
   const runtime = loadModules();
@@ -2145,10 +2145,10 @@ function reserveAndExecute(args) {
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
   const marker = readJson(args.attemptMarker, 'model-selection attempt marker');
-  validateSelectionPlan(plan, training, lock, runtime, args.training);
-  validateAttemptMarker(marker, plan, runtime);
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, args.training);
+  validateAttemptMarker(marker, frozenPlan, runtime);
   const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
-  return executeSelection(training, lock, plan, marker, args.output, api, runtime, args.training);
+  return executeSelection(training, lock, frozenPlan, marker, args.output, api, runtime, args.training);
 }
 function parseArgs(argv) {
   const options = { preparePlan: false, reserve: false, execute: false };
