@@ -4058,7 +4058,7 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     }]
   });
 
-  const chaosContextProvider = createRolloutContextProvider({
+  const chaosProviderContextOptions = {
     stateWorldCount: 2,
     opponentPolicies: [lowTargetPolicy, highTargetPolicy],
     horizonPlies: 32,
@@ -4066,13 +4066,22 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     chaosEruptionInputsProvider,
     chaosRecoveryHealMultiplierProvider,
     chaosOwnerStartProviderIdentity
-  });
+  };
+  // Root preflight is common to both evaluation modes, so reset the call
+  // counters afterward and compare the exact provider traffic per rollout.
+  eruptionCalls = 0;
+  recoveryCalls = 0;
+  const chaosContextProvider = createRolloutContextProvider(chaosProviderContextOptions);
   const chaosResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
     hypothesisSet: chaosHypothesisSet,
     actorId,
     baselineLegalActions: chaosBaselineLegalActions,
     rolloutContextProvider: chaosContextProvider
   });
+  const baselineChaosProviderCalls = {
+    eruption: eruptionCalls,
+    recovery: recoveryCalls
+  };
   assert.equal(chaosResult.worldPolicyEvaluations.length, 2);
   for (const world of chaosResult.worldPolicyEvaluations) {
     assert.equal(world.status, 'complete',
@@ -4086,10 +4095,62 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     assert.equal(world.matrix.continuationReceiptCoverage.unavailableReceiptCount, 0);
     assert.equal(world.matrix.continuationReceiptCoverage.omittedCellReceiptCount, 0);
   }
-  assert.ok(eruptionCalls >= 2,
+  assert.ok(baselineChaosProviderCalls.eruption >= 2,
     'the R824 public consumer must route Eruption evidence through each mechanics-world root preflight');
-  assert.ok(recoveryCalls >= 2,
+  assert.ok(baselineChaosProviderCalls.recovery >= 2,
     'the R824 public consumer must route Recovery evidence through each mechanics-world root preflight');
+
+  // Requesting the optimization must not bypass branch-sensitive lifecycle
+  // evidence. The producer should preserve the request in every receipt but
+  // fall back to the ordinary owner-start transaction for every candidate.
+  eruptionCalls = 0;
+  recoveryCalls = 0;
+  const chaosReuseRequestedContextProvider = createRolloutContextProvider({
+    ...chaosProviderContextOptions,
+    reusePrevalidatedRootDecision: true
+  });
+  const chaosReuseRequestedResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider: chaosReuseRequestedContextProvider
+  });
+  const requestedChaosProviderCalls = {
+    eruption: eruptionCalls,
+    recovery: recoveryCalls
+  };
+  assert.deepEqual(
+    requestedChaosProviderCalls,
+    baselineChaosProviderCalls,
+    'reuse-requested Chaos fallback must preserve the exact Eruption/Recovery provider call counts'
+  );
+  assert.deepEqual(
+    mechanicsWorldSemanticFingerprint(chaosReuseRequestedResult.worldPolicyEvaluations),
+    mechanicsWorldSemanticFingerprint(chaosResult.worldPolicyEvaluations),
+    'reuse-requested Chaos fallback must preserve every candidate, continuation receipt and terminal state'
+  );
+  assert.deepEqual(
+    chaosReuseRequestedResult.ranking,
+    chaosResult.ranking,
+    'reuse-requested Chaos fallback must preserve exact cross-world candidate ranking'
+  );
+  assert.equal(chaosReuseRequestedResult.worldPolicyEvaluations.length, 2);
+  for (const [index, world] of chaosReuseRequestedResult.worldPolicyEvaluations.entries()) {
+    const baselineWorld = chaosResult.worldPolicyEvaluations[index];
+    assert.equal(world.status, 'complete');
+    assert.equal(world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootDecision, true,
+      'the requested optimization must be recorded at every Chaos mechanics-world cell');
+    assert.deepEqual(
+      world.matrix.continuationReceiptCoverage,
+      baselineWorld.matrix.continuationReceiptCoverage,
+      'Chaos fallback must preserve complete continuation receipt coverage'
+    );
+    assert.ok(world.producerDiagnostics.cells.every(cell =>
+      cell.preparedRootDecisionReuse?.requested === true
+        && cell.preparedRootDecisionReuse.candidateBranchCount === cell.candidateCount
+        && cell.preparedRootDecisionReuse.reusedBranchCount === 0),
+    'every Chaos cell must explicitly report requested=true, exact candidate count, and zero reused branches');
+  }
 
   // A lone provider is not an optional partial feature: R173 requires both
   // halves and a stable owner-start identity to replay the same lifecycle.
