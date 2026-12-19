@@ -81,7 +81,6 @@ module.exports = Object.freeze({
   createGameClientObservationTransportResearch249: gameClientObservationTransport.createGameClientObservationTransportResearch249,
   buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,
   buildLiveMechanicsHypothesisSet,
-  withLiveHypothesisProvider,
   createGameClientAutoPlayer,
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
   runGameClientEngineTurn,
