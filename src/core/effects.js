@@ -8603,6 +8603,170 @@ function readOwnOathshieldOption(options, key, fallback, validate) {
   return descriptor.value;
 }
 
+function oathshieldTransactionFailure(field, reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Oathshield grant transaction requires a stable recipient identity and writable own-data destinations'
+  );
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  throw error;
+}
+
+function sameOathshieldOwnDataDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  return effectsHasOwnProperty(actual, 'value')
+    && effectsHasOwnProperty(expected, 'value')
+    && EFFECTS_OBJECT_IS(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+// The Oathshield receipt identity and all three grant destinations form one
+// transaction read-set. In particular, recipient Proxy writes must not be
+// able to change who the returned success receipt names after the shield has
+// been granted.
+function commitOathshieldGrant(owner, recipient, recipientIdDescriptor, expectedShield,
+  expectedLayer, expectedCooldown, nextShield, nextLayer, nextCooldown) {
+  const identitySnapshot = {
+    value: recipientIdDescriptor.value,
+    writable: recipientIdDescriptor.writable === true,
+    enumerable: recipientIdDescriptor.enumerable === true,
+    configurable: recipientIdDescriptor.configurable === true
+  };
+  const entries = [];
+  const assertIdentity = () => {
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'id');
+    } catch (_reflectionError) {
+      oathshieldTransactionFailure('id', 'reflection_failure');
+    }
+    if (!sameOathshieldOwnDataDescriptor(actual, identitySnapshot)) {
+      oathshieldTransactionFailure('id', 'identity_changed_after_preflight');
+    }
+  };
+  const capture = (target, field, expectedValue, nextValue) => {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+    } catch (_reflectionError) {
+      oathshieldTransactionFailure(field, 'reflection_failure');
+    }
+    if (!descriptor) oathshieldTransactionFailure(field, 'missing_own_data');
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
+      oathshieldTransactionFailure(field, 'accessor');
+    }
+    if (descriptor.writable !== true) {
+      oathshieldTransactionFailure(field, 'not_writable');
+    }
+    if (!EFFECTS_OBJECT_IS(descriptor.value, expectedValue)) {
+      oathshieldTransactionFailure(field, 'destination_changed_after_preflight');
+    }
+    const before = {
+      value: descriptor.value,
+      writable: descriptor.writable === true,
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    };
+    const expected = { ...before, value: nextValue };
+    entries.push({ target, field, before, expected });
+    // A descriptor trap is caller code too: bind the identity again before
+    // accepting the captured destination as part of this transaction.
+    assertIdentity();
+  };
+  const inspect = (entry, expectedDescriptor, failureReason) => {
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+    } catch (_reflectionError) {
+      oathshieldTransactionFailure(entry.field, 'reflection_failure');
+    }
+    if (!sameOathshieldOwnDataDescriptor(actual, expectedDescriptor)) {
+      oathshieldTransactionFailure(entry.field, failureReason);
+    }
+    assertIdentity();
+  };
+
+  let writeAttempted = false;
+  try {
+    capture(recipient, 'shield', expectedShield, nextShield);
+    capture(recipient, 'oathShieldLayer', expectedLayer, nextLayer);
+    capture(owner, 'oathShieldCooldown', expectedCooldown, nextCooldown);
+
+    // Recheck the complete read-set twice before the first write. A later
+    // Proxy descriptor callback must not invalidate an earlier snapshot.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let index = 0; index < entries.length; index += 1) {
+        inspect(entries[index], entries[index].before, 'destination_changed_after_preflight');
+      }
+    }
+
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      writeAttempted = true;
+      let accepted = false;
+      try {
+        accepted = EFFECTS_REFLECT_SET(entry.target, entry.field,
+          entry.expected.value, entry.target);
+      } catch (_writeError) {
+        oathshieldTransactionFailure(entry.field, 'write_failure');
+      }
+      if (!accepted) oathshieldTransactionFailure(entry.field, 'write_failure');
+      inspect(entry, entry.expected, 'write_failure');
+    }
+
+    // A later setter or descriptor callback may mutate an earlier field.
+    // Two whole-set scans establish the final postcondition before receipt.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let index = 0; index < entries.length; index += 1) {
+        inspect(entries[index], entries[index].expected, 'write_failure');
+      }
+    }
+  } catch (error) {
+    if (writeAttempted) {
+      let rollbackFailureField = null;
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index];
+        try {
+          EFFECTS_REFLECT_DEFINE_PROPERTY(entry.target, entry.field, entry.before);
+        } catch (_rollbackError) {
+          // The full descriptor postcondition below decides whether rollback
+          // actually succeeded; Proxy traps may throw after restoring a field.
+        }
+      }
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let index = 0; index < entries.length; index += 1) {
+          const entry = entries[index];
+          let actual;
+          try {
+            actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+          } catch (_reflectionError) {
+            if (rollbackFailureField === null) rollbackFailureField = entry.field;
+            continue;
+          }
+          if (!sameOathshieldOwnDataDescriptor(actual, entry.before)
+              && rollbackFailureField === null) {
+            rollbackFailureField = entry.field;
+          }
+        }
+      }
+      if (rollbackFailureField !== null) {
+        oathshieldTransactionFailure(rollbackFailureField, 'rollback_failure');
+      }
+    }
+    throw error;
+  }
+}
+
 function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
   if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     const error = new TypeError('Oathshield options must be an object');
@@ -8628,7 +8792,8 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     return { activated: false, reason: 'recipient_required' };
   }
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
-  if (owner.oathShieldCooldown > 0) return { activated: false, reason: 'cooldown' };
+  const ownerCooldownBefore = owner.oathShieldCooldown;
+  if (ownerCooldownBefore > 0) return { activated: false, reason: 'cooldown' };
   // Absence preserves the historical defaults; explicit, inherited or accessor
   // options cannot silently select a different profile or max-level grant.
   const balanceProfile = readOwnOathshieldOption(options, 'balanceProfile', 'capture_era',
@@ -8665,7 +8830,9 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     error.unitId = recipient.id;
     throw error;
   }
-  if (typeof recipient.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(recipient.shield) || recipient.shield < 0) {
+  const recipientShieldBefore = recipient.shield;
+  if (typeof recipientShieldBefore !== 'number' || !EFFECTS_NUMBER_IS_FINITE(recipientShieldBefore)
+      || recipientShieldBefore < 0) {
     throw new TypeError('Oathshield recipient requires an explicit finite nonnegative aggregate shield');
   }
   // A generic pre-existing shield has no source priority relative to Oathshield.
@@ -8683,10 +8850,11 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     throw error;
   }
   const added = capacity - previousRemaining;
-  recipient.shield = EFFECTS_MATH_MAX(0, Number(recipient.shield) || 0) + added;
-  recipient.oathShieldLayer = { remaining: capacity, capacity, turnsRemaining: profile.durationOwnerTurns };
-  owner.oathShieldCooldown = cooldownOwnerTurns;
-  return { activated: true, shieldAdded: added, shieldAfter: recipient.shield,
+  const shieldAfter = EFFECTS_MATH_MAX(0, recipientShieldBefore) + added;
+  const nextLayer = { remaining: capacity, capacity, turnsRemaining: profile.durationOwnerTurns };
+  commitOathshieldGrant(owner, recipient, recipientIdDescriptor, recipientShieldBefore,
+    prior ? prior.layer : null, ownerCooldownBefore, shieldAfter, nextLayer, cooldownOwnerTurns);
+  return { activated: true, shieldAdded: added, shieldAfter,
     oathShieldRemaining: capacity, oathShieldCapacity: capacity, oathShieldTurnsRemaining: profile.durationOwnerTurns,
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
     cooldown: cooldownOwnerTurns, recipientId: recipientReceiptId };
