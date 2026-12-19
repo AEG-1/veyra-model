@@ -233,10 +233,14 @@ function assertMechanicError(fn, field, reason) {
   defender.evadeChance = 0.15;
   const originalPetDefenseRaw = defender.petDefenseRaw;
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let evadeDescriptorCalls = 0;
   let mutationCalls = 0;
   const proxy = new Proxy(defender, {
     getOwnPropertyDescriptor(target, field) {
-      if (field === 'evadeChance' && mutationCalls === 0) {
+      if (field === 'evadeChance') {
+        evadeDescriptorCalls += 1;
+      }
+      if (field === 'evadeChance' && evadeDescriptorCalls === 8 && mutationCalls === 0) {
         mutationCalls += 1;
         const current = originalGetOwnPropertyDescriptor(target, 'petDefenseRaw');
         Object.defineProperty(target, 'petDefenseRaw', {
@@ -256,10 +260,95 @@ function assertMechanicError(fn, field, reason) {
       && error.reason === 'source_changed_during_snapshot',
     'a valid evadeChance descriptor callback that changes validated petDefenseRaw must reject before clone/Engine resolution'
   );
+  assert.equal(evadeDescriptorCalls, 8,
+    'the mutation is triggered by the optional evadeChance read after initial capture and validation');
   assert.equal(mutationCalls, 1,
     'the own-data mutation must occur inside the optional evadeChance descriptor callback');
   assert.equal(defender.petDefenseRaw, originalPetDefenseRaw + 1,
     'the caller-published mutation is preserved; the forecast refuses to consume the mixed read set');
+}
+
+
+// Both optional defender formula slots are part of the same source read set.
+// A callback inspecting evadeChance cannot rewrite resource before it is read.
+{
+  const attacker = makeUnit('attacker-evade-resource-readset', 'ally');
+  const defender = makeUnit('defender-evade-resource-readset', 'enemy');
+  defender.class = 'Mage';
+  defender.evadeChance = 0.15;
+  defender.resource = 7;
+  const originalResource = defender.resource;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let evadeDescriptorCalls = 0;
+  const proxy = new Proxy(defender, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'evadeChance') {
+        evadeDescriptorCalls += 1;
+        if (evadeDescriptorCalls === 8) {
+          const current = originalGetOwnPropertyDescriptor(target, 'resource');
+          Object.defineProperty(target, 'resource', {
+            ...current,
+            value: current.value + 1
+          });
+        }
+      }
+      return originalGetOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(
+    () => preview(attacker, proxy),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_CHANGED_DURING_SNAPSHOT'
+      && error.field === 'defender.resource'
+      && error.reason === 'source_changed_during_snapshot',
+    'the optional evadeChance callback must not rewrite the separately-read defender resource'
+  );
+  assert.equal(evadeDescriptorCalls, 8,
+    'resource mutation occurs during the optional evadeChance descriptor read');
+  assert.equal(defender.resource, originalResource + 1,
+    'the caller mutation is preserved while the forecast rejects the mixed read set');
+}
+
+// A later optional resource callback cannot invalidate the already-read
+// evadeChance value and still reach the roster clone.
+{
+  const attacker = makeUnit('attacker-resource-evade-readset', 'ally');
+  const defender = makeUnit('defender-resource-evade-readset', 'enemy');
+  defender.class = 'Mage';
+  defender.evadeChance = 0.15;
+  defender.resource = 7;
+  const originalEvadeChance = defender.evadeChance;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let resourceDescriptorCalls = 0;
+  const proxy = new Proxy(defender, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'resource') {
+        resourceDescriptorCalls += 1;
+        if (resourceDescriptorCalls === 11) {
+          const current = originalGetOwnPropertyDescriptor(target, 'evadeChance');
+          Object.defineProperty(target, 'evadeChance', {
+            ...current,
+            value: current.value + 0.1
+          });
+        }
+      }
+      return originalGetOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(
+    () => preview(attacker, proxy),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_CHANGED_DURING_SNAPSHOT'
+      && error.field === 'defender.evadeChance'
+      && error.reason === 'source_changed_during_snapshot',
+    'the optional resource callback must not rewrite the earlier evadeChance read'
+  );
+  assert.equal(resourceDescriptorCalls, 11,
+    'evadeChance mutation occurs during the optional defender resource descriptor read');
+  assert.equal(defender.evadeChance, originalEvadeChance + 0.1,
+    'the caller mutation is preserved while the forecast rejects the mixed read set');
 }
 
 // The defender's optional-source Proxy callback must not poison the Array/Map
@@ -558,6 +647,16 @@ function assertMechanicError(fn, field, reason) {
   });
   assertMechanicError(() => preview(accessor, accessorTarget), 'burnActionPending', 'accessor');
   assert.equal(getterCalls, 0);
+
+  const chaosAccessor = makeUnit('attacker-accessor-chaos', 'ally');
+  const chaosAccessorTarget = makeUnit('defender-accessor-chaos', 'enemy');
+  Object.defineProperty(chaosAccessor, 'chaosMarks', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assertMechanicError(() => preview(chaosAccessor, chaosAccessorTarget), 'chaosMarks', 'accessor');
+  assert.equal(getterCalls, 0,
+    'the captured read set must not invoke Chaos Marks or Burn mechanic-state accessors');
 
   const malformed = makeUnit('attacker-malformed-burn', 'ally');
   const malformedTarget = makeUnit('defender-malformed-burn', 'enemy');
