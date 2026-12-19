@@ -44,6 +44,7 @@ const HOST_NUMBER_IS_FINITE = Number.isFinite;
 const HOST_MATH_MAX = Math.max;
 const HOST_MATH_MIN = Math.min;
 const HOST_MATH_ROUND = Math.round;
+const HOST_MATH_ABS = Math.abs;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
 const HOST_PROMISE_THEN = Promise.prototype.then;
 // Read ambient APIs only through own data descriptors. An accessor installed
@@ -1564,7 +1565,7 @@ export function createVeyraBrowserShadowHost({
       if (typeof handle !== 'string' || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
           || candidateLength === null) return null;
       const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawCandidateIndexMap, handle);
-      if (!descriptor || !HOST_OBJECT_HAS_OWN(descriptor, 'value')
+      if (!descriptor || !HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
           || !hostNumberIsSafeInteger(descriptor.value)) return null;
       return descriptor.value;
     };
@@ -1586,7 +1587,7 @@ export function createVeyraBrowserShadowHost({
       for (let profileIndex = 0; profileIndex < profileCount; profileIndex += 1) {
         const profile = ownDataValue(rawProfiles, HOST_STRING(profileIndex));
         const id = ownDataValue(profile, 'id');
-        if (typeof id !== 'string' || !HOST_ARRAY_INCLUDES(profileIds, id)
+        if (typeof id !== 'string' || !HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileIds, [id])
             || HOST_OBJECT_HAS_OWN(seenProfiles, id)) continue;
         HOST_OBJECT_DEFINE_PROPERTY(seenProfiles, id, {
           value: true, enumerable: true, configurable: false, writable: false
@@ -1605,7 +1606,7 @@ export function createVeyraBrowserShadowHost({
             const handle = ownDataValue(row, 'candidateHandle');
             if (candidateIndex === null || candidateIndexForHandle(handle) !== candidateIndex
                 || rank === null || !hostNumberIsFinite(score)
-                || hostMathAbs(score) > 1000000000) continue;
+                || HOST_MATH_ABS(score) > 1000000000) continue;
             candidateRankings.push(HOST_OBJECT_FREEZE({
               candidateIndex, rank, worstCaseScore: score
             }));
