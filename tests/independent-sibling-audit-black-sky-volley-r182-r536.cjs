@@ -366,6 +366,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  ];
  let injected=false;
  let publishedHp=null;
+ let publishedShield=null;
  const proxyLayer=new Proxy(rawLayer,{
   defineProperty(inner,key,descriptor){
    if(key==='remaining'&&!injected){
@@ -374,7 +375,12 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
      ...secondBefore.hp,
      value:secondBefore.hp.value-7
     };
+    publishedShield={
+     ...secondBefore.shield,
+     value:secondBefore.shield.value+9
+    };
     Reflect.defineProperty(secondTarget,'hp',publishedHp);
+    Reflect.defineProperty(secondTarget,'shield',publishedShield);
    }
    return Reflect.defineProperty(inner,key,descriptor);
   }
@@ -403,9 +409,10 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,proxyLayer);
  assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),publishedHp,
   'the caller-published later-target HP descriptor is preserved exactly');
- assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive);
- assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondBefore.shield,
-  'the later target receives no Shield or damage commit after its read-set changes');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),publishedShield,
+  'a second caller-published descriptor on the same target is also preserved');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive,
+  'the later target receives no tick-generated life-state write after read-set drift');
  assert.strictEqual(owner.blackSkyRainQueue,queueBefore,
   'the owner queue is not published after sibling read-set drift');
  assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
@@ -500,6 +507,72 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
   Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
  ],beforeTurns,'the queue rows and both clocks remain unchanged on reverse sibling drift');
+}
+
+// The current target is not exempt from the callback read-set. A Shield
+// layer Proxy can publish an unrelated owner-start root field on that same
+// target after the shield write. Only the exact staged Shield descriptors are
+// allowed to differ before HP/alive commit; the unrelated publication aborts.
+{
+ const owner=fighter({id:'black-sky-same-target-drift-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-same-target-drift-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(target,{connectedHit:true});
+ Object.defineProperty(target,'burnActionPending',{
+  value:false,writable:true,enumerable:true,configurable:true
+ });
+ const burnBefore=Object.getOwnPropertyDescriptor(target,'burnActionPending');
+ const hpBefore=Object.getOwnPropertyDescriptor(target,'hp');
+ const aliveBefore=Object.getOwnPropertyDescriptor(target,'alive');
+ const shieldBefore=Object.getOwnPropertyDescriptor(target,'shield');
+ const rawLayer=target.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(target,'radiantGuardShieldLayer');
+ const remainingBefore=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const queueBefore=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const row=queueBefore[0];
+ const turnsBefore=Object.getOwnPropertyDescriptor(row,'turnsRemaining');
+ let injected=false;
+ let publishedBurn=null;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedBurn={...burnBefore,value:true};
+    Reflect.defineProperty(target,'burnActionPending',publishedBurn);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(target,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,target];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'same-target non-Shield read-set drift must reject the tick');
+ assert.equal(injected,true,'the unrelated field is published from the current target Shield callback');
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'burnActionPending');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'burnActionPending'),publishedBurn,
+  'the caller-published burn latch remains visible after rollback');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'hp'),hpBefore,
+  'the owner-start HP mutation does not begin after unrelated same-target drift');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'alive'),aliveBefore);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldBefore,
+  'the committed Shield aggregate is rolled back');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),remainingBefore,
+  'the Shield-layer decrement is rolled back');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(target,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.strictEqual(owner.blackSkyRainQueue[0],row);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(row,'turnsRemaining'),turnsBefore);
 }
 
 // A nested Shield-layer descriptor is also a caller-owned conflict.
