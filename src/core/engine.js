@@ -40,12 +40,25 @@ const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
 const ENGINE_ARRAY_CONSTRUCTOR = Array;
 const ENGINE_STRING_CONSTRUCTOR = String;
+const ENGINE_MAP_CONSTRUCTOR = Map;
+const ENGINE_MAP_HAS = Map.prototype.has;
+const ENGINE_MAP_GET = Map.prototype.get;
+const ENGINE_MAP_SET = Map.prototype.set;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
 }
 function engineSetAdd(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_ADD, set, [value]);
+}
+function engineMapHas(map, key) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_HAS, map, [key]);
+}
+function engineMapGet(map, key) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_GET, map, [key]);
+}
+function engineMapSet(map, key, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_SET, map, [key, value]);
 }
 function engineSetFromArray(values) {
   const result = new ENGINE_SET_CONSTRUCTOR();
@@ -1437,7 +1450,7 @@ function cloneCombatantSnapshot(value) {
   // structuredClone() would still perform ordinary [[Get]] on nested proxies
   // such as sourceFieldStates. Only a root combatant accessor is omitted here;
   // nested accessors and accessor-backed array slots remain fail-closed.
-  const copies = new Map();
+  const copies = new ENGINE_MAP_CONSTRUCTOR();
   let visitedNodes = 0;
   const fail = (field, reason, message) => {
     const error = new ENGINE_TYPE_ERROR(
@@ -1464,7 +1477,7 @@ function cloneCombatantSnapshot(value) {
         || typeof source === 'boolean' || typeof source === 'bigint') return source;
     if (typeof source !== 'object') fail(field, 'unsupported_value_type');
 
-    if (copies.has(source)) return copies.get(source);
+    if (engineMapHas(copies, source)) return engineMapGet(copies, source);
     visitedNodes += 1;
     if (visitedNodes > 8192 || depth > 32) fail(field, 'snapshot_graph_limit');
 
@@ -1485,7 +1498,7 @@ function cloneCombatantSnapshot(value) {
         fail(field + '.length', 'invalid_value');
       }
       const output = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
-      copies.set(source, output);
+      engineMapSet(copies, source, output);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const slot = ownDescriptor(source, ENGINE_STRING_CONSTRUCTOR(index),
           field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
@@ -1494,7 +1507,7 @@ function cloneCombatantSnapshot(value) {
           fail(field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
         }
         ENGINE_OBJECT_DEFINE_PROPERTY(output, ENGINE_STRING_CONSTRUCTOR(index), {
-          value: cloneDataGraph(slot.value, field + '[' + String(index) + ']',
+          value: cloneDataGraph(slot.value, field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']',
             depth + 1, false),
           enumerable: slot.enumerable,
           writable: true,
@@ -1518,7 +1531,7 @@ function cloneCombatantSnapshot(value) {
     }
     if (keys.length > 4096) fail(field, 'too_many_members');
     const output = ENGINE_OBJECT_CREATE(prototype === null ? null : ENGINE_OBJECT_PROTOTYPE);
-    copies.set(source, output);
+    engineMapSet(copies, source, output);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
       if (typeof key !== 'string') continue;
@@ -1550,14 +1563,14 @@ function cloneCombatantSnapshot(value) {
         fail('combatants.length', 'invalid_value');
       }
       sanitized = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
-      copies.set(value, sanitized);
+      engineMapSet(copies, value, sanitized);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const slot = ownDescriptor(value, ENGINE_STRING_CONSTRUCTOR(index),
           'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
         if (!slot) continue;
         if (!hasValue(slot)) fail('combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
         ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
-          value: cloneDataGraph(slot.value, 'combatants[' + String(index) + ']', 0, true),
+          value: cloneDataGraph(slot.value, 'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 0, true),
           enumerable: slot.enumerable,
           writable: true,
           configurable: true
