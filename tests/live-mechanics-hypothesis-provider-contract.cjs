@@ -4623,10 +4623,11 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(result.coverage.generatedScenarioCount, 1);
   assert.equal(result.coverage.mechanicCoverageComplete, false);
   const frostfire = result.coverage.unmodeledMechanics.find(row => row.mechanic === 'Frostfire');
-  assert.deepEqual(frostfire.eventLogIds, [48, 47]);
+  assert.deepEqual(frostfire.eventLogIds, [47, 48],
+    'the diagnostic coverage summary uses canonical ascending log-ID order even though the supplied projection was reversed');
   assert.deepEqual(frostfire.evidenceRefs, [
-    'live-response:7001:log:48', 'live-response:7001:log:47'
-  ]);
+    'live-response:7001:log:47', 'live-response:7001:log:48'
+  ], 'the diagnostic evidence-reference summary is canonicalized independently of rejected patch order');
 }
 
 {
