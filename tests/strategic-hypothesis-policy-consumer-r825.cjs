@@ -4266,10 +4266,12 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   const nativeDefineProperty = Object.defineProperty;
   const originalHasOwnProperty = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
   const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
   const actor = r455ActorFeatureRecord('policy-runtime-intrinsic-actor');
   let poisonTriggered = false;
   let poisonedHasOwnPropertyCalls = 0;
   let poisonedDefinePropertyCalls = 0;
+  let poisonedDescriptorCalls = 0;
   let decision = null;
   const hostileActor = new Proxy(actor, {
     getOwnPropertyDescriptor(target, field) {
@@ -4287,6 +4289,13 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
           value() {
             poisonedDefinePropertyCalls += 1;
             throw new Error('ambient defineProperty must not control post-Proxy policy fallback');
+          }
+        });
+        nativeDefineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalGetOwnPropertyDescriptor,
+          value() {
+            poisonedDescriptorCalls += 1;
+            throw new Error('ambient getOwnPropertyDescriptor must not control post-Proxy policy fallback');
           }
         });
       }
@@ -4321,6 +4330,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     StrategicPolicy.chooseStrategicMove = originalChoose;
     nativeDefineProperty(Object.prototype, 'hasOwnProperty', originalHasOwnProperty);
     nativeDefineProperty(Object, 'defineProperty', originalDefineProperty);
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', originalGetOwnPropertyDescriptor);
   }
   assert.equal(poisonTriggered, true,
     'the caller-controlled actor descriptor callback must poison page intrinsics');
@@ -4328,6 +4338,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'post-callback policy knownness checks must use captured hasOwnProperty');
   assert.equal(poisonedDefinePropertyCalls, 0,
     'post-callback incomplete-state row publication must use captured defineProperty');
+  assert.equal(poisonedDescriptorCalls, 0,
+    'post-callback policy value reads must use captured getOwnPropertyDescriptor');
   assert.equal(decision.selectionStatus, 'abstain_incomplete_mechanic_state',
     'the incomplete mechanics path must preserve its intended abstention');
   assert.equal(decision.chosenAction, null);
