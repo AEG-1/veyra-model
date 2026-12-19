@@ -244,14 +244,18 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     partyArmorPenBuff: 20,
     partyArmorPenApplierId: 'owner-turn-receipt-caster',
     partyArmorPenSkipNextOwnerEnd: false,
-    armorPenBuff: 30
+    armorPenBuff: 30,
+    shield: 15,
+    reviveShieldAmount: 15,
+    reviveShieldTurns: 1
   });
   const preflightFields = new Set([
     'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer'
   ]);
   const receiptOnlyFields = new Set([
     'oathShieldCooldown', 'burnActionPending',
-    'partyArmorPenTurns', 'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId'
+    'partyArmorPenTurns', 'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
+    'shield', 'reviveShieldTurns', 'reviveShieldAmount'
   ]);
   const getCalls = Object.create(null);
   const proxy = new Proxy(target, {
@@ -284,6 +288,8 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(result.manaShieldTurns, 0);
   assert.equal(result.manaShieldLayer, null);
   assert.equal(result.oathShieldLayer, null);
+  assert.equal(result.oathShieldExpired, 0);
+  assert.equal(result.reviveShieldExpired, 15);
   assert.equal(result.burnActionPending, false);
   assert.equal(result.partyArmorPenTurns, 1);
   assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
@@ -294,6 +300,9 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.dotOwnerStartTicksApplied, false);
   assert.equal(target.oathShieldCooldown, 1);
   assert.equal(target.partyArmorPenTurns, 1);
+  assert.equal(target.shield, 0);
+  assert.equal(target.reviveShieldTurns, 0);
+  assert.equal(target.reviveShieldAmount, 0);
 }
 
 // Blessed Recovery consumes the same pair transaction when its named
