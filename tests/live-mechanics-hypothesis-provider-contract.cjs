@@ -1686,24 +1686,33 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   });
   assert.equal(multiCasterSet.coverage.hypothesisGroupCount, 2);
   assert.equal(multiCasterSet.coverage.generatedScenarioCount, 9);
-  assert.deepEqual([...new Set(multiCasterSet.scenarios.map(scenario => {
+  const multiCasterTupleKeys = multiCasterSet.scenarios.map(scenario => {
     const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
     const mage = scenario.initialState.find(unit => unit.id === 'mage-2');
+    for (const caster of [rogue, mage]) {
+      for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+        assert.equal(Object.hasOwn(caster, field), true,
+          'each selected caster tuple must contain all three own fields: ' + caster.id + '.' + field);
+      }
+    }
+    const sourceKey = value => value === null ? '<null>'
+      : value === undefined ? '<undefined>' : value;
     return [
-      rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, rogue.tauntSource,
-      mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, mage.tauntSource
+      rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, sourceKey(rogue.tauntSource),
+      mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, sourceKey(mage.tauntSource)
     ].join(':');
-  }))].sort(), [
-    '0:false:null:0:false:null',
-    '0:false:null:1:false:Taunt',
-    '0:false:null:1:true:Taunt',
-    '1:false:Taunt:0:false:null',
+  });
+  assert.deepEqual([...new Set(multiCasterTupleKeys)].sort(), [
+    '0:false:<null>:0:false:<null>',
+    '0:false:<null>:1:false:Taunt',
+    '0:false:<null>:1:true:Taunt',
+    '1:false:Taunt:0:false:<null>',
     '1:false:Taunt:1:false:Taunt',
     '1:false:Taunt:1:true:Taunt',
-    '1:true:Taunt:0:false:null',
+    '1:true:Taunt:0:false:<null>',
     '1:true:Taunt:1:false:Taunt',
     '1:true:Taunt:1:true:Taunt'
-  ]);
+  ], 'the two casters produce all nine complete independent Engine-shaped tuples');
   assert.ok(multiCasterSet.scenarios.every(scenario =>
     scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
   for (const scenario of multiCasterSet.scenarios) {
