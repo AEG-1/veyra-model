@@ -6915,7 +6915,7 @@ async function main() {
         kind: 'passive',
         actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_TAUNT_ACTOR' },
         target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_TAUNT_LOGGED_TARGET' },
-        skill: { name: 'PRIVATE_TAUNT_SKILL' },
+        skill: { name: 'Taunt' },
         formula: {
           effect: 'Taunt',
           privateFormulaField: 'PRIVATE_TAUNT_FORMULA'
