@@ -4,10 +4,36 @@
 // Veyra v4 deterministic arithmetic. No RNG, noise, class residual, or learned
 // damage jitter belongs in this module. All transient multipliers are explicit inputs.
 const EPS = 1e-9;
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-const jsRound = x => Math.floor(x + 0.5);
+// Capture page-realm arithmetic intrinsics before the live decision path runs.
+// Finite but poisoned replacements can silently change rankings/damage while
+// still passing every NaN/Infinity check.
+const MATH_MIN = Math.min;
+const MATH_MAX = Math.max;
+const MATH_FLOOR = Math.floor;
+const FINITE_MATH_IS_FINITE = Number.isFinite;
+const OBJECT_ENTRIES = Object.entries;
+const clamp = (x, lo, hi) => MATH_MAX(lo, MATH_MIN(hi, x));
+const jsRound = x => MATH_FLOOR(x + 0.5);
 const n0 = x => x == null ? 0 : x;
 const n1 = x => x == null ? 1 : x;
+
+function requireFiniteMathNumber(value, label) {
+  if (typeof value !== 'number' || !FINITE_MATH_IS_FINITE(value)) {
+    throw new TypeError(`${label} must be a finite number`);
+  }
+  return value;
+}
+
+// The caller supplies a locally constructed array of [label, value] pairs.
+// Use indexed reads rather than mutable Object.entries / array iterators:
+// a page-replaced enumerator must not be able to turn a failed numeric
+// preflight into an empty validation pass.
+function assertFiniteMathInputs(values) {
+  for (let index = 0; index < values.length; index += 1) {
+    const entry = values[index];
+    requireFiniteMathNumber(entry[1], entry[0]);
+  }
+}
 
 function makeUnitProfile(input = {}) {
   const n = { ...input };
@@ -18,7 +44,7 @@ function makeUnitProfile(input = {}) {
     'evadeChance', 'maxHP', 'hp', 'shield', 'resource'
   ];
   for (const k of nonNegative) {
-    if (n[k] !== undefined && (!Number.isFinite(n[k]) || n[k] < 0)) {
+    if (n[k] !== undefined && (!FINITE_MATH_IS_FINITE(n[k]) || n[k] < 0)) {
       throw new TypeError(`Invalid non-negative unit stat: ${k}`);
     }
   }
@@ -37,9 +63,9 @@ function effectivePenetration({ skillName, backStabBase = 0, poisoned = false, a
 
 function armorChannels(raw, penetration) {
   const p = clamp(penetration, 0, 0.95);
-  const core = Math.max(0, n0(raw.core));
-  const equipment = Math.max(0, n0(raw.equipment));
-  const pet = Math.max(0, n0(raw.pet));
+  const core = MATH_MAX(0, n0(raw.core));
+  const equipment = MATH_MAX(0, n0(raw.equipment));
+  const pet = MATH_MAX(0, n0(raw.pet));
   return {
     raw: { core, equipment, pet },
     used: { core: core * (1 - p), equipment: equipment * (1 - p), pet: pet * (1 - p) },
@@ -81,7 +107,7 @@ function barFactor({ unit, skill, fullResource }) {
     if ((skill.family === 'def' || skill.family === 'defense') && book.barBonusDef[unit.class]) factor *= book.barBonusDef[unit.class];
     if (skill.fullBarMultiplier) factor *= skill.fullBarMultiplier;
   }
-  if (unit.class === 'Berserker') factor *= 2 - clamp(n0(unit.hp) / Math.max(1, n0(unit.maxHP)), 0, 1);
+  if (unit.class === 'Berserker') factor *= 2 - clamp(n0(unit.hp) / MATH_MAX(1, n0(unit.maxHP)), 0, 1);
   return factor;
 }
 
@@ -102,6 +128,36 @@ function deterministicDamage({
   targetShield = 0, attackerShield = 0,
   targetShieldPierce = false, attackerShieldPierce = false
 }) {
+  // The deterministic stage is the final arithmetic boundary before HP/shield
+  // mutations. Reject strings, boxed numbers and non-finite values rather than
+  // allowing JavaScript coercion to rank or commit a corrupt damage result.
+  assertFiniteMathInputs([
+    ['targetBase', targetBase],
+    ['retalBase', retalBase],
+    ['skillMultiplier', skillMultiplier],
+    ['skillExtraDamage', skillExtraDamage],
+    ['barMultiplier', barMultiplier],
+    ['outgoingMultiplier', outgoingMultiplier],
+    ['powerSlashMultiplier', powerSlashMultiplier],
+    ['turnBonusMultiplier', turnBonusMultiplier],
+    ['globalDamageMultiplier', globalDamageMultiplier],
+    ['combatOutgoingMultiplier', combatOutgoingMultiplier],
+    ['outgoingSkillMultiplier', outgoingSkillMultiplier],
+    ['actorExchangeMultiplier', actorExchangeMultiplier],
+    ['targetExchangeMultiplier', targetExchangeMultiplier],
+    ['targetTakenMultiplier', targetTakenMultiplier],
+    ['postGlobalTargetMultiplier', postGlobalTargetMultiplier],
+    ['targetGuardMultiplier', targetGuardMultiplier],
+    ['retaliationTokenMultiplier', retaliationTokenMultiplier],
+    ['attackerTakenMultiplier', attackerTakenMultiplier],
+    ['retaliationPostGlobalMultiplier', retaliationPostGlobalMultiplier],
+    ['armorPenetration', armorPenetration],
+    ['targetShield', targetShield],
+    ['attackerShield', attackerShield]
+  ]);
+  if (typeof targetShieldPierce !== 'boolean' || typeof attackerShieldPierce !== 'boolean') {
+    throw new TypeError('targetShieldPierce and attackerShieldPierce must be booleans');
+  }
   const afterSkill = targetBase * skillMultiplier + skillExtraDamage;
   const afterBar = afterSkill * barMultiplier;
   // Captures expose the combat status lane and passive/equipment outgoing
@@ -125,24 +181,57 @@ function deterministicDamage({
   const retaliationAfterGlobal = retaliationAfterTurnBonus * globalDamageMultiplier;
   const preCritRetaliation = jsRound(retaliationAfterGlobal
     * attackerTakenMultiplier * retaliationPostGlobalMultiplier);
-  const targetBlocked = targetShieldPierce ? 0 : Math.min(Math.max(0, targetShield), preCritTarget);
-  const retaliationBlocked = attackerShieldPierce ? 0 : Math.min(Math.max(0, attackerShield), preCritRetaliation);
+  const targetBlocked = targetShieldPierce ? 0 : MATH_MIN(MATH_MAX(0, targetShield), preCritTarget);
+  const retaliationBlocked = attackerShieldPierce ? 0 : MATH_MIN(MATH_MAX(0, attackerShield), preCritRetaliation);
+  const targetDealt = MATH_MAX(0, preCritTarget - targetBlocked);
+  const retaliationDealt = MATH_MAX(0, preCritRetaliation - retaliationBlocked);
+  // Validate the known result shape directly. The generic assertFiniteTree()
+  // helper uses Object.entries; this security boundary must not depend on a
+  // mutable same-realm enumerator to decide which damage stages were checked.
+  assertFiniteMathInputs([
+    ['damage.stages.afterSkill', afterSkill],
+    ['damage.stages.afterBar', afterBar],
+    ['damage.stages.afterOutgoing', afterOutgoing],
+    ['damage.stages.afterPowerSlash', afterPowerSlash],
+    ['damage.stages.afterTurnBonus', afterTurnBonus],
+    ['damage.stages.afterGlobal', afterGlobal],
+    ['damage.stages.afterExchangeBuff', afterExchangeBuff],
+    ['damage.stages.preCritTarget', preCritTarget],
+    ['damage.stages.retaliationAfterTurnBonus', retaliationAfterTurnBonus],
+    ['damage.stages.retaliationAfterGlobal', retaliationAfterGlobal],
+    ['damage.stages.preCritRetaliation', preCritRetaliation],
+    ['damage.target.damageBeforeShield', preCritTarget],
+    ['damage.target.blocked', targetBlocked],
+    ['damage.target.dealt', targetDealt],
+    ['damage.retaliation.damageBeforeShield', preCritRetaliation],
+    ['damage.retaliation.blocked', retaliationBlocked],
+    ['damage.retaliation.dealt', retaliationDealt]
+  ]);
   return {
     stages: { afterSkill, afterBar, afterOutgoing, afterPowerSlash, afterTurnBonus, afterGlobal, afterExchangeBuff, preCritTarget, retaliationAfterTurnBonus, retaliationAfterGlobal, preCritRetaliation },
-    target: { damageBeforeShield: preCritTarget, blocked: targetBlocked, dealt: Math.max(0, preCritTarget - targetBlocked) },
-    retaliation: { damageBeforeShield: preCritRetaliation, blocked: retaliationBlocked, dealt: Math.max(0, preCritRetaliation - retaliationBlocked) }
+    target: { damageBeforeShield: preCritTarget, blocked: targetBlocked, dealt: targetDealt },
+    retaliation: { damageBeforeShield: preCritRetaliation, blocked: retaliationBlocked, dealt: retaliationDealt }
   };
 }
 
 function resolveCrit(baseDamage, triggered, multiplier) {
-  if (!Number.isFinite(baseDamage) || !Number.isFinite(multiplier) || multiplier < 0) throw new TypeError('Invalid crit inputs');
-  return triggered ? jsRound(baseDamage * multiplier) : baseDamage;
+  if (!FINITE_MATH_IS_FINITE(baseDamage) || !FINITE_MATH_IS_FINITE(multiplier) || multiplier < 0) throw new TypeError('Invalid crit inputs');
+  if (typeof triggered !== 'boolean') throw new TypeError('triggered must be a boolean');
+  const result = triggered ? jsRound(baseDamage * multiplier) : baseDamage;
+  if (!FINITE_MATH_IS_FINITE(result)) throw new RangeError('critical damage result must be finite');
+  return result;
 }
 
 function assertFiniteTree(o, path = 'root') {
-  for (const [k, v] of Object.entries(o)) {
-    if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError(`Non-finite value at ${path}.${k}`);
-    if (v && typeof v === 'object') assertFiniteTree(v, `${path}.${k}`);
+  const entries = OBJECT_ENTRIES(o);
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const key = entry[0];
+    const value = entry[1];
+    if (typeof value === 'number' && !FINITE_MATH_IS_FINITE(value)) {
+      throw new TypeError(`Non-finite value at ${path}.${key}`);
+    }
+    if (value && typeof value === 'object') assertFiniteTree(value, `${path}.${key}`);
   }
 }
 
