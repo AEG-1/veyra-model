@@ -2306,6 +2306,90 @@ function validateResourceTransition(transition, skillName) {
   }
 }
 
+const TOKEN_LIFECYCLE_OBSERVATION_SCHEMA = 'veyra.current_viewer_token_lifecycle_observation.v1';
+const TOKEN_LIFECYCLE_OBSERVATION_FIELDS = tokenBoundarySetFromArray([
+  'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+  'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
+  'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
+]);
+const TOKEN_LIFECYCLE_OBSERVATION_VALUE_STATES = tokenBoundarySetFromArray([
+  'null', 'undefined', 'boolean_false', 'boolean_true',
+  'number_zero', 'number_positive', 'number_negative', 'number_nonfinite',
+  'string_empty', 'string_nonempty', 'array', 'object', 'other',
+  'accessor', 'non_enumerable'
+]);
+
+function validateTokenLifecycleObservation(observation, currentViewerSkillDescriptor) {
+  if (observation == null) return null;
+  const row = readOwnDataTargetRecord(
+    observation, 'tokenLifecycleObservation', 'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+  const required = ['authority', 'fields', 'probabilitiesAssigned', 'schema', 'source', 'status'];
+  const fields = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(row));
+  if (fields.length !== required.length
+      || tokenBoundaryArraySome(required, key => !tokenBoundaryHasOwn(row, key))
+      || tokenBoundaryArraySome(fields, key => !tokenBoundaryArrayIncludes(required, key))
+      || row.schema !== TOKEN_LIFECYCLE_OBSERVATION_SCHEMA
+      || row.status !== 'observed_unmodeled'
+      || row.source !== 'same_response_me_skills'
+      || row.authority !== 'field_presence_and_type_only_not_settlement_authority'
+      || row.probabilitiesAssigned !== false) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+      'tokenLifecycleObservation must retain the exact same-response unweighted observation schema');
+  }
+  const descriptor = currentViewerSkillDescriptor;
+  if (!descriptor || typeof descriptor !== 'object') {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_BINDING_MISSING',
+      'a lifecycle observation requires the exact current-viewer skill descriptor binding');
+  }
+  const descriptorEnvelope = readOwnDataTargetRecord(
+    descriptor, 'currentViewerSkillDescriptor', 'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+  const descriptorBody = readOwnDataTargetRecord(
+    descriptorEnvelope.descriptor, 'currentViewerSkillDescriptor.descriptor',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+  const metadata = readOwnDataTargetRecord(
+    descriptorBody.descriptorMetadata, 'currentViewerSkillDescriptor.descriptor.descriptorMetadata',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+  const sourceFields = readOwnDataTargetArray(
+    metadata.sourceFieldsPresent, 'current-viewer descriptor sourceFieldsPresent',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 256);
+  const sourceFieldSet = tokenBoundarySetFromArray(sourceFields);
+  const observedRows = readOwnDataTargetArray(
+    row.fields, 'tokenLifecycleObservation.fields',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 12);
+  if (observedRows.length < 1) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+      'tokenLifecycleObservation must retain at least one observed lifecycle field');
+  }
+  const seen = tokenBoundarySetFromArray([]);
+  const output = [];
+  for (let index = 0; index < observedRows.length; index += 1) {
+    const field = readOwnDataTargetRecord(
+      observedRows[index], 'tokenLifecycleObservation.fields[' + index + ']',
+      'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+    const keys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(field));
+    if (keys.length !== 2 || keys[0] !== 'name' || keys[1] !== 'valueState'
+        || typeof field.name !== 'string'
+        || !tokenBoundarySetHas(TOKEN_LIFECYCLE_OBSERVATION_FIELDS, field.name)
+        || !tokenBoundarySetHas(sourceFieldSet, field.name)
+        || !tokenBoundarySetHas(TOKEN_LIFECYCLE_OBSERVATION_VALUE_STATES, field.valueState)
+        || tokenBoundarySetHas(seen, field.name)) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+        'tokenLifecycleObservation fields must be unique same-response source names with type-state only',
+        { index });
+    }
+    tokenBoundarySetAdd(seen, field.name);
+    tokenBoundaryArrayPush(output, { name: field.name, valueState: field.valueState });
+  }
+  return tokenBoundaryObjectFreeze({
+    schema: TOKEN_LIFECYCLE_OBSERVATION_SCHEMA,
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: TOKEN_BOUNDARY_OBJECT_FREEZE(output)
+  });
+}
+
 function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allowUnaffordable = false) {
   if (!envelope || typeof envelope !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
@@ -3952,6 +4036,18 @@ function createNativeLegalActionProvider({
           targetSpec: tokenBoundaryClone(spec),
           currentViewerSkillDescriptor: currentViewerSkillDescriptor ? tokenBoundaryClone(currentViewerSkillDescriptor) : null
         };
+        const envelopeDecisionContext = cloneDecisionContext(decisionContext);
+        // This switch is private to the maintained Native provider. Caller
+        // supplied context can never opt an action envelope into lifecycle
+        // hypothesis mode or bypass the ordinary unresolved boundary.
+        if (tokenBoundaryHasOwn(envelopeDecisionContext, 'tokenLifecycleHypothesisMode')) {
+          TOKEN_BOUNDARY_DELETE_PROPERTY(envelopeDecisionContext, 'tokenLifecycleHypothesisMode');
+        }
+        if (collectHypothesisOnlyTokenCandidates && requireDecisionBindingEcho) {
+          TOKEN_BOUNDARY_DEFINE_PROPERTY(envelopeDecisionContext, 'tokenLifecycleHypothesisMode', {
+            value: true, enumerable: true, configurable: true, writable: true
+          });
+        }
         const envelopeCallbackBinding = requireDecisionBindingEcho
           ? buildProviderCallbackBinding(decisionBinding, 'actionEnvelopeProvider', envelopeRequest,
             ++runtimeProviderCallbackInvocation)
@@ -3959,8 +4055,8 @@ function createNativeLegalActionProvider({
         const envelopeResult = actionEnvelopeProvider({
           ...envelopeRequest,
           context: envelopeCallbackBinding
-            ? providerCallbackContext(decisionContext, envelopeCallbackBinding)
-            : cloneDecisionContext(decisionContext)
+            ? providerCallbackContext(envelopeDecisionContext, envelopeCallbackBinding)
+            : envelopeDecisionContext
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);
@@ -4034,6 +4130,14 @@ function createNativeLegalActionProvider({
         }
 
         const envelopeEvidenceSnapshot = snapshotActionEnvelopeEvidence(envelope);
+        const tokenLifecycleObservation = tokenBoundaryHasOwn(envelope, 'tokenLifecycleObservation')
+          ? validateTokenLifecycleObservation(envelope.tokenLifecycleObservation, currentViewerSkillDescriptor)
+          : null;
+        if (tokenLifecycleObservation && (!collectHypothesisOnlyTokenCandidates
+            || !requireDecisionBindingEcho || !decisionBinding)) {
+          fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_NOT_HYPOTHESIS_BOUND',
+            'same-response token lifecycle observations may only enter the exact Native simulator-only candidate lane');
+        }
         if (skillName === 'Heal') {
           const unresolvedInputs = [];
           if (!(typeof envelope.healMultiplier === 'number' && TOKEN_BOUNDARY_NUMBER_IS_FINITE(envelope.healMultiplier)
@@ -4206,6 +4310,11 @@ function createNativeLegalActionProvider({
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
               readiness: tokenBoundaryClone(tokenReadiness) },
+            ...(tokenLifecycleObservation ? {
+              tokenLifecycleObservation: tokenBoundaryClone(tokenLifecycleObservation),
+              hypothesisOnlyTokenCandidateKind: tokenReadiness.status === 'blocked'
+                ? 'token_affordability_blocked' : 'token_lifecycle_unresolved'
+            } : {}),
             ...(conditionalOutcomeState?.status === 'unresolved'
               ? { outcome: tokenBoundaryClone(conditionalOutcomeState) }
               : healOutcomeState?.status === 'unresolved' ? { outcome: tokenBoundaryClone(healOutcomeState) } : {}),
@@ -4227,7 +4336,7 @@ function createNativeLegalActionProvider({
         if (legal.length + hypothesisOnlyTokenCandidates.length >= maxActions) {
           fail('STRATEGY_LEGAL_ACTION_LIMIT', `native candidate count exceeds configured limit ${maxActions}`);
         }
-        if (tokenReadiness.status === 'blocked') {
+        if (tokenReadiness.status === 'blocked' || tokenLifecycleObservation !== null) {
           tokenBoundaryArrayPush(hypothesisOnlyTokenCandidates, action);
         } else {
           tokenBoundaryArrayPush(legal, action);
@@ -4287,7 +4396,32 @@ function createNativeLegalActionProvider({
       }
       const unresolvedOutcome = unresolvedConditionalOutcome || unresolvedHealOutcome;
       const outcomeUnresolved = unresolvedOutcome !== null;
-      const disposition = tokenReadiness.status === 'blocked' ? {
+      const hasLifecycleOnlyCandidates = tokenLifecycleObservation !== null
+        && tokenReadiness.status !== 'blocked' && hypothesisOnlyGeneratedCount > 0;
+      const disposition = hasLifecycleOnlyCandidates ? {
+        skillName, kind: skill.kind,
+        status: 'excluded',
+        reasonCode: 'token_lifecycle_hypothesis_only',
+        reason: 'same-response token lifecycle fields are observed but their settlement semantics remain unmodeled; candidates are retained only in the unweighted simulator hypothesis pool',
+        legalActionCount: 0,
+        hypothesisOnlyTokenCandidateCount: hypothesisOnlyGeneratedCount,
+        targetCandidateCount: validatedSpecs.length,
+        targetSetEvidence: targetSet.evidence,
+        targetCoverage: tokenBoundaryClone(targetCoverage),
+        envelopeRejections,
+        evidence: {
+          tokenLifecycleObservation: tokenBoundaryClone(tokenLifecycleObservation),
+          tokenReadiness: tokenBoundaryClone(tokenReadiness),
+          candidatePool: 'Native-issued-simulator-only; never part of the ordinary legal-action set',
+          nonTokenGates: 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained',
+          settlementAuthority: 'field presence and type only; no proc rate, amount, execution timing or server settlement is inferred'
+        },
+        ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+          availability: tokenBoundaryClone(availabilityCallbackBinding),
+          target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
+          actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
+        } } : {})
+      } : tokenReadiness.status === 'blocked' ? {
         skillName, kind: skill.kind,
         status: 'excluded',
         reasonCode: 'token_affordability_blocked',
@@ -4369,6 +4503,8 @@ function createNativeLegalActionProvider({
           actorTokens: actor.tokens,
           actorTokensMax: actor.tokensMax,
           canonicalCost: candidate.skill.cost,
+          candidateKind: candidate.legalityEvidence?.hypothesisOnlyTokenCandidateKind
+            || 'token_affordability_blocked',
           decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null
         }));
     }
@@ -4632,6 +4768,8 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
         || binding.actorId !== issuerRecord.metadata.actorId
         || binding.decisionKey !== issuerRecord.metadata.decisionKey
         || binding.canonicalCost !== candidate.skill?.cost
+        || !tokenBoundaryArrayIncludes(['token_affordability_blocked', 'token_lifecycle_unresolved'], binding.candidateKind)
+        || binding.candidateKind !== (candidate.legalityEvidence?.hypothesisOnlyTokenCandidateKind || 'token_affordability_blocked')
         || binding.actorTokens !== candidate.legalityEvidence?.tokenCost?.readiness?.currentTokens) return false;
   }
   let descriptor;
@@ -4675,7 +4813,7 @@ function getNativeHypothesisOnlyTokenCandidateBinding(action) {
 }
 
 function isNativeHypothesisOnlyTokenCandidate(
-  action, actorId, actorTokens, actorTokensMax, canonicalCost, decisionKey
+  action, actorId, actorTokens, actorTokensMax, canonicalCost, decisionKey, candidateKind
 ) {
   const binding = getNativeHypothesisOnlyTokenCandidateBinding(action);
   if (!binding) return false;
@@ -4683,7 +4821,8 @@ function isNativeHypothesisOnlyTokenCandidate(
     && (actorTokens === undefined || binding.actorTokens === actorTokens)
     && (actorTokensMax === undefined || binding.actorTokensMax === actorTokensMax)
     && (canonicalCost === undefined || binding.canonicalCost === canonicalCost)
-    && (decisionKey === undefined || binding.decisionKey === decisionKey);
+    && (decisionKey === undefined || binding.decisionKey === decisionKey)
+    && (candidateKind === undefined || binding.candidateKind === candidateKind);
 }
 
 module.exports = {
