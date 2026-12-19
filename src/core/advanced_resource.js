@@ -179,7 +179,7 @@ function previewInquisitorZealOwnerTurnGain(unit) {
   // resolution. In particular, a null or conflicting second alias must not be
   // silently discarded while the first alias supplies "Zeal".
   const sourceReadSet = [];
-  const resourceName = readAdvancedResourceName(unit, sourceReadSet);
+  const resourceName = readAdvancedResourceNameWithReadSet(unit, sourceReadSet);
   if (resourceName !== 'Zeal') {
     throw resourceOwnerTurnError('Inquisitor owner-turn gain requires an explicit Zeal resource name',
       'RESOURCE_OWNER_TURN_INPUT_INVALID', { resourceNames: [resourceName] });
@@ -294,7 +294,7 @@ function readOwnResourceAliases(unit, keys, sourceReadSet = null) {
  * present. Missing, null, accessor-backed and conflicting aliases remain
  * unknown; a single supported own-data alias is sufficient.
  */
-function readAdvancedResourceName(unit, sourceReadSet = null) {
+function readAdvancedResourceNameWithReadSet(unit, sourceReadSet) {
   if (!unit || typeof unit !== 'object') {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
   }
@@ -306,14 +306,7 @@ function readAdvancedResourceName(unit, sourceReadSet = null) {
   }
   if (isArray) throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
 
-  // When a caller is validating more than one related input, join its read
-  // set and defer confirmation until every input has been captured. This
-  // prevents a later numeric-resource descriptor trap from changing the
-  // resource identity after this helper has returned.
-  const ownsSourceReadSet = sourceReadSet === null;
-  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
-  const entries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS, activeSourceReadSet);
-  if (ownsSourceReadSet) resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
+  const entries = readOwnResourceAliases(unit, RESOURCE_NAME_KEYS, sourceReadSet);
 
   const names = [];
   const unknownFields = [];
@@ -359,6 +352,17 @@ function readAdvancedResourceName(unit, sourceReadSet = null) {
     }
   }
   return names[0];
+}
+
+// Public reads always create and confirm their complete own-data read set.
+// The larger owner-turn preview uses the internal shared-read-set form so the
+// name and numeric meter can be revalidated together after every descriptor
+// callback has finished.
+function readAdvancedResourceName(unit) {
+  const sourceReadSet = [];
+  const name = readAdvancedResourceNameWithReadSet(unit, sourceReadSet);
+  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
+  return name;
 }
 
 function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false, sourceReadSet = null) {
