@@ -5870,6 +5870,35 @@ function sameMeteorTargetAliveDescriptor(left, right) {
     && EFFECTS_OBJECT_IS(left.value, right.value);
 }
 
+function snapshotMeteorTargetAliveOwnData(target, targetId) {
+  const snapshot = readMeteorTargetAliveSnapshot(target, targetId);
+  if (!snapshot.descriptor) {
+    meteorTargetStateFailure(targetId, 'missing_own_data');
+  }
+  if (typeof snapshot.descriptor.value !== 'boolean') {
+    meteorTargetStateFailure(targetId, 'invalid_value');
+  }
+  const descriptor = {
+    value: snapshot.descriptor.value,
+    writable: snapshot.descriptor.writable === true,
+    enumerable: snapshot.descriptor.enumerable === true,
+    configurable: snapshot.descriptor.configurable === true
+  };
+  return EFFECTS_OBJECT_FREEZE({
+    alive: descriptor.value,
+    descriptor: EFFECTS_OBJECT_FREEZE(descriptor)
+  });
+}
+
+function confirmMeteorTargetAliveOwnData(target, targetId, expectedSnapshot) {
+  const current = snapshotMeteorTargetAliveOwnData(target, targetId);
+  if (!expectedSnapshot
+      || !sameMeteorTargetAliveDescriptor(current.descriptor, expectedSnapshot.descriptor)) {
+    meteorTargetStateFailure(targetId, 'read_set_changed');
+  }
+  return current.alive;
+}
+
 function resolveMeteorAtTurnStart(owner, units) {
   const queue = owner.meteorQueue;
   const queueLength = queue.length;
@@ -14067,7 +14096,8 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
-  finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
+  finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
+  snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
