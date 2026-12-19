@@ -2478,6 +2478,29 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(legalActions) || typeof actorId !== 'string'
       || !liveProviderStringTrim(actorId)) throw new LIVE_PROVIDER_TYPE_ERROR(
     'conditional outcome expansion requires current-viewer candidate actions and actor identity');
+  const integrityBaseline = captureLiveProviderIntegrityBaseline();
+  let actionArrayPrototype;
+  let actionArrayLengthDescriptor;
+  try {
+    actionArrayPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(legalActions);
+    actionArrayLengthDescriptor =
+      LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(legalActions, 'length');
+  } catch (_reflectionError) {
+    assertLiveProviderIntrinsicsIntact('conditional outcome candidate array reflection', integrityBaseline);
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'conditional outcome candidate array must be safely inspectable own data');
+  }
+  if (actionArrayPrototype !== LIVE_EMPTY_ARRAY_PROTOTYPE
+      || !actionArrayLengthDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(
+        LIVE_EMPTY_HAS_OWN_PROPERTY, actionArrayLengthDescriptor, ['value'])
+      || actionArrayLengthDescriptor.enumerable !== false
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(actionArrayLengthDescriptor.value)
+      || actionArrayLengthDescriptor.value < 0 || actionArrayLengthDescriptor.value > 10000) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'conditional outcome candidate array must be a bounded dense native array');
+  }
+  const actionCount = actionArrayLengthDescriptor.value;
   const baseScenarios = hypothesisSet.scenarios;
   const baseCoverage = hypothesisSet.coverage;
   if (!baseScenarios.length || baseCoverage?.truncated !== false
@@ -2498,9 +2521,35 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
 
   const groups = [];
   const seen = new LIVE_PROVIDER_SET();
+  const usedGroupIds = new LIVE_PROVIDER_SET();
+  const existingCoverage = baseCoverage.optionCoverageByGroup || {};
+  const existingGroupIds = LIVE_EMPTY_OBJECT_KEYS(existingCoverage);
+  for (let index = 0; index < existingGroupIds.length; index += 1) {
+    liveProviderSetAdd(usedGroupIds, existingGroupIds[index]);
+  }
   const prior = liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, baseScenarios[0]);
-  for (let index = 0; index < legalActions.length; index += 1) {
-    const action = legalActions[index];
+  for (let index = 0; index < actionCount; index += 1) {
+    let actionDescriptor;
+    try {
+      actionDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(legalActions, LIVE_EMPTY_STRING(index));
+    } catch (_reflectionError) {
+      assertLiveProviderIntrinsicsIntact('conditional outcome candidate descriptor', integrityBaseline);
+      throw new LIVE_PROVIDER_TYPE_ERROR(
+        'conditional outcome candidate entries must be safely inspectable own data');
+    }
+    if (!actionDescriptor || actionDescriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, actionDescriptor, ['value'])) {
+      throw new LIVE_PROVIDER_TYPE_ERROR(
+        'conditional outcome candidate array must contain dense enumerable own-data entries');
+    }
+    const action = snapshotLiveProviderData(
+      actionDescriptor.value,
+      'conditional outcome candidate ' + index,
+      { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
+      0,
+      integrityBaseline
+    );
+    assertLiveProviderIntrinsicsIntact('conditional outcome candidate snapshot', integrityBaseline);
     if (action?.skill?.name !== 'Spellbreaker Cut') continue;
     if (action.actorId !== actorId) fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
       'Spellbreaker Cut hypotheses must remain bound to the current actor');
@@ -2515,8 +2564,18 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
     if (liveProviderSetHas(seen, executionKey)) fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
       'Spellbreaker outcome groups require unique execution identities');
     liveProviderSetAdd(seen, executionKey);
+    const baseGroupId = 'r445-spellbreaker-target-' + index;
+    let groupId = baseGroupId;
+    let suffix = 1;
+    while (liveProviderSetHas(usedGroupIds, groupId)) {
+      groupId = baseGroupId + '-' + suffix;
+      suffix += 1;
+    }
+    liveProviderSetAdd(usedGroupIds, groupId);
+    group.id = groupId;
     groups[groups.length] = group;
   }
+  assertLiveProviderIntrinsicsIntact('conditional outcome candidate enumeration', integrityBaseline);
   if (!groups.length) return {
     hypothesisSet, status: 'no_supported_candidates', addedGroupCount: 0,
     candidateCount: 0, baseScenarioCount: baseScenarios.length,
