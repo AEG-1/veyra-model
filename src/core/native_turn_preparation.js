@@ -140,6 +140,12 @@ function validateOwnerEndState(actor, actorId) {
   // every shield check in this owner-turn preflight. Semantic validators below
   // run only against the detached own-data graph, never against a caller Proxy.
   const shieldSnapshot = preflightOwnerShieldLedger(actor);
+  if (String(shieldSnapshot.id) !== String(actorId)) {
+    fail('NATIVE_TURN_ACTOR_ID_INVALID',
+      'Native actor identity changed between roster selection and owner-turn shield snapshot', {
+        actorId: String(actorId), capturedActorId: String(shieldSnapshot.id), field: 'id'
+      });
+  }
   for (const key of ['miracleThreadHealCut', 'oathShieldCooldown', 'partyArmorPenTurns']) {
     validateCounter(actor, key);
   }
