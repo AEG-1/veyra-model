@@ -2234,7 +2234,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (!completeShieldPreflight) inspectShieldLedger(attackerRead);
   inspectShieldLedger(defender);
 
-  const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
+  const attackerCurrent = { ...cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id),
     attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerRead, 'attack_core'),
     attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerRead, 'attack_equipment'),
     petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerRead, 'pet_attack'),
