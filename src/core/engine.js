@@ -3847,7 +3847,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // and owner-action cleanup; do not dispatch through the caller's live
     // targetMarks Proxy after snapshot validation.
     const targetMarkRows = u === defender ? defenderModifierRead.targetMarks
-      : u === attackerRead ? attackerModifierRead.targetMarks : u.targetMarks;
+      : (u === attackerRead || u === attacker)
+        ? attackerModifierRead.targetMarks : u.targetMarks;
     if (Array.isArray(targetMarkRows)) {
       u.targetMarks = targetMarkRows.filter(m => m.applierId !== attackerRead.id);
     }
