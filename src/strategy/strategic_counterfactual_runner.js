@@ -1307,7 +1307,10 @@ function validateOptionalPetDefenseRaw(unit, index) {
   let descriptor;
   try {
     descriptor = r824PetDefenseOwnDescriptor(unit);
-  } catch (_reflectionError) {
+  } catch (reflectionError) {
+    if (reflectionError?.code === 'STRATEGY_R824_VALIDATION_INTRINSICS_CHANGED') {
+      throw reflectionError;
+    }
     throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw descriptor is unreadable`);
   }
   if (descriptor) {
