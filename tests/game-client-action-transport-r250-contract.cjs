@@ -6399,7 +6399,8 @@ async function main() {
           missingLedgerHypothesisProviderError = {
             name: error && error.name || null,
             code: error && error.code || null,
-            message: String(error && error.message || error)
+            message: String(error && error.message || error),
+            stack: String(error && error.stack || '')
           };
           throw error;
         }
