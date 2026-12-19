@@ -633,19 +633,20 @@ function noMutationResolver({ state }) {
       // separately exercise the final raw-cost confirmation.
       expectedField: 'decisionSourceBinding',
       expectedReason: 'current_viewer_identity_mismatch',
-      expectedPolicyField: 'action.currentViewerSkillDescriptor.identity.matchId',
-      expectedPolicyReason: 'source_changed_during_snapshot'
+      expectedPolicyField: 'decisionSourceBinding',
+      expectedPolicyReason: 'current_viewer_identity_mismatch'
     },
     {
       mutateIdentity: true,
       mutateCost: true,
-      // Native checks the detached identity pair before the read-set sweep;
-      // StrategicPolicy's scoring-sidecar path reaches the raw-cost snapshot
-      // confirmation first. Both are valid fail-closed consumer boundaries.
+      // Both consumers retain a detached full identity. When the callback
+      // changes the nested decision identity, the policy sidecar cross-binding
+      // guard rejects before the raw-cost read-set; only the separate cost-only
+      // case below should reach rawDescriptor.cost confirmation in both paths.
       expectedField: 'decisionSourceBinding',
       expectedReason: 'current_viewer_identity_mismatch',
-      expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
-      expectedPolicyReason: 'source_changed_during_snapshot'
+      expectedPolicyField: 'decisionSourceBinding',
+      expectedPolicyReason: 'current_viewer_identity_mismatch'
     },
     {
       mutateIdentity: false,
