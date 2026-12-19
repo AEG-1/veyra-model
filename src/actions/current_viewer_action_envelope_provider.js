@@ -428,8 +428,13 @@ function createSupportActionEnvelopeProvider() {
     // The R187 post-action resource grant is not generalized beyond its
     // directly observed 5v5 / Grace-or-Zeal / 0-of-100 scope.
     if (context.mode !== 'team' || !Shared.isExactFiveVFive(roster)) inputs.push('R187ExactFiveVFiveScope');
-    if (!actor || !BREACH_RESOURCE_NAMES.includes(actor.advancedResourceName)) inputs.push('R187AdvancedResourceName');
-    if (!actor || actor.resource !== 0 || actor.resourceMax !== 100) inputs.push('R187ZeroOfOneHundredResourceState');
+    const resourceSnapshot = currentViewerAdvancedResourceState(actor);
+    if (!resourceSnapshot || !BREACH_RESOURCE_NAMES.includes(resourceSnapshot.name)) {
+      inputs.push('R187AdvancedResourceName');
+    }
+    if (!resourceSnapshot || resourceSnapshot.value !== 0 || resourceSnapshot.max !== 100) {
+      inputs.push('R187ZeroOfOneHundredResourceState');
+    }
 
     const recipients = Array.isArray(roster) && actor
       ? roster.filter(unit => String(unit.side) === String(actor.side) && unit.alive === true && Number(unit.hp) > 0)
@@ -474,7 +479,20 @@ function createSupportActionEnvelopeProvider() {
 const R182 = __require('data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const R188 = __require('data/nonultimate_advanced_resource_readiness_rules_research188.json');
 const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_research190.json');
-const { readAdvancedResource } = __require('src/core/advanced_resource.js');
+const { readAdvancedResourceNameAndState } = __require('src/core/advanced_resource.js');
+
+function currentViewerAdvancedResourceState(actor) {
+  try {
+    const snapshot = readAdvancedResourceNameAndState(actor);
+    if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(snapshot.value)
+        || snapshot.value < 0 || snapshot.value > 100
+        || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(snapshot.max)
+        || snapshot.max !== 100) return null;
+    return snapshot;
+  } catch (_unknownOrConflictingResourceState) {
+    return null;
+  }
+}
 
 const SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r447.v1';
 const FULL_METER_ULTIMATES = actionEnvelopeSetFromArray([
@@ -567,32 +585,16 @@ function skillCostIsCanonical(skill, canonical) {
     && skill.cost === canonical.cost;
 }
 
-function isResourceState(actor) {
-  if (typeof actor.advancedResourceName !== 'string' || !actor.advancedResourceName.trim()
-      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resource) || actor.resource < 0 || actor.resource > 100
-      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resourceMax) || actor.resourceMax !== 100) return false;
-  // R244 actors carry original wire states alongside their normalized numeric
-  // projections. Reuse the Engine's canonical reader so an R182 envelope
-  // cannot emit a resource transition from a coercible string/Boolean/array.
-  // Simulator actors without browser resource provenance retain the existing
-  // in-memory numeric contract enforced by readAdvancedResource().
-  try {
-    const state = readAdvancedResource(actor);
-    return state.value === actor.resource && state.max === actor.resourceMax;
-  } catch {
-    return false;
-  }
-}
-
 function judgmentBashScope(args) {
-  const { actor, roster, context } = args;
-  if (!isResourceState(actor) || actor.advancedResourceName !== 'Oath') return false;
+  const { roster, context, resourceSnapshot } = args;
+  if (!resourceSnapshot || resourceSnapshot.name !== 'Oath') return false;
   if (context.mode === 'solo' && Shared.isExactSolo(roster)) {
-    return actor.resource === 0 && R188.skills?.['Judgment Bash']?.resourceNames?.includes('Oath') === true;
+    return resourceSnapshot.value === 0
+      && R188.skills?.['Judgment Bash']?.resourceNames?.includes('Oath') === true;
   }
   if (context.mode === 'team' && Shared.isExactFiveVFive(roster)) {
     const values = R190.scope?.fiveV5PreActionResourceValues || [];
-    return values.includes(actor.resource)
+    return values.includes(resourceSnapshot.value)
       && R190.skills?.['Judgment Bash']?.resourceNames?.includes('Oath') === true;
   }
   return false;
@@ -600,26 +602,29 @@ function judgmentBashScope(args) {
 
 function resolveAttackResourceTransition(args, canonical) {
   const { actor, skill, roster, context = {} } = args;
-  if (!isResourceState(actor)) return { unresolved: ['actor.advancedResourceName', 'actor.resource', 'actor.resourceMax'] };
+  const resourceSnapshot = currentViewerAdvancedResourceState(actor);
+  if (!resourceSnapshot) return { unresolved: ['actor.advancedResourceName', 'actor.resource', 'actor.resourceMax'] };
+  const advancedResourceName = resourceSnapshot.name;
+  const currentResource = resourceSnapshot.value;
   if (actionEnvelopeSetHas(FULL_METER_ULTIMATES, skill.name)) {
-    if (canonical.ultimate !== true || actor.resource !== 100) {
+    if (canonical.ultimate !== true || currentResource !== 100) {
       return { unresolved: ['fullMeterUltimateReadiness'] };
     }
     return { transition: { ...FULL_METER_TRANSITION }, evidence:
       'canonical full-meter ultimate rule: consume 100/100 before the action gain of 25; resulting meter 25' };
   }
   if (skill.name === 'Rampage Howl') {
-    if (actor.advancedResourceName !== 'Rage') return { unresolved: ['RampageHowlRageResourceIdentity'] };
+    if (advancedResourceName !== 'Rage') return { unresolved: ['RampageHowlRageResourceIdentity'] };
     return { transition: { ...FULL_METER_TRANSITION }, evidence:
       'R421 deterministic Rampage Howl rule: Rage is consumed before +25; only captured 0.80/1-action and 0.60/2-action variants are accepted' };
   }
   if (skill.name === 'Judgment Bash') {
-    if (!judgmentBashScope(args)) return { unresolved: ['R188R190ExactJudgmentBashModeResourceScope'] };
+    if (!judgmentBashScope({ ...args, resourceSnapshot })) return { unresolved: ['R188R190ExactJudgmentBashModeResourceScope'] };
     return { transition: null, evidence:
       'R188/R190 exact Judgment Bash/Oath readiness scope; no post-action resource transition is inferred' };
   }
   const row = R182.skills?.[skill.name];
-  if (!row || !Array.isArray(row.resourceNames) || !row.resourceNames.includes(actor.advancedResourceName)) {
+  if (!row || !Array.isArray(row.resourceNames) || !row.resourceNames.includes(advancedResourceName)) {
     return { unresolved: ['exactSkillAdvancedResourcePair'] };
   }
   // R182 rows are normalized from selected 5v5 captures. Keep the resource
@@ -630,7 +635,7 @@ function resolveAttackResourceTransition(args, canonical) {
     return { unresolved: ['R182ExactFiveVFiveResourceScope'] };
   }
   return { transition: { ...COMMON_TRANSITION }, evidence:
-    `R182 exact 5v5 non-ultimate action/resource pair: ${skill.name}/${actor.advancedResourceName}; +25 meter transition with no full-meter consumption` };
+    `R182 exact 5v5 non-ultimate action/resource pair: ${skill.name}/${advancedResourceName}; +25 meter transition with no full-meter consumption` };
 }
 
 function ownHealInput(source, field) {
