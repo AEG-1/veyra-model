@@ -556,10 +556,12 @@ function noMutationResolver({ state }) {
     metadata.sourceFieldsPresent = new Proxy(sourceFields, {
       getOwnPropertyDescriptor(target, key) {
         if (key === 'length') sourceFieldsLengthTrapCalls += 1;
-        // Earlier consumers snapshot this metadata list twice (the decision
-        // scorer and R422 observational projector). Identity drift at the
-        // second traversal exercises the current-viewer pair guard.
-        if (key === 'length' && sourceFieldsLengthTrapCalls === 2 && mutateIdentity) {
+        // The direct Native settlement path reaches the metadata list once
+        // after capturing and comparing raw/skill cost. Mutating the identity
+        // pair here exercises its final read-set confirmation. The policy path
+        // may have additional scorer-side traversals; its expected diagnostic
+        // is asserted separately below.
+        if (key === 'length' && sourceFieldsLengthTrapCalls === 1 && mutateIdentity) {
           sourceFieldsTrapTriggered = true;
           identityMutationTriggered = true;
           evidenceIdentity.matchId = '82502';
@@ -635,7 +637,8 @@ function noMutationResolver({ state }) {
     }
     if (expectCostMutation) {
       assert.equal(setup.wasCostMutationTriggered(), true,
-        'the third sourceFieldsPresent traversal must mutate raw cost after canonical comparison');
+        'raw cost must be mutated by a post-canonical sourceFieldsPresent traversal; length inspections='
+          + setup.sourceFieldsLengthTrapCalls());
     }
     assert.ok(setup.sourceFieldsLengthTrapCalls() >= 2,
       'the sourceFieldsPresent array must be traversed before the final confirmation callback');
