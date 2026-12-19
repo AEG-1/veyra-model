@@ -5266,10 +5266,10 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
       rollbackFailureField = entry.field;
     }
   }
-  // A read-set field that is also an owner-start transaction destination (the
-  // Burn action latch) is caller-owned input when a re-entrant callback changes
-  // it during preflight. Reapply that exact observed descriptor only after all
-  // other rollback traps have returned, so sibling restoration cannot erase it.
+  // A descriptor changed by a caller callback belongs to that caller, not
+  // this owner-start transaction. Reapply the exact observed descriptor only
+  // after every other rollback trap has returned, so sibling restoration cannot
+  // erase a top-level HP/status field or a nested Shield-layer publication.
   if (preservedReadSetEntry
       && !restoreDotOwnerStartEntry(preservedReadSetEntry)
       && rollbackFailureField === null) {
@@ -13074,7 +13074,9 @@ function rollbackBlackSkyRainTickTargets(plan, cause) {
   const scopedTargetPlanIndex = cause
     && cause.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
     && cause.reason === 'read_set_changed_after_preflight'
-    && Number.isSafeInteger(cause.blackSkyRainTargetPlanIndex)
+    && EFFECTS_NUMBER_IS_SAFE_INTEGER(cause.blackSkyRainTargetPlanIndex)
+    && cause.blackSkyRainTargetPlanIndex >= 0
+    && cause.blackSkyRainTargetPlanIndex < plan.targetPlans.length
       ? cause.blackSkyRainTargetPlanIndex : -1;
   for (let index = plan.targetPlans.length - 1; index >= 0; index -= 1) {
     try {
