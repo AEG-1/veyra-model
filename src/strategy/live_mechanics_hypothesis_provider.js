@@ -247,7 +247,7 @@ function hasVerifiedDeadLifeState(unit) {
   const aliveSourceState = readProjectedSourceFieldState(unit, 'alive');
   const hpSourceState = readProjectedSourceFieldState(unit, 'hp');
   return alive.valid && alive.present && alive.value === false
-    && ['boolean_false', 'number_zero'].includes(aliveSourceState)
+    && liveMechanicsArrayIncludes(['boolean_false', 'number_zero'], aliveSourceState)
     && hp.valid && hp.present && hp.value === 0
     && hpSourceState === 'number_zero';
 }
@@ -269,7 +269,7 @@ function inspectJudgmentSealEffectProjection(unit) {
     const length = descriptors.length;
     if (!length || !liveMechanicsHasOwn(length, 'value')
         || length.enumerable !== false || length.value !== 0
-        || keys.length !== 1 || !keys.includes('length')) {
+        || keys.length !== 1 || !liveMechanicsArrayIncludes(keys, 'length')) {
       return { valid: false, sourceMissing: false };
     }
     return { valid: true, sourceMissing: true };
@@ -415,7 +415,7 @@ function reconcileAegisSessionActionRows({
     const kind = kindField.value;
     if (kind === 'passive' || kind === 'status' || kind === 'advanced_resource') continue;
     const observationKind = kind === 'attack' ? 'attack'
-      : ['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'].includes(kind)
+      : liveMechanicsArrayIncludes(['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'], kind)
         ? 'support' : null;
     if (observationKind == null || liveMechanicsMapHas(actionLogsById, logId)) return null;
     const hasDetailsField = readOwnDataValue(sourceRow, 'hasDetails');
@@ -516,8 +516,8 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   const targetSide = readOwnNonemptyText(target, 'side');
   if (typeof actorKey !== 'string' || !actorKey.trim()
       || typeof targetKey !== 'string' || !targetKey.trim()
-      || !['ally', 'enemy'].includes(actorSide)
-      || !['ally', 'enemy'].includes(targetSide)
+      || !liveMechanicsArrayIncludes(['ally', 'enemy'], actorSide)
+      || !liveMechanicsArrayIncludes(['ally', 'enemy'], targetSide)
       || actorSide !== targetSide) return invalid();
 
   const protectorId = liveMechanicsMapGet(nativeByBattleKey, actorKey);
@@ -624,7 +624,7 @@ function buildLiveMechanicsHypothesisSet({
     const battleKeyValue = mappingEntry[1];
     const battleKey = LIVE_MECHANICS_STRING(battleKeyValue ?? '');
     if (!nativeId || !battleKey || liveMechanicsMapHas(nativeByBattleKey, battleKey)
-        || [...nativeByBattleKey.values()].includes(LIVE_MECHANICS_STRING(nativeId))) {
+        || liveMechanicsArrayIncludes([...nativeByBattleKey.values()], LIVE_MECHANICS_STRING(nativeId))) {
       throw new TypeError('live hypothesis provider requires a one-to-one native id / page battle-key map');
     }
     liveMechanicsMapSet(nativeByBattleKey, battleKey, LIVE_MECHANICS_STRING(nativeId));
@@ -1184,11 +1184,11 @@ const aegisObservedLogIds = [];
     if (!pair) return false;
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
-    const knownMechanic = !forceUnclassified && [
+    const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
       'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
-    ].includes(pair.effectName)
+    ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
-      && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+      && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
       && pair.effectSourceFieldState === 'nonempty_string';
     recordUnmodeledMechanic(
       knownMechanic ? pair.effectName : 'Unclassified status',
@@ -1265,7 +1265,7 @@ const aegisObservedLogIds = [];
 
     const potentialStatusEffectRow = row
       && row.source === 'pvp_battle_state.php'
-      && ['passive', 'status'].includes(row.kind)
+      && liveMechanicsArrayIncludes(['passive', 'status'], row.kind)
       && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
       && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) && row.matchId === Number(matchId)
       && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
@@ -1291,16 +1291,16 @@ const aegisObservedLogIds = [];
     if (!row || !sourceLog
         || sourceLog.kind !== row.kind || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
         || row.source !== 'pvp_battle_state.php'
-        || !['passive', 'status'].includes(row.kind)
+        || !liveMechanicsArrayIncludes(['passive', 'status'], row.kind)
         || row.temporalScope !== 'event_application_or_refresh_requires_lifecycle_reducer'
         || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId) || row.matchId !== Number(matchId)
         || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
         || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
-        || !['ally', 'enemy'].includes(row.actor.side)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.actor.side)
         || typeof row.target?.key !== 'string' || !row.target.key.trim()
-        || !['ally', 'enemy'].includes(row.target.side)) continue;
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.target.side)) continue;
 
     // An ambiguous classification alias cannot be promoted into any typed
     // mechanic. Preserve it as an unclassified blocker for its known recipient;
@@ -1327,10 +1327,10 @@ const aegisObservedLogIds = [];
     }
     if (row.effect === 'Judgment Seal') {
       if (effectSource?.status !== 'single_field'
-          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
           || effectSource.fieldState !== 'nonempty_string'
           || durationSource?.status !== 'single_field'
-          || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+          || !liveMechanicsArrayIncludes(['duration_full_turns', 'duration_turns'], durationSource.field)
           || durationSource.fieldState !== 'number_positive'
           || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.durationFullTurns)
           || row.durationFullTurns < 1) return null;
@@ -1348,7 +1348,7 @@ const aegisObservedLogIds = [];
     }
     if (row.effect === 'Taunt') {
       if (effectSource?.status !== 'single_field'
-          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
           || effectSource.fieldState !== 'nonempty_string') return null;
       const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
       const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
@@ -1396,7 +1396,7 @@ const aegisObservedLogIds = [];
     }
     if (row.effect === 'Frostfire') {
       if (effectSource?.status !== 'single_field'
-          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
           || effectSource.fieldState !== 'nonempty_string') return null;
       const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
       const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
@@ -1432,7 +1432,7 @@ const aegisObservedLogIds = [];
       const frostfireSourceState = frostfireState.valid
         ? (frostfireState.present ? 'source_present' : 'absent') : 'unknown';
       const durationIsSupported = durationSource?.status === 'single_field'
-        && ['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+        && liveMechanicsArrayIncludes(['duration_full_turns', 'duration_turns'], durationSource.field)
         && durationSource.fieldState === 'number_positive'
         && row.durationFullTurns === 2;
       const formulaField = readOwnDataValue(row, 'formula');
@@ -1481,12 +1481,12 @@ const aegisObservedLogIds = [];
     }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
     if (effectSource?.status !== 'single_field'
-        || !['effect', 'curse', 'status'].includes(effectSource.field)
+        || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
         || effectSource.fieldState !== 'nonempty_string') {
       return null;
     }
     if (durationSource?.status !== 'single_field'
-        || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+        || !liveMechanicsArrayIncludes(['duration_full_turns', 'duration_turns'], durationSource.field)
         || durationSource.fieldState !== 'number_positive'
         || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.durationFullTurns)
         || row.durationFullTurns < 1) {
@@ -2429,8 +2429,8 @@ const aegisObservedLogIds = [];
         || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || typeof skillName !== 'string' || !skillName.trim()
         || !actor || !target || !recipientId || !targetId || recipientId === targetId
-        || !['ally', 'enemy'].includes(row.actor?.side)
-        || !['ally', 'enemy'].includes(row.target?.side)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.actor?.side)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.target?.side)
         || row.actor.side !== actor.side || row.target.side !== target.side
         || actor.side === target.side) return null;
 
@@ -2474,8 +2474,8 @@ const aegisObservedLogIds = [];
         || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || !readObservationUnitKey(row.actor)
         || !readObservationUnitKey(row.target)
-        || !['ally', 'enemy'].includes(row.actor.side)
-        || !['ally', 'enemy'].includes(row.target.side)) return null;
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.actor.side)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.target.side)) return null;
 
     const actorId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.actor));
     const recipientId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.target));
@@ -2544,9 +2544,9 @@ const aegisObservedLogIds = [];
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
     const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
-      const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'].includes(pair.effectName)
+      const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'], pair.effectName)
         && pair.effectSourceStatus === 'single_field'
-        && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+        && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
         && pair.effectSourceFieldState === 'nonempty_string';
       if (isClassifiedOtherMechanic) return false;
       // A source status with no verified target can affect any candidate
