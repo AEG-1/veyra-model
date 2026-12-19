@@ -19,7 +19,9 @@ function fighter(id, side) {
   });
 }
 
-function runAttack(riderOutcomes, skillName = 'Slash', skillOverride = null) {
+function runAttack(
+  riderOutcomes, skillName = 'Slash', skillOverride = null, procConfig = []
+) {
   const attacker = fighter('rider-outcome-attacker', 'ally');
   const defender = fighter('rider-outcome-defender', 'enemy');
   const before = structuredClone([attacker, defender]);
@@ -30,7 +32,7 @@ function runAttack(riderOutcomes, skillName = 'Slash', skillOverride = null) {
       skill: skillOverride || { name: skillName },
       eventKey: 'rider-outcome-own-data-contract',
       rng: new api.triggers.RandomStream(55481),
-      procConfig: [],
+      procConfig,
       combatants: [attacker, defender],
       resourceTransition: null,
       riderOutcomes
@@ -510,6 +512,100 @@ expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'Type
   onCall => function () { onCall(); return {}; });
 expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
   onCall => function () { onCall(); return {}; });
+
+// The two Engine paths added to this branch deliberately freeze snapshots
+// after caller descriptor callbacks. Exercise those exact call sites: the
+// original realm Object.freeze is poisoned from a procConfig descriptor trap
+// and from a skill-rider descriptor trap. The Engine must use its captured
+// intrinsic, then reject the changed realm before either participant mutates.
+function expectCapturedFreezeAfterDescriptor(label, buildResult) {
+  const originalFreezeDescriptor = testObjectGetOwnPropertyDescriptor(Object, 'freeze');
+  let poisonCalls = 0;
+  let descriptorTrapCalls = 0;
+  let poisonInstalled = false;
+  const installPoison = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    testObjectDefineProperty(Object, 'freeze', {
+      ...originalFreezeDescriptor,
+      value() {
+        poisonCalls += 1;
+        throw new Error('poisoned ambient Object.freeze must never execute');
+      }
+    });
+  };
+  let result;
+  try {
+    result = buildResult(installPoison, () => { descriptorTrapCalls += 1; });
+  } finally {
+    testObjectDefineProperty(Object, 'freeze', originalFreezeDescriptor);
+  }
+  assert.ok(result.error, label + ': intrinsic drift must reject the attack');
+  assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    label + ': the shared Engine intrinsic guard must report its typed rejection');
+  assert.equal(poisonInstalled, true,
+    label + ': the caller descriptor callback must poison Object.freeze');
+  assert.equal(descriptorTrapCalls > 0, true,
+    label + ': the intended descriptor callback must be reached');
+  assert.equal(poisonCalls, 0,
+    label + ': no Engine operation may invoke the poisoned ambient Object.freeze');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    label + ': intrinsic mutation must be rejected before participant mutation');
+  assert.deepEqual(
+    testObjectGetOwnPropertyDescriptor(Object, 'freeze'),
+    originalFreezeDescriptor,
+    label + ': the original global descriptor is restored exactly'
+  );
+}
+
+// snapshotStatusProcConfig() projects each proc record and freezes both the
+// per-record snapshot and the resulting list after reading event inputs.
+{
+  expectCapturedFreezeAfterDescriptor('procConfig descriptor Proxy', (installPoison, countTrap) => {
+    let trapped = false;
+    const proc = new Proxy({
+      effect: 'poison',
+      name: 'Poison',
+      chance: 0,
+      recipient: 'defender',
+      duration: 3
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'duration') {
+          countTrap();
+          if (!trapped) {
+            trapped = true;
+            installPoison();
+          }
+        }
+        return testObjectGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    return runAttack({}, 'Slash', null, [proc]);
+  });
+}
+
+// snapshotSkillRiders() freezes the detached rider contract after capturing
+// each declared field. The first own-descriptor callback replaces the ambient
+// freeze but must not intercept the Engine's final snapshot operation.
+{
+  expectCapturedFreezeAfterDescriptor('skill-riders descriptor Proxy', (installPoison, countTrap) => {
+    let trapped = false;
+    const riders = new Proxy({ bonusWhenBuffRemoved: 0.5 }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'noBarBonus') {
+          countTrap();
+          if (!trapped) {
+            trapped = true;
+            installPoison();
+          }
+        }
+        return testObjectGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    return runAttack({}, 'Slash', { name: 'Slash', riders });
+  });
+}
 
 // Caller-owned Proxy traps can add inherited numeric-index setters before
 // the snapshotter builds its temporary arrays. Materialization must define
