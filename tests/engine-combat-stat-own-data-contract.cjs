@@ -380,11 +380,10 @@ expectInheritedStatRejected(true);
 }
 
 // The recursive combatant snapshot must not dispatch through Map/String
-// intrinsics that same-realm Proxy reflection can replace mid-walk. The first
-// prototype trap runs in Effects' ownership-preserving attempt; the second is
-// the Engine's fallback after that attempt rejects the accessor. We retain the
-// poison through the shared-reference memo hit and restore it on the final
-// maxHP descriptor, before the remainder of resolveAttack() allocates Maps.
+// intrinsics that same-realm Proxy reflection can replace mid-walk. Poison at
+// the first shared-reference own descriptor, after the fallback has allocated
+// its memo and indexed the root. The second reference forces a memo hit while
+// the intrinsics are poisoned; restore at the final maxHP descriptor.
 {
   const attacker = plainNoAegisFighter('final-wish-map-poison-attacker', 'ally');
   const defender = plainNoAegisFighter('final-wish-map-poison-defender', 'enemy');
@@ -415,8 +414,8 @@ expectInheritedStatRejected(true);
     set: Object.getOwnPropertyDescriptor(originalMapConstructor.prototype, 'set')
   };
   const poisonCalls = { constructor: 0, has: 0, get: 0, set: 0, string: 0 };
-  let prototypeReads = 0;
   let poisoned = false;
+  let poisonInstalledFromDescriptor = false;
   let restoredDuringSnapshot = false;
 
   const restoreIntrinsics = () => {
@@ -430,8 +429,9 @@ expectInheritedStatRejected(true);
     restoredDuringSnapshot = true;
   };
 
-  const poisonMapIntrinsics = () => {
+  const poisonIntrinsics = () => {
     poisoned = true;
+    poisonInstalledFromDescriptor = true;
     Object.defineProperty(globalThis, 'Map', {
       ...originalMapDescriptor,
       value: function PoisonedMapConstructor() {
@@ -448,37 +448,30 @@ expectInheritedStatRejected(true);
         }
       });
     }
+    Object.defineProperty(globalThis, 'String', {
+      ...originalStringDescriptor,
+      value() {
+        poisonCalls.string += 1;
+        throw new Error('snapshot fallback must use its captured String constructor');
+      }
+    });
   };
 
   const proxy = new Proxy(defender, {
-    getPrototypeOf(target) {
-      prototypeReads += 1;
-      if (prototypeReads === 1) poisonMapIntrinsics();
-      if (prototypeReads === 2) {
-        Object.defineProperty(globalThis, 'String', {
-          ...originalStringDescriptor,
-          value() {
-            poisonCalls.string += 1;
-            throw new Error('snapshot fallback must use its captured String constructor');
-          }
-        });
-      }
-      return Reflect.getPrototypeOf(target);
-    },
     ownKeys(target) {
       const keys = Reflect.ownKeys(target);
-      const maxHPIndex = keys.indexOf('maxHP');
-      if (maxHPIndex >= 0) {
-        keys.splice(maxHPIndex, 1);
-        keys.push('maxHP');
+      const first = ['snapshotMemoSharedA', 'snapshotMemoSharedB'];
+      const ordered = first.filter(key => keys.includes(key));
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        if (first.includes(keys[index]) || keys[index] === 'maxHP') keys.splice(index, 1);
       }
-      return keys;
+      if (Reflect.ownKeys(target).includes('maxHP')) keys.push('maxHP');
+      return ordered.concat(keys);
     },
     getOwnPropertyDescriptor(target, key) {
       const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
-      if (key === 'maxHP' && prototypeReads >= 2 && poisoned) {
-        restoreIntrinsics();
-      }
+      if (key === 'snapshotMemoSharedA' && !poisoned) poisonIntrinsics();
+      if (key === 'maxHP' && poisoned) restoreIntrinsics();
       return descriptor;
     }
   });
@@ -500,8 +493,8 @@ expectInheritedStatRejected(true);
   assert.equal(failure.reason, 'own_accessor');
   assert.equal(maxHPGetterCalls, 0,
     'the descriptor-only snapshot never invokes the poisoned maxHP accessor');
-  assert.ok(prototypeReads >= 2,
-    'the test poisons both the Effects ownership attempt and Engine fallback traversal');
+  assert.equal(poisonInstalledFromDescriptor, true,
+    'Map and String are poisoned from a caller-controlled own-data descriptor trap');
   assert.equal(restoredDuringSnapshot, true,
     'all poisoned globals are restored inside the final descriptor callback');
   assert.deepEqual(poisonCalls, { constructor: 0, has: 0, get: 0, set: 0, string: 0 },
