@@ -108,6 +108,7 @@ const configurations = [
     actorClass: 'Berserker',
     resourceName: 'Rage',
     secondaryResourceName: null,
+    expectedQuarantineReason: 'canonical_action_envelope_has_unresolved_inputs',
     resource: 50,
     skillNames: ['Skullsplitter'],
     expectedCompleteSkills: [],
@@ -177,7 +178,8 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   if (config.expectedQuarantinedSkill) {
     const quarantined = audit.perSkill.find(row => row.skillName === config.expectedQuarantinedSkill);
     assert.equal(quarantined.status, 'quarantined');
-    assert.equal(quarantined.reason, 'exact_skill_resource_mode_pair_not_established');
+    assert.equal(quarantined.reason,
+      config.expectedQuarantineReason || 'exact_skill_resource_mode_pair_not_established');
     assert.equal(quarantined.matched, null);
   }
   for (const skillName of config.expectedCompleteSkills) {
