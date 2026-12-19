@@ -2052,6 +2052,64 @@ function noMutationResolver({ state }) {
   assert.equal(rawActor.hp, beforeHp, 'failed mechanic preflight preserves HP');
 }
 
+// A caller-owned action Proxy may poison Error.prototype while its own
+// descriptors are captured. A later built-in Heal resolver rejection must
+// still return the established typed error as own data rather than dispatching
+// through that inherited setter.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls.code += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(786),
+      eventKey: 'native-heal-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalDescriptors.code) nativeDefine(NativeError.prototype, 'code', originalDescriptors.code);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true,
+    'the caller action descriptor trap must poison Error.prototype before built-in Heal validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE',
+    'the default Native Heal resolver preserves its precise typed validation failure');
+  assert.equal(setterCalls.code, 0,
+    'built-in Native resolver errors must not invoke inherited Error.prototype.code setters');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'),
+    'the built-in Heal resolver error code must be an own data property');
+  assert.equal(codeDescriptor.value, 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalDescriptors.code);
+  assert.deepEqual(roster, before,
+    'a rejected built-in Heal resolver must preserve the caller-owned participant roster');
+}
+
 // The action snapshot must detach the entire nested caller-owned data
 // graph before structuredClone. Plain nested getters in skill, procConfig or
 // modifiers must fail before a resolver, token settlement or resource change.
