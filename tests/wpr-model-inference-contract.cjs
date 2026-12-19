@@ -499,9 +499,6 @@ assert.equal(hostileErrorGetterCalls, 0,
     { target: Array.prototype, key: Symbol.iterator },
     { target: Array.prototype, key: 'constructor' },
     { target: Array, key: Symbol.species },
-    { target: WPR_ARRAY_ITERATOR_PROTOTYPE, key: 'next' },
-    { target: WPR_MAP_ITERATOR_PROTOTYPE, key: 'next' },
-    { target: WPR_SET_ITERATOR_PROTOTYPE, key: 'next' },
     { target: Function.prototype, key: 'call' },
     { target: RegExp.prototype, key: 'exec' }
   ];
@@ -548,6 +545,57 @@ assert.equal(hostileErrorGetterCalls, 0,
     'intrinsic mutation during caller-owned reflection must fail closed at the snapshot boundary');
   assert.equal(poisonedIntrinsicCalls, 0,
     'the snapshot and its error path must not dispatch through poisoned Array or Function intrinsics');
+}
+
+// WPR must not depend on iterator-prototype next methods either. Poisoning
+// those methods during caller reflection must not change model validation or
+// invoke the replacements: all WPR traversal is indexed after the snapshot.
+{
+  const iteratorTargets = [
+    { target: Object.getPrototypeOf([][Symbol.iterator]()), key: 'next' },
+    { target: Object.getPrototypeOf(new Map().values()), key: 'next' },
+    { target: Object.getPrototypeOf(new Set().values()), key: 'next' }
+  ];
+  for (let index = 0; index < iteratorTargets.length; index += 1) {
+    iteratorTargets[index].original = Object.getOwnPropertyDescriptor(
+      iteratorTargets[index].target, iteratorTargets[index].key
+    );
+  }
+  let poisonedIteratorCalls = 0;
+  let iteratorEvaluator = null;
+  const iteratorPoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      for (let index = 0; index < iteratorTargets.length; index += 1) {
+        const entry = iteratorTargets[index];
+        Object.defineProperty(entry.target, entry.key, {
+          value() {
+            poisonedIteratorCalls += 1;
+            throw new Error('poisoned iterator next must not be dispatched');
+          },
+          enumerable: entry.original.enumerable,
+          configurable: entry.original.configurable,
+          writable: entry.original.writable
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    iteratorEvaluator = inference.createPopulationBoundWprEvaluator({
+      boundModel: iteratorPoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } finally {
+    for (let index = 0; index < iteratorTargets.length; index += 1) {
+      const entry = iteratorTargets[index];
+      Object.defineProperty(entry.target, entry.key, entry.original);
+    }
+  }
+  assert.ok(iteratorEvaluator, 'the WPR consumer must work without Array/Map/Set iterator traversal');
+  assert.equal(poisonedIteratorCalls, 0,
+    'indexed WPR snapshot and validator paths must not dispatch through iterator next replacements');
 }
 
 let providerOutputGetterCalls = 0;
