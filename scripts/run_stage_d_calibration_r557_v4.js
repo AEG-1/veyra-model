@@ -1076,7 +1076,7 @@ function summarizeBinaryPredictionRows(rows) {
   // reference denominator is zero.
   const negativePrevalenceLog=prevalence===0?0:prevalence*Math.log(prevalence);
   const negativeComplementLog=prevalence===1?0:(1-prevalence)*Math.log(1-prevalence);
-  const logLossBaseline=-(negativePrevalenceLog+negativeComplementLog);
+  const logLossBaseline=prevalence===0||prevalence===1?0:-(negativePrevalenceLog+negativeComplementLog);
   const fixed=Array.from({length:10},(_,bin)=>({bin,lower:bin/10,upper:(bin+1)/10,count:0,sum:0,pos:0}));
   for(const row of rows){const bin=Math.min(9,Math.floor(row.p*10));fixed[bin].count++;fixed[bin].sum+=row.p;fixed[bin].pos+=row.y;}
   let ece=0;const reliabilityBins=fixed.map(bin=>{if(!bin.count)return {bin:bin.bin,lower:bin.lower,upper:bin.upper,count:0,meanProbability:null,observedRate:null};
