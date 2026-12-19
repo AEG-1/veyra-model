@@ -436,11 +436,59 @@ expectInheritedStatRejected(true);
   defender.maxHP = 10000;
   defender.shield = 10;
   api.effects.addPoison(defender, 2);
-  const event = api.effects.finalWishBurst(defender);
+  // A caller-supplied numeric property is ignored; the public Effects API
+  // always takes its own descriptor-bound maxHP snapshot.
+  const event = api.effects.finalWishBurst(defender, { maxHPValue: 1 });
   assert.equal(event.input, 200);
   assert.equal(event.dealt, 200);
   assert.equal(defender.hp, 9800);
   assert.equal(defender.shield, 10);
+}
+
+// Effects-issued Final Wish capabilities are opaque, bound to the exact target,
+// single-use, and reconciled against the original own-data descriptor.
+{
+  const defender = fighter('final-wish-capability-target', 'enemy');
+  defender.maxHP = 1000;
+  const capability = api.effects.captureFinalWishMaxHPSnapshot(defender);
+  assert.equal(typeof capability, 'object');
+  assert.equal(Object.getPrototypeOf(capability), null);
+  assert.equal(Object.isFrozen(capability), true);
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(
+    fighter('final-wish-wrong-capability-target', 'enemy'), capability
+  ), error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+    && error.reason === 'snapshot_capability_invalid',
+  'a capability cannot be replayed against a different recipient');
+  assert.equal(api.effects.consumeFinalWishMaxHPSnapshot(defender, capability), 1000);
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'the capability is consumed exactly once');
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, {}),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'a caller cannot forge a plain-object snapshot capability');
+}
+
+// If maxHP changes after Effects issues the capability, consumption rejects
+// before an Engine transaction can begin with a stale post-hit amount.
+{
+  const defender = fighter('final-wish-capability-drift-target', 'enemy');
+  defender.maxHP = 1000;
+  const capability = api.effects.captureFinalWishMaxHPSnapshot(defender);
+  Object.defineProperty(defender, 'maxHP', {
+    value: 2000, enumerable: true, writable: true, configurable: true
+  });
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'source_changed',
+    'descriptor drift invalidates the stale capability');
+  assert.equal(defender.maxHP, 2000,
+    'the caller published maxHP change remains untouched by the failed capability consume');
+  assert.throws(() => api.effects.consumeFinalWishMaxHPSnapshot(defender, capability),
+    error => error?.code === 'STRATEGY_FINAL_WISH_STATE_INVALID'
+      && error.reason === 'snapshot_capability_invalid',
+    'a drifted capability is discarded and cannot be retried');
 }
 
 console.log('Combat stat own-data contract passed: malformed numeric channels reject before coercion or participant mutation; missing/null defaults remain compatible.');
