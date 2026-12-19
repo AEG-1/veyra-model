@@ -633,8 +633,8 @@ function noMutationResolver({ state }) {
       // separately exercise the final raw-cost confirmation.
       expectedField: 'decisionSourceBinding',
       expectedReason: 'current_viewer_identity_mismatch',
-      expectedPolicyField: 'decisionSourceBinding',
-      expectedPolicyReason: 'current_viewer_identity_mismatch'
+      expectedPolicyField: 'action.currentViewerSkillDescriptor.identity.matchId',
+      expectedPolicyReason: 'source_changed_during_snapshot'
     },
     {
       mutateIdentity: true,
