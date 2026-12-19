@@ -375,8 +375,8 @@ function descriptorSnapshot(unit) {
     procConfig: [],
     riderOutcomes: {},
     resourceTransition: null
-  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
-    && error.unitId === attacker.id
+  }), error => error.code === 'STRATEGY_COMBAT_STAT_INPUT_INVALID'
+    && error.role === 'attacker'
     && error.field === 'backStabPenetration'
     && error.reason === 'own_accessor');
   assert.equal(getterCalls, 0);
