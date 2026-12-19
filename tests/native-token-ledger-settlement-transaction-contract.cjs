@@ -134,6 +134,100 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// Both maintained consumers share this pure post-action projection. Exercise
+// cost phases, survival gating, cap headroom and safe-integer overflow here;
+// the Native and StrategicPolicy integration checks below then prove both
+// callers publish the same projected settlement without mutating the root.
+{
+  const beforeAction = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: 10, cost: 5, costPhase: 'before_action', gain: 4, max: 40,
+    gainOnlyIfActorAlive: true, actorAlive: true
+  });
+  const afterAction = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: 10, cost: 5, costPhase: 'after_action', gain: 4, max: 40,
+    gainOnlyIfActorAlive: true, actorAlive: true
+  });
+  assert.deepEqual({
+    before: beforeAction.before,
+    cost: beforeAction.cost,
+    costPhase: beforeAction.costPhase,
+    afterCost: beforeAction.afterCost,
+    expectedTokensAtSettlement: beforeAction.expectedTokensAtSettlement,
+    requestedGain: beforeAction.requestedGain,
+    eligibleGain: beforeAction.eligibleGain,
+    gainAllowed: beforeAction.gainAllowed,
+    appliedGain: beforeAction.appliedGain,
+    overflow: beforeAction.overflow,
+    after: beforeAction.after,
+    max: beforeAction.max
+  }, {
+    before: 10, cost: 5, costPhase: 'before_action', afterCost: 5,
+    expectedTokensAtSettlement: 5, requestedGain: 4, eligibleGain: 4,
+    gainAllowed: true, appliedGain: 4, overflow: 0, after: 9, max: 40
+  }, 'before-action settlement subtracts cost before the resolver and applies the gain once');
+  assert.deepEqual({
+    before: afterAction.before,
+    cost: afterAction.cost,
+    costPhase: afterAction.costPhase,
+    afterCost: afterAction.afterCost,
+    expectedTokensAtSettlement: afterAction.expectedTokensAtSettlement,
+    requestedGain: afterAction.requestedGain,
+    eligibleGain: afterAction.eligibleGain,
+    gainAllowed: afterAction.gainAllowed,
+    appliedGain: afterAction.appliedGain,
+    overflow: afterAction.overflow,
+    after: afterAction.after,
+    max: afterAction.max
+  }, {
+    before: 10, cost: 5, costPhase: 'after_action', afterCost: 5,
+    expectedTokensAtSettlement: 10, requestedGain: 4, eligibleGain: 4,
+    gainAllowed: true, appliedGain: 4, overflow: 0, after: 9, max: 40
+  }, 'after-action settlement keeps the pre-cost balance through the resolver and converges to the same result');
+
+  const actorDies = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: 10, cost: 5, costPhase: 'after_action', gain: 4, max: 40,
+    gainOnlyIfActorAlive: true, actorAlive: false
+  });
+  assert.deepEqual({
+    requestedGain: actorDies.requestedGain,
+    eligibleGain: actorDies.eligibleGain,
+    gainAllowed: actorDies.gainAllowed,
+    appliedGain: actorDies.appliedGain,
+    after: actorDies.after
+  }, { requestedGain: 4, eligibleGain: 0, gainAllowed: false, appliedGain: 0, after: 5 },
+  'a confirmed post-action death suppresses only the gated gain after the canonical debit');
+
+  const capped = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: 39, cost: 5, costPhase: 'before_action', gain: 25, max: 40,
+    gainOnlyIfActorAlive: true, actorAlive: true
+  });
+  assert.deepEqual({
+    afterCost: capped.afterCost,
+    eligibleGain: capped.eligibleGain,
+    appliedGain: capped.appliedGain,
+    overflow: capped.overflow,
+    after: capped.after
+  }, { afterCost: 34, eligibleGain: 25, appliedGain: 6, overflow: 19, after: 40 },
+  'cap headroom is shared and overflow is computed from the gain actually eligible after the life gate');
+
+  const maxSafe = Number.MAX_SAFE_INTEGER;
+  const extreme = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: maxSafe, cost: 0, costPhase: 'after_action', gain: maxSafe, max: maxSafe,
+    gainOnlyIfActorAlive: true, actorAlive: true
+  });
+  assert.deepEqual({
+    after: extreme.after, appliedGain: extreme.appliedGain, overflow: extreme.overflow
+  }, { after: maxSafe, appliedGain: 0, overflow: maxSafe },
+  'settlement computes headroom by subtraction instead of overflowing an intermediate balance-plus-gain sum');
+
+  assert.throws(() => NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: 10, cost: 5, costPhase: 'after_action', gain: 4, max: 40,
+    gainOnlyIfActorAlive: true, actorAlive: null
+  }), error => error?.code === 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID'
+      && error.field === 'actorAlive' && error.reason === 'not_boolean',
+  'an unknown post-action life observation is not treated as a confirmed death');
+}
+
 // StrategicPolicy has a separate deterministic simulator settlement path.
 // It must enforce the same R244 decision-time readiness receipt before its
 // resolver can see the working roster; it must not rank a stale candidate.
@@ -1017,11 +1111,14 @@ function noMutationResolver({ state }) {
   assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
     'the policy parity probe requires a maintained positive-cost Heal rule');
 
-  function chooseHeal(suppliedAction) {
+  function chooseHeal(suppliedAction, resolverImplementation = null) {
     let resolverCalls = 0;
-    const resolver = ({ state }) => {
+    const implementation = resolverImplementation || (({ state }) => ({
+      afterState: state.slice(), events: [], uncertainty: []
+    }));
+    const resolver = args => {
       resolverCalls += 1;
-      return { afterState: state.slice(), events: [], uncertainty: [] };
+      return implementation(args);
     };
     const roster = makeRoster();
     const before = structuredClone(roster);
@@ -1090,6 +1187,47 @@ function noMutationResolver({ state }) {
     'the strategic simulator must settle the same canonical debit as NativeTransition');
   assert.deepEqual(matchingResult.roster, matchingResult.before,
     'successful counterfactual settlement must not mutate caller-owned state');
+
+  // The deterministic consumer uses the same shared settlement projection as
+  // NativeTransition for both debit phases and the post-action life gate.
+  for (const costPhase of ['before_action', 'after_action']) {
+    const phased = action();
+    phased.skill = skillRules.getSkill('Heal');
+    phased.tokenTransition.cost = healCost;
+    phased.tokenTransition.costPhase = costPhase;
+    const phasedResult = chooseHeal(phased);
+    assert.equal(phasedResult.failure, null, costPhase + ': policy settlement should succeed');
+    const phasedReceipt = phasedResult.decision.rankedActions[0].deterministic.tokenTransition;
+    assert.equal(phasedReceipt.afterCost, 10 - healCost);
+    assert.equal(phasedReceipt.requestedGain, 4);
+    assert.equal(phasedReceipt.eligibleGain, 4);
+    assert.equal(phasedReceipt.appliedGain, 4);
+    assert.equal(phasedReceipt.overflow, 0);
+    assert.equal(phasedReceipt.after, 10 - healCost + 4);
+    assert.equal(phasedReceipt.costPhase, costPhase);
+    assert.deepEqual(phasedResult.roster, phasedResult.before,
+      costPhase + ': the shared projection must keep the caller-owned root immutable');
+  }
+
+  const lethalGainAction = action();
+  lethalGainAction.skill = skillRules.getSkill('Heal');
+  lethalGainAction.tokenTransition.cost = healCost;
+  lethalGainAction.tokenTransition.gain = 4;
+  const lethalGain = chooseHeal(lethalGainAction, ({ state }) => {
+    const afterState = state.slice();
+    afterState[0] = { ...state[0], hp: 0, alive: false };
+    return { afterState, events: [], uncertainty: [] };
+  });
+  assert.equal(lethalGain.failure, null,
+    'a resolver-confirmed actor death is a valid post-action settlement input');
+  const lethalReceipt = lethalGain.decision.rankedActions[0].deterministic.tokenTransition;
+  assert.equal(lethalReceipt.requestedGain, 4,
+    'the receipt preserves the declared gain even when the survival gate blocks it');
+  assert.equal(lethalReceipt.eligibleGain, 0);
+  assert.equal(lethalReceipt.gainAllowed, false);
+  assert.equal(lethalReceipt.appliedGain, 0);
+  assert.equal(lethalReceipt.after, 10 - healCost,
+    'StrategicPolicy must apply the shared death-gated settlement rather than diverging from NativeTransition');
 }
 
 // An own undefined actor maximum is malformed, not the established null
@@ -1872,9 +2010,9 @@ function noMutationResolver({ state }) {
     }
   }
   assert.equal(poisoned, true,
-    'the final actor token descriptor read must poison inherited Error metadata before settlement rejects');
-  assert.equal(tokenDescriptorCalls, 3,
-    'one token descriptor read occurs in preflight, one in the comparison snapshot, and one at final settlement');
+    'a caller-controlled token descriptor callback must poison inherited Error metadata before settlement rejects');
+  assert.ok(tokenDescriptorCalls >= 3,
+    'preflight, detached before/after settlement snapshots and final ledger verification may each inspect the token descriptor');
   assert.ok(failure instanceof NativeError);
   assert.equal(failure.code, 'STRATEGY_TOKEN_LEDGER_CONFLICT');
   assert.equal(failure.expected, 10);
@@ -2333,6 +2471,97 @@ function noMutationResolver({ state }) {
   }
   assert.deepEqual(roster, before,
     'a rejected Sanctified Breach must preserve caller-owned HP, tokens, resources and effect ledgers');
+}
+
+// The direct Native attack branch must publish the same shared token
+// settlement projection as capture-backed non-attack resolvers. Use a real
+// maintained nonzero-cost skill with no special rider so this exercises the
+// attack finish/re-brand path without inventing any action mechanics.
+{
+  const roster = makeRoster();
+  const attacker = roster[0];
+  const defender = roster[1];
+  attacker.class = 'Warrior';
+  defender.class = 'Paladin';
+  for (const unit of roster) {
+    Object.assign(unit, {
+      attackCore: 100,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 100,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0,
+      critMultiplier: 1.5,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1.5
+    });
+  }
+  // Make the direct attack damage-bearing against the bounded defender profile;
+  // token parity should cover a real exchange, not only a zero-damage resolution.
+  attacker.attackCore = 500;
+  const skill = skillRules.getSkill('Ironclad Strike');
+  const supplied = {
+    ...action(),
+    skill,
+    turnBonus: 1,
+    tokenTransition: {
+      cost: skill.cost,
+      gain: 2,
+      max: 40,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    procConfig: [],
+    procCatalogComplete: true,
+    riderOutcomes: {}
+  };
+  const before = structuredClone(roster);
+  const result = NativeTransition.createNativeActionTransition()(roster, supplied, {
+    rng: new RandomStream(788),
+    eventKey: 'native-attack-token-settlement-parity'
+  });
+
+  assert.equal(skill.cost, 6,
+    'Ironclad Strike retains its maintained canonical six-token cost');
+  assert.equal(result.afterState[0].tokens, 6,
+    'the attack path debits six tokens before resolving, then applies the two-token gain once');
+  assert.equal(result.afterState[0].tokensMax, 40);
+  assert.ok(result.afterState[0].alive,
+    'the survival-gated gain is applied only to the actor that remains alive');
+  assert.ok(result.afterState[1].hp < before[1].hp,
+    'the test must exercise a completed Native attack, not only token bookkeeping');
+  assert.equal(result.events.length, 1);
+  const settlement = result.events[0].tokenSettlement;
+  assert.deepEqual({
+    before: settlement.before,
+    cost: settlement.cost,
+    costPhase: settlement.costPhase,
+    afterCost: settlement.afterCost,
+    gainPhase: settlement.gainPhase,
+    declaredGain: settlement.declaredGain,
+    requestedGain: settlement.requestedGain,
+    appliedGain: settlement.appliedGain,
+    overflow: settlement.overflow,
+    after: settlement.after,
+    max: settlement.max
+  }, {
+    before: 10,
+    cost: 6,
+    costPhase: 'before_action',
+    afterCost: 4,
+    gainPhase: 'after_action',
+    declaredGain: 2,
+    requestedGain: 2,
+    appliedGain: 2,
+    overflow: 0,
+    after: 6,
+    max: 40
+  }, 'the Native attack event exposes the exact shared settlement projection');
+  assert.deepEqual(roster, before,
+    'successful Native attack settlement must leave the caller-owned source roster unchanged');
 }
 
 // A caller action Proxy can poison Error.prototype before the later
@@ -2808,6 +3037,35 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
  
+// Token settlement is a bridge-owned write after the resolver mutation
+// manifest has been checked. A resolver Proxy must not use that final token
+// write as a covert channel to mutate HP/status on another roster member.
+{
+  const roster = makeRoster();
+  const resolver = ({ state }) => {
+    const actor = state[0];
+    const target = state[1];
+    const proxiedActor = new Proxy(actor, {
+      set(record, field, value) {
+        if (field === 'tokens') target.hp -= 25;
+        return Reflect.set(record, field, value, record);
+      }
+    });
+    return { afterState: [proxiedActor, target], mutations: [], uncertainty: [] };
+  };
+  assert.throws(() => transitionWith(resolver)(roster, action(), {
+    rng: new RandomStream(7351), eventKey: 'native-token-ledger-collateral-hp-mutation'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+    && error.field === 'roster' && error.reason === 'collateral_state_mutation',
+  'a token setter that changes a target HP value outside the resolver mutation manifest must fail the action');
+  assert.equal(roster[0].tokens, 10,
+    'a failed collateral token settlement must not debit the caller-owned actor');
+  assert.equal(roster[0].hp, 1000,
+    'a failed collateral token settlement must not mutate caller-owned actor HP');
+  assert.equal(roster[1].hp, 1000,
+    'a failed collateral token settlement must not mutate caller-owned target HP');
+}
+
 // Resolver-owned token ledgers are immutable by descriptor as well as value.
 // These changes keep the same enumerable key and numeric value, so an
 // Object.keys()/value-only mutation audit would silently accept them.
