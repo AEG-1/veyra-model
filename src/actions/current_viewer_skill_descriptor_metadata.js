@@ -692,7 +692,10 @@
       ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
     for (let index = 0; index < checks.length; index += 1) {
-      const [field, actual, expected] = checks[index];
+      const check = checks[index];
+      const field = check[0];
+      const actual = check[1];
+      const expected = check[2];
       if (actual !== expected) mismatch(field, expected, actual);
     }
 
@@ -730,7 +733,10 @@
         ['inventory.pageUserId', R420_STRING(inventoryObservation.pageUserId), identity.viewerUserId]
       ];
       for (let index = 0; index < snapshotChecks.length; index += 1) {
-        const [field, actual, expected] = snapshotChecks[index];
+        const check = snapshotChecks[index];
+        const field = check[0];
+        const actual = check[1];
+        const expected = check[2];
         if (actual !== expected) mismatch(field, expected, actual);
       }
       if (normalizedState.decision?.canSubmitServerRequest !== true
