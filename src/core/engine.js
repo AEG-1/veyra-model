@@ -56,10 +56,12 @@ function engineSetFromArray(values) {
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
 function finalWishBurstWithCapturedMaxHP(target, {
-  evaded = false, maxHPValue
+  evaded = false, poisonedAtPreflight = false, maxHPValue
 } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
-  if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
+  if (poisonedAtPreflight !== true) {
+    return { triggered: false, reason: 'target_not_poisoned' };
+  }
   if (typeof maxHPValue !== 'number'
       || !ENGINE_NUMBER_IS_FINITE(maxHPValue) || maxHPValue <= 0) {
     combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
@@ -77,16 +79,19 @@ function finalWishBurstWithCapturedMaxHP(target, {
 }
 
 function finalWishBurstWithAegis(target, protector, {
-  evaded = false, aegisOverkillPolicy = null, maxHPValue
+  evaded = false, aegisOverkillPolicy = null, poisonedAtPreflight = false, maxHPValue
 } = {}) {
-  if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
-    return finalWishBurstWithCapturedMaxHP(target, { evaded, maxHPValue });
+  if (evaded || !target || target.alive !== true || poisonedAtPreflight !== true) {
+    return finalWishBurstWithCapturedMaxHP(target, {
+      evaded, poisonedAtPreflight, maxHPValue
+    });
   }
   // A protector defeated by the primary exchange is dormant for subsequent
   // interception; preserve Final Wish's normal recipient-only behavior.
   if (!protector || protector.alive !== true) {
-    return { ...finalWishBurstWithCapturedMaxHP(target, { evaded, maxHPValue }),
-      aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
+    return { ...finalWishBurstWithCapturedMaxHP(target, {
+      evaded, poisonedAtPreflight, maxHPValue
+    }), aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
   }
   if (maxHPValue === undefined) {
     combatDamageStatInputFailure('defender', 'maxHP', 'missing_preflight_snapshot');
@@ -1688,20 +1693,27 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Final Wish consumes the recipient's maxHP after the primary hit. Bind it
   // before combatant cloning or preview so neither phase reopens a caller
   // getter or observes a different value after the live HP write.
+  let finalWishPoisonedAtPreflight = null;
   let finalWishMaxHPValue;
   let finalWishMaxHPSnapshot = null;
   if (riders.postHit === 'final_wish_burst') {
-    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
-    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
-    if (typeof finalWishMaxHPValue !== 'number'
-        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
-      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+    // Final Wish has always been a conditional post-hit Poison burst. Capture
+    // the own-data Poison decision once and preserve the clean-target no-op:
+    // maxHP is neither required nor inspected unless the burst is eligible.
+    finalWishPoisonedAtPreflight = isPoisonActive(defender);
+    if (finalWishPoisonedAtPreflight) {
+      const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
+      finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
+      if (typeof finalWishMaxHPValue !== 'number'
+          || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
+        combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+      }
+      // Effects issues a target-bound, opaque capability for this exact
+      // pre-hit descriptor. The capability is consumed immediately before the
+      // live transaction begins; its scalar then remains Engine-private across
+      // preview and post-hit commit and cannot be supplied by direct callers.
+      finalWishMaxHPSnapshot = captureFinalWishMaxHPSnapshot(defender);
     }
-    // Effects issues a target-bound, opaque capability for this exact
-    // pre-hit descriptor. The capability is consumed immediately before the
-    // live transaction begins; its scalar then remains Engine-private across
-    // preview and post-hit commit and cannot be supplied by direct callers.
-    finalWishMaxHPSnapshot = captureFinalWishMaxHPSnapshot(defender);
   }
 
   // Snapshot event-time resource operands once so preview and the late live
@@ -2313,7 +2325,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // example, 2356.9 -> 2357 -> 1166, not 2356.9 -> 1165).
   const rawRetalBase = jsRound(unroundedRetalBase);
   if (sk.kind !== 'atk') throw new TypeError(`resolveAttack cannot resolve ${sk.kind} skill ${sk.name}`);
-  const poisonedTarget = isPoisonActive(defender);
+  const poisonedTarget = finalWishPoisonedAtPreflight === null
+    ? isPoisonActive(defender) : finalWishPoisonedAtPreflight;
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
     + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
@@ -2918,10 +2931,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.postHit === 'final_wish_burst') {
     if (incomingAegis && previewProtector) {
       finalWishBurstWithAegis(previewDefender, previewProtector, {
-        evaded, aegisOverkillPolicy, maxHPValue: finalWishMaxHPValue
+        evaded, aegisOverkillPolicy,
+        poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
       });
     } else {
-      finalWishBurstWithCapturedMaxHP(previewDefender, { evaded, maxHPValue: finalWishMaxHPValue });
+      finalWishBurstWithCapturedMaxHP(previewDefender, {
+        evaded, poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      });
     }
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate
@@ -3378,9 +3396,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.postHit === 'final_wish_burst') {
     riderEvents.push(incomingAegis
       ? finalWishBurstWithAegis(defender, incomingAegis.protector, {
-        evaded, aegisOverkillPolicy, maxHPValue: finalWishMaxHPValue
+        evaded, aegisOverkillPolicy,
+        poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
       })
-      : finalWishBurstWithCapturedMaxHP(defender, { evaded, maxHPValue: finalWishMaxHPValue }));
+      : finalWishBurstWithCapturedMaxHP(defender, {
+        evaded, poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      }));
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate && !evaded && targetEvent.dealt > 0 && attacker.alive) {
     const shieldRate = riders.shieldRate + (riders.fullBarShieldBonus && fullResource ? riders.fullBarShieldBonus : 0);
