@@ -11,7 +11,13 @@ const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require
 const REQUIRED_UNIT_FIELDS = Object.freeze([
   'id', 'side', 'class', 'maxHP', 'hp', 'shield', 'resource',
   'attackCore', 'attackEquipment', 'petAttackContribution',
-  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution'
+]);
+// Raw pet defense is an input to the defending unit's armor channel only.
+// An attacking unit (or an unrelated roster member) must not need it merely
+// to forecast its outgoing attack.
+const REQUIRED_DEFENDER_UNIT_FIELDS = Object.freeze([
+  ...REQUIRED_UNIT_FIELDS, 'petDefenseRaw'
 ]);
 const REQUIRED_MECHANIC_STATE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns',
@@ -158,12 +164,12 @@ function validateDeterministicMechanicState(unit, label) {
   }
 }
 
-function validateUnit(unit, label) {
+function validateUnit(unit, label, requiredFields = REQUIRED_UNIT_FIELDS) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`${label} must be a combatant object`);
   }
   validateDeterministicMechanicState(unit, label);
-  const missing = REQUIRED_UNIT_FIELDS.filter(key => {
+  const missing = requiredFields.filter(key => {
     if (key === 'id' || key === 'side' || key === 'class') {
       return unit[key] == null || String(unit[key]).trim() === '';
     }
@@ -287,7 +293,7 @@ function resolveDeterministicAttackPreview({
   aegisOverkillPolicy = null
 }) {
   validateUnit(attacker, 'attacker');
-  validateUnit(defender, 'defender');
+  validateUnit(defender, 'defender', REQUIRED_DEFENDER_UNIT_FIELDS);
   if (attacker.side === defender.side) throw new TypeError('attacker and defender must be on opposing sides');
   if (!skill || typeof skill !== 'object' || typeof skill.name !== 'string' || !skill.name.trim()) {
     throw new TypeError('skill.name is required');

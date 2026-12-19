@@ -53,6 +53,32 @@ function assertMechanicError(fn, field, reason) {
   assert.equal(preview(attacker, defender).selectedAction.skill, 'Slash');
 }
 
+// The Engine's damage formula reads petDefenseRaw from the defender only.
+// Preserve that role distinction in the deterministic policy primitive.
+{
+  const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  delete attacker.petDefenseRaw;
+  const result = preview(attacker, defender);
+  assert.equal(result.selectedAction.skill, 'Slash',
+    'an outgoing attack does not require the attacker's unused raw pet-defense input');
+}
+
+{
+  const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-without-raw-pet-defense', 'enemy');
+  delete defender.petDefenseRaw;
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error
+      && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.message.includes('defender')
+      && Array.isArray(error.missingFields)
+      && error.missingFields.includes('petDefenseRaw'),
+    'the defending row must still provide the exact raw pet-defense input'
+  );
+}
+
 // Live policy wrappers convert an incomplete mechanic-state input into a
 // complete no-score result; they never leak the validator exception or choose
 // a sibling candidate as though the roster state were known.
