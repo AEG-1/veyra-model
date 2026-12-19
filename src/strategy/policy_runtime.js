@@ -934,14 +934,18 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_engineMaxHpScaleNull = engineScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMalformed = engineScaleCategory === 'malformed' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
-  const readiness = StrategicObservation.readCurrentViewerSkillReadiness(candidate)
-    || {
-      bindingStatus: 'uninspectable',
-      cooldownRemaining: { category: 'uninspectable', value: 0 },
-      chargesRemaining: { category: 'uninspectable', value: 0 },
-      available: { category: 'uninspectable', value: 0 }
-    };
-  policySetR420ReadinessFeatures(features, readiness);
+  const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
+  const readiness = responseBinding
+      ? StrategicObservation.readCurrentViewerSkillReadiness(
+        candidate, responseBinding.sourceResponseIdentity
+      ) : null;
+  const resolvedReadiness = readiness || {
+    bindingStatus: 'uninspectable',
+    cooldownRemaining: { category: 'uninspectable', value: 0 },
+    chargesRemaining: { category: 'uninspectable', value: 0 },
+    available: { category: 'uninspectable', value: 0 }
+  };
+  policySetR420ReadinessFeatures(features, resolvedReadiness);
   return features;
 }
 function policyDefineDataField(record, field, value, enumerable = true) {
