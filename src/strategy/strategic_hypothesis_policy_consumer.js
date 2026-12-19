@@ -9,11 +9,7 @@ const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
 const PolicyRuntime = __require("src/strategy/policy_runtime.js");
 const NativeTransition = __require("src/core/native_transition.js");
-// Resolve the maintained defaults once, before a caller-controlled decision
-// callback can poison page-realm intrinsics. Runtime override composition below
-// uses this consumer's captured reflection/freeze operations only.
-const DEFAULT_CAPTURE_BACKED_ACTION_RESOLVERS =
-  SAFE_OBJECT_FREEZE(NativeTransition.createCaptureBackedActionResolvers());
+
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -51,6 +47,11 @@ const SAFE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const SAFE_STRING_TRIM = String.prototype.trim;
 const SAFE_STRING_STARTS_WITH = String.prototype.startsWith;
 const SAFE_OBJECT_PROTOTYPE = Object.prototype;
+
+// Resolve and freeze maintained defaults only after capturing the adapter's
+// own intrinsics, before any caller-controlled policy input can run.
+const DEFAULT_CAPTURE_BACKED_ACTION_RESOLVERS =
+  SAFE_OBJECT_FREEZE(NativeTransition.createCaptureBackedActionResolvers());
 
 function safeArrayMap(value, callback) { return SAFE_APPLY(SAFE_ARRAY_MAP, value, [callback]); }
 function safeArrayFilter(value, callback) { return SAFE_APPLY(SAFE_ARRAY_FILTER, value, [callback]); }
