@@ -56,6 +56,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/aegis-recipient-sets-iterator-independent-contract.cjs',
     'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
     'tests/aegis-missing-protector-roster-atomicity-r560.cjs',
+    'tests/aegis-dormant-protector-atomicity-r560.cjs',
     'tests/blessed-recovery-poison-cleanse-readset-contract.cjs',
     'tests/independent-sibling-audit-divine-barrier-r525.cjs',
     'tests/independent-sibling-audit-radiant-guard-r526.cjs',

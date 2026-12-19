@@ -34,6 +34,7 @@ const effects = global.__require('src/core/effects.js');
   assert.equal(recipient.poisoned, false);
   assert.equal(Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns'), false,
     'legacy-only Poison remains a Boolean observation; cleansing must not invent a duration');
+}
 
 for (const mutation of ['owner identity', 'recipient side']) {
   const owner = { id: 'legacy-cleanse-owner-' + mutation, side: 'ally' };
