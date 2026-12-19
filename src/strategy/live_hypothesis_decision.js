@@ -2467,6 +2467,126 @@ function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
   };
 }
 
+function readR267OwnDataField(record, field, label, integrityBaseline) {
+  if (!record || typeof record !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(record)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be an own-data record');
+  }
+  let descriptor;
+  try {
+    descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+  } catch (_reflectionError) {
+    assertLiveProviderIntrinsicsIntact(label + '.' + field + ' descriptor failure', integrityBaseline);
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + field + ' must be an own-data property');
+  }
+  assertLiveProviderIntrinsicsIntact(label + '.' + field + ' descriptor', integrityBaseline);
+  if (!descriptor) return { present: false, value: undefined };
+  if (descriptor.enumerable !== true
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + field + ' must be an own-data property');
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function defineR267ProjectedField(target, field, fieldValue) {
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(target, field, {
+    value: fieldValue, enumerable: true, configurable: true, writable: true
+  });
+}
+
+function snapshotR267OptionalField(record, field, label, integrityBaseline) {
+  const observed = readR267OwnDataField(record, field, label, integrityBaseline);
+  return observed.present
+    ? snapshotLiveProviderData(observed.value, label + '.' + field,
+      { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
+      0, integrityBaseline)
+    : undefined;
+}
+
+/**
+ * Read only the contract needed by the R445 Spellbreaker expansion.
+ * Non-Spellbreaker candidates are identified from their own-data skill name
+ * and skipped before any unrelated metadata is traversed. In particular,
+ * currentViewerSkillDescriptor is readiness evidence owned by the R422 path:
+ * it may legitimately contain unavailable/accessor-backed fields and is not
+ * an input to Spellbreaker outcome expansion.
+ */
+function projectR445SpellbreakerCandidate(rawAction, index, integrityBaseline) {
+  if (!rawAction || typeof rawAction !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(rawAction)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('conditional outcome candidate must be an own-data record');
+  }
+  const label = 'conditional outcome candidate ' + index;
+  const skillField = readR267OwnDataField(rawAction, 'skill', label, integrityBaseline);
+  if (!skillField.present || !skillField.value
+      || typeof skillField.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(skillField.value)) return null;
+
+  const skillName = readR267OwnDataField(skillField.value, 'name', label + '.skill', integrityBaseline);
+  if (!skillName.present || skillName.value !== 'Spellbreaker Cut') return null;
+
+  const skillKind = readR267OwnDataField(skillField.value, 'kind', label + '.skill', integrityBaseline);
+  const ridersField = readR267OwnDataField(skillField.value, 'riders', label + '.skill', integrityBaseline);
+  let riderBonus;
+  if (ridersField.present && ridersField.value
+      && typeof ridersField.value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(ridersField.value)) {
+    riderBonus = readR267OwnDataField(
+      ridersField.value, 'bonusWhenBuffRemoved', label + '.skill.riders', integrityBaseline
+    ).value;
+  }
+
+  const projectedSkill = {};
+  defineR267ProjectedField(projectedSkill, 'name', skillName.value);
+  if (skillKind.present) defineR267ProjectedField(projectedSkill, 'kind', skillKind.value);
+  if (ridersField.present) {
+    const projectedRiders = {};
+    if (riderBonus !== undefined) defineR267ProjectedField(projectedRiders, 'bonusWhenBuffRemoved', riderBonus);
+    defineR267ProjectedField(projectedSkill, 'riders', projectedRiders);
+  }
+
+  const projected = {};
+  defineR267ProjectedField(projected, 'skill', projectedSkill);
+  const directFields = [
+    'actorId', 'outcomeStatus', 'outcomeReasonCode', 'outcomeEvidence',
+    'targetId', 'mode', 'variant', 'riderOutcomes', 'hypothesisOutcome'
+  ];
+  for (let fieldIndex = 0; fieldIndex < directFields.length; fieldIndex += 1) {
+    const field = directFields[fieldIndex];
+    const observed = readR267OwnDataField(rawAction, field, label, integrityBaseline);
+    if (observed.present) defineR267ProjectedField(projected, field, observed.value);
+  }
+
+  for (const field of ['targetIds', 'outcomeUnresolvedInputs']) {
+    const value = snapshotR267OptionalField(rawAction, field, label, integrityBaseline);
+    if (value !== undefined) defineR267ProjectedField(projected, field, value);
+  }
+
+  const legalityEvidenceField = readR267OwnDataField(rawAction, 'legalityEvidence', label, integrityBaseline);
+  if (legalityEvidenceField.present && legalityEvidenceField.value
+      && typeof legalityEvidenceField.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(legalityEvidenceField.value)) {
+    const outcomeField = readR267OwnDataField(
+      legalityEvidenceField.value, 'outcome', label + '.legalityEvidence', integrityBaseline
+    );
+    if (outcomeField.present && outcomeField.value
+        && typeof outcomeField.value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(outcomeField.value)) {
+      const projectedOutcome = {};
+      for (const field of ['status', 'reasonCode']) {
+        const observed = readR267OwnDataField(
+          outcomeField.value, field, label + '.legalityEvidence.outcome', integrityBaseline
+        );
+        if (observed.present) defineR267ProjectedField(projectedOutcome, field, observed.value);
+      }
+      const hypotheses = snapshotR267OptionalField(
+        outcomeField.value, 'hypotheses', label + '.legalityEvidence.outcome', integrityBaseline
+      );
+      if (hypotheses !== undefined) defineR267ProjectedField(projectedOutcome, 'hypotheses', hypotheses);
+      const projectedEvidence = {};
+      defineR267ProjectedField(projectedEvidence, 'outcome', projectedOutcome);
+      defineR267ProjectedField(projected, 'legalityEvidence', projectedEvidence);
+    }
+  }
+  assertLiveProviderIntrinsicsIntact('conditional outcome candidate projection', integrityBaseline);
+  return projected;
+}
+
 /** Expand only R445's finite Spellbreaker outcome, independently per target. */
 function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, legalActions, actorId) {
   if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
@@ -2544,21 +2664,10 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
       throw new LIVE_PROVIDER_TYPE_ERROR(
         'conditional outcome candidate array must contain dense enumerable own-data entries');
     }
-    let action;
-    try {
-      action = snapshotLiveProviderData(
-        actionDescriptor.value,
-        'conditional outcome candidate ' + index,
-        { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
-        0,
-        integrityBaseline
-      );
-    } catch (error) {
-      assertLiveProviderIntrinsicsIntact('conditional outcome candidate snapshot failure', integrityBaseline);
-      throw error;
-    }
-    assertLiveProviderIntrinsicsIntact('conditional outcome candidate snapshot', integrityBaseline);
-    if (action?.skill?.name !== 'Spellbreaker Cut') continue;
+    const action = projectR445SpellbreakerCandidate(
+      actionDescriptor.value, index, integrityBaseline
+    );
+    if (action === null) continue;
     if (action.actorId !== actorId) fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
       'Spellbreaker Cut hypotheses must remain bound to the current actor');
     const executionKey = candidateExecutionIdentity(action);
