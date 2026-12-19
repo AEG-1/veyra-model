@@ -6403,7 +6403,8 @@ async function main() {
     assert.equal(missingLedgerResult.status, 'shadow_only');
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysisStatus.status,
       'no_actionable_hypothesis_worlds',
-      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation');
+      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation: '
+        + JSON.stringify(missingLedgerResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
       'no partial prefix or misleading analysis may escape an over-budget envelope');
     assert.equal(missingLedgerResult.submission.requestSent, false);
