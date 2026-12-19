@@ -939,6 +939,59 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_effective_heal']
     'cross-recipient descriptor drift must not advance or mutate support policy state');
 }
 
+// An earlier recipient's descriptor trap during the reverse confirmation
+// pass can mutate a later row that was already checked. The forward pass must
+// observe that drift before R390 ranks any cached recovery value.
+{
+  const input = makeHealTargetSelectionInput();
+  const earlierTarget = input.observation.units.find(unit => unit.ref === 'self:2');
+  const laterTarget = input.observation.units.find(unit => unit.ref === 'self:3');
+  const laterBacking = laterTarget.public;
+  const originalLaterHp = Object.getOwnPropertyDescriptor(laterBacking, 'hp');
+  let earlierHpDescriptorReads = 0;
+  let mutatedLaterRecipient = false;
+  let propertyGets = 0;
+  earlierTarget.public = new Proxy(earlierTarget.public, {
+    get(target, key, receiver) {
+      if (key === 'alive' || key === 'hp' || key === 'maxHP') propertyGets += 1;
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'hp') {
+        earlierHpDescriptorReads += 1;
+        if (earlierHpDescriptorReads === 2) {
+          Reflect.defineProperty(laterBacking, 'hp', {
+            ...originalLaterHp,
+            value: 95
+          });
+          mutatedLaterRecipient = true;
+        }
+      }
+      return descriptor;
+    }
+  });
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r390-heal-target-reverse-confirmation-drift',
+    version: 'r390-effective-heal-snapshot-v1',
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'highest_effective_heal' }
+  });
+  const stateBefore = policy.snapshotState();
+  assert.throws(() => policy.selectAction(input), error =>
+    error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+    'the forward pass must reject a later row mutated by an earlier row during reverse confirmation');
+  assert.equal(mutatedLaterRecipient, true,
+    'the earlier row trap must mutate the later row after that row was checked in reverse order');
+  assert.ok(earlierHpDescriptorReads >= 2,
+    'the earlier row descriptor trap must run during the reverse confirmation pass');
+  assert.equal(propertyGets, 0,
+    'two-direction roster confirmation must not invoke alive/hp/maxHP property getters');
+  assert.equal(laterBacking.hp, 95,
+    'the deliberate descriptor callback mutation must remain observable in the source snapshot');
+  assert.deepEqual(policy.snapshotState(), stateBefore,
+    'reverse-pass cross-row drift must not advance or mutate support policy state');
+}
+
 assert.ok(r380DistinguishedEngineTargets > 0,
   'at least one Engine branch must distinguish R380 lowest-HP-fraction triage from R376 first-legal target ordering');
 assert.ok(r390DistinguishedEngineTargets > 0,
