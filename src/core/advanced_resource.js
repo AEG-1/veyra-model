@@ -313,7 +313,7 @@ function readAdvancedResourceName(unit) {
 
   const names = [];
   const unknownFields = [];
-  const resourceNameFields = {};
+  const resourceNameFields = RESOURCE_TRANSITION_CREATE(null);
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
     if (!entry.present) continue;
