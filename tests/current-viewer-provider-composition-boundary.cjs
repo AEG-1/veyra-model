@@ -700,6 +700,7 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   partialStatusActor.poisoned = false;
   partialStatusActor.bleedStacks = 0;
   partialStatusActor.reviveShieldAmount = null;
+  delete partialStatusActor.chaosMarks;
   let statusAccessorCalls = 0;
   Object.defineProperty(partialStatusActor, 'burnActionPending', {
     enumerable: true,
