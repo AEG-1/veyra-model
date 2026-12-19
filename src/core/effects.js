@@ -8609,7 +8609,11 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
     throw error;
   }
-  if (!owner || !recipient || !recipient.id || !(recipient.maxHP > 0))
+  if (!owner || !recipient) return { activated: false, reason: 'recipient_required' };
+  // Bind the identity used by the success receipt before any shield/cooldown
+  // writes. Never run a caller-owned id getter after the transition commits.
+  const recipientReceiptId = recipient.id;
+  if (!recipientReceiptId || !(recipient.maxHP > 0))
     return { activated: false, reason: 'recipient_required' };
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
   if (owner.oathShieldCooldown > 0) return { activated: false, reason: 'cooldown' };
@@ -8673,7 +8677,7 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
   return { activated: true, shieldAdded: added, shieldAfter: recipient.shield,
     oathShieldRemaining: capacity, oathShieldCapacity: capacity, oathShieldTurnsRemaining: profile.durationOwnerTurns,
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
-    cooldown: cooldownOwnerTurns, recipientId: recipient.id };
+    cooldown: cooldownOwnerTurns, recipientId: recipientReceiptId };
 }
 function partyArmorPenStateError(unitId, field, reason) {
   const error = new TypeError(`Party armor penetration recipient ${unitId} has an unsafe ${field} destination: ${reason}`);
