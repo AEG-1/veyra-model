@@ -5517,7 +5517,17 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     originalMapDescriptors[name] = savedGetOwnPropertyDescriptor(Map.prototype, name);
   }
   const originalObjectEntriesDescriptor = savedGetOwnPropertyDescriptor(Object, 'entries');
+  const globalConstructorNames = ['Map', 'WeakSet', 'Number'];
+  const originalGlobalConstructorDescriptors = {};
+  const savedObjectCreate = Object.create;
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    const name = globalConstructorNames[index];
+    originalGlobalConstructorDescriptors[name] = savedGetOwnPropertyDescriptor(globalThis, name);
+  }
   const poisonedCalls = {};
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    poisonedCalls['global.' + globalConstructorNames[index]] = 0;
+  }
   for (let index = 0; index < arrayMethodNames.length; index += 1) poisonedCalls[arrayMethodNames[index]] = 0;
   for (let index = 0; index < mapMethodNames.length; index += 1) poisonedCalls['Map.' + String(mapMethodNames[index])] = 0;
   poisonedCalls.objectEntries = 0;
@@ -5552,6 +5562,16 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
         return [];
       }
     });
+    for (let index = 0; index < globalConstructorNames.length; index += 1) {
+      const name = globalConstructorNames[index];
+      savedDefineProperty(globalThis, name, {
+        ...originalGlobalConstructorDescriptors[name],
+        value() {
+          poisonedCalls['global.' + name] += 1;
+          return savedObjectCreate(null);
+        }
+      });
+    }
   };
   const sourceRow = {
     ...poisonObservation,
@@ -5600,6 +5620,10 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
         savedDefineProperty(Map.prototype, name, originalMapDescriptors[name]);
       }
       savedDefineProperty(Object, 'entries', originalObjectEntriesDescriptor);
+      for (let index = 0; index < globalConstructorNames.length; index += 1) {
+        const name = globalConstructorNames[index];
+        savedDefineProperty(globalThis, name, originalGlobalConstructorDescriptors[name]);
+      }
     }
   }
   assert.equal(poisonInstalled, true,
@@ -5624,6 +5648,13 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'live mechanics must use its captured Object.entries implementation');
   assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'entries'), originalObjectEntriesDescriptor,
     'Object.entries is restored with its exact descriptor');
+  for (let index = 0; index < globalConstructorNames.length; index += 1) {
+    const name = globalConstructorNames[index];
+    assert.equal(poisonedCalls['global.' + name], 0,
+      'live mechanics must not resolve the page-owned global ' + name + ' after a source descriptor callback');
+    assert.deepEqual(savedGetOwnPropertyDescriptor(globalThis, name), originalGlobalConstructorDescriptors[name],
+      'globalThis.' + name + ' is restored with its exact descriptor');
+  }
   assert.ok(result, 'the original Aegis evidence remains available');
   assert.deepEqual(result.hypothesisGroups, baseline.hypothesisGroups,
     'an attack-kind event must not acquire a Frostfire hypothesis through poisoned collection methods');
