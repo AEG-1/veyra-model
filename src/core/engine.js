@@ -2917,8 +2917,35 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // not only the ledger on the directly hit target. Validate the complete
   // source graph and retain Engine ownership across every replacement in the
   // preview graph whenever any Aegis ledger is present.
-  const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
-    || allCombatants.some(unit => validateAttackAegisProtectionState(unit).length > 0);
+  // Only Aegis ledger holders and recipients of this action need the
+  // strict Engine-owned Aegis participant snapshot. Other combatants still
+  // belong in the preview roster, but may carry unrelated accessor-backed
+  // status fields that the generic combatant snapshot safely strips.
+  const aegisPreviewParticipantSources = [];
+  function appendAegisPreviewParticipant(unit) {
+    if (!unit || unit.id == null) return;
+    const participantId = String(unit.id);
+    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
+      if (String(aegisPreviewParticipantSources[index].id) === participantId) return;
+    }
+    ENGINE_OBJECT_DEFINE_PROPERTY(
+      aegisPreviewParticipantSources,
+      String(aegisPreviewParticipantSources.length),
+      { value: unit, enumerable: true, writable: true, configurable: true }
+    );
+  }
+  for (let index = 0; index < allCombatants.length; index += 1) {
+    const unit = allCombatants[index];
+    if (validateAttackAegisProtectionState(unit).length > 0) {
+      appendAegisPreviewParticipant(unit);
+    }
+  }
+  if (Array.isArray(aegisRecipients)) {
+    for (let index = 0; index < aegisRecipients.length; index += 1) {
+      appendAegisPreviewParticipant(aegisRecipients[index]);
+    }
+  }
+  const hasAegisLifecycle = aegisPreviewParticipantSources.length > 0;
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
   const previewDefender = incomingAegisPreviewTarget
@@ -2967,13 +2994,45 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id), attackerRead.id)
     : cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
-  const previewCombatants = hasAegisLifecycle
-    ? cloneAttackAegisEngineOwnedCombatants(allCombatants, null)
-    : cloneCombatantSnapshot(allCombatants);
+  const previewCombatants = cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
+  if (hasAegisLifecycle) {
+    const sanitizedAegisParticipants = new Array(aegisPreviewParticipantSources.length);
+    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
+      const source = aegisPreviewParticipantSources[index];
+      ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedAegisParticipants, String(index), {
+        value: cloneAttackAegisCombatantSnapshot(source, source.id),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
+    const ownedAegisParticipants = cloneAttackAegisEngineOwnedCombatants(
+      sanitizedAegisParticipants, null
+    );
+    for (let index = 0; index < ownedAegisParticipants.length; index += 1) {
+      const participant = ownedAegisParticipants[index];
+      const previewIndex = previewIndexById.get(String(participant.id));
+      if (previewIndex !== undefined) {
+        ENGINE_OBJECT_DEFINE_PROPERTY(previewCombatants, String(previewIndex), {
+          value: participant,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+    }
+  }
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
-    if (index !== undefined) previewCombatants[index] = replacement;
+    if (index !== undefined) {
+      ENGINE_OBJECT_DEFINE_PROPERTY(previewCombatants, String(index), {
+        value: replacement,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    }
   };
   replacePreviewUnit(attacker, previewAttackerAfterExchange);
   replacePreviewUnit(defender, previewDefender);
