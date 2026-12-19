@@ -368,7 +368,7 @@ function validateWitchHuntOwnerFlag(actor) {
   return descriptor.value;
 }
 
-function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined) {
+function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined) {
   const pending = [];
 
   if (!Array.isArray(actor.meteorQueue)) {
@@ -442,42 +442,33 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined) {
   const hasWitchHunt = typeof hasWitchHuntAtStart === 'boolean'
     ? hasWitchHuntAtStart : validateWitchHuntOwnerFlag(actor);
 
-  if (!Array.isArray(actor.blackSkyRainQueue)) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue must be an explicit array`, {
-      actorId: String(actor.id), field: 'blackSkyRainQueue'
-    });
-  }
-  const rainTargets = new Set();
-  for (const [index, rain] of actor.blackSkyRainQueue.entries()) {
-    if (!rain || typeof rain !== 'object' || Array.isArray(rain)
-        || typeof rain.targetId !== 'string' || !rain.targetId.trim()
-        || !Number.isInteger(rain.turnsRemaining) || rain.turnsRemaining < 0) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue[${index}] requires targetId and a nonnegative integer turnsRemaining`, {
-        actorId: String(actor.id), field: `blackSkyRainQueue[${index}].turnsRemaining`
+  const blackSkyRows = blackSkyRainQueueSnapshot && blackSkyRainQueueSnapshot.rows;
+  if (!Array.isArray(blackSkyRows)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actor.id}.blackSkyRainQueue must be an explicit own-data array`, {
+        actorId: String(actor.id), field: 'blackSkyRainQueue'
       });
-    }
+  }
+  let hasBlackSkyRain = false;
+  for (let index = 0; index < blackSkyRows.length; index += 1) {
+    const rain = blackSkyRows[index].values;
     if (rain.turnsRemaining > 0) {
-      if (typeof rain.damage !== 'number' || !Number.isFinite(rain.damage) || rain.damage <= 0) {
+      hasBlackSkyRain = true;
+      if (rain.damage <= 0) {
         fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-          `${actor.id}.blackSkyRainQueue[${index}].damage must be explicit, finite and positive`, {
-            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].damage`, value: rain.damage
+          `${actor.id}.blackSkyRainQueue[${index}].damage must be positive while active`, {
+            actorId: String(actor.id),
+            field: `blackSkyRainQueue[${index}].damage`, value: rain.damage
           });
       }
-      if (typeof rain.poisonedMultiplier !== 'number' || !Number.isFinite(rain.poisonedMultiplier)
-          || rain.poisonedMultiplier <= 0) {
+      if (rain.poisonedMultiplier <= 0) {
         fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-          `${actor.id}.blackSkyRainQueue[${index}].poisonedMultiplier must be explicit, finite and positive`, {
-            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].poisonedMultiplier`,
+          `${actor.id}.blackSkyRainQueue[${index}].poisonedMultiplier must be positive while active`, {
+            actorId: String(actor.id),
+            field: `blackSkyRainQueue[${index}].poisonedMultiplier`,
             value: rain.poisonedMultiplier
           });
       }
-      if (rainTargets.has(rain.targetId)) {
-        fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-          `${actor.id}.blackSkyRainQueue cannot contain duplicate pending target IDs`, {
-            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].targetId`, targetId: rain.targetId
-          });
-      }
-      rainTargets.add(rain.targetId);
     }
   }
 
@@ -490,46 +481,80 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined) {
     hasChaosRecovery,
     hasChaosEruption,
     hasWitchHunt,
-    hasBlackSkyRain: actor.blackSkyRainQueue.some(rain => rain.turnsRemaining > 0)
+    hasBlackSkyRain: blackSkyRainQueueSnapshot.rows.some(row => row.values.turnsRemaining > 0)
   };
 }
 
-function validateBlackSkyRainResolutionInput(actor, roster) {
-  const queue = actor.blackSkyRainQueue.filter(effect => effect.turnsRemaining > 0);
-  if (!queue.length) return [];
+function validateBlackSkyRainResolutionInput(actor, roster, queueSnapshot) {
+  const queueRows = queueSnapshot && queueSnapshot.rows;
+  if (!Array.isArray(queueRows)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      actor.id + '.blackSkyRainQueue must retain its descriptor-backed owner-start snapshot', {
+        actorId: String(actor.id), field: 'blackSkyRainQueue'
+      });
+  }
   if (typeof actor.side !== 'string' || !actor.side.trim()) {
     fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-      `${actor.id}.side must be explicit to resolve caster-owned Black Sky rain`, {
+      actor.id + '.side must be explicit to resolve caster-owned Black Sky rain', {
         actorId: String(actor.id), field: 'side', value: actor.side
       });
   }
   const validatedTargets = [];
-  for (const [index, effect] of queue.entries()) {
-    const matches = roster.filter(unit => unit && String(unit.id) === effect.targetId);
-    if (matches.length !== 1 || matches[0] === actor) {
+  for (let index = 0; index < queueRows.length; index += 1) {
+    const effect = queueRows[index].values;
+    if (effect.turnsRemaining <= 0) continue;
+    let matchedTarget = null;
+    let matchCount = 0;
+    for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+      const unit = roster[rosterIndex];
+      if (!unit || typeof unit !== 'object') continue;
+      let idDescriptor;
+      try {
+        idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
+          'Black Sky rain target identity could not be inspected', {
+            actorId: String(actor.id), targetId: effect.targetId,
+            field: 'roster[' + rosterIndex + '].id'
+          });
+      }
+      if (!idDescriptor || !Object.prototype.hasOwnProperty.call(idDescriptor, 'value')) {
+        fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
+          'Black Sky rain combatants require own-data identities', {
+            actorId: String(actor.id), targetId: effect.targetId,
+            field: 'roster[' + rosterIndex + '].id'
+          });
+      }
+      if (String(idDescriptor.value) === effect.targetId) {
+        matchedTarget = unit;
+        matchCount += 1;
+      }
+    }
+    if (matchCount !== 1 || matchedTarget === actor) {
       fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
-        `${actor.id}.blackSkyRainQueue target must resolve to exactly one other combatant`, {
-          actorId: String(actor.id), targetId: effect.targetId, field: `blackSkyRainQueue[${index}].targetId`,
-          matchCount: matches.length
+        actor.id + '.blackSkyRainQueue target must resolve to exactly one other combatant', {
+          actorId: String(actor.id), targetId: effect.targetId,
+          field: 'blackSkyRainQueue[' + index + '].targetId', matchCount
         });
     }
-    const target = matches[0];
+    const target = matchedTarget;
     if (typeof target.side !== 'string' || !target.side.trim() || target.side === actor.side) {
       fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
-        `${target.id} must be an explicitly identified enemy of the rain owner`, {
+        target.id + ' must be an explicitly identified enemy of the rain owner', {
           actorId: String(actor.id), targetId: String(target.id), field: 'side'
         });
     }
     if (typeof target.alive !== 'boolean') {
-      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID', `${target.id}.alive must be explicit for Black Sky rain`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
-      });
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        target.id + '.alive must be explicit for Black Sky rain', {
+          actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
+        });
     }
     // A dead/missing target is not silently used to consume a caster-owned
     // duration. Its exact discard/retention behavior is not in this audit.
     if (!target.alive) {
       fail('NATIVE_TURN_BLACK_SKY_TARGET_UNRESOLVED',
-        `${target.id} is not alive; Black Sky queue expiry for defeated targets is unresolved`, {
+        target.id + ' is not alive; Black Sky queue expiry for defeated targets is unresolved', {
           actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: false
         });
     }
@@ -537,7 +562,7 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
         || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
         || target.maxHP <= 0 || target.hp > target.maxHP) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id} requires consistent positive HP/maxHP for Black Sky rain`, {
+        target.id + ' requires consistent positive HP/maxHP for Black Sky rain', {
           actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
         });
     }
@@ -545,7 +570,7 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
     const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(target, 'poisoned');
     if (!hasPoisonTurns && !hasPoisonedFlag) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id} requires explicit Poison state for the Black Sky rain multiplier`, {
+        target.id + ' requires explicit Poison state for the Black Sky rain multiplier', {
           actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns|poisoned'
         });
     }
@@ -553,7 +578,7 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
       effects.isPoisonActive(target);
     } catch (error) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id} has invalid or conflicting Poison state for the Black Sky rain multiplier`, {
+        target.id + ' has invalid or conflicting Poison state for the Black Sky rain multiplier', {
           actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns|poisoned',
           causeCode: error && error.code || null
         });
@@ -565,7 +590,7 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
         || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
         || target.reviveShieldAmount < 0) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id} requires explicit shield and Revive-shield ledgers for Black Sky rain`, {
+        target.id + ' requires explicit shield and Revive-shield ledgers for Black Sky rain', {
           actorId: String(actor.id), targetId: String(target.id), field: 'shield/reviveShield'
         });
     }
@@ -573,17 +598,28 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
     const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
     if (typeof targetClass !== 'string' || !targetClass.trim()) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id} requires explicit combat class for Black Sky rain lethal-hit handling`, {
+        target.id + ' requires explicit combat class for Black Sky rain lethal-hit handling', {
           actorId: String(actor.id), targetId: String(target.id), field: 'class'
         });
     }
     if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id}.miracleThreadUsed must be explicit for a Saint Black Sky rain target`, {
+        target.id + '.miracleThreadUsed must be explicit for a Saint Black Sky rain target', {
           actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
         });
     }
     validatedTargets.push(target);
+  }
+  try {
+    effects.preflightBlackSkyRainTick(actor, roster, queueSnapshot);
+  } catch (error) {
+    fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+      actor.id + ' Black Sky rain damage batch failed its all-target preflight', {
+        actorId: String(actor.id),
+        field: error && error.field || 'blackSkyRainQueue',
+        causeCode: error && error.code || null,
+        reason: error && error.reason || null
+      });
   }
   return validatedTargets;
 }
@@ -1861,6 +1897,30 @@ function createNativeTurnLifecycle({
         { actorId: String(actorId) });
     }
     if (!actor.alive) return { skip: true, afterState: roster, events: [], skipReason: 'actor_not_alive' };
+    let blackSkyRainQueueSnapshot;
+    try {
+      blackSkyRainQueueSnapshot = effects.inspectBlackSkyRainQueue(actor);
+    } catch (error) {
+      const field = error && error.field || 'blackSkyRainQueue';
+      const code = /\.damage$|\.poisonedMultiplier$/.test(field)
+        ? 'NATIVE_TURN_BLACK_SKY_INPUT_INVALID' : 'NATIVE_TURN_STATUS_STATE_INVALID';
+      fail(code, actor.id + '.blackSkyRainQueue failed its own-data snapshot', {
+        actorId: String(actor.id), field,
+        causeCode: error && error.code || null, reason: error && error.reason || null
+      });
+    }
+    if (!blackSkyRainQueueSnapshot) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        actor.id + '.blackSkyRainQueue must be an explicit own-data array', {
+          actorId: String(actor.id), field: 'blackSkyRainQueue'
+        });
+    }
+    let hasBlackSkyRainAtStart = false;
+    for (let index = 0; index < blackSkyRainQueueSnapshot.rows.length; index += 1) {
+      if (blackSkyRainQueueSnapshot.rows[index].values.turnsRemaining > 0) {
+        hasBlackSkyRainAtStart = true;
+      }
+    }
     // A positive Stun clock is consumed only after owner-start DoTs. Prove its
     // destination is writable now, before those effects can mutate HP/counters.
     if (stunTurnsBefore > 0 && !actorState.stunTurnsWritable) {
@@ -1903,7 +1963,7 @@ function createNativeTurnLifecycle({
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(actor.frostfireEffects || []).some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
-        ...(actor.blackSkyRainQueue || []).some(effect => effect && effect.turnsRemaining > 0) ? ['black_sky_rain'] : [],
+        ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
@@ -1929,7 +1989,7 @@ function createNativeTurnLifecycle({
         effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0).length;
       const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actor.burnTurns > 0
         || actor.burnActionPending === true || sacredOathFrostfirePendingCount > 0
-        || (actor.meteorQueue || []).length > 0 || (actor.blackSkyRainQueue || []).length > 0
+        || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueSnapshot.rows.length > 0
         || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
       // separate Frostfire-only boundary tier; never combine these categories.
@@ -1946,7 +2006,7 @@ function createNativeTurnLifecycle({
         ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
-        ...((actor.blackSkyRainQueue || []).length > 0 ? ['black_sky_rain'] : []),
+        ...(blackSkyRainQueueSnapshot.rows.length > 0 ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
@@ -2001,9 +2061,8 @@ function createNativeTurnLifecycle({
     // have no direct co-occurrence evidence, so those combinations fail closed.
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
-      hasChaosEruption: hasChaosEruptionAtStart,
-      hasBlackSkyRain: hasBlackSkyRainAtStart
-    } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart);
+      hasChaosEruption: hasChaosEruptionAtStart
+    } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot);
     validateMeteorResolutionInput(actor, roster);
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
     if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
@@ -2042,7 +2101,7 @@ function createNativeTurnLifecycle({
     const hasTargetOwnedDotAtStart = actor.poisonTurns > 0 || actor.burnTurns > 0
       || (actor.bleedStacks > 0 && actor.bleedTurns > 0)
       || actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0);
-    if (hasBlackSkyRainAtStart) validateBlackSkyRainResolutionInput(actor, roster);
+    if (hasBlackSkyRainAtStart) validateBlackSkyRainResolutionInput(actor, roster, blackSkyRainQueueSnapshot);
     const witchHuntTarget = hasWitchHuntAtStart
       ? validateWitchHuntResolutionInput(actor, roster)
       : null;
@@ -2271,7 +2330,7 @@ function createNativeTurnLifecycle({
       // This restricted path has already rejected overlapping target-owned
       // DOTs and Meteor/Chaos phases. It remains before stun, matching every
       // observed queued-rain/stun co-occurrence in the audited cohort.
-      blackSkyRainEvents = effects.tickBlackSkyRainWhenDue(actor, roster).map(event => {
+      blackSkyRainEvents = effects.tickBlackSkyRainWhenDue(actor, roster, blackSkyRainQueueSnapshot).map(event => {
         if (String(event.actorId) !== String(actor.id)
             || !roster.some(unit => String(unit.id) === String(event.targetId))) {
           fail('NATIVE_TURN_BLACK_SKY_RESOLUTION_INVARIANT',
