@@ -415,6 +415,7 @@ expectInheritedStatRejected(true);
   const attacker = fighter('final-wish-evaded-attacker', 'ally');
   const defender = fighter('final-wish-evaded-poisoned-no-maxhp', 'enemy');
   api.effects.addPoison(defender, 2);
+  defender.class = 'Assassin';
   defender.evadeChance = 1;
   delete defender.maxHP;
   assert.equal(Object.hasOwn(defender, 'maxHP'), false);
