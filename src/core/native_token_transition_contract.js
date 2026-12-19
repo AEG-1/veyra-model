@@ -528,6 +528,10 @@ function validateCurrentViewerSkillDescriptorCost({
       !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA) {
     tokenReadinessFailure(label + '.schema', 'schema_mismatch');
   }
+  const fullIdentity = ownEnumerableDataValue(actionViewerDescriptor, 'identity', label + '.identity');
+  if (!fullIdentity || typeof fullIdentity !== 'object' || ARRAY_IS_ARRAY(fullIdentity)) {
+    tokenReadinessFailure(label + '.identity', 'missing_or_invalid');
+  }
   const fullSource = ownEnumerableDataValue(actionViewerDescriptor, 'source', label + '.source');
   const evidenceSource = ownEnumerableDataValue(evidenceDescriptor, 'source', 'legalityEvidence.currentViewerSkillDescriptor.source');
   if (!isNonEmptyString(fullSource) || fullSource !== evidenceSource) {

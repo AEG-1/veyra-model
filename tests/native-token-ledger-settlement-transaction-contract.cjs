@@ -479,6 +479,14 @@ function noMutationResolver({ state }) {
       }
     },
     {
+      label: 'full descriptor identity removed after candidate admission',
+      reason: 'missing_own_data',
+      mutate(candidate) {
+        delete candidate.currentViewerSkillDescriptor.identity;
+      },
+      field: 'currentViewerSkillDescriptor.identity'
+    },
+    {
       label: 'source cost removed after candidate admission',
       reason: 'missing_own_data',
       mutate(candidate) {
