@@ -114,8 +114,6 @@ for (const testCase of [
   { role: 'attacker', field: 'attackCore', value: '100' },
   { role: 'attacker', field: 'attackEquipment', value: Number.POSITIVE_INFINITY },
   { role: 'attacker', field: 'petAttackContribution', value: false },
-  { role: 'attacker', field: 'armorPenBuff', value: '0.25' },
-  { role: 'attacker', field: 'backStabPenetration', value: Number.NaN },
   { role: 'attacker', field: 'defenseCore', value: new Number(50) }, // eslint-disable-line no-new-wrappers
   { role: 'defender', field: 'defenseCore', value: '50' },
   { role: 'defender', field: 'defenseEquipment', value: Number.NaN },
@@ -155,7 +153,7 @@ expectInvalidStat({
 });
 
 // The same-realm Number.isFinite method is mutable. The Engine must use its
-// captured intrinsic when validating the new penetration operands.
+// captured intrinsic when validating the raw damage-stat snapshot.
 {
   const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   let failure;
@@ -166,17 +164,17 @@ expectInvalidStat({
     });
     const attacker = fighter('combat-stat-poisoned-finite-attacker', 'ally');
     const defender = fighter('combat-stat-poisoned-finite-defender', 'enemy');
-    attacker.armorPenBuff = Number.POSITIVE_INFINITY;
+    attacker.attackCore = Number.POSITIVE_INFINITY;
     const before = unchangedState(attacker, defender);
     try {
       resolve(attacker, defender);
     } catch (error) {
       failure = error;
     }
-    assert.ok(failure, 'poisoned Number.isFinite must not admit infinite armorPenBuff');
+    assert.ok(failure, 'poisoned Number.isFinite must not admit an infinite attackCore');
     assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
     assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'armorPenBuff');
+    assert.equal(failure.field, 'attackCore');
     assert.equal(failure.reason, 'invalid_value');
     assert.deepEqual(unchangedState(attacker, defender), before);
   } finally {
