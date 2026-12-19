@@ -310,7 +310,7 @@
     }
     seen.add(value);
     let result;
-    if (Array.isArray(value)) {
+    if (R420_ARRAY_IS_ARRAY(value)) {
       result = [];
       const lengthField = `${field}.length`;
       const lengthDescriptor = ownArrayPropertyDescriptor(value, 'length', lengthField);
@@ -394,7 +394,7 @@
   // response graph. Callers must not substitute caller-built Proxy/custom-prototype
   // graphs; JavaScript has no reliable general Proxy detector at this boundary.
   function normalizeDescriptorMetadata(raw, index = 0) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (!raw || typeof raw !== 'object' || R420_ARRAY_IS_ARRAY(raw)) {
       throw error('R420_SKILL_DESCRIPTOR_INVALID', `me.skills[${index}] must be an object`);
     }
     const numeric = (name, keys, opts) => {
@@ -446,7 +446,7 @@
       // later rawDescriptor snapshot could reject them.
       const modesPath = `me.skills[${index}].${allowedModes.key}`;
       const observedModes = jsonValue(allowedModes.value, modesPath);
-      if (!Array.isArray(observedModes)) {
+      if (!R420_ARRAY_IS_ARRAY(observedModes)) {
         throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID', `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
       }
       const seenModes = new R420_SET();
@@ -621,11 +621,11 @@
       pageUserIdType: positiveIdentity(pageUserIdType, 'pageUserIdType')
     };
     if (!['ally', 'enemy'].includes(binding.viewerSide)) throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
-    if (!Array.isArray(skills) || skills.length === 0) throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
+    if (!R420_ARRAY_IS_ARRAY(skills) || skills.length === 0) throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
     const ids = new Set();
     const names = new Set();
     const rows = skills.map((skill, index) => {
-      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
+      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
       const id = requiredOwnSkillIdentity(skill, 'id', index);
       const name = requiredOwnSkillIdentity(skill, 'name', index);
       if (ids.has(id) || names.has(name)) throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE', `current-viewer skill id/name is duplicated: ${id}/${name}`);
@@ -661,8 +661,8 @@
   function resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
     const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
     if (descriptorBinding == null) return null;
-    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
-        || descriptorBinding.schema !== SCHEMA || !descriptorBinding.identity || !Array.isArray(descriptorBinding.skills)) {
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || R420_ARRAY_IS_ARRAY(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !descriptorBinding.identity || !R420_ARRAY_IS_ARRAY(descriptorBinding.skills)) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID', 'current-viewer skill descriptor binding has an invalid schema');
     }
     const identity = descriptorBinding.identity;
@@ -691,7 +691,10 @@
       ['pageUserId', R420_STRING(context.gameClientPageUserId ?? ''), identity.pageUserId],
       ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
-    for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
+    for (let index = 0; index < checks.length; index += 1) {
+      const [field, actual, expected] = checks[index];
+      if (actual !== expected) mismatch(field, expected, actual);
+    }
 
     let inventoryRows;
     if (normalizedState) {
@@ -700,7 +703,7 @@
       if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
           || !inventoryObservation || !Object.isFrozen(inventoryObservation)
           || !Object.isFrozen(inventoryObservation.skills)
-          || !Array.isArray(inventoryObservation.skills)) {
+          || !R420_ARRAY_IS_ARRAY(inventoryObservation.skills)) {
         throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
           'descriptor binding requires the normalizer-issued R244 current-viewer and skill-inventory capabilities');
       }
@@ -726,7 +729,8 @@
         ['inventory.actorSide', inventoryObservation.actorSide, identity.viewerSide],
         ['inventory.pageUserId', R420_STRING(inventoryObservation.pageUserId), identity.viewerUserId]
       ];
-      for (const [field, actual, expected] of snapshotChecks) {
+      for (let index = 0; index < snapshotChecks.length; index += 1) {
+        const [field, actual, expected] = snapshotChecks[index];
         if (actual !== expected) mismatch(field, expected, actual);
       }
       if (normalizedState.decision?.canSubmitServerRequest !== true
@@ -773,7 +777,7 @@
         throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
           'descriptor binding is not from the strictly bound live current account actor turn');
       }
-      if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
+      if (!R420_ARRAY_IS_ARRAY(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
       inventoryRows = state.me.skills;
     }
 
@@ -783,7 +787,7 @@
     if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
     const requestedSkillName = positiveIdentity(skillName, 'skillName');
     const rawMatches = inventoryRows.map((skill, index) => {
-      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) return null;
+      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) return null;
       const observedName = readOwnSkillIdentity(skill, 'name', index);
       return observedName.present
         ? { skill, index, name: positiveIdentity(observedName.value, observedName.field) }
@@ -838,12 +842,13 @@
         if (!readinessStatesDescriptor || !own(readinessStatesDescriptor, 'value')
             || !readinessStatesDescriptor.value
             || typeof readinessStatesDescriptor.value !== 'object'
-            || Array.isArray(readinessStatesDescriptor.value)) {
+            || R420_ARRAY_IS_ARRAY(readinessStatesDescriptor.value)) {
           throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
             'readiness source-state snapshot is missing from the resolved descriptor');
         }
         const readiness = {};
-        for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+        for (let fieldIndex = 0; fieldIndex < R420_READINESS_FIELDS.length; fieldIndex += 1) {
+          const field = R420_READINESS_FIELDS[fieldIndex];
           const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, field);
           const stateDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
             readinessStatesDescriptor.value, field
@@ -1059,12 +1064,12 @@
   function assertCurrentViewerSkillInventoryBinding(context, actorId, inventorySkillNames) {
     const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
     if (descriptorBinding == null) return null;
-    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
-        || descriptorBinding.schema !== SCHEMA || !Array.isArray(descriptorBinding.skills)) {
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || R420_ARRAY_IS_ARRAY(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !R420_ARRAY_IS_ARRAY(descriptorBinding.skills)) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
         'current-viewer skill inventory binding has an invalid schema');
     }
-    if (!Array.isArray(inventorySkillNames)) {
+    if (!R420_ARRAY_IS_ARRAY(inventorySkillNames)) {
       mismatch('inventory.skillNames', descriptorBinding.skills.length, null);
     }
     const expectedNames = descriptorBinding.skills.map((row, index) => {
@@ -1097,8 +1102,8 @@
     // Validate every captured row, including entries outside the canonical
     // class kit. This catches changed IDs/metadata that an action-loop-only
     // descriptor check would never visit.
-    for (const skillName of expectedNames) {
-      resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName);
+    for (let index = 0; index < expectedNames.length; index += 1) {
+      resolveCurrentViewerSkillDescriptorBinding(context, actorId, expectedNames[index]);
     }
     return true;
   }
