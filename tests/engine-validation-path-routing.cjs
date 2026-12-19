@@ -107,8 +107,15 @@ const trainingEvaluationJobStart = engineWorkflow.indexOf('  modular_source_trai
 assert.ok(repositoryIntegrityJobStart >= 0 && trainingEvaluationJobStart > repositoryIntegrityJobStart,
   'repository integrity must run in its own clean source checkout');
 const repositoryIntegrityJob = engineWorkflow.slice(repositoryIntegrityJobStart, trainingEvaluationJobStart);
+assert.ok(repositoryIntegrityJob.includes('npm run build:refresh'),
+  'clean integrity checkout must regenerate the source registry, CURRENT_ENGINE manifest and deterministic build outputs');
+assert.ok(repositoryIntegrityJob.includes('node scripts/run-test-groups.js repository-build-integrity'),
+  'clean integrity checkout must run the complete registered repository/build-integrity group');
+assert.ok(repositoryIntegrityJob.indexOf('npm run build:refresh')
+  < repositoryIntegrityJob.indexOf('node scripts/run-test-groups.js repository-build-integrity'),
+  'repository/build-integrity tests must inspect the refreshed exact-head outputs');
 assert.ok(!repositoryIntegrityJob.includes('download-artifact@v4'),
-  'generated build artifacts must not contaminate the clean repository audit workspace');
+  'generated build artifacts must be refreshed in the clean audit workspace, not overlaid from another job');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
