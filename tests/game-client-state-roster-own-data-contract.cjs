@@ -2874,6 +2874,20 @@ function addCombatProfile(row, values = {}) {
   // Slash exchange. Keep that source field absent (and the full profile
   // explicitly incomplete), but allow the exact attack forecast to proceed.
   const outgoingActorMissingPetDefensePayload = battlePayload();
+  // This positive forecast also needs the independent Engine mechanic-state
+  // tuple to be known. Keep it explicit on both same-response rows so this
+  // regression isolates only the unused actor-side raw-defense input.
+  const knownMechanicState = {
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  };
+  Object.assign(outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1'],
+    knownMechanicState);
+  Object.assign(outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1'],
+    knownMechanicState);
   outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1'].shield = 0;
   outgoingActorMissingPetDefensePayload.teams.enemy.players_by_num['1'].shield = 0;
   const outgoingActorMissingPetDefenseRow = addCombatProfile(outgoingActorMissingPetDefensePayload.teams.ally.players_by_num['1']);
