@@ -2717,9 +2717,11 @@ assert.equal(roster[1].bleedStacks, undefined,
 }
 
 
-// Repeated events for the same status/recipient have no trusted refresh order.
-// Both events must be retained in unmodeled coverage and neither may be reduced
-// to a max/min row to create a single-event state hypothesis.
+// Repeated source events for one recipient retain every event ID. R246
+// supplies strict increasing new_logs[] IDs, while the actual number of
+// recipient owner-end ticks between/after those application events remains
+// unknown. Use the max observed application duration only as an explicit
+// upper-envelope world and retain the expired alternative.
 const repeatedPoisonEvidence = {
   ...poisonEvidence,
   cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
@@ -2734,17 +2736,27 @@ const repeatedPoisonEvidence = {
 const repeatedPoison = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: repeatedPoisonEvidence
 });
-assert.equal(repeatedPoison.coverage.hypothesisGroupCount, 0);
-assert.equal(repeatedPoison.coverage.generatedScenarioCount, 1);
+assert.equal(repeatedPoison.coverage.hypothesisGroupCount, 1);
+assert.equal(repeatedPoison.coverage.generatedScenarioCount, 2);
+assert.equal(repeatedPoison.coverage.optionCoverageComplete, true);
+assert.equal(repeatedPoison.coverage.mechanicCoverageComplete, false);
+assert.equal(repeatedPoison.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(repeatedPoison.scenarios.map(row => ({
+  option: row.hypothesisTrace[0].optionId,
+  poisonTurns: row.initialState.find(unit => unit.id === 'warrior-2').poisonTurns,
+  evidenceRefs: row.hypothesisTrace[0].evidenceRefs
+})), [
+  { option: 'expired-before-decision-cursor', poisonTurns: 0,
+    evidenceRefs: ['live-response:7001:log:41', 'live-response:7001:log:42'] },
+  { option: 'active-at-max-observed-application-duration', poisonTurns: 5,
+    evidenceRefs: ['live-response:7001:log:41', 'live-response:7001:log:42'] }
+], 'repeated Poison events preserve the source set and derive only a max-duration upper envelope');
 assert.deepEqual(repeatedPoison.coverage.unmodeledMechanics.map(row => [
   row.sourceActorId, row.eventLogIds, row.evidenceRefs
 ]), [[
   'rogue-1', [41, 42], ['live-response:7001:log:41', 'live-response:7001:log:42']
-]], 'repeated Poison rows stay bound to their source actor and complete event set without invented refresh order');
+]], 'repeated Poison rows stay bound to their source actor and complete event set');
 
-// Repeated Bleed rows are subject to the same refresh-order ambiguity as Poison.
-// Preserve all source-linked observations, but do not choose one duration or
-// synthesize a stack count from row order.
 const repeatedBleedEvidence = {
   ...bleedEvidence,
   cursor: { ...bleedEvidence.cursor, lastLogId: 43 },
@@ -2759,13 +2771,82 @@ const repeatedBleedEvidence = {
 const repeatedBleed = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: repeatedBleedEvidence
 });
-assert.equal(repeatedBleed.coverage.hypothesisGroupCount, 0);
-assert.equal(repeatedBleed.coverage.generatedScenarioCount, 1);
+assert.equal(repeatedBleed.coverage.hypothesisGroupCount, 1);
+assert.equal(repeatedBleed.coverage.generatedScenarioCount, 4);
+assert.equal(repeatedBleed.coverage.optionCoverageComplete, true);
+assert.equal(repeatedBleed.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(repeatedBleed.scenarios.map(row => ({
+  option: row.hypothesisTrace[0].optionId,
+  bleedStacks: row.initialState.find(unit => unit.id === 'warrior-2').bleedStacks,
+  bleedTurns: row.initialState.find(unit => unit.id === 'warrior-2').bleedTurns,
+  evidenceRefs: row.hypothesisTrace[0].evidenceRefs
+})), [
+  { option: 'expired-before-decision-cursor', bleedStacks: 0, bleedTurns: 0,
+    evidenceRefs: ['live-response:7001:log:42', 'live-response:7001:log:43'] },
+  { option: 'active-1-stack-at-max-observed-application-duration', bleedStacks: 1, bleedTurns: 5,
+    evidenceRefs: ['live-response:7001:log:42', 'live-response:7001:log:43'] },
+  { option: 'active-2-stack-at-max-observed-application-duration', bleedStacks: 2, bleedTurns: 5,
+    evidenceRefs: ['live-response:7001:log:42', 'live-response:7001:log:43'] },
+  { option: 'active-3-stack-at-max-observed-application-duration', bleedStacks: 3, bleedTurns: 5,
+    evidenceRefs: ['live-response:7001:log:42', 'live-response:7001:log:43'] }
+], 'repeated Bleed events preserve the pair and all evidence while using the maximum applied duration as a bounded upper envelope');
 assert.deepEqual(repeatedBleed.coverage.unmodeledMechanics.map(row => [
   row.sourceActorId, row.eventLogIds, row.evidenceRefs
 ]), [[
   'rogue-1', [42, 43], ['live-response:7001:log:42', 'live-response:7001:log:43']
-]], 'repeated Bleed rows remain source-bound without inventing refresh order or retaining an arbitrary duration');
+]], 'repeated Bleed rows remain source-bound with all event refs');
+
+// The complete input set must retain the exact R246 increasing log order.
+// Reordered observations are not repaired by taking a numeric max.
+const outOfOrderPoison = buildLiveMechanicsHypothesisSet({
+  ...input,
+  eventEvidence: {
+    ...repeatedPoisonEvidence,
+    effectObservations: repeatedPoisonEvidence.effectObservations.slice().reverse()
+  }
+});
+assert.equal(outOfOrderPoison.coverage.hypothesisGroupCount, 0);
+assert.equal(outOfOrderPoison.coverage.unmodeledMechanics[0].eventLogIds.join(','), '41,42',
+  'an out-of-order effect projection remains unmodeled instead of being silently sorted into chronology');
+
+const repeatedBurnEvidence = {
+  ...burnEvidence,
+  cursor: { ...burnEvidence.cursor, lastLogId: 44 },
+  logRows: [43, 44].map(logId => ({
+    logId, kind: 'status', hasDetails: true, hasFormula: true
+  })),
+  effectObservations: [
+    burnObservation,
+    { ...burnObservation, logId: 44, durationFullTurns: 4 }
+  ]
+};
+const repeatedBurn = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: repeatedBurnEvidence
+});
+assert.equal(repeatedBurn.coverage.hypothesisGroupCount, 1);
+assert.equal(repeatedBurn.coverage.generatedScenarioCount, 5);
+assert.equal(repeatedBurn.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(repeatedBurn.scenarios.map(row => ({
+  option: row.hypothesisTrace[0].optionId,
+  burn: [
+    row.initialState.find(unit => unit.id === 'warrior-2').burnTurns,
+    row.initialState.find(unit => unit.id === 'warrior-2').burnDamagePenaltyActive,
+    row.initialState.find(unit => unit.id === 'warrior-2').burnActionPending
+  ],
+  evidenceRefs: row.hypothesisTrace[0].evidenceRefs
+})), [
+  { option: 'expired-before-decision-cursor', burn: [0, false, false],
+    evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+  { option: 'active-at-max-observed-application-duration', burn: [4, true, false],
+    evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+  { option: 'one-recipient-owner-turn-already-consumed', burn: [3, true, false],
+    evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+  { option: 'final-action-penalty-pending', burn: [1, true, true],
+    evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] },
+  { option: 'outgoing-penalty-cleansed-clock-remains', burn: [4, false, false],
+    evidenceRefs: ['live-response:7001:log:43', 'live-response:7001:log:44'] }
+], 'repeated Burn events preserve all refs and the full clock/penalty tuple envelope');
+
 
 // A partial source projection is not the same as explicit absence. An own
 // legacy poisoned flag with a missing counter remains unmodeled and is never
