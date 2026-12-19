@@ -2456,8 +2456,8 @@ const aegisObservedLogIds = [];
         || logIdField.value > eventEvidence.cursor.lastLogId
         || !formulaFields.valid || !LIVE_MECHANICS_ARRAY_IS_ARRAY(formulaFields.value)
         || !sourceActor || !recipient
-        || !actorSide.valid || !LIVE_MECHANICS_ARRAY_INCLUDES(['ally', 'enemy'], actorSide.value)
-        || !recipientSide.valid || !LIVE_MECHANICS_ARRAY_INCLUDES(['ally', 'enemy'], recipientSide.value)
+        || !actorSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], actorSide.value)
+        || !recipientSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], recipientSide.value)
         || actorSide.value !== sourceActor.side
         || recipientSide.value !== recipient.side
         || sourceActor.side === recipient.side) return null;
