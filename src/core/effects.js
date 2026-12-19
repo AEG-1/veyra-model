@@ -9394,6 +9394,24 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
     stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip, true);
   }
 
+  // Additional own-data fields can join this exact same transaction. Each
+  // entry supplies [field, snapshot, fallback, validateSnapshot, nextValue].
+  // This keeps the cooldown decrement in the same write/verify/rollback set as
+  // Party AP instead of exposing a late, unguarded assignment after commit.
+  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
+    const additional = additionalSourceSnapshots[additionalIndex];
+    if (additional.length <= 4
+        || PARTY_AP_OBJECT_IS(additional[1].value, additional[4])) continue;
+    writes[writeCount] = {
+      field: additional[0],
+      destination: preparePartyArmorPenField(
+        unit, unitId, additional[0], additional[2], descriptorOps
+      ),
+      value: additional[4]
+    };
+    writeCount += 1;
+  }
+
   // Staging the destinations uses another set of reflection calls. Recheck
   // the original source snapshot after those calls so a later Proxy trap
   // cannot silently change an earlier Party AP value between read and stage.
@@ -9536,10 +9554,11 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
           );
         }
         if (writeFailure.write.field === 'oathShieldCooldown') {
-          ownerTurnOathShieldCooldownFailure(
-            writeFailure.reason === 'post_write_reflection_failed'
-              ? 'reflection_failure' : 'source_changed_during_snapshot'
-          );
+          const cooldownFailureReason = writeFailure.reason === 'post_write_reflection_failed'
+            ? 'reflection_failure'
+            : writeFailure.reason === 'write_threw' ? 'write_failure'
+              : 'source_changed_during_snapshot';
+          ownerTurnOathShieldCooldownFailure(cooldownFailureReason);
         }
         throw partyArmorPenTransactionError(
           'STRATEGY_PARTY_AP_WRITE_FAILED',
@@ -10019,11 +10038,14 @@ function advanceOwnerTurn(unit) {
   if (burnTurnsAfter === 0) {
     burnUpdates.burnDamagePenaltyActive = false;
   }
+  const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
+    ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
   let partyArmorPenTurnAfter = null;
   try {
     const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
       ['oathShieldCooldown', oathShieldCooldownState, null,
-        () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState)]
+        () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState),
+        oathShieldCooldownAfter]
     ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -10065,11 +10087,6 @@ function advanceOwnerTurn(unit) {
     bleedStacks: bleedStacksAfter
   };
   if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
-  const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
-    ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
-  if (oathShieldCooldownState.value > 0) {
-    unit.oathShieldCooldown = oathShieldCooldownAfter;
-  }
   let manaShieldTurnsAfter = manaShieldTurnsBefore;
   let manaShieldLayerAfter = manaShieldLayerForReceipt;
   if (mana) {
