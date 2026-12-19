@@ -4259,63 +4259,49 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
 
-  const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
-    200, null, undefined, {
-      values: { cooldown_remaining: 100000, charges_remaining: 100000 }
-    }
-  );
-  const maximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    maximumNumericReadinessObservation,
-    makeR420ReadinessCandidate(maximumNumericReadinessObservation, r244AttackCandidate)
-  );
-  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
-  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
-  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
-  assert.equal(maximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
-
-  const overMaximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
+  const largeNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
       values: { cooldown_remaining: 100001, charges_remaining: 100001 }
     }
   );
-  const overMaximumNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    overMaximumNumericReadinessObservation,
-    makeR420ReadinessCandidate(overMaximumNumericReadinessObservation, r244AttackCandidate)
+  const largeNumericReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    largeNumericReadinessObservation,
+    makeR420ReadinessCandidate(largeNumericReadinessObservation, r244AttackCandidate)
   );
-  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
-  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0);
-  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingMalformed, 1);
-  assert.equal(overMaximumNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+  assert.equal(largeNumericReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1,
+    'finite non-negative cooldown follows the R422 source schema without a policy-only ceiling');
+  assert.equal(largeNumericReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100001);
+  assert.equal(largeNumericReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(largeNumericReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100001);
 
-  const maximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
-    200, null, undefined, {
-      values: { cooldown_remaining: '100000', charges_remaining: '100000' }
-    }
-  );
-  const maximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    maximumNumericStringReadinessObservation,
-    makeR420ReadinessCandidate(maximumNumericStringReadinessObservation, r244AttackCandidate)
-  );
-  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
-  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100000);
-  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 1);
-  assert.equal(maximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100000);
-
-  const overMaximumNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
+  const largeNumericStringReadinessObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
       values: { cooldown_remaining: '100001', charges_remaining: '100001' }
     }
   );
-  const overMaximumNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    overMaximumNumericStringReadinessObservation,
-    makeR420ReadinessCandidate(overMaximumNumericStringReadinessObservation, r244AttackCandidate)
+  const largeNumericStringReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    largeNumericStringReadinessObservation,
+    makeR420ReadinessCandidate(largeNumericStringReadinessObservation, r244AttackCandidate)
   );
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0);
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingMalformed, 1);
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 0);
-  assert.equal(overMaximumNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 0);
+  assert.equal(largeNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingNumericString, 1);
+  assert.equal(largeNumericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 100001);
+  assert.equal(largeNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingNumericString, 1);
+  assert.equal(largeNumericStringReadinessFeatures.actorPrivateR420_chargesRemainingValue, 100001,
+    'numeric-string wire values retain their source type while following the same finite nonnegative domain');
+
+  const veryLargeReadinessObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: 1e308, charges_remaining: 1e308 }
+    }
+  );
+  const veryLargeReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    veryLargeReadinessObservation,
+    makeR420ReadinessCandidate(veryLargeReadinessObservation, r244AttackCandidate)
+  );
+  assert.equal(veryLargeReadinessFeatures.actorPrivateR420_cooldownRemainingKnown, 1);
+  assert.equal(veryLargeReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 1e308);
+  assert.equal(veryLargeReadinessFeatures.actorPrivateR420_chargesRemainingKnown, 1);
+  assert.equal(veryLargeReadinessFeatures.actorPrivateR420_chargesRemainingValue, 1e308);
 
   const multipleAliasObservation = makeSourceBoundR244TrainingObservation(200, null, undefined, {
     values: { cooldownRemaining: 2 }
