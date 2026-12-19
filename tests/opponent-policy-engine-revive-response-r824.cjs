@@ -105,7 +105,7 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       resource: position === 4 ? 75 : position === 5 ? 25 : 0,
       resourceMax: 100
     });
-    enemy.damageDealt = position === 4 ? 5000 : position === 5 ? 1500 : 0;
+    enemy.resource = position === 4 ? 5000 : position === 5 ? 1500 : 0;
     if (position >= 4) {
       enemy.alive = false;
       enemy.hp = 0;
@@ -422,7 +422,7 @@ assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
   'the max-HP Revive and attack response policies must have distinct immutable identities');
 assert.notEqual(revivePolicy.configSha256, resourceFractionRevivePolicy.configSha256,
   'the R394 resource-fraction Revive policy must have a distinct immutable identity');
-assert.equal(damageValueRevivePolicy.version,
+assert.equal(resourceFractionRevivePolicy.version,
   Ensemble.R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION);
 assert.ok(
   scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resource
@@ -433,7 +433,7 @@ assert.ok(
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
-// public damageDealt field even when that recipient has lower maxHP.
+// public resource field even when that recipient has lower maxHP.
 // This is a simulator proxy only, not predicted post-Revive damage.
 function makeR394ReviveSelectorInput() {
   return {
@@ -474,10 +474,10 @@ function makeR394ReviveSelectorInput() {
 }
 {
   const input = makeR394ReviveSelectorInput();
-  const damagePolicyInstance = damageValueRevivePolicy.createPolicy();
+  const resourcePolicyInstance = resourceFractionRevivePolicy.createPolicy();
   const maxHpPolicyInstance = revivePolicy.createPolicy();
-  assert.equal(damagePolicyInstance.selectAction(input), 'candidate:0',
-    'R394 chooses the lower-maxHP target with the greater own-data public damageDealt');
+  assert.equal(resourcePolicyInstance.selectAction(input), 'candidate:0',
+    'R394 chooses the lower-maxHP target with the greater own-data public resource');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
   const maxHpOnlyInput = makeR394ReviveSelectorInput();
@@ -486,7 +486,7 @@ function makeR394ReviveSelectorInput() {
     delete unit.public.resourceMax;
   }
   assert.equal(revivePolicy.createPolicy().selectAction(maxHpOnlyInput), 'candidate:1',
-    'the existing max-HP alternative does not require the new R394 damageDealt read set');
+    'the existing max-HP alternative does not require the new R394 resource read set');
 }
 for (const [label, mutate] of [
   ['accessor-backed public resource', resourceState => {
@@ -605,7 +605,7 @@ try {
       evidenceRef: 'fixture://r824-revive-response-world-' + String(index + 1),
       evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
     })),
-    opponentPolicies: [revivePolicy, damageValueRevivePolicy, attackPolicy],
+    opponentPolicies: [revivePolicy, resourceFractionRevivePolicy, attackPolicy],
     legalActionsProvider,
     verifiedRootLegalActions: rootCandidates,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -680,15 +680,15 @@ for (const cell of evaluation.evaluation.worldCells) {
         && event.skill === 'Power Slash');
 
     if (cell.opponentPolicyIdentity.id === revivePolicy.id
-        || cell.opponentPolicyIdentity.id === damageValueRevivePolicy.id) {
-      const usesR394 = cell.opponentPolicyIdentity.id === damageValueRevivePolicy.id;
+        || cell.opponentPolicyIdentity.id === resourceFractionRevivePolicy.id) {
+      const usesR394 = cell.opponentPolicyIdentity.id === resourceFractionRevivePolicy.id;
       const expectedReviveTargetId = usesR394 ? LOWER_VALUE_FALLEN_ID : FALLEN_ID;
       const otherFallenTargetId = usesR394 ? FALLEN_ID : LOWER_VALUE_FALLEN_ID;
       assert.ok(reviveEvent,
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the greater public damageDealt field'
+          ? 'R394 must choose the lower-maxHP target with the greater public resource field'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
