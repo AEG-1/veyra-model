@@ -981,6 +981,72 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   assert.equal(actor.meteorQueue.length, 0);
 }
 
+// A dead first Meteor recipient must not suppress later live queued work.
+// Native validates and resolves each queue row independently, then consumes
+// the two-row batch exactly once. The dead target receives no damage and the
+// second target receives only its captured-multiplier delayed explosion.
+{
+  const actor = makeActor('r574-meteor-dead-first-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  const deadTarget = effects.makeCombatant({
+    id: 'r574-meteor-dead-first-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 100000,
+    maxHP: 100000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  const liveTarget = effects.makeCombatant({
+    id: 'r574-meteor-live-second-target',
+    side: 'enemy',
+    class: 'Warrior',
+    hp: 100000,
+    maxHP: 100000,
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, deadTarget, false);
+  effects.meteorCast(actor, liveTarget, false);
+  assert.equal(actor.meteorQueue.length, 2);
+  assert.deepEqual(actor.meteorQueue.map(row => row.targetId), [deadTarget.id, liveTarget.id]);
+  assert.ok(actor.meteorQueue.every(row => row.multiplier === 3
+    && row.due === 'next_owner_turn_start'));
+
+  const deadHpBefore = deadTarget.hp;
+  const liveHpBefore = liveTarget.hp;
+  // The first target becomes dead before the owner's turn starts. Its queued
+  // row is still visited, but it cannot abort validation/resolution of row 2.
+  deadTarget.hp = 0;
+  deadTarget.alive = false;
+
+  const result = prepare(actor, [actor, deadTarget, liveTarget]);
+  const meteorEvents = result.events.filter(event =>
+    event.source === 'Meteor Sigil' && event.tag === 'delayed_explosion');
+  assert.equal(meteorEvents.length, 1,
+    'only the one live target receives a delayed Meteor event');
+  assert.equal(meteorEvents[0].targetId, liveTarget.id,
+    'the second queued target still resolves after the first target is dead');
+  assert.equal(meteorEvents[0].input, 3600,
+    'the live target uses the captured 3x queued multiplier');
+  assert.equal(deadTarget.hp, 0,
+    'the dead first target receives no delayed damage');
+  assert.equal(deadTarget.hp, Math.min(deadHpBefore, 0));
+  assert.equal(liveTarget.hp, liveHpBefore - 3600,
+    'the later live target receives exactly one captured-multiplier explosion');
+  assert.equal(actor.meteorQueue.length, 0,
+    'both queue rows are consumed by the single successful owner-start resolution');
+  assert.equal(result.events.filter(event =>
+    event.source === 'Meteor Sigil' && event.targetId === liveTarget.id).length, 1,
+  'the live queued row is not resolved more than once');
+}
+
 // A changed own-data multiplier descriptor between Native preflight and the
 // resolver is unresolved, non-actionable and leaves the queued row untouched.
 {
