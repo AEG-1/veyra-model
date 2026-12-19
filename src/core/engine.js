@@ -3482,6 +3482,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     defender.targetMarks.push({ applierId: attacker.id, multiplier: 1.15, turns: 1, source: 'Condemn' });
   }
 
+  // Track only this Engine transaction's verified Stun commits. Subsequent
+  // Stun procs for the same recipient must compare against our latest exact
+  // write, while any intervening external descriptor change still fails.
+  const committedStunDescriptors = new Map();
   // Only caller-supplied, observed unit-specific proc parameters are sampled.
   // Unregistered effects are not given a default chance.
   const procs = [];
@@ -3564,8 +3568,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
-        const stunTurns = addStun(procTarget, stunInput.duration,
-          stunInput.stunCounterSnapshot?.descriptor ?? null);
+        const previousCommitDescriptor = committedStunDescriptors.get(procTarget);
+        const preflightDescriptor = stunInput.stunCounterSnapshot?.descriptor ?? null;
+        const commitDescriptor = previousCommitDescriptor ?? preflightDescriptor;
+        const stunTurns = addStun(procTarget, stunInput.duration, commitDescriptor);
+        if (commitDescriptor !== null) {
+          committedStunDescriptors.set(procTarget, {
+            ...commitDescriptor,
+            value: stunTurns
+          });
+        }
         applied = { status: 'applied', turns: stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
