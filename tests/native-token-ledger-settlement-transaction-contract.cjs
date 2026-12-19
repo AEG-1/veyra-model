@@ -6538,4 +6538,116 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'a rejected unknown source-field tag leaves the caller-owned roster unchanged');
 }
 
+// Native resolver composition can run after a caller-owned Proxy callback in
+// the current-viewer request path. Its final frozen resolver table must not
+// dispatch through ambient Object.freeze after that callback poisons the page
+// realm; preserve the captured defaults and caller override without weakening
+// the resolver own-data boundary.
+{
+  const NativeObject = Object;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeReflectOwnKeys = Reflect.ownKeys;
+  const originalFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  let poisonTriggered = false;
+  let poisonedFreezeCalls = 0;
+  let composed = null;
+  let failure = null;
+  const override = function nativeFreezePoisonProbeResolver({ state }) {
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  const resolverOverrides = new Proxy({ Heal: override }, {
+    ownKeys(target) {
+      if (!poisonTriggered) {
+        poisonTriggered = true;
+        nativeDefineProperty(NativeObject, 'freeze', {
+          ...originalFreezeDescriptor,
+          value() {
+            poisonedFreezeCalls += 1;
+            throw new Error('ambient Object.freeze must not control post-Proxy resolver composition');
+          }
+        });
+      }
+      return nativeReflectOwnKeys(target);
+    }
+  });
+  try {
+    composed = NativeTransition.composeCaptureBackedActionResolvers(resolverOverrides);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(NativeObject, 'freeze', originalFreezeDescriptor);
+  }
+  assert.equal(poisonTriggered, true,
+    'caller-owned resolver ownKeys callback must poison ambient Object.freeze during composition');
+  assert.equal(poisonedFreezeCalls, 0,
+    'Native resolver composition must use the captured freeze intrinsic after Proxy callbacks');
+  assert.equal(failure, null,
+    'the captured freeze intrinsic must preserve a valid resolver override after hostile reflection');
+  assert.ok(composed);
+  assert.equal(Object.getPrototypeOf(composed), null,
+    'the resolver table must retain its null-prototype boundary');
+  assert.equal(Object.isFrozen(composed), true,
+    'the composed resolver table must remain frozen');
+  assert.equal(composed.Heal, override,
+    'a valid own-data resolver override must survive the hostile reflection callback');
+  assert.equal(typeof composed.Revive, 'function',
+    'the captured Revive resolver must remain installed');
+  assert.equal(typeof composed['Sanctified Breach'], 'function',
+    'the captured Sanctified Breach resolver must remain installed');
+}
+
+// The token ledger is intentionally revalidated through its deferred
+// own-descriptor read set after the action snapshot. A descriptor callback in
+// that read set may poison the page global before validateTokenTransition()
+// freezes its prepared token receipt; that receipt must use the same captured
+// intrinsic as resolver composition.
+{
+  const NativeObject = Object;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  const roster = makeRoster();
+  const supplied = action();
+  let poisonTriggered = false;
+  let poisonedFreezeCalls = 0;
+  let result = null;
+  let failure = null;
+  supplied.tokenTransition = new Proxy(supplied.tokenTransition, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'cost' && !poisonTriggered) {
+        poisonTriggered = true;
+        nativeDefineProperty(NativeObject, 'freeze', {
+          ...originalFreezeDescriptor,
+          value() {
+            poisonedFreezeCalls += 1;
+            throw new Error('ambient Object.freeze must not control prepared token receipt freezing');
+          }
+        });
+      }
+      return nativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  try {
+    result = transitionWith(noMutationResolver)(roster, supplied, {
+      rng: new RandomStream(874),
+      eventKey: 'native-token-prepared-receipt-freeze-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(NativeObject, 'freeze', originalFreezeDescriptor);
+  }
+  assert.equal(poisonTriggered, true,
+    'the deferred token ledger descriptor callback must poison ambient Object.freeze');
+  assert.equal(poisonedFreezeCalls, 0,
+    'Native token receipt freezing must use the captured intrinsic after descriptor callbacks');
+  assert.equal(failure, null,
+    'the captured freeze intrinsic must preserve valid Native token settlement after hostile reflection');
+  assert.ok(result);
+  assert.equal(result.afterState[0].tokens, 9,
+    'the existing 5-cost / 4-gain settlement remains exact after the hostile callback');
+  assert.equal(roster[0].tokens, 10,
+    'the hostile token descriptor callback cannot mutate the caller-owned source roster');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
