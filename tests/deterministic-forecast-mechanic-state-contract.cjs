@@ -127,6 +127,104 @@ function assertMechanicError(fn, field, reason) {
     'an Assassin with explicit evade chance does not require the unused resource fallback');
 }
 
+// Optional defender evasion inputs must remain own-data observations. Reject
+// malformed, inherited and accessor-backed values without invoking getters.
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-malformed-evade', 'enemy');
+  defender.class = 'Assassin';
+  defender.evadeChance = '0.05';
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'invalid_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-accessor-evade', 'enemy');
+  defender.class = 'Assassin';
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'evadeChance', {
+    enumerable: true, configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('evadeChance accessor must not run');
+    }
+  });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'own_accessor'
+  );
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-inherited-evade', 'enemy');
+  defender.class = 'Assassin';
+  Object.setPrototypeOf(defender, { evadeChance: 0.05 });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'evadeChance'
+      && error.reason === 'inherited_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-with-malformed-resource', 'enemy');
+  defender.class = 'Mage';
+  defender.resource = '0';
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'invalid_value'
+  );
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('mage-with-accessor-resource', 'enemy');
+  defender.class = 'Mage';
+  delete defender.resource;
+  let getterCalls = 0;
+  Object.defineProperty(defender, 'resource', {
+    enumerable: true, configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('resource accessor must not run');
+    }
+  });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'own_accessor'
+  );
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const attacker = makeUnit('attacker', 'ally');
+  const defender = makeUnit('assassin-with-inherited-resource', 'enemy');
+  defender.class = 'Assassin';
+  delete defender.resource;
+  Object.setPrototypeOf(defender, { resource: 25 });
+  assert.throws(
+    () => preview(attacker, defender),
+    error => error?.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
+      && error.field === 'resource'
+      && error.reason === 'inherited_value'
+  );
+}
+
 {
   const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-without-attack-channels', 'enemy');
@@ -391,6 +489,44 @@ function assertMechanicError(fn, field, reason) {
     'stunTurns', 'invalid_nonnegative_safe_integer');
   assert.deepEqual([attacker, defender, other], before,
     'an invalid roster member must reject before deterministic preview mutates it');
+}
+
+// A hostile defender Proxy must not replace runtime collection intrinsics
+// and then let the deterministic forecast continue into Engine code.
+for (const intrinsic of ['map', 'mapGet']) {
+  const attacker = makeUnit('attacker-proxy-intrinsic', 'ally');
+  const target = makeUnit('defender-proxy-intrinsic', 'enemy');
+  target.class = 'Assassin';
+  let replacementCalls = 0;
+  const prototype = intrinsic === 'map' ? Array.prototype : Map.prototype;
+  const property = intrinsic === 'map' ? 'map' : 'get';
+  const original = Object.getOwnPropertyDescriptor(prototype, property);
+  const poisoned = {
+    ...original,
+    value: function () {
+      replacementCalls += 1;
+      throw new Error('poisoned forecast intrinsic was invoked');
+    }
+  };
+  const defender = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'evadeChance') {
+        Object.defineProperty(prototype, property, poisoned);
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  try {
+    assert.throws(
+      () => preview(attacker, defender, [attacker, defender]),
+      error => error && error.code === 'DETERMINISTIC_FORECAST_INTRINSICS_CHANGED',
+      'a Proxy descriptor trap that replaces ' + property + ' must fail closed'
+    );
+  } finally {
+    Object.defineProperty(prototype, property, original);
+  }
+  assert.equal(replacementCalls, 0,
+    'the poisoned ' + property + ' replacement must never be invoked');
 }
 
 console.log('Deterministic forecast mechanic-state contract passed: five own typed values required, source tags validated, no default/coercion.');
