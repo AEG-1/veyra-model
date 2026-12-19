@@ -25,6 +25,110 @@ assert.equal(direct.stunTurns, 3, 'shorter reapplication does not reduce Stun');
 effects.addStun(direct, 5);
 assert.equal(direct.stunTurns, 5, 'longer reapplication refreshes to the maximum');
 
+// A Proxy setter that acknowledges but drops a Stun max-refresh must not
+// return success. The rejected application leaves the captured own descriptor
+// untouched rather than claiming a Stun proc was applied.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-noop-write', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a no-op Stun setter cannot acknowledge a refresh that was not committed');
+}
+
+// A setter may publish the exact attempted Stun value and then throw. Restore
+// that transaction-owned descriptor before surfacing the rejected application.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-throw-after-write', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') {
+        Reflect.defineProperty(inner, key, { ...before, value });
+        throw new Error('injected Stun application setter failure after mutation');
+      }
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a failed Stun refresh rolls back the exact attempted descriptor');
+}
+
+// A reflection trap can fail after the Proxy setter has already published
+// the attempted value. The writer must still restore its owned update when the
+// descriptor inspection recovers, then report that post-write reflection failed.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-postwrite-reflection-failure', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  let writePublished = false;
+  let threwPostWriteReflection = false;
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      const accepted = Reflect.set(inner, key, value, inner);
+      if (key === 'stunTurns') writePublished = true;
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'stunTurns' && writePublished && !threwPostWriteReflection) {
+        threwPostWriteReflection = true;
+        throw new Error('injected post-write Stun descriptor reflection failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'reflection_failure');
+  assert.equal(threwPostWriteReflection, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a one-shot post-write reflection failure still restores the owned Stun refresh');
+}
+
+// A callback-published third value is not this transition's write. Preserve it
+// and report a rollback conflict rather than replacing it with the old clock.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-preserves-caller-update', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') {
+        Reflect.defineProperty(inner, key, {
+          ...Object.getOwnPropertyDescriptor(inner, key), value: 7
+        });
+        throw new Error('injected concurrent Stun publication');
+      }
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'rollback_failure');
+  assert.equal(target.stunTurns, 7,
+    'a competing caller-published Stun value must remain visible');
+}
+
 function assertStunStateFailure(target, reason) {
   let error;
   try {
@@ -144,6 +248,207 @@ const undefinedDuration = applyEngineStun('stun-duration-engine-undefined', true
 assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
+
+// Attacker-recipient Stun is a supported proc destination. Its write
+// descriptor must be captured and validated before any exchange mutation.
+{
+  const attacker = fighter('stun-attacker-recipient-valid-attacker', 'ally');
+  const defender = fighter('stun-attacker-recipient-valid-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'stun-attacker-recipient-valid',
+    rng: new api.triggers.RandomStream(55004),
+    procConfig: [{
+      name: 'stun-attacker-recipient', chance: 1, effect: 'stun',
+      duration: 3, recipient: 'attacker'
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const stunProc = result.procs.find(row => row.effect === 'stun');
+  assert.equal(stunProc.applied.status, 'applied');
+  assert.equal(stunProc.applied.turns, 3);
+  assert.equal(attacker.stunTurns, 3);
+}
+
+// A single exchange can contain more than one observed Stun proc for the
+// same recipient. Each successful Stun write advances only this Engine
+// transaction's expected descriptor; later procs must max-refresh from that
+// write rather than treating it as caller-owned descriptor drift.
+for (const recipient of ['attacker', 'defender']) {
+  for (const durations of [[2, 4], [4, 2]]) {
+    const eventKey = 'stun-multiple-procs-' + recipient + '-' + durations.join('-');
+    const attacker = fighter(eventKey + '-attacker', 'ally');
+    const defender = fighter(eventKey + '-defender', 'enemy');
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey,
+      rng: new api.triggers.RandomStream(55007),
+      procConfig: durations.map((duration, index) => ({
+        name: eventKey + '-proc-' + index,
+        chance: 1,
+        effect: 'stun',
+        duration,
+        recipient
+      })),
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+    const stunProcs = result.procs.filter(row => row.effect === 'stun');
+    assert.deepEqual(stunProcs.map(row => row.triggered), [true, true],
+      'both same-recipient Stun procs retain their independent trigger outcomes');
+    assert.deepEqual(stunProcs.map(row => row.applied), [
+      { status: 'applied', turns: durations[0] },
+      { status: 'applied', turns: Math.max(...durations) }
+    ], 'each same-recipient Stun proc commits in order from the preceding verified descriptor');
+    assert.equal((recipient === 'attacker' ? attacker : defender).stunTurns, Math.max(...durations),
+      'same-recipient Stun procs preserve the max-refresh rule');
+  }
+}
+
+// The Engine keeps the early attacker-recipient descriptor as the commit
+// baseline. A later, supported skill-snapshot callback publishes a different
+// valid value after that snapshot. The recipient must reject it before the
+// exchange mutates HP, shield or riders; the combatant itself stays plain.
+{
+  const attacker = fighter('stun-attacker-recipient-drift-attacker', 'ally');
+  const defender = fighter('stun-attacker-recipient-drift-defender', 'enemy');
+  const attackerBefore = structuredClone(attacker);
+  const defenderBefore = structuredClone(defender);
+  let callbackPublished = false;
+  const skill = new Proxy({ name: 'Slash', riders: {} }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'riders' && !callbackPublished) {
+        callbackPublished = true;
+        attacker.stunTurns = 4;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill,
+    eventKey: 'stun-attacker-recipient-drift',
+    rng: new api.triggers.RandomStream(55006),
+    procConfig: [{
+      name: 'stun-attacker-recipient-drift', chance: 1, effect: 'stun',
+      duration: 3, recipient: 'attacker'
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns'
+      && error.reason === 'source_changed_after_preflight'
+      && error.unitRole === 'attacker');
+  assert.equal(callbackPublished, true,
+    'the skill override snapshot must execute after the original Stun counter snapshot');
+  assert.deepEqual(attacker, { ...attackerBefore, stunTurns: 4 },
+    'the caller-published Stun descriptor is preserved and no other attacker field is committed');
+  assert.deepEqual(defender, defenderBefore,
+    'a recipient descriptor conflict is detected before the defender exchange is mutated');
+}
+
+// A triggered Stun proc may explicitly target the attacker. Its destination
+// counter is validated against the live recipient before the Engine begins
+// the exchange commit; invalid input must not leave HP, shields, resources or
+// any other combatant field partially updated.
+for (const invalidKind of ['missing', 'accessor', 'unsafe', 'non_writable']) {
+  const eventKey = 'stun-attacker-recipient-preflight-' + invalidKind;
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  let getterCalls = 0;
+  if (invalidKind === 'missing') {
+    delete attacker.stunTurns;
+  } else if (invalidKind === 'accessor') {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 0;
+      }
+    });
+  } else if (invalidKind === 'unsafe') {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: 2 ** 54
+    });
+  } else {
+    Object.defineProperty(attacker, 'stunTurns', {
+      configurable: true,
+      enumerable: true,
+      writable: false,
+      value: 0
+    });
+  }
+  const attackerBefore = Object.getOwnPropertyDescriptors(attacker);
+  const defenderBefore = Object.getOwnPropertyDescriptors(defender);
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey,
+    rng: new api.triggers.RandomStream(55004),
+    procConfig: [{
+      name: 'stun-attacker-recipient-preflight',
+      chance: 1,
+      effect: 'stun',
+      recipient: 'attacker',
+      duration: 2
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns'
+      && error.unitRole === 'attacker'
+      && error.reason === ({
+        missing: 'missing_own_data',
+        accessor: 'accessor',
+        unsafe: 'invalid_value',
+        non_writable: 'not_writable'
+      })[invalidKind],
+  'a triggered attacker-recipient Stun proc must reject invalid attacker clocks during preflight');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(attacker), attackerBefore,
+    'attacker-recipient Stun preflight must leave the attacker entirely unchanged');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(defender), defenderBefore,
+    'attacker-recipient Stun preflight must leave the defender entirely unchanged');
+  assert.equal(getterCalls, 0,
+    'attacker-recipient Stun preflight must inspect the counter descriptor without invoking its getter');
+}
+
+
+// The direct application receipt returns the exact Stun clock committed by
+// its descriptor transaction. The Engine proc consumer uses this return value
+// instead of reopening the caller-owned target after commit.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-application-committed-receipt', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  let stunGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'stunTurns') {
+        stunGetCalls += 1;
+        return 99;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const committedTurns = effects.addStun(proxy, 5);
+  assert.equal(committedTurns, 5,
+    'the transition receipt reports the exact max-refresh value it committed');
+  assert.equal(stunGetCalls, 0,
+    'the Stun transition does not read the caller-owned counter through [[Get]]');
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'stunTurns').value, 5);
+}
 
 for (const invalidDuration of [0, null, false, NaN, 1.5, '2', 2 ** 54]) {
   const eventKey = 'stun-duration-engine-invalid-' + String(invalidDuration);
