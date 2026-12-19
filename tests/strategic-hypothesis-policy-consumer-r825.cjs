@@ -3732,9 +3732,9 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     assert.deepEqual(refundResolverBalances, [
       tokenActor.tokens - tokenSkill.cost,
       tokenActor.tokens - tokenSkill.cost,
-      tokenActor.tokens - tokenSkill.cost * 2
+      tokenActor.tokensMax - tokenSkill.cost
     ],
-    'a root refund hypothesis must not refund repeated continuation actions; the second reply sees both canonical debits');
+    'later actions use their own declared +10 gain, capped at tokensMax, rather than reusing the root refund alternative');
     assert.equal(refundDecision.rankedActions[0].search.status, 'deterministic_reply_search');
     assert.equal(refundDecision.rankedActions[0].search.nodes, 2,
       'both repeated continuation actions settle canonically after the one root refund alternative');
