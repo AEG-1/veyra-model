@@ -1228,6 +1228,27 @@ function applySupportTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
+    if (useHighestNominalBaseHeal) {
+      const unmodeledRecipientModifiers = [];
+      if ((typeof health.poisonTurns === 'number' && Number.isSafeInteger(health.poisonTurns)
+          && health.poisonTurns > 0) || health.poisoned === true) {
+        unmodeledRecipientModifiers.push('poison_reduction');
+      }
+      if (typeof health.miracleThreadHealCut === 'number'
+          && Number.isSafeInteger(health.miracleThreadHealCut)
+          && health.miracleThreadHealCut > 0) {
+        unmodeledRecipientModifiers.push('miracle_thread_heal_cut');
+      }
+      if (unmodeledRecipientModifiers.length > 0) {
+        const error = new TypeError(
+          'R390 nominal base-heal ranking cannot estimate Engine-applied healing for a recipient with known unmodeled reductions'
+        );
+        error.code = 'R390_HEAL_MODIFIERS_UNMODELED';
+        error.targetRef = targetRef;
+        error.unmodeledRecipientModifiers = unmodeledRecipientModifiers;
+        throw error;
+      }
+    }
     const nominalBaseHealAmount = useHighestNominalBaseHeal
       ? Math.min(maxHP - hp, Math.round(maxHP * healRate))
       : null;
@@ -1277,7 +1298,9 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
 
   const snapshot = Object.create(null);
   const fieldDescriptors = Object.create(null);
-  for (const field of ['alive', 'hp', 'maxHP']) {
+  for (const field of [
+    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+  ]) {
     let descriptor = null;
     try {
       descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
@@ -1318,7 +1341,9 @@ function confirmSupportRecipientPublicStateReadSet(readSet) {
     if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
       return false;
     }
-    for (const field of ['maxHP', 'hp', 'alive']) {
+    for (const field of [
+      'maxHP', 'hp', 'alive', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
+    ]) {
       const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
       if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
         return false;
