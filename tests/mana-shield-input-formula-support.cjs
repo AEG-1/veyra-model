@@ -582,6 +582,32 @@ function freshManaResidualExpiryOwner(id) {
   assert.equal(api.effects.inspectShieldLedger(retained).genericRemaining, 31,
     'the retained amount is consumed later as generic shield, not as a hidden Mana layer');
 
+  // A generic shield may be added after Mana Shield activation. Expiry
+  // must reconcile only the source-owned Mana residual and preserve the
+  // independent generic portion under both synthetic interpretations.
+  const mixedDiscard = freshManaResidualExpiryOwner('mana-residual-discard-with-generic');
+  api.effects.addShield(mixedDiscard, 17, { source: 'independent generic shield' });
+  assert.equal(api.effects.inspectShieldLedger(mixedDiscard).genericRemaining, 17);
+  const mixedDiscardReceipt = api.effects.advanceOwnerTurn(mixedDiscard, 'discard_residual');
+  assert.equal(mixedDiscard.shield, 17,
+    'discard-residual removes the 31 Mana-owned amount but preserves 17 generic shield');
+  assert.equal(mixedDiscard.manaShieldLayer, null);
+  assert.equal(api.effects.inspectShieldLedger(mixedDiscard).genericRemaining, 17);
+  assert.equal(mixedDiscardReceipt.manaShieldResidualExpired, 31);
+  assert.equal(mixedDiscardReceipt.manaShieldResidualRetainedAsGeneric, 0);
+
+  const mixedRetain = freshManaResidualExpiryOwner('mana-residual-retain-with-generic');
+  api.effects.addShield(mixedRetain, 17, { source: 'independent generic shield' });
+  assert.equal(api.effects.inspectShieldLedger(mixedRetain).genericRemaining, 17);
+  const mixedRetainReceipt = api.effects.advanceOwnerTurn(mixedRetain, 'retain_as_generic_shield');
+  assert.equal(mixedRetain.shield, 48,
+    'retain-residual preserves both the 17 generic and 31 Mana residual');
+  assert.equal(mixedRetain.manaShieldLayer, null);
+  assert.equal(api.effects.inspectShieldLedger(mixedRetain).genericRemaining, 48,
+    'both residual amounts become generic only after the Mana-owned clock expires');
+  assert.equal(mixedRetainReceipt.manaShieldResidualExpired, 0);
+  assert.equal(mixedRetainReceipt.manaShieldResidualRetainedAsGeneric, 31);
+
   const invalid = freshManaResidualExpiryOwner('mana-residual-invalid-policy');
   const invalidBefore = structuredClone(invalid);
   assert.throws(() => api.effects.advanceOwnerTurn(invalid, 'refresh_forever'),
