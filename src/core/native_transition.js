@@ -1523,12 +1523,12 @@ const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
 ]);
 
 function nativeMechanicStateFailure(field, reason, cause = null) {
-  const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
-  error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_MECHANIC_STATE_INVALID',
+    'Native combatants require coherent own-data Stun/Burn mechanic state',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 const NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS = Object.freeze([
@@ -1870,12 +1870,12 @@ function validateNativeMechanicState(roster) {
 
 function readNativeActionRiderOutcomes(action) {
   const fail = reason => {
-    const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
-      'native action riderOutcomes must be an own data property when present'
+    throw nativeErrorWithOwnData(
+      'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID',
+      'native action riderOutcomes must be an own data property when present',
+      { reason },
+      NATIVE_SNAPSHOT_TYPE_ERROR
     );
-    error.code = 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID';
-    error.reason = reason;
-    throw error;
   };
   if (!action || typeof action !== 'object') fail('action_not_record');
   let isArray;
