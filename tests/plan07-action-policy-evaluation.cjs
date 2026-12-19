@@ -4274,14 +4274,12 @@ try {
       sourceStateOverrides: { cooldownRemaining: 'numeric_string_positive' }
     }
   );
-  const numericWireMislabelFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    numericWireMislabelObservation,
-    makeR420ReadinessCandidate(numericWireMislabelObservation, r244AttackCandidate)
+  assert.throws(
+    () => makeR420ReadinessCandidate(numericWireMislabelObservation, r244AttackCandidate),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'state.skillDescriptorMetadata',
+    'a numeric wire value cannot be rebound with a numeric-string knownness label'
   );
-  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
-  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
-  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
-  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingValue, 0);
 
   const stringWireMislabelObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
@@ -4289,14 +4287,12 @@ try {
       sourceStateOverrides: { cooldownRemaining: 'number_positive' }
     }
   );
-  const stringWireMislabelFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    stringWireMislabelObservation,
-    makeR420ReadinessCandidate(stringWireMislabelObservation, r244AttackCandidate)
+  assert.throws(
+    () => makeR420ReadinessCandidate(stringWireMislabelObservation, r244AttackCandidate),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_STALE'
+      && error.field === 'state.skillDescriptorMetadata',
+    'a numeric-string wire value cannot be rebound with a numeric knownness label'
   );
-  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
-  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
-  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
-  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingValue, 0);
 
   const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
