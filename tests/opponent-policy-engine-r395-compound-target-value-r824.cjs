@@ -270,9 +270,7 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
   GameAI.R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
   'the existing single-purpose R388 policy identity must remain unchanged');
 
-console.log(
-  'R395 compound target-value policy passed: one versioned multi-actor policy composes Poison/maxHP, shield, and Final Sentence lifesteal preferences; incomplete state preserves the seeded R376 fallback. Simulator assumptions only.'
-);
+
 
 
 // End-to-end R824 rollout integration: the compound descriptor is scheduled
@@ -580,3 +578,7 @@ console.log(
     assert.equal(outcome.continuationReceipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
   }
 }
+
+console.log(
+  'R395 compound target-value policy passed: direct Poison/maxHP, shield, Final Sentence, unknown-state fallback, identity and restore contracts; 2-world × 2-policy R824 Engine rollout produced four complete receipts. Simulator assumptions only.'
+);
