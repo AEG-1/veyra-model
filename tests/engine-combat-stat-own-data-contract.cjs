@@ -1,0 +1,157 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function fighter(id, side) {
+  return api.effects.makeCombatant({
+    id,
+    side,
+    class: 'Warrior',
+    hp: 100,
+    maxHP: 100,
+    shield: 12,
+    tokens: 40,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    attackCore: 100,
+    attackEquipment: 20,
+    petAttackContribution: 0,
+    defenseCore: 50,
+    defenseEquipment: 10,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    stunTurns: 0,
+    chaosMarks: 0
+  });
+}
+
+function resolve(attacker, defender) {
+  return api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    rng: new api.triggers.RandomStream(90172),
+    eventKey: 'combat-stat-own-data-contract',
+    procConfig: [],
+    combatants: [attacker, defender]
+  });
+}
+
+function unchangedState(attacker, defender) {
+  return {
+    attacker: {
+      hp: attacker.hp,
+      shield: attacker.shield,
+      resource: attacker.resource,
+      tokens: attacker.tokens
+    },
+    defender: {
+      hp: defender.hp,
+      shield: defender.shield,
+      resource: defender.resource,
+      tokens: defender.tokens
+    }
+  };
+}
+
+function expectInvalidStat({ role, field, value, reason = 'invalid_value', accessor = false }) {
+  const attacker = fighter('combat-stat-attacker', 'ally');
+  const defender = fighter('combat-stat-defender', 'enemy');
+  const unit = role === 'attacker' ? attacker : defender;
+  let getterCalls = 0;
+  if (accessor) {
+    Object.defineProperty(unit, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 100;
+      }
+    });
+  } else {
+    unit[field] = value;
+  }
+  const before = unchangedState(attacker, defender);
+  let failure;
+  try {
+    resolve(attacker, defender);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure, role + '.' + field + ' must be rejected before arithmetic');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, role);
+  assert.equal(failure.field, field);
+  assert.equal(failure.reason, reason);
+  assert.equal(getterCalls, 0, role + '.' + field + ' accessor must never execute');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    role + '.' + field + ' rejection must precede participant mutation');
+  if (!accessor) assert.strictEqual(unit[field], value,
+    role + '.' + field + ' source value must remain untouched');
+}
+
+for (const testCase of [
+  { role: 'attacker', field: 'attackCore', value: '100' },
+  { role: 'attacker', field: 'attackEquipment', value: Number.POSITIVE_INFINITY },
+  { role: 'attacker', field: 'petAttackContribution', value: false },
+  { role: 'attacker', field: 'defenseCore', value: new Number(50) }, // eslint-disable-line no-new-wrappers
+  { role: 'defender', field: 'defenseCore', value: '50' },
+  { role: 'defender', field: 'defenseEquipment', value: Number.NaN },
+  { role: 'defender', field: 'petDefenseContribution', value: '' },
+  { role: 'defender', field: 'petDefenseRaw', value: Number.NEGATIVE_INFINITY }
+]) {
+  expectInvalidStat(testCase);
+}
+
+{
+  let coercionCalls = 0;
+  const coercible = {
+    valueOf() {
+      coercionCalls += 1;
+      return 100;
+    },
+    toString() {
+      coercionCalls += 1;
+      return '100';
+    }
+  };
+  expectInvalidStat({
+    role: 'attacker',
+    field: 'attackCore',
+    value: coercible
+  });
+  assert.equal(coercionCalls, 0,
+    'combat stat validation must reject coercion-capable objects without invoking them');
+}
+
+expectInvalidStat({
+  role: 'attacker',
+  field: 'attackCore',
+  value: undefined,
+  reason: 'own_accessor',
+  accessor: true
+});
+
+{
+  const attacker = fighter('combat-stat-null-default-attacker', 'ally');
+  const defender = fighter('combat-stat-null-default-defender', 'enemy');
+  delete attacker.attackCore;
+  attacker.attackEquipment = null;
+  defender.defenseCore = null;
+  delete defender.defenseEquipment;
+  defender.petDefenseRaw = null;
+  const result = resolve(attacker, defender);
+  assert.ok(result && typeof result === 'object',
+    'missing/null channels retain the existing zero-default behavior');
+}
+
+console.log('Combat stat own-data contract passed: malformed numeric channels reject before coercion or participant mutation; missing/null defaults remain compatible.');
