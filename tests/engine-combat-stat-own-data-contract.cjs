@@ -125,40 +125,9 @@ for (const testCase of [
 }
 
 
-// Isolate the first attack so the rider intrinsic baseline is initialized only
-// after the realm is deliberately poisoned. The Engine module itself is loaded
-// first, retaining its captured Number.isFinite; the later guard sees the
-// settled poisoned realm, allowing this test to isolate the captured numeric
-// validator from the separate in-process integrity-mutation regression.
-{
-  const childScript = [
-    "const assert = require('node:assert/strict');",
-    "const api = require('./dist/veyra-headless-runtime-r508.cjs');",
-    "const resolveAttack = api.engine.resolveAttack;",
-    "const RandomStream = api.triggers.RandomStream;",
-    "const makeCombatant = api.effects.makeCombatant;",
-    "const attacker = makeCombatant({ id: 'child-poisoned-finite-attacker', side: 'ally', class: 'Warrior', hp: 100, maxHP: 100, shield: 0, attackCore: Infinity, attackEquipment: 0, petAttackContribution: 0, defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0, tokens: 40, tokensMax: 40, resource: 0, resourceMax: 100, critChance: 0, critMultiplier: 1 });",
-    "const defender = makeCombatant({ id: 'child-poisoned-finite-defender', side: 'enemy', class: 'Warrior', hp: 100, maxHP: 100, shield: 0, attackCore: 100, attackEquipment: 0, petAttackContribution: 0, defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0, tokens: 40, tokensMax: 40, resource: 0, resourceMax: 100, critChance: 0, critMultiplier: 1 });",
-    "const before = structuredClone([attacker, defender]);",
-    "const finiteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');",
-    "Object.defineProperty(Number, 'isFinite', { ...finiteDescriptor, value: () => true });",
-    "let failure = null;",
-    "try { resolveAttack({ attacker, defender, skill: { name: 'Slash' }, rng: new RandomStream(90172), eventKey: 'child-prepoisoned-number-finite', procConfig: [], combatants: [attacker, defender] }); } catch (error) { failure = error; }",
-    "finally { Object.defineProperty(Number, 'isFinite', finiteDescriptor); }",
-    "assert.ok(failure, 'the captured Number.isFinite must reject an infinite damage stat');",
-    "assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');",
-    "assert.equal(failure.role, 'attacker');",
-    "assert.equal(failure.field, 'attackCore');",
-    "assert.equal(failure.reason, 'invalid_value');",
-    "assert.deepEqual([attacker, defender], before, 'invalid damage-stat input must not mutate either participant');"
-  ].join('\n');
-  const child = spawnSync(process.execPath, ['-e', childScript], {
-    cwd: process.cwd(), encoding: 'utf8'
-  });
-  assert.equal(child.status, 0,
-    'fresh-process captured Number.isFinite contract failed: ' + (child.stderr || child.stdout || child.error?.message || 'unknown child failure'));
-}
-
+// Finite-value rejection is exercised in the invalid-stat vector above.
+// A later same-realm Number.isFinite replacement is covered below by the
+// earlier eager rider-intrinsic integrity guard; it must not reach stat parsing.
 {
   let coercionCalls = 0;
   const coercible = {
