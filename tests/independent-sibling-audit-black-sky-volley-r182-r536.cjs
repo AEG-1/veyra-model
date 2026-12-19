@@ -700,8 +700,8 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   defineProperty(inner,key,descriptor){
    if(key==='remaining'&&!injected){
     injected=true;
-    const currentHp=Reflect.getOwnPropertyDescriptor(firstTarget,'hp');
-    const currentShield=Reflect.getOwnPropertyDescriptor(firstTarget,'shield');
+    const currentHp=Object.getOwnPropertyDescriptor(firstTarget,'hp');
+    const currentShield=Object.getOwnPropertyDescriptor(firstTarget,'shield');
     publishedHp={...currentHp,value:currentHp.value+7};
     publishedShield={...currentShield,value:currentShield.value+11};
     Reflect.defineProperty(firstTarget,'hp',publishedHp);
@@ -1035,7 +1035,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
      ...queueDescriptor,writable:false,configurable:false
     });
    }
-   return Reflect.getOwnPropertyDescriptor(inner,key);
+   return Object.getOwnPropertyDescriptor(inner,key);
   }
  });
  target.shield=10;
