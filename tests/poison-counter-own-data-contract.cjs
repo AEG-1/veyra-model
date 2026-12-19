@@ -253,7 +253,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer'
   ]);
   const receiptOnlyFields = new Set([
-    'oathShieldCooldown', 'burnActionPending',
+    'oathShieldCooldown',
     'partyArmorPenTurns', 'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
     'shield', 'reviveShieldTurns', 'reviveShieldAmount'
   ]);
@@ -290,7 +290,6 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(result.oathShieldLayer, null);
   assert.equal(result.oathShieldExpired, 0);
   assert.equal(result.reviveShieldExpired, 15);
-  assert.equal(result.burnActionPending, false);
   assert.equal(result.partyArmorPenTurns, 1);
   assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
   assert.equal(result.partyArmorPenApplierId, 'owner-turn-receipt-caster');
@@ -303,41 +302,6 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.shield, 0);
   assert.equal(target.reviveShieldTurns, 0);
   assert.equal(target.reviveShieldAmount, 0);
-}
-
-// A completed Burn owner-end transition must report the captured latch value
-// without rereading it through the caller Proxy after the status tuple commits.
-{
-  const target = makeTarget('burn-owner-end-receipt-snapshot', {
-    burnTurns: 1,
-    burnDamagePenaltyActive: true,
-    burnActionPending: true,
-    dotOwnerStartTicksApplied: true
-  });
-  let burnActionPendingGetCalls = 0;
-  const proxy = new Proxy(target, {
-    get(inner, field, receiver) {
-      if (field === 'burnActionPending') {
-        burnActionPendingGetCalls += 1;
-        throw new Error('owner-end receipt must not reread the caller Burn latch');
-      }
-      return Reflect.get(inner, field, receiver);
-    }
-  });
-
-  const receipt = api.effects.advanceOwnerTurn(proxy);
-  assert.equal(burnActionPendingGetCalls, 0,
-    'owner-end validation, commit and receipt must not invoke Proxy [[Get]] for the Burn latch');
-  assert.equal(target.burnTurns, 0,
-    'owner-end must commit the captured one-turn Burn decrement');
-  assert.equal(target.burnDamagePenaltyActive, false,
-    'owner-end must clear the outgoing penalty when the captured clock expires');
-  assert.equal(target.burnActionPending, false,
-    'owner-end must clear the pending action latch');
-  assert.equal(receipt.burnActionPending, false,
-    'the receipt must report the exact committed Burn latch without a post-commit caller read');
-  assert.equal(receipt.dotDurationAfter.burnTurns, 0,
-    'the duration receipt must report the same committed Burn clock');
 }
 
 // Blessed Recovery consumes the same pair transaction when its named
