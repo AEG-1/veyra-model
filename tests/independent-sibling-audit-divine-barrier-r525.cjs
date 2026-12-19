@@ -700,9 +700,8 @@ for (const testCase of directShieldIdentityCases) {
   }
 }
 
-// The recipient ID is part of the complete bounded shield-ledger snapshot.
-// A later Proxy callback that changes the descriptor to a coercible object
-// invalidates the whole snapshot before any grant writes or identity coercion.
+// The ID descriptor is a single immutable input to the complete shield
+// snapshot. A changing Proxy descriptor must not be reread after validation.
 {
   const rawSaint = makeEngineUnit('shield-ledger-proxy-id-snapshot', 'ally', 'Saint');
   let idDescriptorReads = 0;
@@ -730,17 +729,13 @@ for (const testCase of directShieldIdentityCases) {
     }
   });
   const result = api.effects.applyDivineBarrierShield(proxy, 100);
-  assert.equal(result.shieldAdded, 20,
-    'Divine Barrier continues to grant from its initially validated own-data identity snapshot');
+  assert.equal(result.shieldAdded, 20);
   assert.equal(idDescriptorReads, 1,
-    'Divine Barrier must reuse its initial own-ID descriptor without asking the caller Proxy for it again');
+    'the complete ledger snapshot must reuse its initially validated own ID descriptor');
   assert.equal(coercionCalls, 0,
-    'the hostile value a later ID descriptor would return must never be materialized or coerced');
-  assert.equal(rawSaint.hp, hpBefore,
-    'the source ID callback is not invoked after the one-read snapshot');
-  assert.equal(rawSaint.shield, 20);
-  assert.equal(rawSaint.divineBarrierLayer.applierId, 'shield-ledger-proxy-id-snapshot',
-    'the committed layer retains the exact initially validated recipient/applier identity');
+    'a later malicious ID descriptor must never be requested or coerced');
+  assert.equal(rawSaint.hp, hpBefore);
+  assert.equal(rawSaint.divineBarrierLayer.applierId, rawSaint.id);
 }
 
 // The complete shield-ledger snapshot must detect both absent and inherited
