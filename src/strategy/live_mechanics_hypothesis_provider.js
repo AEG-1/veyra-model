@@ -2838,9 +2838,16 @@ const tokenTransitionHypothesisGroups = [];
             }
             const name = readOwnDataValue(field.value, 'name');
             const valueState = readOwnDataValue(field.value, 'valueState');
+            let duplicateLifecycleField = false;
+            for (let knownIndex = 0; knownIndex < tokenLifecycleFieldNames.length; knownIndex += 1) {
+              if (tokenLifecycleFieldNames[knownIndex] === name.value) {
+                duplicateLifecycleField = true;
+                break;
+              }
+            }
             if (!name.valid || typeof name.value !== 'string' || !name.value
                 || !valueState.valid || typeof valueState.value !== 'string' || !valueState.value
-                || tokenLifecycleFieldNames.includes(name.value)) {
+                || duplicateLifecycleField) {
               throw new TypeError('lifecycle-only token observation field identity/type-state is invalid');
             }
             tokenLifecycleFieldNames.push(name.value);
@@ -2952,11 +2959,17 @@ const tokenTransitionHypothesisGroups = [];
           if (candidate.hypothesisOnlyCandidateKind === 'token_affordability_blocked'
               && alternative.id !== 'eligible-free-proc-no-debit') continue;
           if (candidate.hypothesisOnlyCandidateKind === 'token_lifecycle_unresolved') {
-            const hasFreeProcField = candidate.tokenLifecycleFieldNames.some(name =>
-              ['freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
-                'freeTokenChanceMode', 'free_token_chance_mode'].includes(name));
-            const hasRefundField = candidate.tokenLifecycleFieldNames.some(name =>
-              ['tokenRefund', 'token_refund'].includes(name));
+            let hasFreeProcField = false;
+            let hasRefundField = false;
+            for (let fieldIndex = 0; fieldIndex < candidate.tokenLifecycleFieldNames.length; fieldIndex += 1) {
+              const fieldName = candidate.tokenLifecycleFieldNames[fieldIndex];
+              if (fieldName === 'freeTokenProc' || fieldName === 'free_token_proc'
+                  || fieldName === 'freeTokenChance' || fieldName === 'free_token_chance'
+                  || fieldName === 'freeTokenChanceMode' || fieldName === 'free_token_chance_mode') {
+                hasFreeProcField = true;
+              }
+              if (fieldName === 'tokenRefund' || fieldName === 'token_refund') hasRefundField = true;
+            }
             if (alternative.id === 'eligible-free-proc-no-debit' && !hasFreeProcField) continue;
             if ((alternative.id === 'full-cost-refund-only-if-actor-alive'
                 || alternative.id === 'full-cost-refund-even-if-actor-dies') && !hasRefundField) continue;
