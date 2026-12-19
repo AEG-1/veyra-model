@@ -5174,14 +5174,20 @@ function captureDotOwnerStartTransaction(unit) {
   return snapshot;
 }
 
-function dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry) {
-  return preservedReadSetEntry
-    && entry.owner === preservedReadSetEntry.owner
-    && entry.key === preservedReadSetEntry.key
-    ? preservedReadSetEntry.descriptor : entry.descriptor;
+function dotOwnerStartPreservedEntry(entry, preservedReadSetEntries) {
+  for (let index = 0; index < preservedReadSetEntries.length; index += 1) {
+    const preserved = preservedReadSetEntries[index];
+    if (entry.owner === preserved.owner && entry.key === preserved.key) return preserved;
+  }
+  return null;
 }
 
-function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntry = null) {
+function dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntries) {
+  const preserved = dotOwnerStartPreservedEntry(entry, preservedReadSetEntries);
+  return preserved ? preserved.descriptor : entry.descriptor;
+}
+
+function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntries = []) {
   let matches = true;
   for (let pass = 0; pass < 2; pass += 1) {
     for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
@@ -5225,57 +5231,92 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
   if (cause?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
       && cause?.field === 'frostfireEffects'
       && cause?.reason === 'destination_changed_after_preflight') return;
-  let preservedReadSetEntry = null;
+
+  const preservedReadSetEntries = [];
+  const reportedConflicts = cause?.blackSkyRainTargetReadSetConflicts;
   if (cause?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && cause?.reason === 'read_set_changed_after_preflight'
+      && EFFECTS_ARRAY_IS_ARRAY(reportedConflicts)) {
+    for (let conflictIndex = 0; conflictIndex < reportedConflicts.length; conflictIndex += 1) {
+      const conflict = reportedConflicts[conflictIndex];
+      if (!conflict || typeof conflict.field !== 'string'
+          || !conflict.owner || typeof conflict.key !== 'string') continue;
+      const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
+      for (let setIndex = 0; setIndex < entrySets.length; setIndex += 1) {
+        const entries = entrySets[setIndex];
+        for (let index = 0; index < entries.length; index += 1) {
+          const entry = entries[index];
+          if (entry.owner === conflict.owner && entry.key === conflict.key
+              && entry.field === conflict.field) {
+            let alreadyPreserved = false;
+            for (let prior = 0; prior < preservedReadSetEntries.length; prior += 1) {
+              if (preservedReadSetEntries[prior].owner === entry.owner
+                  && preservedReadSetEntries[prior].key === entry.key) {
+                alreadyPreserved = true;
+                break;
+              }
+            }
+            if (!alreadyPreserved) {
+              effectsAppendArrayValue(preservedReadSetEntries, {
+                owner: entry.owner,
+                key: entry.key,
+                field: entry.field,
+                descriptor: conflict.descriptor
+              });
+            }
+            break;
+          }
+        }
+      }
+    }
+  } else if (cause?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
       && cause?.reason === 'read_set_changed_after_preflight'
       && cause?.hasObservedDescriptor === true
       && typeof cause.field === 'string') {
-    for (let setIndex = 0; setIndex < 2 && !preservedReadSetEntry; setIndex += 1) {
-      const entries = setIndex === 0 ? snapshot.rootEntries : snapshot.layerEntries;
+    const entrySets = [snapshot.rootEntries, snapshot.layerEntries];
+    for (let setIndex = 0; setIndex < entrySets.length; setIndex += 1) {
+      const entries = entrySets[setIndex];
       for (let index = 0; index < entries.length; index += 1) {
         const entry = entries[index];
         if (entry.field === cause.field) {
-          preservedReadSetEntry = {
+          effectsAppendArrayValue(preservedReadSetEntries, {
             owner: entry.owner,
             key: entry.key,
             field: entry.field,
             descriptor: cause.observedDescriptor
-          };
+          });
           break;
         }
       }
+      if (preservedReadSetEntries.length > 0) break;
     }
   }
-  if (dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntry)) return;
+
+  if (dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntries)) return;
   let rollbackFailureField = null;
 
   // Restore nested layer balances before restoring their parent references.
   for (let index = snapshot.layerEntries.length - 1; index >= 0; index -= 1) {
     const entry = snapshot.layerEntries[index];
-    if (preservedReadSetEntry
-        && entry.owner === preservedReadSetEntry.owner
-        && entry.key === preservedReadSetEntry.key) continue;
+    if (dotOwnerStartPreservedEntry(entry, preservedReadSetEntries)) continue;
     if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
       rollbackFailureField = entry.field;
     }
   }
   for (let index = snapshot.rootEntries.length - 1; index >= 0; index -= 1) {
     const entry = snapshot.rootEntries[index];
-    if (preservedReadSetEntry
-        && entry.owner === preservedReadSetEntry.owner
-        && entry.key === preservedReadSetEntry.key) continue;
+    if (dotOwnerStartPreservedEntry(entry, preservedReadSetEntries)) continue;
     if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
       rollbackFailureField = entry.field;
     }
   }
-  // A descriptor changed by a caller callback belongs to that caller, not
-  // this owner-start transaction. Reapply the exact observed descriptor only
-  // after every other rollback trap has returned, so sibling restoration cannot
-  // erase a top-level HP/status field or a nested Shield-layer publication.
-  if (preservedReadSetEntry
-      && !restoreDotOwnerStartEntry(preservedReadSetEntry)
-      && rollbackFailureField === null) {
-    rollbackFailureField = preservedReadSetEntry.field;
+  // Caller-published descriptors are retained after every sibling restoration
+  // trap has returned, so one rollback trap cannot erase another publication.
+  for (let index = 0; index < preservedReadSetEntries.length; index += 1) {
+    const preserved = preservedReadSetEntries[index];
+    if (!restoreDotOwnerStartEntry(preserved) && rollbackFailureField === null) {
+      rollbackFailureField = preserved.field;
+    }
   }
 
   // Proxy restoration traps may mutate a sibling already restored. Verify the
@@ -5290,7 +5331,7 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
         continue;
       }
       if (!sameDotOwnerStartDescriptor(
-        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntries)
       ) && rollbackFailureField === null) rollbackFailureField = entry.field;
     }
     for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
@@ -5302,7 +5343,7 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
         continue;
       }
       if (!sameDotOwnerStartDescriptor(
-        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntries)
       ) && rollbackFailureField === null) rollbackFailureField = entry.field;
     }
   }
@@ -5318,7 +5359,6 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
     throw error;
   }
 }
-
 
 
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
@@ -8281,7 +8321,7 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount, transacti
   let transactionGuardFailure = null;
   if (!commitFailure && typeof transactionGuard === 'function') {
     try {
-      transactionGuard();
+      transactionGuard(writes);
     } catch (cause) {
       transactionGuardFailure = cause;
       commitFailure = {
@@ -13038,10 +13078,32 @@ function attachBlackSkyRainTargetPlanIndex(error, targetPlanIndex) {
 // own current expected snapshot. A drift receipt is scoped to the affected
 // target so rollback can preserve only the caller-published descriptor there
 // while undoing this tick's earlier damage on the other targets.
-function assertBlackSkyRainTargetStateReadSet(plan, excludedTargetPlanIndex = -1) {
+function blackSkyRainExpectedTargetDescriptor(entry, targetPlanIndex,
+  currentTargetPlanIndex, currentTargetShieldWrites) {
+  if (targetPlanIndex === currentTargetPlanIndex
+      && EFFECTS_ARRAY_IS_ARRAY(currentTargetShieldWrites)) {
+    for (let index = 0; index < currentTargetShieldWrites.length; index += 1) {
+      const write = currentTargetShieldWrites[index];
+      if (write && write.owner === entry.owner && write.key === entry.key) {
+        return {
+          value: write.nextValue,
+          writable: write.descriptor.writable,
+          enumerable: write.descriptor.enumerable,
+          configurable: write.descriptor.configurable
+        };
+      }
+    }
+  }
+  return entry.descriptor;
+}
+
+function assertBlackSkyRainTargetStateReadSet(plan,
+  currentTargetPlanIndex = -1, currentTargetShieldWrites = null) {
+  let firstConflictTargetIndex = -1;
+  let finalPassConflicts = [];
   for (let pass = 0; pass < 2; pass += 1) {
+    const passConflicts = [];
     for (let targetPlanIndex = 0; targetPlanIndex < plan.targetPlans.length; targetPlanIndex += 1) {
-      if (targetPlanIndex === excludedTargetPlanIndex) continue;
       const targetPlan = plan.targetPlans[targetPlanIndex];
       const snapshot = targetPlan.expectedTargetStateSnapshot || targetPlan.targetStateSnapshot;
       for (let setIndex = 0; setIndex < 2; setIndex += 1) {
@@ -13054,20 +13116,54 @@ function assertBlackSkyRainTargetStateReadSet(plan, excludedTargetPlanIndex = -1
           } catch (_reflectionError) {
             dotOwnerStartStateFailure(entry.field, 'reflection_failure');
           }
-          if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
-            try {
-              dotOwnerStartStateFailure(
-                entry.field,
-                'read_set_changed_after_preflight',
-                'Black Sky rain sibling target changed during the owner-start tick: ' + entry.field,
-                actual
-              );
-            } catch (error) {
-              attachBlackSkyRainTargetPlanIndex(error, targetPlanIndex);
-            }
+          const expected = blackSkyRainExpectedTargetDescriptor(
+            entry, targetPlanIndex, currentTargetPlanIndex, currentTargetShieldWrites
+          );
+          if (!sameDotOwnerStartDescriptor(actual, expected)) {
+            effectsAppendArrayValue(passConflicts, {
+              targetPlanIndex,
+              owner: entry.owner,
+              key: entry.key,
+              field: entry.field,
+              descriptor: actual
+            });
           }
         }
       }
+    }
+    finalPassConflicts = passConflicts;
+  }
+
+  if (finalPassConflicts.length > 0) {
+    firstConflictTargetIndex = finalPassConflicts[0].targetPlanIndex;
+    const targetConflicts = [];
+    for (let index = 0; index < finalPassConflicts.length; index += 1) {
+      if (finalPassConflicts[index].targetPlanIndex === firstConflictTargetIndex) {
+        effectsAppendArrayValue(targetConflicts, {
+          owner: finalPassConflicts[index].owner,
+          key: finalPassConflicts[index].key,
+          field: finalPassConflicts[index].field,
+          descriptor: finalPassConflicts[index].descriptor
+        });
+      }
+    }
+    try {
+      const first = targetConflicts[0];
+      dotOwnerStartStateFailure(
+        first.field,
+        'read_set_changed_after_preflight',
+        'Black Sky rain target changed during the owner-start tick: ' + first.field,
+        first.descriptor
+      );
+    } catch (error) {
+      attachBlackSkyRainTargetPlanIndex(error, firstConflictTargetIndex);
+      EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'blackSkyRainTargetReadSetConflicts', {
+        value: targetConflicts,
+        writable: false,
+        enumerable: false,
+        configurable: false
+      });
+      throw error;
     }
   }
 }
@@ -13083,8 +13179,11 @@ function rollbackBlackSkyRainTickTargets(plan, cause) {
       ? cause.blackSkyRainTargetPlanIndex : -1;
   for (let index = plan.targetPlans.length - 1; index >= 0; index -= 1) {
     try {
-      const rollbackCause = scopedTargetPlanIndex >= 0 && scopedTargetPlanIndex !== index
-        ? null : cause;
+      const hasTargetConflictSet = cause
+        && EFFECTS_ARRAY_IS_ARRAY(cause.blackSkyRainTargetReadSetConflicts);
+      const rollbackCause = hasTargetConflictSet
+        ? cause
+        : (scopedTargetPlanIndex >= 0 && scopedTargetPlanIndex !== index ? null : cause);
       rollbackDotOwnerStartTransaction(plan.targetPlans[index].targetStateSnapshot, rollbackCause);
     } catch (error) {
       if (rollbackFailure === null) rollbackFailure = error;
