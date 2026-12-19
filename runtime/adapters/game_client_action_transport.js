@@ -3260,10 +3260,70 @@ async function runGameClientEngineTurn({
         const readinessAnalysis =
           CurrentViewerReadinessConsumer.projectStrategicMovesAcrossReadinessHypothesesFromBaselineAnalysis(
             readinessBaselineAnalysis);
+        const readinessSelection =
+          CurrentViewerReadinessConsumer.selectRobustCandidateAcrossReadinessHypotheses(
+            readinessAnalysis);
         const readinessRankings =
           CurrentViewerReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings(
             readinessAnalysis);
-        decision = { ...decision, liveCurrentViewerReadinessRankings: readinessRankings };
+
+        if (readinessSelection.status === 'selected_robust_candidate') {
+          const candidateRow = readinessSourceMechanicsRanking.rankedCandidates.find(row =>
+            row.candidateHandle === readinessSelection.candidateHandle);
+          const executionKey = readinessSelection.executionKey;
+          const worldAction = typeof executionKey === 'string'
+            ? actionTransportMapGet(worldCandidateActionsByExecution, executionKey) : null;
+          if (!candidateRow || candidateRow.status !== 'ranked'
+              || candidateRow.contractStable !== true
+              || candidateRow.executionKey !== executionKey
+              || candidateRow.availability?.presentWorldCount !== readinessSourceMechanicsRanking.worldCount
+              || candidateRow.availability?.totalWorldCount !== readinessSourceMechanicsRanking.worldCount
+              || !worldAction
+              || LiveHypothesisDecision.candidateExecutionIdentity(worldAction) !== executionKey) {
+            fail('GAME_CLIENT_READINESS_CANDIDATE_IDENTITY_MISMATCH',
+              'the readiness intersection did not resolve to the exact universally available Native candidate');
+          }
+          const baselineAction = legalActions.find(action =>
+            LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
+          if (baselineAction
+              && LiveHypothesisDecision.candidateContractIdentity(baselineAction)
+                !== LiveHypothesisDecision.candidateContractIdentity(worldAction)) {
+            fail('GAME_CLIENT_READINESS_BASELINE_CANDIDATE_CONTRACT_MISMATCH',
+              'the readiness-selected Native candidate conflicts with the root candidate semantic contract');
+          }
+          chosen = baselineAction || worldAction;
+          chosenFromWorldCandidateSet = !baselineAction;
+          decision = {
+            ...decision,
+            chosenAction: chosen,
+            chosenScore: readinessSelection.worstCaseScore,
+            selectionStatus: 'selected_current_viewer_readiness_robust_candidate',
+            selectionBlockers: [],
+            chosenDecisionBasis:
+              'current_viewer_readiness_robust_interpretation_intersection_min_score',
+            chosenCandidateAvailability: candidateRow.availability
+          };
+        } else if (readinessSelection.status === 'withheld_no_candidate_common_to_all_interpretations'
+            || readinessSelection.status === 'withheld_robust_candidate_tie') {
+          chosen = null;
+          decision = {
+            ...decision,
+            chosenAction: null,
+            chosenScore: null,
+            selectionStatus: 'abstain_unresolved_action_outcomes',
+            selectionBlockers: [{
+              code: 'CURRENT_VIEWER_READINESS_INTERPRETATION_SELECTION_WITHHELD',
+              reasonCode: readinessSelection.status
+            }],
+            chosenDecisionBasis:
+              'current_viewer_readiness_interpretation_intersection_withheld'
+          };
+        }
+        decision = {
+          ...decision,
+          liveCurrentViewerReadinessSelection: readinessSelection,
+          liveCurrentViewerReadinessRankings: readinessRankings
+        };
       } catch (_) {
         // Readiness is an observational overlay. Projection failure must never
         // change the independently computed mechanics decision or its choice.

@@ -1809,8 +1809,19 @@ export function createVeyraBrowserShadowHost({
       || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score'
       || chosenDecisionBasis === 'live_hypothesis_world_union_robust_min_score'
       || chosenDecisionBasis === 'live_hypothesis_conditional_world_union_min_score';
-    const recommendedCandidateHandle = rawHypothesis?.recommendation?.candidateHandle;
-    const selectedCandidateHandle = chosenAction && isRecognizedHypothesisSelection
+    const rawReadinessSelection = ownDataValue(decision, 'liveCurrentViewerReadinessSelection');
+    const isRecognizedReadinessSelection = chosenDecisionBasis
+        === 'current_viewer_readiness_robust_interpretation_intersection_min_score'
+      && ownDataValue(rawReadinessSelection, 'schema')
+        === 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1'
+      && ownDataValue(rawReadinessSelection, 'status') === 'selected_robust_candidate'
+      && ownDataValue(rawReadinessSelection, 'probabilitiesAssigned') === false
+      && ownDataValue(rawReadinessSelection, 'liveSubmissionAuthorized') === false;
+    const recommendedCandidateHandle = isRecognizedReadinessSelection
+      ? ownDataValue(rawReadinessSelection, 'candidateHandle')
+      : rawHypothesis?.recommendation?.candidateHandle;
+    const selectedCandidateHandle = chosenAction
+      && (isRecognizedHypothesisSelection || isRecognizedReadinessSelection)
       && typeof recommendedCandidateHandle === 'string'
       && hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, recommendedCandidateHandle)
       ? recommendedCandidateHandle : null;

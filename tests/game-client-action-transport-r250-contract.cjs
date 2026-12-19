@@ -10609,6 +10609,126 @@ async function main() {
       'the polling shell must block repeated evaluation of a read-only Shadow turn');
   }
 
+  // The same-response R422 readiness profile now participates in action
+  // selection. The transport may choose only a candidate already returned by
+  // the Native provider and stable across every mechanics and readiness world.
+  async function runReadinessSelectionFixture(cooldownRemaining) {
+    const fixture = currentGetReviveCase({
+      reviveShieldAmount: 0, reviveShieldTurns: 0
+    }, [2], payload => {
+      payload.me.skills[0].cooldown_remaining = cooldownRemaining;
+      payload.me.skills[0].charges_remaining = 1;
+      payload.me.skills[0].available = true;
+    });
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload: fixture.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: fixture.payload.last_log_id,
+      sinceLogId: fixture.payload.last_log_id,
+      expectedTurnNo: 4,
+      engineInputProvider: () => fixture.bridge,
+      legalActionsProvider: (...args) => fixture.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0], chosenScore: 0.5 };
+      },
+      hypothesisAnalysisProvider(options) {
+        const enemy = options.currentRoster.find(unit => unit.side === 'enemy');
+        assert.ok(enemy, 'the synthetic readiness worlds use the existing same-response roster');
+        return LiveHypothesisDecision.buildLiveHypothesisSet({
+          matchId: options.matchId,
+          turnNo: options.turnNo,
+          actorId: options.actorId,
+          baselineState: options.currentRoster,
+          sourceCursor: {
+            sinceLogId: options.sourceCursor.sinceLogId,
+            lastLogId: options.sourceCursor.lastLogId,
+            status: 'contiguous_response_batch_only'
+          },
+          hypothesisGroups: [{
+            id: 'r422-readiness-selection-test',
+            rationale: 'Two bounded Engine worlds validate readiness selection against one Native candidate set.',
+            evidenceRefs: ['synthetic-fixture:r422-readiness-selection'],
+            options: [{
+              id: 'enemy-poison-absent',
+              assumption: 'Enemy poison is absent in this synthetic mechanics world.',
+              evidenceClass: 'simulator_assumption',
+              patches: [{ unitId: enemy.id, path: ['poisonTurns'], op: 'set', value: 0 }]
+            }, {
+              id: 'enemy-poison-one-turn',
+              assumption: 'Enemy poison has one turn in this synthetic mechanics world.',
+              evidenceClass: 'simulator_assumption',
+              patches: [{ unitId: enemy.id, path: ['poisonTurns'], op: 'set', value: 1 }]
+            }]
+          }]
+        });
+      },
+      hypothesisChooseMove({ legalActions }) {
+        return {
+          rankedActions: legalActions.map(action => ({ action, decisionScore: 1 }))
+        };
+      },
+      hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent readiness integration fixtures from submitting');
+        }
+      }
+    });
+    return { fixture, result, submitCalls };
+  }
+
+  const robustReadinessDecision = await runReadinessSelectionFixture(0);
+  assert.equal(robustReadinessDecision.fixture.legalActions.length, 1);
+  assert.equal(robustReadinessDecision.result.status, 'shadow_only');
+  assert.equal(robustReadinessDecision.result.legalActionCount, 1,
+    'readiness hypotheses do not rewrite or remove the Native legal candidate set');
+  assert.equal(robustReadinessDecision.result.decision.liveCurrentViewerReadinessSelection.status,
+    'selected_robust_candidate');
+  assert.equal(robustReadinessDecision.result.decision.selectionStatus,
+    'selected_current_viewer_readiness_robust_candidate');
+  assert.equal(robustReadinessDecision.result.decision.chosenDecisionBasis,
+    'current_viewer_readiness_robust_interpretation_intersection_min_score');
+  assert.equal(robustReadinessDecision.result.chosenAction.skill.name, 'Revive');
+  assert.equal(robustReadinessDecision.result.submission.status, 'disabled');
+  assert.equal(robustReadinessDecision.result.submission.requestSent, false);
+  assert.equal(robustReadinessDecision.submitCalls, 0);
+
+  const cooldownSensitiveDecision = await runReadinessSelectionFixture(2);
+  assert.equal(cooldownSensitiveDecision.fixture.legalActions.length, 1);
+  assert.equal(cooldownSensitiveDecision.result.status, 'shadow_only');
+  assert.equal(cooldownSensitiveDecision.result.legalActionCount, 1,
+    'a possible cooldown block is kept separate from Native source-backed candidate legality');
+  assert.equal(cooldownSensitiveDecision.result.decision.liveCurrentViewerReadinessSelection.status,
+    'withheld_no_candidate_common_to_all_interpretations');
+  assert.equal(cooldownSensitiveDecision.result.decision.chosenAction, null,
+    'when the sole Native candidate is excluded in any complete readiness interpretation, the policy abstains');
+  assert.equal(cooldownSensitiveDecision.result.decision.selectionStatus,
+    'abstain_unresolved_action_outcomes');
+  assert.equal(cooldownSensitiveDecision.result.submission.status, 'disabled');
+  assert.equal(cooldownSensitiveDecision.result.submission.requestSent, false);
+  assert.equal(cooldownSensitiveDecision.submitCalls, 0);
+
+  // A present-null source field remains unknown rather than zero/ready.
+  // The readiness overlay must leave the independently selected mechanics
+  // action intact when its source-completeness contract is not met.
+  const unknownReadinessDecision = await runReadinessSelectionFixture(null);
+  assert.equal(unknownReadinessDecision.fixture.legalActions.length, 1);
+  assert.equal(unknownReadinessDecision.result.status, 'shadow_only');
+  assert.equal(unknownReadinessDecision.result.decision.liveCurrentViewerReadinessSelection.status,
+    'withheld_incomplete_readiness_evidence');
+  assert.equal(unknownReadinessDecision.result.decision.chosenAction.skill.name, 'Revive',
+    'unknown cooldown knownness preserves the already-selected mechanics candidate');
+  assert.equal(unknownReadinessDecision.result.decision.selectionStatus,
+    'selected_hypothesis_world_union_candidate',
+    'incomplete readiness preserves the existing mechanics-world selection status');
+  assert.equal(unknownReadinessDecision.result.submission.status, 'disabled');
+  assert.equal(unknownReadinessDecision.result.submission.requestSent, false);
+  assert.equal(unknownReadinessDecision.submitCalls, 0);
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 

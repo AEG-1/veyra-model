@@ -1762,6 +1762,41 @@ async function main() {
   assert.equal(JSON.stringify(reorderedHostRows).includes('candidate:1'),false,
     'reordered readiness rows still strip opaque candidate handles');
 
+  // A readiness-intersection policy choice has a different winner from the
+  // unfiltered mechanics recommendation. The host must attribute the
+  // selected action to the exact R422 selection receipt, not the old winner.
+  diagnosticOnResult({
+    status:'shadow_only',
+    actorId:'private-actor-id',
+    actorBattleKey:'private-battle-key',
+    turnNo:4,
+    chosenAction:{skill:{name:'Revive'},targetIds:['ally:2']},
+    decision:{
+      chosenDecisionBasis:'current_viewer_readiness_robust_interpretation_intersection_min_score',
+      liveHypothesisAnalysis:{
+        recommendation:{status:'robust_candidate',candidateHandle:'candidate:0'},
+        rankedCandidates:[
+          {candidateHandle:'candidate:0',inputOrder:0,status:'ranked'},
+          {candidateHandle:'candidate:1',inputOrder:1,status:'ranked'}
+        ]
+      },
+      liveCurrentViewerReadinessSelection:{
+        schema:'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1',
+        status:'selected_robust_candidate',
+        candidateHandle:'candidate:1',
+        probabilitiesAssigned:false,
+        liveSubmissionAuthorized:false
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  assert.equal(diagnosticHost.getStatus().lastResult.selectedAction.candidateHandle,'candidate:1',
+    'the UI binds the chosen action to the readiness intersection receipt, not the mechanics-only recommendation');
+  assert.equal(diagnosticHost.getStatus().lastResult.selectedAction.selectionBasis,
+    'current_viewer_readiness_robust_interpretation_intersection_min_score',
+    'the action surface shows the readiness-conditioned selection basis');
+
+
   // Duplicate source ordinals make candidate identity ambiguous. Fail closed
   // rather than emitting a partial ranking under a complete-coverage label.
   diagnosticOnResult({
