@@ -2622,10 +2622,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
     + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
-    + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
+    + (Array.isArray(defenderModifierRead.effects) ? defenderModifierRead.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
     || (Array.isArray(defender.buffs) && defender.buffs.length > 0)
-    || (Array.isArray(defender.effects) && defender.effects.some(x => x && (x.buff === true || x.kind === 'buff')));
+    || (Array.isArray(defenderModifierRead.effects) && defenderModifierRead.effects.some(x => x && (x.buff === true || x.kind === 'buff')));
   let skillMultiplier = sk.exchangeMultiplier || 1;
   let skillExtraDamage = (sk.extra || 0) * (attackerCurrent.attackCore || 0);
   let targetBaseForSkill = aBase.targetBase;
