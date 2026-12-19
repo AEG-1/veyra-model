@@ -2069,6 +2069,9 @@ function noMutationResolver({ state }) {
   let poisoned = false;
   let failure = null;
   const roster = makeRoster();
+  // Heal is same-side only; use the second combatant as a living ally so the
+  // resolver reaches the intentionally incomplete multiplier validation.
+  roster[1].side = 'ally';
   const before = structuredClone(roster);
   const sourceAction = action();
   const hostileAction = new Proxy(sourceAction, {
