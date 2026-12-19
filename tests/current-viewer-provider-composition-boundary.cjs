@@ -443,6 +443,34 @@ const CurrentViewerSkillDescriptorMetadata =
     'the conditional candidate reaches the per-world policy evaluation after complete Native validation');
   assert.equal(conditionalConsumerResult.probabilitiesAssigned, false);
   assert.equal(conditionalConsumerResult.liveSubmissionAuthorized, false);
+
+  assert.throws(() => LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: blockedBridge.actorId,
+    baselineState: blockedBridge.roster,
+    sourceCursor: {
+      sinceLogId: 12,
+      lastLogId: 12,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'forged-native-token-free-proc',
+      rationale: 'A marker alone must not authorize a conditional Native candidate.',
+      evidenceRefs: ['fixture://forged-token-candidate'],
+      options: [{
+        id: 'forged-free-proc',
+        assumption: 'This unissued candidate is not a valid simulator proposal.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: ['fixture://forged-token-candidate'],
+        patches: [],
+        engineAssumptions: {
+          tokenTransitionPolicy: structuredClone(conditionalPolicies[0])
+        }
+      }]
+    }]
+  }), /exact Native-issued affordability-blocked candidate/,
+  'a caller cannot forge conditional candidate admission without the original Native issuer capability');
 }
 
 console.log('PASS current-viewer provider composition boundary');
