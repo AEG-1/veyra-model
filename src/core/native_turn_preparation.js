@@ -376,10 +376,14 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
       actorId: String(actor.id), field: 'meteorQueue'
     });
   }
-  for (let index = 0; index < actor.meteorQueue.length; index += 1) {
+  const meteorQueueAtOwnerStart = actor.meteorQueue;
+  const meteorQueueLengthAtOwnerStart = meteorQueueAtOwnerStart.length;
+  const meteorQueueRowSnapshots = new Array(meteorQueueLengthAtOwnerStart);
+  for (let index = 0; index < meteorQueueLengthAtOwnerStart; index += 1) {
+    const meteor = meteorQueueAtOwnerStart[index];
     let rowSnapshot;
     try {
-      rowSnapshot = effects.snapshotMeteorQueueRowOwnData(actor.meteorQueue[index]);
+      rowSnapshot = effects.snapshotMeteorQueueRowOwnData(meteor);
     } catch (error) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID',
         `${actor.id}.meteorQueue[${index}] must expose valid own-data targetId/multiplier/due fields`, {
@@ -398,6 +402,7 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
           field: `meteorQueue[${index}].${rowSnapshot.due !== 'next_owner_turn_start' ? 'due' : 'multiplier'}`
         });
     }
+    meteorQueueRowSnapshots[index] = { meteor, rowSnapshot };
   }
 
   if (!Number.isInteger(actor.chaosMarks) || actor.chaosMarks < 0) {
@@ -488,6 +493,11 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
     hasChaosRecovery,
     hasChaosEruption,
     hasWitchHunt,
+    meteorQueueSnapshot: {
+      queue: meteorQueueAtOwnerStart,
+      length: meteorQueueLengthAtOwnerStart,
+      rows: meteorQueueRowSnapshots
+    }
   };
 }
 
@@ -1010,9 +1020,19 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
   return multipliers;
 }
 
-function validateMeteorResolutionInput(actor, roster) {
-  const meteorQueueAtPreflight = actor.meteorQueue;
-  const meteorQueueLengthAtPreflight = meteorQueueAtPreflight.length;
+function validateMeteorResolutionInput(actor, roster, ownerStartMeteorQueueSnapshot) {
+  const meteorQueueAtPreflight = ownerStartMeteorQueueSnapshot?.queue;
+  const meteorQueueLengthAtPreflight = ownerStartMeteorQueueSnapshot?.length;
+  const ownerStartRows = ownerStartMeteorQueueSnapshot?.rows;
+  if (!meteorQueueAtPreflight || actor.meteorQueue !== meteorQueueAtPreflight
+      || !Number.isSafeInteger(meteorQueueLengthAtPreflight)
+      || meteorQueueAtPreflight.length !== meteorQueueLengthAtPreflight
+      || !Array.isArray(ownerStartRows) || ownerStartRows.length !== meteorQueueLengthAtPreflight) {
+    fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+      'Meteor queue identity/length changed after owner-start ledger snapshot', {
+        actorId: String(actor.id), field: 'meteorQueue', reason: 'prepared_read_set_mismatch'
+      });
+  }
   if (!meteorQueueLengthAtPreflight) return [];
   const ownerFields = ['attackCore', 'attackEquipment', 'petAttackContribution'];
   const targetAliveReadSet = [];
@@ -1024,18 +1044,16 @@ function validateMeteorResolutionInput(actor, roster) {
       });
     }
   }
-  meteorQueueAtPreflight.forEach((meteor, index) => {
-    let rowSnapshot;
-    try {
-      rowSnapshot = effects.snapshotMeteorQueueRowOwnData(meteor);
-    } catch (error) {
+  for (let index = 0; index < meteorQueueLengthAtPreflight; index += 1) {
+    const meteor = meteorQueueAtPreflight[index];
+    const ownerStartRow = ownerStartRows[index];
+    if (!ownerStartRow || ownerStartRow.meteor !== meteor || !ownerStartRow.rowSnapshot) {
       fail('NATIVE_TURN_METEOR_INPUT_INVALID',
-        'Meteor queued targetId and multiplier must be own data values before owner-start work', {
-          actorId: String(actor.id),
-          field: 'meteorQueue[' + index + '].' + (error.field || 'row'),
-          reason: error.reason || 'invalid_row'
+        'Meteor queue row identity changed after owner-start ledger validation', {
+          actorId: String(actor.id), field: 'meteorQueue[' + index + ']', reason: 'prepared_read_set_mismatch'
         });
     }
+    const rowSnapshot = ownerStartRow.rowSnapshot;
     const sourceTargetId = rowSnapshot.targetId;
     const targetId = sourceTargetId;
     const multiplier = rowSnapshot.multiplier;
@@ -1110,7 +1128,7 @@ function validateMeteorResolutionInput(actor, roster) {
           actorId: String(actor.id), targetId: String(target.id), field: 'meteorQueue[' + index + '].damageInput'
         });
     }
-  });
+  }
 
   // Descriptor reads may invoke Proxy callbacks. Reconfirm the complete row
   // and target read sets after all validation and before any owner-start work.
@@ -2186,11 +2204,16 @@ function createNativeTurnLifecycle({
     // current multiplier. Black Sky is permitted only on a non-overlap path:
     // capture rain-vs-DOT ordering is mixed, and competing Meteor/Chaos phases
     // have no direct co-occurrence evidence, so those combinations fail closed.
+    const ownerStartLedgerSnapshot = validateOwnerStartLedgers(
+      actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot
+    );
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
       hasChaosEruption: hasChaosEruptionAtStart
-    } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot);
-    const meteorTargetAliveReadSet = validateMeteorResolutionInput(actor, roster);
+    } = ownerStartLedgerSnapshot;
+    const meteorTargetAliveReadSet = validateMeteorResolutionInput(
+      actor, roster, ownerStartLedgerSnapshot.meteorQueueSnapshot
+    );
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
     if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
       // Research.277: 55 isolated Radiant Guard timelines show a positive
