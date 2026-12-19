@@ -379,6 +379,137 @@ expectInheritedStatRejected(true);
   );
 }
 
+// The recursive combatant snapshot must not dispatch through Map/String
+// intrinsics that same-realm Proxy reflection can replace mid-walk. The first
+// prototype trap runs in Effects' ownership-preserving attempt; the second is
+// the Engine's fallback after that attempt rejects the accessor. We retain the
+// poison through the shared-reference memo hit and restore it on the final
+// maxHP descriptor, before the remainder of resolveAttack() allocates Maps.
+{
+  const attacker = plainNoAegisFighter('final-wish-map-poison-attacker', 'ally');
+  const defender = plainNoAegisFighter('final-wish-map-poison-defender', 'enemy');
+  api.effects.addPoison(defender, 2);
+  const shared = { nested: [1, 2, 3] };
+  Object.defineProperty(defender, 'snapshotMemoSharedA', {
+    configurable: true, enumerable: true, writable: true, value: shared
+  });
+  Object.defineProperty(defender, 'snapshotMemoSharedB', {
+    configurable: true, enumerable: true, writable: true, value: shared
+  });
+  let maxHPGetterCalls = 0;
+  Object.defineProperty(defender, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      maxHPGetterCalls += 1;
+      return 100;
+    }
+  });
+
+  const originalMapDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Map');
+  const originalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const originalMapConstructor = originalMapDescriptor.value;
+  const mapMethodDescriptors = {
+    has: Object.getOwnPropertyDescriptor(originalMapConstructor.prototype, 'has'),
+    get: Object.getOwnPropertyDescriptor(originalMapConstructor.prototype, 'get'),
+    set: Object.getOwnPropertyDescriptor(originalMapConstructor.prototype, 'set')
+  };
+  const poisonCalls = { constructor: 0, has: 0, get: 0, set: 0, string: 0 };
+  let prototypeReads = 0;
+  let poisoned = false;
+  let restoredDuringSnapshot = false;
+
+  const restoreIntrinsics = () => {
+    if (!poisoned) return;
+    Object.defineProperty(globalThis, 'Map', originalMapDescriptor);
+    Object.defineProperty(globalThis, 'String', originalStringDescriptor);
+    Object.defineProperty(originalMapConstructor.prototype, 'has', mapMethodDescriptors.has);
+    Object.defineProperty(originalMapConstructor.prototype, 'get', mapMethodDescriptors.get);
+    Object.defineProperty(originalMapConstructor.prototype, 'set', mapMethodDescriptors.set);
+    poisoned = false;
+    restoredDuringSnapshot = true;
+  };
+
+  const poisonMapIntrinsics = () => {
+    poisoned = true;
+    Object.defineProperty(globalThis, 'Map', {
+      ...originalMapDescriptor,
+      value: function PoisonedMapConstructor() {
+        poisonCalls.constructor += 1;
+        throw new Error('snapshot fallback must use its captured Map constructor');
+      }
+    });
+    for (const method of ['has', 'get', 'set']) {
+      Object.defineProperty(originalMapConstructor.prototype, method, {
+        ...mapMethodDescriptors[method],
+        value() {
+          poisonCalls[method] += 1;
+          throw new Error('snapshot fallback must use captured Map.' + method);
+        }
+      });
+    }
+  };
+
+  const proxy = new Proxy(defender, {
+    getPrototypeOf(target) {
+      prototypeReads += 1;
+      if (prototypeReads === 1) poisonMapIntrinsics();
+      if (prototypeReads === 2) {
+        Object.defineProperty(globalThis, 'String', {
+          ...originalStringDescriptor,
+          value() {
+            poisonCalls.string += 1;
+            throw new Error('snapshot fallback must use its captured String constructor');
+          }
+        });
+      }
+      return Reflect.getPrototypeOf(target);
+    },
+    ownKeys(target) {
+      const keys = Reflect.ownKeys(target);
+      const maxHPIndex = keys.indexOf('maxHP');
+      if (maxHPIndex >= 0) {
+        keys.splice(maxHPIndex, 1);
+        keys.push('maxHP');
+      }
+      return keys;
+    },
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'maxHP' && prototypeReads >= 2 && poisoned) {
+        restoreIntrinsics();
+      }
+      return descriptor;
+    }
+  });
+
+  const before = unchangedState(attacker, defender);
+  let failure;
+  try {
+    resolve(attacker, proxy, 'Final Wish');
+  } catch (error) {
+    failure = error;
+  } finally {
+    restoreIntrinsics();
+  }
+
+  assert.ok(failure, 'a poisoned Final Wish recipient maxHP must still reject');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'defender');
+  assert.equal(failure.field, 'maxHP');
+  assert.equal(failure.reason, 'own_accessor');
+  assert.equal(maxHPGetterCalls, 0,
+    'the descriptor-only snapshot never invokes the poisoned maxHP accessor');
+  assert.ok(prototypeReads >= 2,
+    'the test poisons both the Effects ownership attempt and Engine fallback traversal');
+  assert.equal(restoredDuringSnapshot, true,
+    'all poisoned globals are restored inside the final descriptor callback');
+  assert.deepEqual(poisonCalls, { constructor: 0, has: 0, get: 0, set: 0, string: 0 },
+    'no fallback graph operation dispatches through page-replaced Map/String intrinsics');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'intrinsic poisoning rejects before any combat participant mutation');
+}
+
 // Final Wish's post-hit Poison burst must bind maxHP before any preview or
 // live damage. An accessor is rejected at the combat-stat boundary without
 // executing its getter or allowing the primary attack to partially commit.
