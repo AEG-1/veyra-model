@@ -490,11 +490,31 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
     configSha256: DIGEST('8'),
     sourceSha256: DIGEST('9')
   };
-  const baseline = Ensemble.createR376OpponentPolicyDescriptor({
+  const baselineDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-r395-matched-r376-control',
     version: R376_CONTROL_VERSION,
     seed: SEED,
     defaultProfile: { rotationSlots: ['Venom Rend'], targetType: 'st_low' }
+  });
+  let baselinePolicyInstancesCreated = 0;
+  let compoundPolicyInstancesCreated = 0;
+  const baseline = Object.freeze({
+    id: baselineDescriptor.id,
+    version: baselineDescriptor.version,
+    configSha256: baselineDescriptor.configSha256,
+    createPolicy() {
+      baselinePolicyInstancesCreated += 1;
+      return baselineDescriptor.createPolicy();
+    }
+  });
+  const compound = Object.freeze({
+    id: descriptor.id,
+    version: descriptor.version,
+    configSha256: descriptor.configSha256,
+    createPolicy() {
+      compoundPolicyInstancesCreated += 1;
+      return descriptor.createPolicy();
+    }
   });
 
   const comparisons = [];
@@ -518,7 +538,7 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
         evidenceRef: 'fixture://r824-r395/world-' + String(index + 1),
         evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
       })),
-      opponentPolicies: [baseline, descriptor],
+      opponentPolicies: [baseline, compound],
       legalActionsProvider,
       verifiedRootLegalActions: rootCandidates,
       verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -544,6 +564,10 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
   }, 'R824 R395 Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
   assert.equal(evaluation.evaluation.worldCells.length, 4);
   assert.equal(comparisons.length, 4);
+  assert.equal(baselinePolicyInstancesCreated, 2,
+    'R824 must create one fresh R376 policy instance for each of its two world cells');
+  assert.equal(compoundPolicyInstancesCreated, 2,
+    'R824 must create one fresh R395 policy instance for each of its two world cells');
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
   assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
@@ -564,7 +588,7 @@ assert.equal(GameAI.createR388MaxHpRiderValuePolicyDescriptor().version,
     assert.equal(firstResponse.skill, 'Venom Rend');
     const expectedPolicy = cell.opponentPolicyIdentity.id === descriptor.id
       ? descriptor
-      : cell.opponentPolicyIdentity.id === baseline.id ? baseline : null;
+      : cell.opponentPolicyIdentity.id === baselineDescriptor.id ? baselineDescriptor : null;
     assert.ok(expectedPolicy,
       'every world-policy cell must retain exactly the scheduled baseline or R395 identity');
     assert.equal(cell.opponentPolicyIdentity.version, expectedPolicy.version);
