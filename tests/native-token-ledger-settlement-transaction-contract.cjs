@@ -1663,7 +1663,7 @@ function noMutationResolver({ state }) {
   assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
     'the policy parity probe requires a maintained positive-cost Heal rule');
 
-  function chooseHeal(suppliedAction, resolverImplementation = null) {
+  function chooseHeal(suppliedAction, resolverImplementation = null, suppliedRoster = null) {
     let resolverCalls = 0;
     const implementation = resolverImplementation || (({ state }) => ({
       afterState: state.slice(), events: [], uncertainty: []
@@ -1672,7 +1672,7 @@ function noMutationResolver({ state }) {
       resolverCalls += 1;
       return implementation(args);
     };
-    const roster = makeRoster();
+    const roster = suppliedRoster || makeRoster();
     const before = structuredClone(roster);
     let decision = null;
     let failure = null;
@@ -1739,6 +1739,66 @@ function noMutationResolver({ state }) {
     'the strategic simulator must settle the same canonical debit as NativeTransition');
   assert.deepEqual(matchingResult.roster, matchingResult.before,
     'successful counterfactual settlement must not mutate caller-owned state');
+
+
+  // StrategicPolicy must consume the same explicit cap-knownness contract as
+  // NativeTransition. A missing or null tokensMax may be materialized only
+  // from the validated action ledger's max; own undefined/accessor state is
+  // not treated as either absence or the explicit null sentinel.
+  for (const maximumCase of ['null', 'absent']) {
+    const candidate = action();
+    candidate.skill = skillRules.getSkill('Heal');
+    candidate.tokenTransition.cost = healCost;
+    candidate.tokenTransition.gain = 0;
+    const suppliedRoster = makeRoster();
+    if (maximumCase === 'null') suppliedRoster[0].tokensMax = null;
+    else delete suppliedRoster[0].tokensMax;
+    const result = chooseHeal(candidate, null, suppliedRoster);
+    assert.equal(result.failure, null,
+      maximumCase + ' token maximum should be accepted when the action ledger supplies the declared cap');
+    assert.equal(result.resolverCalls, 1);
+    const afterActor = result.decision.rankedActions[0]._afterState.find(
+      unit => unit.id === 'token-ledger-owner'
+    );
+    assert.equal(afterActor.tokens, 10 - healCost,
+      maximumCase + ' token maximum must preserve the shared post-cost settlement');
+    assert.equal(afterActor.tokensMax, candidate.tokenTransition.max,
+      maximumCase + ' token maximum must be materialized from the validated ledger cap');
+    assert.deepEqual(result.roster, result.before,
+      maximumCase + ' counterfactual must not mutate the caller-owned source roster');
+    assert.equal(result.roster[0].tokensMax,
+      maximumCase === 'null' ? null : undefined,
+      maximumCase + ' source token maximum disposition must remain unchanged');
+    if (maximumCase === 'absent') {
+      assert.equal(Object.prototype.hasOwnProperty.call(result.roster[0], 'tokensMax'), false,
+        'an absent source cap must remain absent after successful counterfactual settlement');
+    }
+  }
+
+  {
+    const candidate = action();
+    candidate.skill = skillRules.getSkill('Heal');
+    candidate.tokenTransition.cost = healCost;
+    const suppliedRoster = makeRoster();
+    Object.defineProperty(suppliedRoster[0], 'tokensMax', {
+      value: undefined,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    let resolverCalls = 0;
+    const result = chooseHeal(candidate, ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), events: [], uncertainty: [] };
+    }, suppliedRoster);
+    assert.equal(result.failure?.code, 'STRATEGY_TOKEN_LEDGER_STATE_INVALID');
+    assert.equal(result.failure?.field, 'tokensMax');
+    assert.equal(result.failure?.reason, 'undefined_own_data');
+    assert.equal(resolverCalls, 0,
+      'own undefined maximum must reject before the strategic resolver');
+    assert.equal(Object.prototype.hasOwnProperty.call(result.roster[0], 'tokensMax'), true);
+    assert.equal(result.roster[0].tokensMax, undefined);
+  }
 
   // The deterministic consumer uses the same shared settlement projection as
   // NativeTransition for both debit phases and the post-action life gate.
