@@ -76,7 +76,8 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   max: Math.max,
   min: Math.min,
   round: Math.round,
-  stringTrim: String.prototype.trim
+  stringTrim: String.prototype.trim,
+  objectFreeze: Object.freeze
 });
 
 function materialStringTrim(value) {
@@ -1475,6 +1476,73 @@ function validateResolverState(beforeRoster, afterRoster, action) {
   return safeAfterRoster;
 }
 
+
+function readDeterministicTokenLedgerDescriptor(unit, field, { required = false } = {}) {
+  let descriptor;
+  try {
+    descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    const error = new TypeError('actor token ledger ' + field + ' could not be inspected');
+    error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
+    error.field = field;
+    error.reason = 'reflection_failed';
+    throw error;
+  }
+
+  // normalizeRoster has already detached caller rows and deliberately omitted
+  // accessors instead of invoking them. Preserve that field-specific
+  // disposition here: a missing descriptor is only a genuinely absent cap
+  // when the snapshot did not record an accessor/reflection failure.
+  const snapshotFailure = readMaterialSnapshotFieldFailure(unit, field);
+  if (snapshotFailure !== null) {
+    const error = new TypeError('actor token ledger ' + field + ' failed its own-data snapshot');
+    error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
+    error.field = field;
+    error.reason = snapshotFailure === 'reflection_failure'
+      ? 'reflection_failed'
+      : snapshotFailure === 'missing'
+        ? 'descriptor_disappeared_during_snapshot'
+        : snapshotFailure;
+    throw error;
+  }
+
+  if (!descriptor) {
+    if (required) {
+      const error = new TypeError('actor token ledger ' + field + ' requires an own data value');
+      error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
+      error.field = field;
+      error.reason = 'missing_own_data';
+      throw error;
+    }
+    return null;
+  }
+  if (!materialHasOwn(descriptor, 'value')) {
+    const error = new TypeError('actor token ledger ' + field + ' must be an own data value');
+    error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
+    error.field = field;
+    error.reason = 'accessor';
+    throw error;
+  }
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.objectFreeze,
+    undefined,
+    [{
+      value: descriptor.value,
+      writable: descriptor.writable === true,
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    }]
+  );
+}
+
+function sameDeterministicTokenLedgerDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  return actual.value === expected.value
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
 function prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy = null) {
   const canonicalSkills = skillBook().skills;
   const canonicalSkill = MATERIAL_STATE_INTRINSICS.objectHasOwn(
@@ -1519,13 +1587,16 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
-  const actorTokens = beforeActor.tokens;
-  const actorTokensMax = beforeActor.tokensMax;
-  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(actorTokens)
-      || !MATERIAL_STATE_INTRINSICS.isSafeInteger(actorTokensMax)
-      || actorTokens < 0 || actorTokensMax <= 0 || actorTokens > actorTokensMax) {
-    throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
-  }
+  const actorTokensDescriptor = readDeterministicTokenLedgerDescriptor(
+    beforeActor, 'tokens', { required: true }
+  );
+  const actorTokensMaxDescriptor = readDeterministicTokenLedgerDescriptor(
+    beforeActor, 'tokensMax'
+  );
+  const actorTokens = actorTokensDescriptor.value;
+  const actorTokensMaxPresent = actorTokensMaxDescriptor !== null;
+  const actorTokensMaxValue = actorTokensMaxPresent
+    ? actorTokensMaxDescriptor.value : undefined;
 
   // The shared contract detaches all six source fields from own descriptors.
   // Readiness validates that snapshot against the exact current-viewer action;
@@ -1557,8 +1628,8 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     suppliedSkillCostDeclared: true,
     actorId: action.actorId,
     actorTokens,
-    actorTokensMaxPresent: true,
-    actorTokensMaxValue: actorTokensMax
+    actorTokensMaxPresent,
+    actorTokensMaxValue
   });
   const detachedTransition = preparedTransition.tokenTransition;
 
@@ -1637,7 +1708,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       : tokenTransitionPolicy.gainMode === 'declared_gain' ? detachedTransition.gain : 0;
     effectiveGainOnlyIfActorAlive = tokenTransitionPolicy.gainOnlyIfActorAlive;
   }
-  const effectiveAfterCost = beforeActor.tokens - effectiveCost;
+  const effectiveAfterCost = actorTokens - effectiveCost;
   const executionRoster = cloneCombatantRoster(roster);
   const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
   if (effectiveCostPhase === 'before_action') executionActor.tokens = effectiveAfterCost;
@@ -1647,11 +1718,12 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     ledger: {
       actorId: String(action.actorId),
       skillName: action.skill.name,
-      before: beforeActor.tokens,
+      before: actorTokens,
       afterCost: effectiveAfterCost,
       cost: effectiveCost,
       gain: effectiveGain,
       max: detachedTransition.max,
+      tokensMaxDescriptor: actorTokensMaxDescriptor,
       costPhase: effectiveCostPhase,
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: effectiveGainOnlyIfActorAlive,
@@ -1686,6 +1758,52 @@ function settleDeterministicTokenTransition(afterState, ledger) {
     error.expected = settlement.expectedTokensAtSettlement;
     error.actual = afterActor.tokens;
     throw error;
+  }
+  const tokensMaxAfterDescriptor = readDeterministicTokenLedgerDescriptor(
+    afterActor, 'tokensMax'
+  );
+  if (!sameDeterministicTokenLedgerDescriptor(
+    tokensMaxAfterDescriptor, ledger.tokensMaxDescriptor
+  )) {
+    const error = new Error(`${ledger.skillName} resolver changed the actor token maximum outside its declared token transition`);
+    error.code = 'STRATEGY_DETERMINISTIC_TOKEN_LEDGER_CONFLICT';
+    error.field = 'tokensMax';
+    throw error;
+  }
+  // NativeTransition accepts an absent or explicit-null maximum only because
+  // the action's own validated token ledger supplies the cap. Mirror that
+  // exact settlement in the simulator rather than rejecting the root or
+  // leaving the counterfactual after-state without its materialized maximum.
+  if (ledger.tokensMaxDescriptor === null || ledger.tokensMaxDescriptor.value === null) {
+    if (ledger.tokensMaxDescriptor && ledger.tokensMaxDescriptor.writable !== true) {
+      const error = new TypeError('actor token maximum cannot be materialized because its data property is not writable');
+      error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
+      error.field = 'tokensMax';
+      error.reason = 'not_writable';
+      throw error;
+    }
+    const descriptor = ledger.tokensMaxDescriptor
+      ? {
+        value: settlement.max,
+        writable: ledger.tokensMaxDescriptor.writable,
+        enumerable: ledger.tokensMaxDescriptor.enumerable,
+        configurable: ledger.tokensMaxDescriptor.configurable
+      }
+      : {
+        value: settlement.max,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      };
+    try {
+      MATERIAL_STATE_INTRINSICS.defineProperty(afterActor, 'tokensMax', descriptor);
+    } catch (_writeError) {
+      const error = new TypeError('actor token maximum could not be materialized from its validated transition cap');
+      error.code = 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED';
+      error.field = 'tokensMax';
+      error.reason = 'write_failed';
+      throw error;
+    }
   }
   afterActor.tokens = settlement.after;
   return {
