@@ -291,49 +291,55 @@ function capturedHealResolver({ state, action, actor, target }) {
   const skill = getSkill('Heal');
   if (action.skill?.name !== 'Heal' || action.skill?.kind !== skill.kind
       || action.skill?.cost !== skill.cost || action.skill?.ultimate !== skill.ultimate) {
-    const error = new Error('Native Heal resolver requires canonical Heal name, kind, numeric cost and explicit ultimate flag');
-    error.code = 'STRATEGY_HEAL_SKILL_DEFINITION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_SKILL_DEFINITION_MISMATCH',
+      'Native Heal resolver requires canonical Heal name, kind, numeric cost and explicit ultimate flag'
+    );
   }
   const allowedClasses = nativeSnapshotClassesForSkill('Heal');
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Heal is not in the canonical ${actor.class} class kit`);
-    error.code = 'STRATEGY_HEAL_CLASS_NOT_VALIDATED';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_CLASS_NOT_VALIDATED',
+      `Heal is not in the canonical ${actor.class} class kit`,
+      { allowedClasses }
+    );
   }
   if (String(target.side) !== String(actor.side)) throw new TypeError('Heal target must be an ally');
   if (action.targetIds != null && (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.targetIds) || action.targetIds.length > 0)) {
-    const error = new Error('Heal requires exactly one targetId and an empty targetIds list');
-    error.code = 'STRATEGY_HEAL_TARGET_SPEC_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_TARGET_SPEC_INVALID',
+      'Heal requires exactly one targetId and an empty targetIds list'
+    );
   }
   const canonicalCost = skillBook().skills?.Heal?.cost;
   if (canonicalCost !== 5 || skill.cost !== canonicalCost) {
-    const error = new Error('Heal fixed five-token cost is missing or inconsistent in data/skill_book.json');
-    error.code = 'STRATEGY_HEAL_COST_RULE_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_COST_RULE_INVALID',
+      'Heal fixed five-token cost is missing or inconsistent in data/skill_book.json'
+    );
   }
   if (action.tokenTransition?.cost !== canonicalCost) {
-    const error = new Error(`Heal requires canonical skill-book token cost ${canonicalCost}`);
-    error.code = 'STRATEGY_HEAL_TOKEN_COST_MISMATCH';
-    error.expectedCost = canonicalCost;
-    error.actualCost = action.tokenTransition?.cost ?? null;
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_TOKEN_COST_MISMATCH',
+      `Heal requires canonical skill-book token cost ${canonicalCost}`,
+      { expectedCost: canonicalCost, actualCost: action.tokenTransition?.cost ?? null }
+    );
   }
   if (action.resourceTransition !== null) {
-    const error = new Error('Heal has no captured advanced-resource transition; resourceTransition must be explicitly null');
-    error.code = 'STRATEGY_HEAL_RESOURCE_TRANSITION_UNSUPPORTED';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_RESOURCE_TRANSITION_UNSUPPORTED',
+      'Heal has no captured advanced-resource transition; resourceTransition must be explicitly null'
+    );
   }
   const canonicalRate = skill.healRate;
   if (!(canonicalRate > 0) || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(canonicalRate)) {
     throw new Error('captured Heal rate is unavailable in the V4 skill rules');
   }
   if (action.skill.healRate != null && Number(action.skill.healRate) !== canonicalRate) {
-    const error = new Error(`Heal rate ${action.skill.healRate} does not match captured V4 rate ${canonicalRate}`);
-    error.code = 'STRATEGY_HEAL_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_RATE_MISMATCH',
+      `Heal rate ${action.skill.healRate} does not match captured V4 rate ${canonicalRate}`
+    );
   }
   // The capture-backed 5% base is not the whole formula. Actual/raw ratios
   // vary by combatant and state, so require the caller's complete modifier
@@ -341,9 +347,10 @@ function capturedHealResolver({ state, action, actor, target }) {
   if (typeof action.healMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(action.healMultiplier)
       || action.healMultiplier <= 0 || action.healMultiplierComplete !== true
       || action.healMultiplierStage !== 'pre_poison') {
-    const error = new Error('Heal action requires a complete state-derived pre_poison healMultiplier; refusing to assume 1.0');
-    error.code = 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE',
+      'Heal action requires a complete state-derived pre_poison healMultiplier; refusing to assume 1.0'
+    );
   }
   const heal = applySkillHeal(target, {
     rate: canonicalRate,
@@ -545,7 +552,8 @@ for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fi
 }
 
 const NATIVE_SNAPSHOT_ERROR_DETAIL_FIELDS = [
-  'unitId', 'field', 'reason', 'expected', 'actual', 'cause'
+  'unitId', 'value', 'missingFields', 'field', 'reason', 'expected', 'actual',
+  'expectedCost', 'actualCost', 'allowedClasses', 'causeCode', 'cause'
 ];
 
 function nativeErrorWithOwnData(code, message, details = null,
