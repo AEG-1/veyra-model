@@ -2492,7 +2492,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // allocated. Preview the exact source ledger and floor-removed arithmetic
   // before mutating either participant, so normal and Aegis paths share one
   // post-strip state.
-  const targetBeforeHitPreview = cloneCombatantSnapshot(defender);
+  const targetBeforeHitPreview = cloneAttackAegisCombatantSnapshot(defender, defender.id);
   if (riders.shieldStripRate && targetBeforeHitPreview.shield > 0) {
     stripShield(targetBeforeHitPreview, riders.shieldStripRate, {
       source: sk.name || 'shield_strip', rounding: 'floor_removed'
