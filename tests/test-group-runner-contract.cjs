@@ -56,6 +56,8 @@ const integrityStart = engineWorkflow.indexOf('  modular_source_repository_integ
 const integrityEnd = engineWorkflow.indexOf('  modular_source_training_evaluation:', integrityStart);
 assert.ok(integrityStart >= 0 && integrityEnd > integrityStart);
 const integrityJob = engineWorkflow.slice(integrityStart, integrityEnd);
+assert.ok(integrityJob.includes('node scripts/refresh-source-manifests.js'),
+  'the clean source checkout must regenerate the registry and checksums before auditing current source');
 assert.ok(integrityJob.includes('node scripts/run-test-groups.js repository-build-integrity'));
 assert.ok(!integrityJob.includes('npm run build:refresh'),
   'repository/build-integrity audit must run without generated dist outputs');
