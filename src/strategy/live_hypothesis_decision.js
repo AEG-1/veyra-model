@@ -3030,6 +3030,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
   }
   const excludedSkillDispositions = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
   const excludedSkillNames = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(dispositionCount);
+  let hypothesisOnlyTokenCandidateCount = 0;
   for (let index = 0; index < dispositionCount; index += 1) {
     const reportEntry = ownArrayValue(report, index);
     if (!reportEntry.valid || !reportEntry.value || typeof reportEntry.value !== 'object'
@@ -3058,13 +3059,34 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
       && row.evidence.inventoryEvidence?.complete === true
       && row.evidence.inventoryEvidence.actorId === actorId
       && row.evidence.inventoryEvidence.decisionKey === decisionKey;
+    const actionEnvelopeBindingCount = callbacks && typeof callbacks === 'object'
+      && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
+      ? ownArrayLength(callbacks.actionEnvelopes) : null;
+    let actionEnvelopeBindingsValid = actionEnvelopeBindingCount !== null;
+    for (let bindingIndex = 0; bindingIndex < (actionEnvelopeBindingCount || 0); bindingIndex += 1) {
+      const bindingEntry = ownArrayValue(callbacks.actionEnvelopes, bindingIndex);
+      if (!bindingEntry.valid
+          || !callbackBindingIsCurrent(bindingEntry.value, 'actionEnvelopeProvider')) {
+        actionEnvelopeBindingsValid = false;
+        break;
+      }
+    }
+    const conditionalTokenCandidateDisposition = row.reasonCode === 'token_affordability_blocked'
+      && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(row.hypothesisOnlyTokenCandidateCount)
+      && row.hypothesisOnlyTokenCandidateCount > 0
+      && row.hypothesisOnlyTokenCandidateCount === row.targetCandidateCount
+      && row.evidence?.candidatePool === 'Native-issued-simulator-only; never part of the ordinary legal-action set'
+      && row.evidence?.nonTokenGates === 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+      && isEmptyArray(row.envelopeRejections)
+      && actionEnvelopeBindingCount === row.targetCandidateCount
+      && actionEnvelopeBindingsValid;
     const callbackBindingsComplete = callbacks && typeof callbacks === 'object'
       && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
       && (callbacks.availability === null
         || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
       && (callbacks.target === null
         || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-      && isEmptyArray(callbacks.actionEnvelopes);
+      && (isEmptyArray(callbacks.actionEnvelopes) || conditionalTokenCandidateDisposition);
     if (row.status !== 'excluded'
         || !isNonEmptyString(row.reasonCode)
         || !isNonEmptyString(row.reason)
@@ -3077,6 +3099,9 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
         || row.outcomeStatus === 'unresolved'
         || (!callbackBindingsComplete && !callbackFreeInventoryExclusion)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
+    }
+    if (conditionalTokenCandidateDisposition) {
+      hypothesisOnlyTokenCandidateCount += row.hypothesisOnlyTokenCandidateCount;
     }
     LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {
       value: skillName, enumerable: true, configurable: true, writable: true
@@ -3096,6 +3121,11 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     }
     if (!found) return incomplete('native_skill_disposition_inventory_mismatch');
   }
+  const declaredHypothesisOnlyTokenCandidates = ownArrayLength(metadata.hypothesisOnlyTokenCandidates);
+  if (declaredHypothesisOnlyTokenCandidates === null
+      || declaredHypothesisOnlyTokenCandidates !== hypothesisOnlyTokenCandidateCount) {
+    return incomplete('native_hypothesis_only_token_candidate_inventory_mismatch');
+  }
   return {
     status: 'explicit_complete_native_empty_set',
     actorId,
@@ -3108,7 +3138,8 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     dispositionCount,
     excludedSkillNames,
     excludedSkillDispositions,
-    unresolvedSkillCount: 0
+    unresolvedSkillCount: 0,
+    hypothesisOnlyTokenCandidateCount
   };
 }
 
