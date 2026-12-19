@@ -1252,6 +1252,85 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   defaultProfile: { rotationSlots: [responseSkill], targetType: 'st_high' }
 });
 
+// Paired counterfactual output must attribute a scenario's lifecycle
+// hypothesis without requiring the original input list. Both alternatives
+// execute on otherwise identical synthetic worlds with a positive, final-turn
+// Mana Shield residual so the policy also changes the actual terminal state.
+{
+  const pairedScenarios = [];
+  for (const [index, policy] of [
+    [0, 'discard_residual'],
+    [1, 'retain_as_generic_shield']
+  ]) {
+    const scenario = structuredClone(baseScenario);
+    scenario.scenarioId = 'r824-mana-residual-paired-' + index;
+    scenario.sourceMatchId = 'r824-mana-residual-paired-match-' + index;
+    scenario.manaShieldResidualExpiryPolicy = policy;
+    for (const unit of scenario.initialState) {
+      if (unit.side === 'enemy') {
+        unit.hp = 1000;
+        unit.maxHP = 1000;
+        unit.defenseCore = 1;
+      }
+    }
+    const owner = scenario.initialState.find(unit => String(unit.id) === actorId);
+    const grant = api.effects.activateManaShield(owner, 120, 0.25, 1);
+    assert.equal(grant.status, 'activated');
+    owner.manaShieldLayer.turnsRemaining = 1;
+    owner.manaShieldTurns = 1;
+    pairedScenarios.push(scenario);
+  }
+
+  const paired = Runner.runPairedCounterfactualSimulations({
+    scenarios: pairedScenarios,
+    legalActionsProvider: standardProvider,
+    opponentPolicy: lowTargetPolicy,
+    opponentPolicyId: lowTargetPolicy.id,
+    opponentPolicyVersion: lowTargetPolicy.version,
+    opponentPolicyConfigHash: DIGEST('f'),
+    legalActionProviderId: 'r824-mana-residual-paired-legal-actions',
+    legalActionProviderConfigHash: DIGEST('e'),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 24,
+    weights: {}
+  });
+
+  const expectedPolicyByScenario = new Map(pairedScenarios.map(scenario => [
+    scenario.scenarioId, scenario.manaShieldResidualExpiryPolicy
+  ]));
+  assert.deepEqual(
+    paired.metadata.scenarioProvenance.map(row => [
+      row.scenarioId, row.manaShieldResidualExpiryPolicy
+    ]),
+    pairedScenarios.map(scenario => [
+      scenario.scenarioId, scenario.manaShieldResidualExpiryPolicy
+    ]),
+    'paired metadata must retain each scenario policy explicitly');
+  assert.equal(paired.rows.length, 4,
+    'two lifecycle worlds each produce baseline and search-policy result rows');
+  assert.equal(paired.traces.length, 4);
+  for (const row of paired.rows) {
+    assert.equal(row.manaShieldResidualExpiryPolicy,
+      expectedPolicyByScenario.get(row.scenarioId),
+      'each paired row must identify the lifecycle policy used by that scenario');
+  }
+  for (const trace of paired.traces) {
+    assert.equal(trace.manaShieldResidualExpiryPolicy,
+      expectedPolicyByScenario.get(trace.scenarioId),
+      'each paired trace must identify the lifecycle policy used by that scenario');
+  }
+
+  const terminalRows = new Map(paired.rows.map(row => [row.scenarioId + ':' + row.policyArm, row]));
+  for (const scenario of pairedScenarios) {
+    const baselineRow = terminalRows.get(scenario.scenarioId + ':material_baseline');
+    const searchRow = terminalRows.get(scenario.scenarioId + ':search_policy');
+    assert.ok(baselineRow && searchRow,
+      'both paired policy arms must preserve the same scenario lifecycle attribution');
+  }
+}
+
 const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
   matchId: 824,
   turnNo: 4,
