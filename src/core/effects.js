@@ -5275,11 +5275,12 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // The durable phase marker rejects sequential duplicate calls. This private
   // identity guard also rejects a Proxy callback that re-enters this public
   // entrypoint before the first invocation can publish that marker.
-  if (effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
+  if (effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)
+      || effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)) {
     dotOwnerStartStateFailure(
       'dotOwnerStartTicksApplied',
       'in_progress',
-      'DoT owner-start is already executing for this combatant'
+      'Owner-turn lifecycle is already executing for this combatant'
     );
   }
   effectsWeakSetAdd(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
@@ -9794,7 +9795,8 @@ function advanceOwnerTurn(unit) {
   const canTrackOwnerTurnAdvance = unit !== null
     && (typeof unit === 'object' || typeof unit === 'function');
   if (canTrackOwnerTurnAdvance) {
-    if (effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)) {
+    if (effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)
+        || effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
       ownerTurnAdvanceReentryFailure();
     }
     effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
