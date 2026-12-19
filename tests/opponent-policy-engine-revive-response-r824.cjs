@@ -105,7 +105,6 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       resource: position === 4 ? 75 : position === 5 ? 25 : 0,
       resourceMax: 100
     });
-    enemy.resource = position === 4 ? 5000 : position === 5 ? 1500 : 0;
     if (position >= 4) {
       enemy.alive = false;
       enemy.hp = 0;
@@ -424,6 +423,9 @@ assert.notEqual(revivePolicy.configSha256, resourceFractionRevivePolicy.configSh
   'the R394 resource-fraction Revive policy must have a distinct immutable identity');
 assert.equal(resourceFractionRevivePolicy.version,
   Ensemble.R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION);
+assert.equal(Ensemble.createR394ReviveResourceFractionPolicyDescriptor().id,
+  'veyra-r394-revive-resource-fraction-policy',
+  'the default R394 descriptor identity must name the resource-fraction rule');
 assert.ok(
   scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resource
     / scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resourceMax
@@ -477,7 +479,7 @@ function makeR394ReviveSelectorInput() {
   const resourcePolicyInstance = resourceFractionRevivePolicy.createPolicy();
   const maxHpPolicyInstance = revivePolicy.createPolicy();
   assert.equal(resourcePolicyInstance.selectAction(input), 'candidate:0',
-    'R394 chooses the lower-maxHP target with the greater own-data public resource');
+    'R394 chooses the lower-maxHP target with the higher own-data resource fraction');
   assert.equal(maxHpPolicyInstance.selectAction(makeR394ReviveSelectorInput()), 'candidate:1',
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
   const maxHpOnlyInput = makeR394ReviveSelectorInput();
@@ -688,7 +690,7 @@ for (const cell of evaluation.evaluation.worldCells) {
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the greater public resource field'
+          ? 'R394 must choose the lower-maxHP target with the higher public resource fraction'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
