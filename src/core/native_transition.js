@@ -70,8 +70,6 @@ const NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA = 'veyra.native_token_settle
 const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
 const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
-const NATIVE_SNAPSHOT_MATH_MIN = Math.min;
-const NATIVE_SNAPSHOT_MATH_MAX = Math.max;
 const NATIVE_SNAPSHOT_NUMBER = Number;
 const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
 const NATIVE_SNAPSHOT_STRING_TRIM = String.prototype.trim;
@@ -1039,15 +1037,6 @@ function validateTokenTransition(
 function applyTokenGain(actor, token) {
   const tokensBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokens', { writable: true });
   const tokensMaxBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
-  const expectedBeforeSettlement = token.costPhase === 'before_action'
-    ? token.afterCost : token.before;
-  if (!NATIVE_SNAPSHOT_OBJECT_IS(tokensBeforeDescriptor.value, expectedBeforeSettlement)) {
-    throw nativeErrorWithOwnData(
-      'STRATEGY_TOKEN_LEDGER_CONFLICT',
-      `actor ${actor.id} token value changed outside the declared action ledger`,
-      { expected: expectedBeforeSettlement, actual: tokensBeforeDescriptor.value }
-    );
-  }
   if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
       && tokensMaxBeforeDescriptor.value !== token.max) {
     throw nativeErrorWithOwnData(
@@ -1067,12 +1056,35 @@ function applyTokenGain(actor, token) {
     // return a complete boolean actor-life result.
     throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
   }
-  const beforeGain = token.costPhase === 'after_action'
-    ? tokensBeforeDescriptor.value - token.cost : tokensBeforeDescriptor.value;
-  if (beforeGain < 0) throw new RangeError(`actor ${actor.id} token balance became negative after action cost`);
-  const gainAllowed = !token.gainOnlyIfActorAlive || aliveDescriptor.value === true;
-  const requestedGain = gainAllowed ? token.gain : 0;
-  const after = NATIVE_SNAPSHOT_MATH_MIN(token.max, beforeGain + requestedGain);
+  const settlement = NativeTokenTransitionContract.calculateNativeTokenSettlement({
+    before: token.before,
+    cost: token.cost,
+    costPhase: token.costPhase,
+    gain: token.gain,
+    max: token.max,
+    gainOnlyIfActorAlive: token.gainOnlyIfActorAlive,
+    ...(aliveDescriptor ? { actorAlive: aliveDescriptor.value } : {})
+  });
+  if (token.afterCost !== settlement.afterCost || token.gainPhase !== settlement.gainPhase) {
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_LEDGER_CONFLICT',
+      `actor ${actor.id} prepared token metadata disagrees with the shared settlement projection`,
+      {
+        expectedAfterCost: settlement.afterCost,
+        actualAfterCost: token.afterCost,
+        expectedGainPhase: settlement.gainPhase,
+        actualGainPhase: token.gainPhase
+      }
+    );
+  }
+  if (!NATIVE_SNAPSHOT_OBJECT_IS(tokensBeforeDescriptor.value, settlement.expectedTokensAtSettlement)) {
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_LEDGER_CONFLICT',
+      `actor ${actor.id} token value changed outside the declared action ledger`,
+      { expected: settlement.expectedTokensAtSettlement, actual: tokensBeforeDescriptor.value }
+    );
+  }
+  const after = settlement.after;
   const tokensAfterDescriptor = { ...tokensBeforeDescriptor, value: after };
   const writeTokenMax = !tokensMaxBeforeDescriptor || tokensMaxBeforeDescriptor.value == null;
   if (writeTokenMax && tokensMaxBeforeDescriptor
@@ -1226,16 +1238,16 @@ function applyTokenGain(actor, token) {
     before: token.before,
     cost: token.cost,
     costPhase: token.costPhase,
-    gainPhase: token.gainPhase,
-    afterCost: token.afterCost,
-    requestedGain: token.gain,
-    eligibleGain: requestedGain,
-    gainOnlyIfActorAlive: token.gainOnlyIfActorAlive,
-    gainAllowed,
-    appliedGain: after - beforeGain,
-    overflow: NATIVE_SNAPSHOT_MATH_MAX(0, beforeGain + requestedGain - token.max),
-    after,
-    max: token.max
+    gainPhase: settlement.gainPhase,
+    afterCost: settlement.afterCost,
+    requestedGain: settlement.requestedGain,
+    eligibleGain: settlement.eligibleGain,
+    gainOnlyIfActorAlive: settlement.gainOnlyIfActorAlive,
+    gainAllowed: settlement.gainAllowed,
+    appliedGain: settlement.appliedGain,
+    overflow: settlement.overflow,
+    after: settlement.after,
+    max: settlement.max
   };
 }
 
@@ -3081,26 +3093,91 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
       const finished = finish(output.afterState, action, result, token, uncertainty,
         beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
-      if (!hasAegisLedger) {
-        // Preserve resolver setter/Proxy postconditions through finish(): token
-        // settlement must still reject a destination that acknowledges but
-        // drops a write. Only after settlement and event projection commit do
-        // we brand the detached own-data roster for later Effects consumers.
-        // The Native snapshotter preserves source absence; it does not invent
-        // or normalize an Aegis ledger.
-        finished.afterState = cloneNativeSnapshotCombatants(finished.afterState);
-      }
+      // finish() publishes a detached post-settlement snapshot. Re-establish
+      // Native Effects ownership for both ordinary and Aegis-bearing results;
+      // the general clone preserves source absence and re-owns an existing
+      // Aegis ledger without inventing one.
+      finished.afterState = cloneNativeSnapshotCombatants(finished.afterState);
       return finished;
     }
 
-    return finish(roster, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+    const finished = finish(roster, action, result, token, uncertainty,
+      beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+    // Attack actions also return through finish() directly. Restore the
+    // Effects ownership brands after its verified detached settlement snapshot,
+    // exactly as the capture-backed non-attack resolver path does above.
+    finished.afterState = cloneNativeSnapshotCombatants(finished.afterState);
+    return finished;
   };
+}
+
+function assertNativeTokenSettlementRosterPostcondition(beforeSettlement, afterSettlement, actorId, tokenResult) {
+  // The token writer can encounter a Proxy returned by a custom resolver.
+  // Its set trap may acknowledge the token write while also mutating HP,
+  // effects, cooldowns or another combatant through a closure. Verify the
+  // entire detached roster, allowing only the declared actor token pair to
+  // change, before any result/event is published.
+  const expectedActor = byId(beforeSettlement, actorId, 'pre-settlement actor');
+  const tokensDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(expectedActor, 'tokens');
+  if (!tokensDescriptor || !nativeSnapshotHasOwn(tokensDescriptor, 'value')) {
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_WRITE_FAILED', 'tokens', 'post_settlement_snapshot_missing');
+  }
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(expectedActor, 'tokens', {
+    ...tokensDescriptor,
+    value: tokenResult.after
+  });
+  const tokensMaxDescriptor =
+    NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(expectedActor, 'tokensMax');
+  if (!tokensMaxDescriptor || tokensMaxDescriptor.value == null) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(expectedActor, 'tokensMax', tokensMaxDescriptor
+      ? { ...tokensMaxDescriptor, value: tokenResult.max }
+      : { value: tokenResult.max, writable: true, enumerable: true, configurable: true });
+  }
+  if (!isDeepStrictEqual(beforeSettlement, afterSettlement)) {
+    throw tokenLedgerError(
+      'STRATEGY_TOKEN_LEDGER_WRITE_FAILED', 'roster', 'collateral_state_mutation'
+    );
+  }
 }
 
 function finish(afterState, action, result, token, uncertainty, beforeState, publicEventProjector, context, lifecycleUncertainty = []) {
   if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(afterState)) throw new TypeError('native action result must contain a full afterState roster');
+  const tokenStateOptions = token?.gainOnlyIfActorAlive === true
+    ? { requiredOwnDataFields: ['alive'], requiredOwnDataFieldUnitId: String(action.actorId) }
+    : {};
+  const beforeSettlement = snapshotNativeCombatantRoster(afterState, tokenStateOptions).detachedRoster;
+  // The snapshot itself is an untrusted descriptor observation when a resolver
+  // returned a Proxy. Reconcile its token checkpoint to the prepared ledger
+  // before using it as the collateral-mutation baseline; a one-shot descriptor
+  // lie must not be normalized into an accepted pre-settlement balance.
+  const actorBeforeSettlement = byId(beforeSettlement, action.actorId, 'pre-settlement actor');
+  const observedTokensAtSettlement = readTokenLedgerDescriptor(actorBeforeSettlement, 'tokens').value;
+  const expectedTokensAtSettlement = token.costPhase === 'before_action'
+    ? token.afterCost : token.before;
+  if (!NATIVE_SNAPSHOT_OBJECT_IS(observedTokensAtSettlement, expectedTokensAtSettlement)) {
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_LEDGER_CONFLICT',
+      `actor ${action.actorId} token value changed outside the declared action ledger`,
+      { expected: expectedTokensAtSettlement, actual: observedTokensAtSettlement }
+    );
+  }
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
   const tokenResult = applyTokenGain(actorAfter, token);
+  let afterSettlement;
+  try {
+    afterSettlement = snapshotNativeCombatantRoster(afterState, tokenStateOptions).detachedRoster;
+  } catch (error) {
+    throw tokenLedgerError(
+      'STRATEGY_TOKEN_LEDGER_WRITE_FAILED', 'roster', 'post_settlement_snapshot_invalid', error
+    );
+  }
+  assertNativeTokenSettlementRosterPostcondition(
+    beforeSettlement, afterSettlement, action.actorId, tokenResult
+  );
+  // Publish only the detached state that passed the postcondition. Do not let
+  // a stateful resolver Proxy run additional traps while events or callers
+  // consume the completed action result.
+  afterState = afterSettlement;
   const events = publicEventProjector({
     action: snapshotNativeActionValue(action, 'publicEventAction'),
     result,
