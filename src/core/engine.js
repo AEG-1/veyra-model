@@ -1505,6 +1505,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       reason: descriptor.writable === true ? null : 'not_writable'
     };
   };
+  const sameStunCounterSnapshot = (left, right) => {
+    const a = left?.descriptor;
+    const b = right?.descriptor;
+    return !!a && !!b
+      && Object.is(a.value, b.value)
+      && a.writable === b.writable
+      && a.enumerable === b.enumerable
+      && a.configurable === b.configurable;
+  };
   const defenderStunCounter = inspectStunCounter(defender);
   if (!defenderStunCounter.valid) {
     const error = new TypeError('Defender Stun formula state is unavailable; an own safe-integer data counter is required');
@@ -2911,7 +2920,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
       error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
       error.field = 'stunTurns';
-      error.reason = stunCounter.reason;
+      error.reason = stunCounter?.reason ?? 'missing_own_data';
+      error.unitRole = targetsAttacker ? 'attacker' : 'defender';
+      throw error;
+    }
+    // Reconfirm that no caller-owned Proxy callback changed the destination
+    // after the early snapshot. Keep the early descriptor as the only commit
+    // baseline; do not silently adopt a later valid value.
+    const currentStunCounter = inspectStunCounter(targetsAttacker ? attacker : defender);
+    if (!currentStunCounter.valid || !currentStunCounter.writable
+        || !sameStunCounterSnapshot(stunCounter, currentStunCounter)) {
+      const error = new TypeError('Stun recipient counter changed after its preflight snapshot');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = currentStunCounter.valid ? 'source_changed_after_preflight' : currentStunCounter.reason;
       error.unitRole = targetsAttacker ? 'attacker' : 'defender';
       throw error;
     }
