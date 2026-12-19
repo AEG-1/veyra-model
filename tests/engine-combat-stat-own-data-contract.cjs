@@ -424,8 +424,8 @@ expectInheritedStatRejected(true);
   assert.ok(burst, 'Final Wish retains its post-hit rider receipt for an evaded attack');
   assert.equal(burst.triggered, false);
   assert.equal(burst.reason, 'attack_evaded');
-  assert.equal(defender.hp, defender.maxHP === undefined ? defender.hp : defender.hp,
-    'the evaded path does not depend on or synthesize maxHP');
+  assert.equal(result.damage.target.dealt, 0,
+    'an evaded Final Wish must not apply primary damage');
   assert.equal(Object.hasOwn(defender, 'maxHP'), false,
     'evasion must return before requiring an own maxHP field');
 }
