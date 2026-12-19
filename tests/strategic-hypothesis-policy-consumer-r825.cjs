@@ -3685,6 +3685,31 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       'deterministic_minimax_with_caller_scheduler');
     assert.equal(scheduledDecision.rankedActions[0].search.nodes, 1,
       'the scheduled continuation resolves once under its canonical transition');
+
+    const freeProcResolverBalances = [];
+    const freeProcDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          freeProcResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[2]
+    });
+    assert.deepEqual(freeProcResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost
+    ],
+    'a root-only free-proc alternative must not waive the repeated continuation action cost');
+    assert.equal(freeProcDecision.rankedActions[0].search.nodes, 1);
   }
 
   const unaffordableBaseline = structuredClone(tokenBaseline);
