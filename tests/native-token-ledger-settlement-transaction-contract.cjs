@@ -680,7 +680,7 @@ function noMutationResolver({ state }) {
       expectedField: 'decisionSourceBinding',
       expectedReason: 'current_viewer_identity_mismatch',
       expectedPolicyField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost',
-      expectedPolicyReason: 'canonical_skill_cost_mismatch'
+      expectedPolicyReason: 'source_changed_during_snapshot'
     },
     {
       mutateIdentity: false,
