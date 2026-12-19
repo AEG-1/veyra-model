@@ -7,6 +7,7 @@ const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identit
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
 const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
+const R389UltimateResource = __require('src/strategy/opponent_policy_ultimate_resource_r389.js');
 const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
 const PER_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v4';
 const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
@@ -4622,6 +4623,10 @@ module.exports = Object.freeze({
   createR391AppliedHealValuePolicyDescriptor,
   createR394ReviveResourceFractionPolicyDescriptor,
   R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
+  createR389FullMeterUltimateDischargePolicyDescriptor:
+    R389UltimateResource.createR389FullMeterUltimateDischargePolicyDescriptor,
+  R389_POLICY_VERSION: R389UltimateResource.R389_POLICY_VERSION,
+  R389_SUPPORTED_ULTIMATES: R389UltimateResource.R389_SUPPORTED_ULTIMATES,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
