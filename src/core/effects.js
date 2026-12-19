@@ -9464,6 +9464,20 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
       }
 
       const inspectTransaction = (completedWriteCount = writeCount) => {
+        // Run callback-capable cross-state validation before reading this
+        // transaction's descriptor set. The callback may re-enter the unit
+        // Proxy; the complete Party AP read set below must observe any field it
+        // republishes, including fields that appear earlier in transactionSet.
+        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+          const row = transactionSet[transactionIndex];
+          if (typeof row.customValidationAfterWrite !== 'function') continue;
+          try {
+            row.customValidationAfterWrite();
+          } catch (cause) {
+            return { write: row, reason: 'postcondition_mismatch', cause };
+          }
+        }
+
         for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
           const row = transactionSet[transactionIndex];
           let actual;
@@ -9482,13 +9496,6 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
             ? row.expectedDescriptor : row.beforeDescriptor;
           if (!samePartyArmorPenDescriptor(actual, expectedDescriptor)) {
             return { write: row, reason: 'postcondition_mismatch' };
-          }
-          if (typeof row.customValidationAfterWrite === 'function') {
-            try {
-              row.customValidationAfterWrite();
-            } catch (cause) {
-              return { write: row, reason: 'postcondition_mismatch', cause };
-            }
           }
         }
         return null;
@@ -10710,7 +10717,6 @@ function advanceOwnerTurn(unit) {
       dotOwnerPhase.descriptor, false
     );
   }
-  let ownerTurnStatusAfterPartyApDescriptors = null;
   const validateOwnerTurnStatusBefore = () =>
     assertOwnerTurnStatusDescriptorEntries(unit, ownerTurnStatusBeforeDescriptors);
   const validateOwnerTurnStatusAfter = () =>
@@ -10733,7 +10739,6 @@ function advanceOwnerTurn(unit) {
   };
 
   let partyArmorPenTurnAfter = null;
-  let partyArmorPenTurnCommitted = false;
   let recipientTimedEffectCommit = null;
   let ownerTurnShieldCommit = null;
   try {
@@ -10778,24 +10783,6 @@ function advanceOwnerTurn(unit) {
     // that no earlier status was silently changed by that callback.
     validateOwnerTurnStatusAfter();
     validateOwnerTurnStatusAfter();
-    // Create a second expected set for the later Party AP commit. Its Oath
-    // cooldown and Miracle Thread source fields remain at the just-captured
-    // values through shield/timer commits, then advance atomically with Party AP.
-    ownerTurnStatusAfterPartyApDescriptors = [];
-    for (let index = 0; index < ownerTurnStatusAfterDescriptors.length; index += 1) {
-      effectsAppendArrayValue(ownerTurnStatusAfterPartyApDescriptors, [
-        ownerTurnStatusAfterDescriptors[index][0],
-        ownerTurnStatusAfterDescriptors[index][1]
-      ]);
-    }
-    setOwnerTurnStatusDescriptorValue(
-      ownerTurnStatusAfterPartyApDescriptors, 'oathShieldCooldown',
-      oathShieldCooldownState.descriptor, oathShieldCooldownAfter
-    );
-    setOwnerTurnStatusDescriptorValue(
-      ownerTurnStatusAfterPartyApDescriptors, 'miracleThreadHealCut',
-      miracleThreadHealCutState.descriptor, miracleThreadHealCutAfter
-    );
     ownerTurnShieldCommit = commitOwnerTurnShieldTransition(ownerTurnShieldPlan);
     ownerTurnShieldExpectedPhase = 'after';
     validateOwnerTurnShieldAndStatusAfter();
@@ -10810,7 +10797,6 @@ function advanceOwnerTurn(unit) {
       );
     }
     partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
-    partyArmorPenTurnCommitted = true;
     // preparePartyArmorPenOwnerTurnPlan.commit() already performs its complete
     // transaction-set postcondition sweeps and invokes the shield/status
     // validator after each callback-capable write. Do not issue another
@@ -10824,9 +10810,7 @@ function advanceOwnerTurn(unit) {
         unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
         dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
         ownerTurnCommitError,
-        partyArmorPenTurnCommitted
-          ? ownerTurnStatusAfterPartyApDescriptors
-          : ownerTurnStatusAfterDescriptors
+        ownerTurnStatusAfterDescriptors
       );
     } catch (rollbackError) {
       statusRollbackError = rollbackError;
