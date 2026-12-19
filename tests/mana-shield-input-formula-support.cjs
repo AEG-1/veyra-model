@@ -635,6 +635,24 @@ function freshManaResidualExpiryOwner(id) {
   assert.equal(api.effects.inspectShieldLedger(actor).genericRemaining, 31);
 }
 
+// With the default unresolved residual policy, a Native Stun skip must
+// reject before owner-start DoT damage, phase marking or Stun consumption.
+// Otherwise prepareActorTurn() would partially mutate the actor and only then
+// fail inside its immediate advanceOwnerTurn() call.
+{
+  const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-unresolved');
+  api.effects.addPoison(actor, 1);
+  actor.stunTurns = 1;
+  const before = structuredClone(actor);
+  const lifecycle = createNativeTurnLifecycle();
+  assert.throws(() => lifecycle.prepareActorTurn([actor], actor.id), error =>
+    error.code === 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'
+      && error.manaShieldRemaining === 31,
+  'Native must preflight the unresolved positive Mana residual before entering an immediate Stun finalization');
+  assert.deepEqual(actor, before,
+    'rejected Stun skip must not tick Poison against the Mana shield, set the owner-start marker, or consume Stun');
+}
+
 // The Native Stun-skip path finalizes the owner turn inside prepareActorTurn.
 // Exercise discard semantics there, not only through the ordinary public
 // finalizeActorTurn() callback.
