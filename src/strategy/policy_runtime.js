@@ -169,6 +169,7 @@ function runtimeUniqueStrings(values) {
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const StrategicObservation = __require("src/strategy/strategic_observation.js");
+const ActionValueLearning = __require("training/pipeline/engine_selfplay_learning.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -1767,6 +1768,71 @@ function incompleteEngineStateDecision(input, error) {
   };
 }
 
+const OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA =
+  'veyra.owner_private_action_value_research_model.r244.v1';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID =
+  'veyra.owner_private_action_value_features.r244';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION = 'r244-owner-private-v1';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256 =
+  ActionValueLearning.digest({
+    schema: 'veyra.owner_private_action_value_provider_config.r244.v1',
+    featureSchema: OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    featureNames: OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    publicModelSha256: MODEL_SHA256,
+    actorProfileSchema: 'veyra.actor_observation.r244.v1',
+    selectorInputSchema: 'r266_actor_observable_selector_input_v1'
+  });
+
+function sameFeatureNameSchema(actual, expected) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  const observed = actual.slice().sort();
+  const required = expected.slice().sort();
+  for (let index = 0; index < required.length; index += 1) {
+    if (observed[index] !== required[index]) return false;
+  }
+  return true;
+}
+
+function validateOwnerPrivateActionValueResearchModel(artifact) {
+  if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)
+      || artifact.schema !== OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA
+      || artifact.featureSchema !== OWNER_PRIVATE_ACTION_FEATURE_SCHEMA
+      || !sameFeatureNameSchema(artifact.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)
+      || !sameFeatureNameSchema(artifact.model?.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)) {
+    const error = new TypeError('owner-private action-value research artifact does not match the exact versioned feature schema');
+    error.code = 'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH';
+    throw error;
+  }
+  const binding = artifact.providerBinding;
+  if (!binding || binding.id !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID
+      || binding.configSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256
+      || !/^[a-f0-9]{64}$/i.test(binding.implementationSha256 || '')) {
+    const error = new TypeError('owner-private action-value research artifact provider identity is invalid');
+    error.code = 'OWNER_PRIVATE_ACTION_MODEL_PROVIDER_MISMATCH';
+    throw error;
+  }
+  ActionValueLearning.validateActionValueModel(artifact.model);
+  return artifact.model;
+}
+
+function createOwnerPrivateActionValueResearchChooser(artifact) {
+  const actionValueModel = validateOwnerPrivateActionValueResearchModel(artifact);
+  return function chooseOwnerPrivateResearchMove(input = {}) {
+    const request = captureActorFeatureKnownnessRequest(input);
+    try {
+      return strategicPolicy.chooseStrategicMove({
+        ...request,
+        actionValueModel,
+        actionFeatureProvider: ({ observation, candidate } = {}) =>
+          buildOwnerPrivateActionValueFeatures(observation, candidate)
+      });
+    } catch (error) {
+      if (!isIncompleteEngineStateError(error)) throw error;
+      return incompleteEngineStateDecision(request, error);
+    }
+  };
+}
+
 function isIncompleteEngineStateError(error) {
   return error?.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
     || error?.code === 'STRATEGY_MECHANIC_STATE_INVALID'
@@ -1880,6 +1946,12 @@ module.exports = Object.freeze({
   OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
   OWNER_PRIVATE_ACTION_FEATURE_NAMES,
   OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+  OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+  validateOwnerPrivateActionValueResearchModel,
+  createOwnerPrivateActionValueResearchChooser,
   assertActorFeatureKnownness,
   chooseStrategicMove,
   chooseMechanicsMove,
