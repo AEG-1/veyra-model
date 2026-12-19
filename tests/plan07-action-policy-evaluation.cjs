@@ -3803,17 +3803,22 @@ try {
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v2');
-  const directR244Observation = makeSourceBoundR244TrainingObservation(200);
-  const directR244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    directR244Observation, r244AttackCandidate
+  const boundObservation = makeSourceBoundR244TrainingObservation(200);
+  const boundActorRow = boundObservation.units.find(row =>
+    row.ref === boundObservation.perspective.actorRef);
+  assert.equal(boundActorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  const boundFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    boundObservation, r244AttackCandidate
   );
-  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceR244, 1);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceEngineState, 0);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
-  assert.equal(directR244Features.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
+  assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
+  assert.equal(boundFeatures.actorPrivateR244_maxHpScaleKnown, 1);
+  assert.equal(boundFeatures.actorPrivateR244_maxHpScaleMissing, 0);
 
   const r244UnknownObservation = makeR244Observation({
     attackCore: { state: 'null' },
