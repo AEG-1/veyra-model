@@ -181,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v3';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v4';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -241,6 +241,37 @@ for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES.le
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
     'actorPrivateR420_available' + OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES[suffixIndex]
   );
+}
+const OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES = Object.freeze([
+  'Bound', 'Unavailable', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R244_EFFECT_NUMERIC_SUFFIXES = Object.freeze([
+  'Value', 'Known', 'Zero', 'Missing', 'Null', 'Malformed',
+  'Accessor', 'Inherited', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R244_EFFECT_BOOLEAN_SUFFIXES = Object.freeze([
+  'True', 'False', 'Known', 'Missing', 'Null', 'Malformed',
+  'Accessor', 'Inherited', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R244_EFFECT_SOURCE_SUFFIXES = Object.freeze([
+  'Taunt', 'RampageHowl', 'Observed', 'Null', 'Missing',
+  'Malformed', 'Accessor', 'Inherited', 'Uninspectable'
+]);
+for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES.length; suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR244_effectStateBinding' + OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES[suffixIndex]
+  );
+}
+for (let index = 0; index < StrategicObservation.R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS.length; index += 1) {
+  const spec = StrategicObservation.R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS[index];
+  const suffixes = spec.valueKind === 'boolean' ? OWNER_PRIVATE_R244_EFFECT_BOOLEAN_SUFFIXES
+    : spec.valueKind === 'taunt_source' ? OWNER_PRIVATE_R244_EFFECT_SOURCE_SUFFIXES
+      : OWNER_PRIVATE_R244_EFFECT_NUMERIC_SUFFIXES;
+  for (let suffixIndex = 0; suffixIndex < suffixes.length; suffixIndex += 1) {
+    OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+      'actorPrivateR244_' + spec.engineField + suffixes[suffixIndex]
+    );
+  }
 }
 Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
@@ -716,6 +747,69 @@ function policySetR420ReadinessFeatures(features, readiness) {
   features[availablePrefix + 'Uninspectable'] = available.category === 'uninspectable' ? 1 : 0;
 }
 
+function policySetR244OwnerPrivateEffectStateFeatures(features, effectState) {
+  const bindingStatus = effectState && typeof effectState.bindingStatus === 'string'
+    ? effectState.bindingStatus : 'unavailable';
+  features.actorPrivateR244_effectStateBindingBound = bindingStatus === 'bound' ? 1 : 0;
+  features.actorPrivateR244_effectStateBindingUnavailable = bindingStatus === 'unavailable' ? 1 : 0;
+  features.actorPrivateR244_effectStateBindingUninspectable = bindingStatus === 'uninspectable' ? 1 : 0;
+  const fieldsRead = effectState && effectState.fields
+    ? policyReadOwnDataField(effectState, 'fields')
+    : { status: 'missing', value: undefined };
+  for (let index = 0; index < StrategicObservation.R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS.length; index += 1) {
+    const spec = StrategicObservation.R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS[index];
+    const fieldRead = fieldsRead.status === 'data'
+      ? policyReadOwnDataField(fieldsRead.value, spec.engineField)
+      : { status: 'missing', value: undefined };
+    const categoryRead = fieldRead.status === 'data'
+      ? policyReadOwnDataField(fieldRead.value, 'category')
+      : { status: 'missing', value: undefined };
+    const valueRead = fieldRead.status === 'data'
+      ? policyReadOwnDataField(fieldRead.value, 'value')
+      : { status: 'missing', value: undefined };
+    const category = categoryRead.status === 'data' && typeof categoryRead.value === 'string'
+      ? categoryRead.value : 'uninspectable';
+    const prefix = 'actorPrivateR244_' + spec.engineField;
+    if (spec.valueKind === 'nonnegative_integer' || spec.valueKind === 'nonnegative_number') {
+      const known = category === 'known' && valueRead.status === 'data'
+        && typeof valueRead.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(valueRead.value) && valueRead.value >= 0;
+      features[prefix + 'Value'] = known ? valueRead.value : 0;
+      features[prefix + 'Known'] = known ? 1 : 0;
+      features[prefix + 'Zero'] = known && valueRead.value === 0 ? 1 : 0;
+      features[prefix + 'Missing'] = category === 'missing' ? 1 : 0;
+      features[prefix + 'Null'] = category === 'null' ? 1 : 0;
+      features[prefix + 'Malformed'] = category === 'malformed' ? 1 : 0;
+      features[prefix + 'Accessor'] = category === 'accessor' ? 1 : 0;
+      features[prefix + 'Inherited'] = category === 'inherited' ? 1 : 0;
+      features[prefix + 'Uninspectable'] = !known
+        && !['missing', 'null', 'malformed', 'accessor', 'inherited'].includes(category) ? 1 : 0;
+    } else if (spec.valueKind === 'boolean') {
+      features[prefix + 'True'] = category === 'true' ? 1 : 0;
+      features[prefix + 'False'] = category === 'false' ? 1 : 0;
+      features[prefix + 'Known'] = category === 'true' || category === 'false' ? 1 : 0;
+      features[prefix + 'Missing'] = category === 'missing' ? 1 : 0;
+      features[prefix + 'Null'] = category === 'null' ? 1 : 0;
+      features[prefix + 'Malformed'] = category === 'malformed' ? 1 : 0;
+      features[prefix + 'Accessor'] = category === 'accessor' ? 1 : 0;
+      features[prefix + 'Inherited'] = category === 'inherited' ? 1 : 0;
+      features[prefix + 'Uninspectable'] = !['true', 'false', 'missing', 'null', 'malformed', 'accessor', 'inherited']
+        .includes(category) ? 1 : 0;
+    } else {
+      features[prefix + 'Taunt'] = category === 'taunt' ? 1 : 0;
+      features[prefix + 'RampageHowl'] = category === 'rampage_howl' ? 1 : 0;
+      features[prefix + 'Observed'] = category === 'observed' ? 1 : 0;
+      features[prefix + 'Null'] = category === 'null' ? 1 : 0;
+      features[prefix + 'Missing'] = category === 'missing' ? 1 : 0;
+      features[prefix + 'Malformed'] = category === 'malformed' ? 1 : 0;
+      features[prefix + 'Accessor'] = category === 'accessor' ? 1 : 0;
+      features[prefix + 'Inherited'] = category === 'inherited' ? 1 : 0;
+      features[prefix + 'Uninspectable'] = !['taunt', 'rampage_howl', 'observed',
+        'null', 'missing', 'malformed', 'accessor', 'inherited'].includes(category) ? 1 : 0;
+    }
+  }
+}
+
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   // The private provider may encode unknown Engine maxHP as explicit scale
   // knownness. The public R455 builder below remains strict.
@@ -944,6 +1038,8 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     available: { category: 'uninspectable', value: 0 }
   };
   policySetR420ReadinessFeatures(features, resolvedReadiness);
+  const effectState = StrategicObservation.readCurrentViewerPrivateEffectState(observation);
+  policySetR244OwnerPrivateEffectStateFeatures(features, effectState);
   return features;
 }
 function policyDefineDataField(record, field, value, enumerable = true) {
