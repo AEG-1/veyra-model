@@ -440,7 +440,7 @@ assert.match(nominalBaseHealDescription.healValueUnknowns,
   });
   assert.equal(nominalBaseHealPolicy.createPolicy().selectAction(nominalBaseHealProbe),
     'candidate:1',
-    'R390 must rank by actual capped Heal recovery, not by HP fraction or raw missing HP');
+    'R390 must rank by capped nominal base-heal estimate, not by HP fraction or raw missing HP');
 }
 
 // R390 estimates only a nominal base Heal amount. When the actor-observable
@@ -451,6 +451,14 @@ assert.match(nominalBaseHealDescription.healValueUnknowns,
   const input = makeHealTargetSelectionInput();
   input.observation.units[1].public.poisonTurns = 1;
   input.observation.units[1].public.poisoned = true;
+  const targetPublic = input.observation.units[1].public;
+  let propertyGets = 0;
+  input.observation.units[1].public = new Proxy(targetPublic, {
+    get(target, key, receiver) {
+      propertyGets += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
   const policy = nominalBaseHealPolicy.createPolicy();
   const stateBefore = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
@@ -458,6 +466,8 @@ assert.match(nominalBaseHealDescription.healValueUnknowns,
       && error.targetRef === 'self:2'
       && error.unmodeledRecipientModifiers.includes('poison_reduction'),
   'known Poison must trigger a typed fallback instead of an unsupported applied-heal ranking');
+  assert.equal(propertyGets, 0,
+    'the known Poison fallback must inspect own data descriptors without invoking getters');
   assert.deepEqual(policy.snapshotState(), stateBefore,
     'known unmodeled recipient reductions must not advance or mutate R390 policy state');
 }
