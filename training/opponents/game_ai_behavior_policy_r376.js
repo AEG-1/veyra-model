@@ -1877,115 +1877,149 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
   return candidates.find(candidate => candidate.index === winnerIndex).candidate;
 }
 
+// Heal and Revive target selection share a descriptor-verified read set.
+// All reflection and descriptor comparisons here use module-captured R391
+// intrinsics. A caller-owned Proxy trap must not be able to replace the global
+// reflection functions used by a later capture or confirmation pass.
 function snapshotSupportRecipientPrototypeReadSet(publicSource, fields) {
+  if (!r391InputIntrinsicsIntact()) return null;
   const chain = [];
-  const seen = new Set();
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(publicSource);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(publicSource);
   } catch (_reflectionError) {
     return null;
   }
+  if (!r391InputIntrinsicsIntact()) return null;
   while (prototype !== null) {
-    if (chain.length >= 64 || seen.has(prototype)) return null;
-    seen.add(prototype);
-    const fieldDescriptors = Object.create(null);
-    for (const field of fields) {
+    if (chain.length >= 64) return null;
+    for (let index = 0; index < chain.length; index += 1) {
+      if (chain[index].prototype === prototype) return null;
+    }
+    const fieldDescriptors = R391_INPUT_INTRINSICS.objectCreate(null);
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       try {
-        fieldDescriptors[field] = Object.getOwnPropertyDescriptor(prototype, field) ?? null;
+        fieldDescriptors[field] =
+          R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field) ?? null;
       } catch (_reflectionError) {
         return null;
       }
+      if (!r391InputIntrinsicsIntact()) return null;
     }
-    chain.push({ prototype, fieldDescriptors });
+    chain[chain.length] = { prototype, fieldDescriptors };
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(prototype);
     } catch (_reflectionError) {
       return null;
     }
+    if (!r391InputIntrinsicsIntact()) return null;
   }
   return chain;
 }
 function sameSupportRecipientPrototypeReadSet(publicSource, captured, fields) {
+  if (!r391InputIntrinsicsIntact()) return false;
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(publicSource);
+    prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(publicSource);
   } catch (_reflectionError) {
     return false;
   }
+  if (!r391InputIntrinsicsIntact()) return false;
   for (let index = 0; index < captured.length; index += 1) {
     const entry = captured[index];
     if (prototype !== entry.prototype) return false;
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let current;
       try {
-        current = Object.getOwnPropertyDescriptor(prototype, field);
+        current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field);
       } catch (_reflectionError) {
         return false;
       }
-      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
+      if (!r391InputIntrinsicsIntact()
+          || !sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
     }
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = R391_INPUT_INTRINSICS.objectGetPrototypeOf(prototype);
     } catch (_reflectionError) {
       return false;
     }
+    if (!r391InputIntrinsicsIntact()) return false;
   }
   return prototype === null;
 }
 function snapshotSupportRecipientPublicState(unit, readSet, extraFields = []) {
+  if (!r391InputIntrinsicsIntact()) return null;
   let wrapperDescriptor;
   try {
-    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    wrapperDescriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(unit, 'public');
   } catch (_reflectionError) {
     return null;
   }
-  if (!wrapperDescriptor
-      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')) {
-    return null;
-  }
+  if (!r391InputIntrinsicsIntact()
+      || !wrapperDescriptor || !r391HasOwn(wrapperDescriptor, 'value')) return null;
 
   const publicSource = wrapperDescriptor.value;
   let isArray;
   try {
-    isArray = Array.isArray(publicSource);
+    isArray = R391_INPUT_INTRINSICS.arrayIsArray(publicSource);
   } catch (_reflectionError) {
     return null;
   }
-  if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
+  if (!r391InputIntrinsicsIntact()
+      || publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
   const fields = [
     'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
   ];
-  for (const field of extraFields) {
-    if (typeof field === 'string' && !fields.includes(field)) fields.push(field);
+  if (R391_INPUT_INTRINSICS.arrayIsArray(extraFields)) {
+    for (let index = 0; index < extraFields.length; index += 1) {
+      const field = extraFields[index];
+      if (typeof field !== 'string') continue;
+      let alreadyIncluded = false;
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+        if (fields[fieldIndex] === field) {
+          alreadyIncluded = true;
+          break;
+        }
+      }
+      if (!alreadyIncluded) fields[fields.length] = field;
+    }
   }
   const prototypeReadSet = snapshotSupportRecipientPrototypeReadSet(publicSource, fields);
-  if (prototypeReadSet === null) return null;
-  const snapshot = Object.create(null);
-  const fieldDescriptors = Object.create(null);
+  if (prototypeReadSet === null || !r391InputIntrinsicsIntact()) return null;
+  const snapshot = R391_INPUT_INTRINSICS.objectCreate(null);
+  const fieldDescriptors = R391_INPUT_INTRINSICS.objectCreate(null);
   const fieldReadFailures = [];
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor = null;
     let readFailed = false;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
+      descriptor = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
       readFailed = true;
     }
-    if (readFailed) fieldReadFailures.push(field);
+    if (!r391InputIntrinsicsIntact()) return null;
+    if (readFailed) fieldReadFailures[fieldReadFailures.length] = field;
     fieldDescriptors[field] = descriptor;
-    // An own field shadows its prototypes. When it is absent, however, an
-    // inherited status value is not an absent source observation and must not
-    // silently become R391's documented zero Miracle Thread assumption.
-    if (!descriptor && prototypeReadSet.some(entry => entry.fieldDescriptors[field] !== null)) {
-      fieldReadFailures.push(field);
+    // An own field shadows its prototypes. When absent, an inherited status
+    // value is not an absent source observation.
+    if (!descriptor) {
+      for (let prototypeIndex = 0; prototypeIndex < prototypeReadSet.length; prototypeIndex += 1) {
+        if (prototypeReadSet[prototypeIndex].fieldDescriptors[field] !== null) {
+          fieldReadFailures[fieldReadFailures.length] = field;
+          break;
+        }
+      }
     }
     if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+        || !r391HasOwn(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
   }
-  readSet.push({
+  if (!r391InputIntrinsicsIntact()) return null;
+  readSet[readSet.length] = {
     unit,
     wrapperDescriptor,
     publicSource,
@@ -1993,58 +2027,65 @@ function snapshotSupportRecipientPublicState(unit, readSet, extraFields = []) {
     fieldReadFailures,
     prototypeReadSet,
     fields
-  });
+  };
   return snapshot;
 }
 function sameSupportRecipientOwnDescriptor(current, captured) {
   if (captured === null) return current === undefined;
   if (!current || current.enumerable !== captured.enumerable
       || current.configurable !== captured.configurable) return false;
-  const currentHasValue = Object.prototype.hasOwnProperty.call(current, 'value');
-  const capturedHasValue = Object.prototype.hasOwnProperty.call(captured, 'value');
+  const currentHasValue = r391HasOwn(current, 'value');
+  const capturedHasValue = r391HasOwn(captured, 'value');
   if (currentHasValue !== capturedHasValue) return false;
   if (currentHasValue) {
     return current.writable === captured.writable
-      && Object.is(current.value, captured.value);
+      && R391_INPUT_INTRINSICS.objectIs(current.value, captured.value);
   }
-  return Object.is(current.get, captured.get) && Object.is(current.set, captured.set);
+  return R391_INPUT_INTRINSICS.objectIs(current.get, captured.get)
+    && R391_INPUT_INTRINSICS.objectIs(current.set, captured.set);
 }
 function confirmSupportRecipientPublicStateReadSet(readSet) {
+  if (!r391InputIntrinsicsIntact()) return false;
   const confirmEntry = entry => {
-    const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
-    if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+    let currentWrapper;
+    try {
+      currentWrapper = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(entry.unit, 'public');
+    } catch (_reflectionError) {
       return false;
     }
+    if (!r391InputIntrinsicsIntact()
+        || !sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) return false;
     const fields = entry.fields || [
       'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
     ];
     if (!sameSupportRecipientPrototypeReadSet(
       entry.publicSource, entry.prototypeReadSet, fields
     )) return false;
-    for (const field of fields) {
-      const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
-      if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
+      let current;
+      try {
+        current = R391_INPUT_INTRINSICS.objectGetOwnPropertyDescriptor(entry.publicSource, field);
+      } catch (_reflectionError) {
         return false;
       }
+      if (!r391InputIntrinsicsIntact()
+          || !sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) return false;
     }
     return true;
   };
   try {
-    // First walk in reverse capture order: a later recipient's trap that
-    // mutates an earlier row is observed when that earlier row is confirmed.
+    // Both directions catch cross-recipient mutation while traps run.
     for (let index = readSet.length - 1; index >= 0; index -= 1) {
       if (!confirmEntry(readSet[index])) return false;
     }
-    // Then walk forward: an earlier row's trap during the reverse pass may
-    // mutate a later row that was already checked. The second direction
-    // confirms those later rows after the reverse-pass callbacks have run.
     for (let index = 0; index < readSet.length; index += 1) {
       if (!confirmEntry(readSet[index])) return false;
     }
   } catch (_reflectionError) {
     return false;
   }
-  return true;
+  return r391InputIntrinsicsIntact();
 }
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
