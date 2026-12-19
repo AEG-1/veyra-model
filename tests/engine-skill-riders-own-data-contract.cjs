@@ -899,6 +899,57 @@ for (const [field, value] of [
     'resource identity conflicts reject before Runic formula mutations');
 }
 
+// A Magic Knight's full-meter Runic check must bind identity to the numeric
+// meter from the original actor, not the already-copied attacker probe.
+{
+  const attacker = fighter({
+    id: 'runic-original-actor-resource-readset-race',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  const defender = fighter({
+    id: 'runic-original-actor-resource-readset-race-target',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  let resourceDescriptorReads = 0;
+  let changedIdentity = false;
+  const proxiedAttacker = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resource') {
+        resourceDescriptorReads += 1;
+        if (resourceDescriptorReads === 2) {
+          changedIdentity = true;
+          const nameDescriptor = Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName');
+          Reflect.defineProperty(target, 'advancedResourceName', { ...nameDescriptor, value: 'Rage' });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const result = api.engine.resolveAttack({
+    attacker: proxiedAttacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-original-actor-resource-readset-race',
+    rng: new api.triggers.RandomStream(55817),
+    combatants: [proxiedAttacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  assert.equal(changedIdentity, true,
+    'the original-actor resource descriptor callback must change identity during Runic qualification');
+  assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
+    'a mixed Runic Energy/Rage snapshot must not grant the Runic Momentum shield');
+  assert.equal(attacker.runicMomentumLayer, null,
+    'a resource identity race cannot create a Runic shield layer');
+  attacker.advancedResourceName = 'Runic Energy';
+}
+
 // Direct Runic and Runebound actions must establish the descriptor-safe ledger
 // boundary before legacy residual checks inspect typed shield sources. The
 // Runic case also uses a resource transition, whose preview must not spread the
