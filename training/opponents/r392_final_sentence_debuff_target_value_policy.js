@@ -114,6 +114,8 @@ const R392_ACTOR_CLASS = 'Inquisitor';
 const R392_OPTION_KEYS = [
   'id', 'version', 'seed', 'profiles', 'defaultProfile', 'configuration'
 ];
+// PvP supports at most five opposing roster slots. Fail closed beyond that.
+const R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS = 5;
 const R392_SNAPSHOT_FAILURE = {};
 
 function r392HasOwn(value, key) {
@@ -475,6 +477,7 @@ function r392CollectPreferredHandles(input, selectedHandle, rider) {
     });
 
     if (r392FindTargetRow(targetRows, candidate.target) === null) {
+      if (targetRows.length >= R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS) return null;
       let target = null;
       for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
         if (units[unitIndex].ref === candidate.target) {
@@ -615,6 +618,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
         'conditional_simulator_policy_hypothesis_only_not_observed_opponent_targeting_or_server_target_legality;Inquisitor_only',
       finalSentenceDebuffCountSource:
         'same_response_current_target_public_debuffCount_enumerable_own_data_only',
+      finalSentenceMaximumUnknownCondemnRecipients: R392_MAX_UNKNOWN_CONDEMN_RECIPIENTS,
       finalSentenceOwnCondemnHandling:
         'targetMarks_and_applier_identity_are_not_in_the_current_public_projection;enumerate_no_applicable_mark_or_one_Condemn_mark_on_one_candidate_recipient_without_probabilities;override_only_for_a_unique_winner_in_every_state',
       finalSentenceDebuffUnknownHandling:

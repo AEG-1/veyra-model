@@ -170,6 +170,27 @@ assert.equal(SkillRules.getSkill('Final Sentence').riders.maxDebuffStacks, 3);
     'a possible own Condemn mark on a target above maxDebuffStacks must subtract after the Engine cap and preserve a tie');
 }
 
+// R392's unknown Condemn enumeration is bounded by the five opposing PvP
+// roster slots. A wider synthetic candidate set is outside the supported
+// target domain and must preserve the upstream R376 decision.
+{
+  const input = makeSelectorInput({
+    targetRows: [
+      { hp: 50, debuffCount: 0 },
+      { hp: 10000, debuffCount: 3 },
+      { hp: 11000, debuffCount: 2 },
+      { hp: 12000, debuffCount: 1 },
+      { hp: 13000, debuffCount: 0 },
+      { hp: 14000, debuffCount: 3 }
+    ]
+  });
+  const baseline = makeR376Control().selectAction(input);
+  const policy = makeR392Policy().createPolicy();
+  assert.equal(policy.describe().finalSentenceMaximumUnknownCondemnRecipients, 5);
+  assert.equal(policy.selectAction(input), baseline,
+    'more than five structural opponent recipients must fail closed to the upstream R376 choice');
+}
+
 // Candidate variants for one structural recipient remain correlated with the
 // same single Inquisitor-owned Condemn mark alternative.
 {
