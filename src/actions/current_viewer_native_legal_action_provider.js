@@ -139,7 +139,10 @@ function createCurrentViewerNativeLegalActionProvider(options = {}) {
     runtimeSkillInventoryProviderConfigHash: CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256,
     requireRuntimeSkillInventory: true,
     requireDecisionBindingEcho: true,
-    unresolvedAvailabilityPolicy: 'exclude_skill'
+    unresolvedAvailabilityPolicy: 'exclude_skill',
+    // Preserve complete non-token candidate validation for bounded simulator
+    // hypotheses, but keep these candidates outside the ordinary legal array.
+    collectHypothesisOnlyTokenCandidates: true
   });
 }
 
