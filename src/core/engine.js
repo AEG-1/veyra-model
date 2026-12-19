@@ -1354,6 +1354,8 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
 
   const sanitizedRoster = isRoster
     ? new ENGINE_ARRAY_CONSTRUCTOR(rosterLength) : null;
+  const sourceRosterSlots = isRoster
+    ? new ENGINE_ARRAY_CONSTRUCTOR(rosterLength) : null;
   let sanitizedSingle = null;
   for (let index = 0; index < rosterLength; index += 1) {
     let participant = value;
@@ -1370,13 +1372,26 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
       }
       assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
       if (!slot
-          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])
-          || !slot.value || typeof slot.value !== 'object'
-          || ENGINE_ARRAY_IS_ARRAY(slot.value)) {
+          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
         attackCombatantSnapshotFailure(
           'combatant[' + index + ']', 'own_data_element_required', unitId
         );
       }
+      let participantIsArray;
+      try { participantIsArray = ENGINE_ARRAY_IS_ARRAY(slot.value); }
+      catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'reflection_failure', unitId
+        );
+      }
+      if (!slot.value || typeof slot.value !== 'object' || participantIsArray) {
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_data_element_required', unitId
+        );
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(sourceRosterSlots, ENGINE_STRING_CONSTRUCTOR(index), {
+        value: slot, enumerable: true, writable: false, configurable: false
+      });
       participant = slot.value;
     }
 
@@ -1473,12 +1488,18 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
         );
       }
       assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
-      const sanitized = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
-        sanitizedRoster, ENGINE_STRING_CONSTRUCTOR(index)
+      const originalSlotRecord = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceRosterSlots, ENGINE_STRING_CONSTRUCTOR(index)
       );
+      const originalSlot = originalSlotRecord && ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_HAS_OWN_PROPERTY, originalSlotRecord, ['value']
+      ) ? originalSlotRecord.value : null;
       if (!current || !ENGINE_REFLECT_APPLY(
         ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value']
-      ) || !sanitized || current.value !== value[index]) {
+      ) || !originalSlot || current.value !== originalSlot.value
+        || current.enumerable !== originalSlot.enumerable
+        || current.configurable !== originalSlot.configurable
+        || current.writable !== originalSlot.writable) {
         attackCombatantSnapshotFailure(
           'combatant[' + index + ']', 'source_changed', unitId
         );
