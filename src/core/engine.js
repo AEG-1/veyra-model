@@ -2198,6 +2198,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   const allCombatants = [...new Set([...combatantInputs, attackerRead, defender])];
+  // Capture each participant's target-mark rows once before formula evaluation
+  // or owner-action cleanup. Caller-supplied roster peers are no less
+  // untrusted than the acting attacker/defender.
+  const targetMarksByUnit = new Map();
+  for (const unit of allCombatants) {
+    const snapshot = unit === defender ? defenderModifierRead
+      : (unit === attacker || unit === attackerRead) ? attackerModifierRead
+        : snapshotAttackCombatantFields(unit, ['targetMarks']);
+    targetMarksByUnit.set(unit, snapshot.targetMarks);
+  }
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;
@@ -2694,7 +2704,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.baseDamageMultiplier) skillRiderMultiplier *= riders.baseDamageMultiplier;
   if (riders.perDebuffMultiplier) {
     let countedDebuffs = Math.min(riders.maxDebuffStacks || 3, debuffCount);
-    const ownCondemn = (defenderModifierRead.targetMarks || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
+    const ownCondemn = (targetMarksByUnit.get(defender) || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
     if (resolveCombatClass(attackerRead) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
     skillRiderMultiplier *= 1 + riders.perDebuffMultiplier * countedDebuffs;
   }
@@ -2721,7 +2731,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     outgoingSkillMultiplier *= 2 - hpBeforeCost / attackerRead.maxHP;
   }
 
-  const currentMarks = (defenderModifierRead.targetMarks || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
+  const currentMarks = (targetMarksByUnit.get(defender) || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
   const markMultiplier = currentMarks.reduce((v, m) => v * (m.multiplier || 1), 1);
 
   const damage = deterministicDamage({
@@ -3842,13 +3852,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
   for (const u of allCombatants) {
-    // Attacker and defender marks were already detached in the pre-action
-    // modifier snapshots. Reuse those exact rows for both formula evaluation
-    // and owner-action cleanup; do not dispatch through the caller's live
-    // targetMarks Proxy after snapshot validation.
-    const targetMarkRows = u === defender ? defenderModifierRead.targetMarks
-      : (u === attackerRead || u === attacker)
-        ? attackerModifierRead.targetMarks : u.targetMarks;
+    const targetMarkRows = targetMarksByUnit.get(u);
     if (Array.isArray(targetMarkRows)) {
       u.targetMarks = targetMarkRows.filter(m => m.applierId !== attackerRead.id);
     }
