@@ -297,7 +297,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
   Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
  ];
- const tickCombatants=[firstTarget,secondTarget];
+ const tickCombatants=[owner,firstTarget,secondTarget];
  const prepared=api.effects.preflightBlackSkyRainTick(owner,tickCombatants);
  assert.ok(prepared,'the complete two-target damage plan must preflight before writes');
  let tickFailure=null;
@@ -400,7 +400,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.throws(()=>{row.slotDescriptor.value={};},TypeError);
  assert.throws(()=>{row.descriptors.damage.value=999;},TypeError);
  assert.throws(()=>{row.values.damage=999;},TypeError);
- const combatants=[target];
+ const combatants=[owner,target];
  const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants,snapshot);
  const events=api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
  assert.equal(events.length,1);
