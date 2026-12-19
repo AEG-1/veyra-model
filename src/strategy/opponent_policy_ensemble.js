@@ -366,6 +366,67 @@ function buildPerWorldCandidateUnion(normalizedWorlds, perWorldSets) {
   }
   return [...union.values()].map(row => deepFreeze(row));
 }
+function projectOpponentResponseActionTrace(trace, rootSide) {
+  const events = Array.isArray(trace?.events) ? trace.events : [];
+  const actions = [];
+  let unclassifiedActionEventCount = 0;
+  for (let traceEventIndex = 0; traceEventIndex < events.length; traceEventIndex += 1) {
+    const event = events[traceEventIndex];
+    if (!isRecord(event)
+        || (event.type !== 'attack_action' && event.type !== 'native_action')) continue;
+    if (typeof event.actorId !== 'string' || !event.actorId.trim()
+        || typeof event.skill !== 'string' || !event.skill.trim()
+        || !Array.isArray(event.stateBeforeSnapshot)) {
+      unclassifiedActionEventCount += 1;
+      continue;
+    }
+    let actorSide = null;
+    for (let unitIndex = 0; unitIndex < event.stateBeforeSnapshot.length; unitIndex += 1) {
+      const unit = event.stateBeforeSnapshot[unitIndex];
+      if (unit && String(unit.id) === event.actorId) {
+        actorSide = unit.side;
+        break;
+      }
+    }
+    if (actorSide !== 'ally' && actorSide !== 'enemy') {
+      unclassifiedActionEventCount += 1;
+      continue;
+    }
+    if (actorSide === rootSide) continue;
+
+    const action = {
+      traceEventIndex,
+      eventType: event.type,
+      actorId: event.actorId,
+      actorSide,
+      skill: event.skill,
+      targetId: typeof event.targetId === 'string' ? event.targetId : null
+    };
+    if (typeof event.eventId === 'string') action.eventId = event.eventId;
+    if (typeof event.actionId === 'string') action.actionId = event.actionId;
+    if (Array.isArray(event.targetIds)) {
+      action.targetIds = event.targetIds.filter(targetId => typeof targetId === 'string');
+    }
+    if (typeof event.beforeStateHash === 'string' && /^[a-f0-9]{64}$/i.test(event.beforeStateHash)) {
+      action.beforeStateSha256 = event.beforeStateHash.toLowerCase();
+    }
+    if (typeof event.afterStateHash === 'string' && /^[a-f0-9]{64}$/i.test(event.afterStateHash)) {
+      action.afterStateSha256 = event.afterStateHash.toLowerCase();
+    }
+    actions.push(action);
+  }
+  return {
+    schema: 'veyra.r824.opponent_response_action_trace.v1',
+    evidenceClass: 'simulator_assumption',
+    traceEventIndexBasis: 'zero_based_position_in_R173_trace_events_array',
+    qualification: 'simulator_only_not_observed_opponent_behavior_or_authenticated_action_chronology',
+    complete: unclassifiedActionEventCount === 0,
+    unclassifiedActionEventCount,
+    responseActionCount: actions.length,
+    actions
+  };
+}
+
 function validateWorldCellCandidateRows(cell, candidateCount) {
   if (!isRecord(cell) || !Array.isArray(cell.candidateOutcomes)
       || cell.candidateOutcomes.length !== candidateCount) {
@@ -2773,6 +2834,7 @@ function deepFreeze(value) {
 }
 const CELL_RESULT_CACHE_SCHEMA = 'veyra.r824.opponent_policy_ensemble_cell_result_cache.v1';
 const CELL_RESULT_CACHE = new Map();
+const CELL_RESPONSE_ACTION_TRACE_CACHE = new WeakMap();
 let CELL_RESULT_CACHE_BYTES = 0;
 
 function removeCellResultCacheEntry(key) {
@@ -3736,6 +3798,7 @@ function runOpponentPolicyEnsemble({
       }
       candidateActionKeysByWorld.set(world.worldId, worldVerifiedCandidateKeys.slice());
       worldCells.push(cachedCell);
+      const cachedResponseActionTraces = CELL_RESPONSE_ACTION_TRACE_CACHE.get(cachedCell) || null;
       totalCandidateOutcomes += cachedCell.candidateOutcomes.length;
       for (let index = 0; index < cachedCell.candidateOutcomes.length; index += 1) {
         const outcome = cachedCell.candidateOutcomes[index];
@@ -3754,8 +3817,11 @@ function runOpponentPolicyEnsemble({
       completedCellLatenciesMs.push(durationMs);
       diagnostics.push({
         cellKey: key,
+        worldId: cachedCell.worldId,
+        opponentPolicyIdentity: clone(cachedCell.opponentPolicyIdentity),
         status: 'complete',
         candidateCount: cachedCell.candidateOutcomes.length,
+        opponentResponseActionTracesByCandidate: cachedResponseActionTraces,
         durationMs,
         cacheStatus: 'hit'
       });
@@ -3887,6 +3953,7 @@ function runOpponentPolicyEnsemble({
         throw error;
       }
       const candidateOutcomes = [];
+      const opponentResponseActionTracesByCandidate = [];
       const usedTraceIndexes = new Set();
       for (let index = 0; index < rootActions.length; index += 1) {
         const row = rowsByIndex.get(index);
@@ -3968,6 +4035,11 @@ function runOpponentPolicyEnsemble({
             'candidate:' + index, continuationResult.unavailableReason
           ]));
         }
+        opponentResponseActionTracesByCandidate.push({
+          candidateHandle: 'candidate:' + String(index),
+          sourceTrajectorySha256: traceDigests.trajectorySha256,
+          ...projectOpponentResponseActionTrace(trace, point.side)
+        });
         candidateOutcomes.push({
           candidateHandle: `candidate:${index}`,
           utility: row.terminalUtility,
@@ -4015,6 +4087,8 @@ function runOpponentPolicyEnsemble({
         horizonPlies,
         candidateOutcomes
       };
+      // Keep the diagnostic projection outside the strict R558 evaluation envelope.
+      CELL_RESPONSE_ACTION_TRACE_CACHE.set(cell, opponentResponseActionTracesByCandidate);
       validateWorldCellCandidateRows(cell, cellCandidateCount);
       let cellCacheStatus = 'disabled';
       if (enableCellResultCache) {
@@ -4037,8 +4111,11 @@ function runOpponentPolicyEnsemble({
       completedCellLatenciesMs.push(durationMs);
       diagnostics.push({
         cellKey: key,
+        worldId: cell.worldId,
+        opponentPolicyIdentity: clone(cell.opponentPolicyIdentity),
         status: 'complete',
         candidateCount: candidateOutcomes.length,
+        opponentResponseActionTracesByCandidate,
         durationMs,
         preparedRootDecisionReuse: clone(preparedRootDecisionReuse),
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})

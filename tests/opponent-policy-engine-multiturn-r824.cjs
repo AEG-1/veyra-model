@@ -609,6 +609,11 @@ assert.deepEqual(
   cachedReplay.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
   result.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
 );
+assert.deepEqual(
+  cachedReplay.diagnostics.cells.map(cell => cell.opponentResponseActionTracesByCandidate),
+  result.diagnostics.cells.map(cell => cell.opponentResponseActionTracesByCandidate),
+  'an exact cell-cache replay must preserve the trajectory-bound opponent response diagnostics'
+);
 assert.deepEqual(policySelectionCountsBeforeReplay, {
   low: lowestTargetSelections.length,
   high: highestTargetSelections.length
@@ -4393,13 +4398,57 @@ for (const captured of r382ActiveStunCaptures) {
   assert.equal(captured.comparison.traces.length,
     r382ActiveStunPreparedRoot.legalActions.length,
     'each active-stun policy must run every unchanged verified owner-root candidate');
-  for (const trace of captured.comparison.traces) {
+  const activeWorld = r382ActiveStunWorlds.find(world =>
+    world.scenario.scenarioId === captured.scenarioId);
+  assert.ok(activeWorld, 'the captured Engine trace must bind to one exact R824 state world');
+  const responseDiagnosticCell = r382ActiveStunConsumerResult.worldPolicyEvaluations
+    .flatMap(row => row.producerDiagnostics?.cells || [])
+    .find(cell => cell.worldId === activeWorld.worldId
+      && cell.opponentPolicyIdentity?.id === captured.policyId);
+  assert.ok(responseDiagnosticCell,
+    'the existing Strategic Move consumer must expose the matching R824 producer response trace');
+  assert.equal(responseDiagnosticCell.opponentResponseActionTracesByCandidate.length,
+    captured.comparison.traces.length,
+    'the response trace diagnostic must preserve every verified root candidate branch');
+  for (let candidateIndex = 0;
+    candidateIndex < captured.comparison.traces.length;
+    candidateIndex += 1) {
+    const trace = captured.comparison.traces[candidateIndex];
+    const responseTrace = responseDiagnosticCell.opponentResponseActionTracesByCandidate[candidateIndex];
+    assert.equal(responseTrace.candidateHandle, 'candidate:' + String(candidateIndex));
+    assert.equal(responseTrace.sourceTrajectorySha256, runner.hashJson(trace.events),
+      'the response diagnostic must bind the exact Engine event trace for its candidate branch');
+    assert.equal(responseTrace.schema, 'veyra.r824.opponent_response_action_trace.v1');
+    assert.equal(responseTrace.evidenceClass, 'simulator_assumption');
+    assert.equal(responseTrace.traceEventIndexBasis,
+      'zero_based_position_in_R173_trace_events_array');
+    assert.equal(responseTrace.qualification,
+      'simulator_only_not_observed_opponent_behavior_or_authenticated_action_chronology');
+    assert.equal(responseTrace.complete, true);
+    assert.equal(responseTrace.unclassifiedActionEventCount, 0);
+    assert.ok(responseTrace.actions.length > 0,
+      'each active-stun branch must expose its actual simulated opposing response action');
+    for (const responseAction of responseTrace.actions) {
+      const sourceEvent = trace.events[responseAction.traceEventIndex];
+      assert.ok(sourceEvent, 'each projected response event index must resolve inside the bound Engine trace');
+      assert.ok(sourceEvent.type === 'attack_action' || sourceEvent.type === 'native_action');
+      assert.equal(sourceEvent.actorId, responseAction.actorId);
+      assert.equal(sourceEvent.skill, responseAction.skill);
+      assert.equal(responseAction.actorSide, 'enemy',
+        'the projection must exclude controlled-side root and teammate actions');
+    }
     const firstEnemyAttack = trace.events.find(event =>
       event.actorId === 'enemy-paladin-1'
         && event.skill === opponentSkill
         && event.targetId != null);
     assert.ok(firstEnemyAttack,
       'each candidate continuation must contain the designated enemy response');
+    const projectedFirstEnemyAttack = responseTrace.actions.find(action =>
+      action.actorId === firstEnemyAttack.actorId && action.skill === firstEnemyAttack.skill);
+    assert.ok(projectedFirstEnemyAttack,
+      'the diagnostic must include the exact first opposing attack used by the Engine integration assertion');
+    assert.equal(projectedFirstEnemyAttack.traceEventIndex, trace.events.indexOf(firstEnemyAttack));
+    assert.equal(projectedFirstEnemyAttack.targetId, firstEnemyAttack.targetId);
     const stunnedTargetBefore = firstEnemyAttack.stateBeforeSnapshot.find(unit =>
       String(unit.id) === 'ally-paladin-2');
     assert.equal(stunnedTargetBefore?.stunTurns, 3,
