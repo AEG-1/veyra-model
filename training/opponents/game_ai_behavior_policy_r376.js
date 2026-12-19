@@ -1173,6 +1173,7 @@ function applySupportTargetPreference(profile, input, selected) {
   }
   const byRef = new Map();
   const publicByRef = new Map();
+  const publicReadSet = [];
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('support triage requires unique structural observation references');
@@ -1181,8 +1182,16 @@ function applySupportTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
     }
+  }
+  // A later recipient descriptor trap can mutate an earlier recipient after
+  // its row was captured. Reconfirm the complete roster read set before any
+  // health value is used for candidate ranking.
+  if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
+    const error = new TypeError('Heal recipient public state changed during roster snapshot');
+    error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+    throw error;
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
@@ -1245,7 +1254,7 @@ function applySupportTargetPreference(profile, input, selected) {
 // Native support targeting consumes allied public state. Detach the exact
 // scalar fields through own data descriptors so accessors, inherited values
 // and throwing proxies cannot execute caller code or masquerade as known HP.
-function snapshotSupportRecipientPublicState(unit) {
+function snapshotSupportRecipientPublicState(unit, readSet) {
   let wrapperDescriptor;
   try {
     wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
@@ -1267,18 +1276,64 @@ function snapshotSupportRecipientPublicState(unit) {
   if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
   const snapshot = Object.create(null);
+  const fieldDescriptors = Object.create(null);
   for (const field of ['alive', 'hp', 'maxHP']) {
-    let descriptor;
+    let descriptor = null;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(publicSource, field);
+      descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
-      continue;
+      // Preserve absence as unknown. The candidate validation below will
+      // reject a missing value; the read-set confirmation also rejects any
+      // descriptor that appears after this capture.
     }
+    fieldDescriptors[field] = descriptor;
     if (!descriptor || descriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     snapshot[field] = descriptor.value;
   }
+  readSet.push({
+    unit,
+    wrapperDescriptor,
+    publicSource,
+    fieldDescriptors
+  });
   return snapshot;
+}
+function sameSupportRecipientOwnDescriptor(current, captured) {
+  if (captured === null) return current === undefined;
+  if (!current || current.enumerable !== captured.enumerable
+      || current.configurable !== captured.configurable) return false;
+  const currentHasValue = Object.prototype.hasOwnProperty.call(current, 'value');
+  const capturedHasValue = Object.prototype.hasOwnProperty.call(captured, 'value');
+  if (currentHasValue !== capturedHasValue) return false;
+  if (currentHasValue) {
+    return current.writable === captured.writable
+      && Object.is(current.value, captured.value);
+  }
+  return Object.is(current.get, captured.get) && Object.is(current.set, captured.set);
+}
+function confirmSupportRecipientPublicStateReadSet(readSet) {
+  try {
+    // Walk in reverse capture order: traps on a later recipient (or on maxHP
+    // within a row) that mutate an earlier-captured HP field are observed by
+    // the subsequent confirmation of that earlier descriptor.
+    for (let index = readSet.length - 1; index >= 0; index -= 1) {
+      const entry = readSet[index];
+      const currentWrapper = Object.getOwnPropertyDescriptor(entry.unit, 'public');
+      if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
+        return false;
+      }
+      for (const field of ['maxHP', 'hp', 'alive']) {
+        const current = Object.getOwnPropertyDescriptor(entry.publicSource, field);
+        if (!sameSupportRecipientOwnDescriptor(current, entry.fieldDescriptors[field])) {
+          return false;
+        }
+      }
+    }
+  } catch (_reflectionError) {
+    return false;
+  }
+  return true;
 }
 function applyReviveTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'revive'
@@ -1297,6 +1352,7 @@ function applyReviveTargetPreference(profile, input, selected) {
   }
   const byRef = new Map();
   const publicByRef = new Map();
+  const publicReadSet = [];
   for (const unit of units) {
     if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
       const error = new TypeError('Revive triage requires unique structural observation references');
@@ -1305,8 +1361,13 @@ function applyReviveTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
     }
+  }
+  if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
+    const error = new TypeError('Revive recipient public state changed during roster snapshot');
+    error.code = 'R376_REVIVE_TARGET_OBSERVATION_INVALID';
+    throw error;
   }
 
   const rows = input.candidates.filter(row => row?.skill === selected.skill
