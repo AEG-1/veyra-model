@@ -1012,6 +1012,9 @@ assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
   accessorRows.length = 1;
   const accessorFixture = {
     ...status.lastResult,
+    // Isolate this assertion to the hypothesis candidate collection; the
+    // independent readiness summary is tested above.
+    currentViewerReadinessRankings:null,
     hypothesisAnalysis:{
       ...status.lastResult.hypothesisAnalysis,
       rankedCandidates:accessorRows
