@@ -909,6 +909,14 @@ const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 
+// Formula modifier helpers consume only these own-data fields. In particular,
+// they must never receive a caller-owned combatant whose `effects` [[Get]] or
+// live Array methods could run after attack-stat preflight.
+const ATTACK_MODIFIER_SNAPSHOT_FIELDS = Object.freeze([
+  'effects', 'combatOutgoingMultiplier', 'burnTurns',
+  'burnDamagePenaltyActive', 'burnActionPending'
+]);
+
 function combatDamageStatInputFailure(role, field, reason) {
   const error = new ENGINE_TYPE_ERROR('Combatant damage stat input is not valid own numeric data');
   ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', { value: 'STRATEGY_COMBAT_STAT_INPUT_INVALID', enumerable: true, writable: true, configurable: true });
@@ -2086,6 +2094,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
     : runicIdentityUnknown ? mutableAttackContinuationProjection(attackerFormulaSnapshot) : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
+  // Detach every field consumed by Effects' modifier helpers. The ordinary
+  // (non-Runic) attack path otherwise leaves attackerRead as the caller object,
+  // and defender remains caller-owned on every path. A Proxy-backed effects
+  // array could therefore execute [[Get]] / mutable Array.filter in formula
+  // construction after the numeric combatant snapshots had already passed.
+  const attackerModifierRead = snapshotAttackCombatantFields(
+    attackerRead, ATTACK_MODIFIER_SNAPSHOT_FIELDS
+  );
+  const defenderModifierRead = snapshotAttackCombatantFields(
+    defender, ATTACK_MODIFIER_SNAPSHOT_FIELDS
+  );
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
@@ -2507,19 +2526,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   inspectShieldLedger(defender);
 
   const attackerCurrent = { ...cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id),
-    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerRead, 'attack_core'),
-    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerRead, 'attack_equipment'),
-    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerRead, 'pet_attack'),
-    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * activeModifier(attackerRead, 'defense_core'),
-    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * activeModifier(attackerRead, 'defense_equipment'),
-    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * activeModifier(attackerRead, 'pet_defense') };
+    attackCore: combatDamageStatValue(attackerDamageStatInputs, 'attackCore') * activeModifier(attackerModifierRead, 'attack_core'),
+    attackEquipment: combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment') * activeModifier(attackerModifierRead, 'attack_equipment'),
+    petAttackContribution: combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution') * activeModifier(attackerModifierRead, 'pet_attack'),
+    defenseCore: combatDamageStatValue(attackerDamageStatInputs, 'defenseCore') * activeModifier(attackerModifierRead, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment') * activeModifier(attackerModifierRead, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution') * activeModifier(attackerModifierRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
   const defenderCurrent = { ...cloneAttackAegisCombatantSnapshot(defender, defender.id),
-    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defender, 'defense_core'),
-    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defender, 'defense_equipment'),
-    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defender, 'pet_defense') };
+    defenseCore: combatDamageStatValue(defenderDamageStatInputs, 'defenseCore') * activeModifier(defenderModifierRead, 'defense_core'),
+    defenseEquipment: combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment') * activeModifier(defenderModifierRead, 'defense_equipment'),
+    petDefenseContribution: combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') * activeModifier(defenderModifierRead, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   // Caller-supplied damage modifiers are event-time formula inputs. Capture
@@ -2531,13 +2550,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     backStabBase: attackerBackStabPenetration,
     poisoned: isPoisonActive(defender),
     armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
-      + activeAdditiveModifier(attackerRead, 'armor_penetration')
+      + activeAdditiveModifier(attackerModifierRead, 'armor_penetration')
   });
   const rawPetDefense = defenderDamageStatInputs.petDefenseRaw;
   const defenderPetRaw = (rawPetDefense !== null && rawPetDefense !== undefined
     ? rawPetDefense
     : combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') / 0.2)
-    * activeModifier(defender, 'pet_defense');
+    * activeModifier(defenderModifierRead, 'pet_defense');
   const defenseUsed = armorChannels({ core: defenderCurrent.defenseCore,
     equipment: defenderCurrent.defenseEquipment, pet: defenderPetRaw }, pen);
   const attackerWithCurrentPet = { ...attackerCurrent };
@@ -2634,7 +2653,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Resolve every active outgoing status in one source-agnostic combat lane.
   // Burn and timed outgoing_damage effects compete in that lane; source names,
   // duplicate applications and effect clocks do not create separate products.
-  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attackerRead);
+  const combatOutgoingMultiplier = activeOutgoingDamageModifier(attackerModifierRead);
   // Equipment/passive outgoing contribution is a separate additive rate lane.
   // Example from capture: status lane 0.90 + Kuraihong +0.0875 = 0.9875.
   let outgoingMultiplier = attackerRead.outgoingMultiplier ?? attackModifiers.outgoingMultiplier ?? 1;
@@ -2664,14 +2683,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     turnBonusMultiplier: turnBonus,
     powerSlashMultiplier,
     globalDamageMultiplier: attackModifiers.globalDamageMultiplier == null ? 0.5 : attackModifiers.globalDamageMultiplier,
-    actorExchangeMultiplier: (attackerRead.exchangeDamageMultiplier || 1) * activeModifier(attackerRead, 'exchange_damage'),
-    targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
-    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defender, 'damage_taken') * activeModifierFrom(defender, 'source_damage_taken', attackerRead.id),
+    actorExchangeMultiplier: (attackerRead.exchangeDamageMultiplier || 1) * activeModifier(attackerModifierRead, 'exchange_damage'),
+    targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defenderModifierRead, 'exchange_damage'),
+    targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defenderModifierRead, 'damage_taken') * activeModifierFrom(defenderModifierRead, 'source_damage_taken', attackerRead.id),
     postGlobalTargetMultiplier: (attackModifiers.postGlobalTargetMultiplier || 1) * markMultiplier,
     targetGuardMultiplier: attackModifiers.targetGuardMultiplier || 1,
     retaliationTokenMultiplier: sk.retaliationMultiplier || 1,
-    attackerTakenMultiplier: (attackerRead.damageTakenMultiplier || 1) * activeModifier(attackerRead, 'damage_taken') * activeModifierFrom(attackerRead, 'source_damage_taken', defender.id),
-    retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
+    attackerTakenMultiplier: (attackerRead.damageTakenMultiplier || 1) * activeModifier(attackerModifierRead, 'damage_taken') * activeModifierFrom(attackerModifierRead, 'source_damage_taken', defender.id),
+    retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defenderModifierRead, 'exchange_damage'),
     armorPenetration: pen,
     targetShield: defender.shield || 0,
     attackerShield: attackerRead.shield || 0,
@@ -2685,11 +2704,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (critChanceInput != null) {
     let riderCritBonus = Number(riders.critChanceBonus || 0);
     if (riders.focusScaling) riderCritBonus += attackerResourceState.value / 500;
-    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerRead, 'crit_chance') + activeAdditiveModifier(attackerRead, 'crit_chance_add')));
+    critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerModifierRead, 'crit_chance') + activeAdditiveModifier(attackerModifierRead, 'crit_chance_add')));
     if (riders.forceCrit) critChanceInput = 1;
   }
   const crit = trigger(rng.fork(`${eventKey}:crit`), critChanceInput, 'critical');
-  const retaliationCritChance = defender.retaliationCritChance == null ? null : Math.max(0, Math.min(1, defender.retaliationCritChance * activeModifier(defender, 'crit_chance') + activeAdditiveModifier(defender, 'crit_chance_add')));
+  const retaliationCritChance = defender.retaliationCritChance == null ? null : Math.max(0, Math.min(1, defender.retaliationCritChance * activeModifier(defenderModifierRead, 'crit_chance') + activeAdditiveModifier(defenderModifierRead, 'crit_chance_add')));
   const retaliationCrit = trigger(rng.fork(`${eventKey}:retaliation-crit`), retaliationCritChance, 'retaliation_critical');
   const evadeChance = resolveCombatClass(defender) === 'Assassin'
     ? (defender.evadeChance == null
@@ -2698,10 +2717,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     : (resolveCombatClass(defender) ? 0 : defender.evadeChance);
   const evade = trigger(rng.fork(`${eventKey}:evade`), evadeChance, 'evasion');
   const conditionalCritDamage = Number(riders.critDamageBonus || 0) + (poisonedTarget ? Number(riders.poisonedCritDamageBonus || 0) : 0) + (riders.focusScaling ? attackerResourceState.value / 100 : 0);
-  const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerRead, 'crit_damage') + activeAdditiveModifier(attackerRead, 'crit_damage_add'));
+  const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerModifierRead, 'crit_damage') + activeAdditiveModifier(attackerModifierRead, 'crit_damage_add'));
   const targetCritDamage = resolveCrit(damage.stages.preCritTarget, crit.triggered === true, targetCritMultiplier);
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
-    retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
+    retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defenderModifierRead, 'crit_damage') + activeAdditiveModifier(defenderModifierRead, 'crit_damage_add')));
   const evaded = evade.triggered === true;
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
