@@ -4694,6 +4694,94 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   'the source-joined Aegis Frostfire row remains explicitly unmodeled');
 }
 
+// Frostfire differs from Poison/Bleed/Burn: Effects.addFrostfire() keeps
+// one target-scoped active slot and a later application replaces the prior
+// active effect, including across appliers. Preserve the full event set, but
+// derive active alternatives from the latest strictly ordered event only.
+{
+  const first = {
+    ...poisonObservation, logId: 47, effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const second = {
+    ...first,
+    logId: 48,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    formula: { target_damage_dealt: 1200 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [47, 48].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    supportObservations: [],
+    effectObservations: [first, second]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 11,
+    'five historical rates yield full and one-tick remaining alternatives plus the expired world');
+  assert.equal(result.coverage.optionCoverageComplete, true);
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
+  const evidenceRefs = ['live-response:7001:log:47', 'live-response:7001:log:48'];
+  const activeWorlds = result.scenarios.filter(scenario => {
+    const target = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return Array.isArray(target.frostfireEffects) && target.frostfireEffects.length === 1;
+  });
+  assert.equal(activeWorlds.length, 10);
+  assert.deepEqual(
+    [...new Set(activeWorlds.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
+    ))].sort((a, b) => a - b),
+    [72, 96, 120, 144, 180],
+    'every active rate is based on latest log 48 denominator 1200, not replaced log 47 denominator 1000'
+  );
+  assert.equal(activeWorlds.every(scenario => evidenceRefs.every(ref =>
+    scenario.hypothesisTrace[0].evidenceRefs.includes(ref))), true,
+  'all active rate/tick alternatives retain both source event references');
+  const oneTickWorld = activeWorlds.find(scenario => {
+    const effect = scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0];
+    return effect.totalDamage === 120 && effect.remainingDamage === 60
+      && effect.turns === 2 && effect.turnsRemaining === 1;
+  });
+  const fullWorld = activeWorlds.find(scenario => {
+    const effect = scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0];
+    return effect.totalDamage === 120 && effect.remainingDamage === 120
+      && effect.turnsRemaining === 2;
+  });
+  assert.ok(oneTickWorld && fullWorld,
+    'Frostfire replacement alternatives distinguish full two-turn state from one tick consumed');
+  const fullTarget = effects.makeCombatant({
+    id: 'frostfire-latest-full', side: 'ally', maxHP: 1000, hp: 1000,
+    frostfireEffects: structuredClone(fullWorld.initialState.find(unit =>
+      unit.id === 'warrior-2').frostfireEffects)
+  });
+  const fullTick = effects.tickStartOfOwnerTurn(fullTarget);
+  assert.equal(fullTick.find(event => event.tag === 'frostfire_tick')?.dealt, 60);
+  assert.deepEqual(fullTarget.frostfireEffects, [{
+    remainingDamage: 60, totalDamage: 120, turns: 2, turnsRemaining: 1
+  }], 'the full latest-refresh world uses the maintained Frostfire owner-start transition');
+  const finalTarget = effects.makeCombatant({
+    id: 'frostfire-latest-final', side: 'ally', maxHP: 1000, hp: 1000,
+    frostfireEffects: structuredClone(oneTickWorld.initialState.find(unit =>
+      unit.id === 'warrior-2').frostfireEffects)
+  });
+  const finalTick = effects.tickStartOfOwnerTurn(finalTarget);
+  assert.equal(finalTick.find(event => event.tag === 'frostfire_tick')?.dealt, 60);
+  assert.deepEqual(finalTarget.frostfireEffects, [],
+    'the one-tick remaining world expires through the maintained Effects consumer');
+  const group = result.scenarios[0].hypothesisTrace[0];
+  assert.ok(group.evidenceRefs.includes('data/unit_frostfire_profiles.json'));
+  assert.ok(group.evidenceRefs.includes('src/core/effects.js#addFrostfire'));
+  const expiredWorld = result.scenarios.find(scenario =>
+    !scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects?.length);
+  assert.ok(expiredWorld);
+  assert.equal(evidenceRefs.every(ref => expiredWorld.hypothesisTrace[0].evidenceRefs.includes(ref)), true);
+}
+
+// An out-of-order Frostfire projection is never repaired by sorting log IDs.
+// The provider keeps the source rows visible as unmodeled and emits no active
+// ledger because replacement order would otherwise be ambiguous.
 {
   const first = {
     ...poisonObservation, logId: 47, effect: 'Frostfire',
@@ -4707,12 +4795,17 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     cursor: { ...eventEvidence.cursor, lastLogId: 48 },
     logRows: [47, 48].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
     supportObservations: [],
-    effectObservations: [first, second]
+    effectObservations: [second, first]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  assert.equal(result.coverage.hypothesisGroupCount, 0,
-    'repeated Frostfire events suppress a single-row remaining-ledger sensitivity');
+  assert.equal(result.coverage.hypothesisGroupCount, 0);
   assert.equal(result.coverage.generatedScenarioCount, 1);
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  const frostfire = result.coverage.unmodeledMechanics.find(row => row.mechanic === 'Frostfire');
+  assert.deepEqual(frostfire.eventLogIds, [48, 47]);
+  assert.deepEqual(frostfire.evidenceRefs, [
+    'live-response:7001:log:48', 'live-response:7001:log:47'
+  ]);
 }
 
 {
