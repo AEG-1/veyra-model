@@ -13349,16 +13349,44 @@ function advanceApplierAction(units, applierId, {
   if (advanceAegis) {
     for (let index = 0; index < unitList.length; index += 1) {
       const unit = unitList[index];
-      if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
-        effectsAppendArrayValue(aegisOwnedParticipants, unit);
+      if (!unit || typeof unit !== 'object'
+          || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) continue;
+
+      // Aegis expiry is a no-op for an exact Engine-owned empty ledger. Do
+      // not route an unrelated participant through the active-link validator:
+      // that validator intentionally requires the complete maxHP/HP tuple
+      // because it may commit recipient state. Descriptor/accessor/malformed
+      // or unowned ledgers are not treated as empty and still fail closed.
+      let ledgerDescriptor;
+      try {
+        ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
+      } catch (_reflectionError) {
+        effectsAppendArrayValues(aegisOwnedParticipants, unit);
+        continue;
       }
+      if (ledgerDescriptor && effectsHasOwnProperty(ledgerDescriptor, 'value')) {
+        const ledger = ledgerDescriptor.value;
+        if (ledger == null) continue;
+        if (EFFECTS_ARRAY_IS_ARRAY(ledger)
+            && effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger)) {
+          let lengthDescriptor;
+          try {
+            lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, 'length');
+          } catch (_reflectionError) {
+            effectsAppendArrayValues(aegisOwnedParticipants, unit);
+            continue;
+          }
+          if (lengthDescriptor && effectsHasOwnProperty(lengthDescriptor, 'value')
+              && lengthDescriptor.value === 0) continue;
+        }
+      }
+      effectsAppendArrayValues(aegisOwnedParticipants, unit);
     }
   }
   if (aegisOwnedParticipants.length) {
-    // Only Engine-owned participants can carry a valid Aegis ledger: grant
-    // creation rejects caller-owned identities. Keep ordinary non-Aegis
-    // roster objects out of the Aegis transaction rather than requiring every
-    // unrelated teammate/enemy to share the private Aegis capability.
+    // Only Engine-owned participants with a non-empty Aegis ledger reach the
+    // transactional expiry path. Empty Engine-owned ledgers remain a no-op;
+    // unrelated non-Aegis teammates/enemies never need the Aegis capability.
     const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
     for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
       const link = aegisExpired[aegisIndex];
