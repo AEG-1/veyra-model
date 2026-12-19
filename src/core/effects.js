@@ -13361,7 +13361,7 @@ function advanceApplierAction(units, applierId, {
       try {
         ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
       } catch (_reflectionError) {
-        effectsAppendArrayValues(aegisOwnedParticipants, unit);
+        effectsAppendArrayValue(aegisOwnedParticipants, unit);
         continue;
       }
       if (ledgerDescriptor && effectsHasOwnProperty(ledgerDescriptor, 'value')) {
@@ -13373,14 +13373,14 @@ function advanceApplierAction(units, applierId, {
           try {
             lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, 'length');
           } catch (_reflectionError) {
-            effectsAppendArrayValues(aegisOwnedParticipants, unit);
+            effectsAppendArrayValue(aegisOwnedParticipants, unit);
             continue;
           }
           if (lengthDescriptor && effectsHasOwnProperty(lengthDescriptor, 'value')
               && lengthDescriptor.value === 0) continue;
         }
       }
-      effectsAppendArrayValues(aegisOwnedParticipants, unit);
+      effectsAppendArrayValue(aegisOwnedParticipants, unit);
     }
   }
   if (aegisOwnedParticipants.length) {
