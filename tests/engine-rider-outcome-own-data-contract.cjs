@@ -2194,4 +2194,79 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
 }
 
 
+// The detached Runebound attacker is a distinct continuation object while
+// the original caller actor remains in the supplied roster. Its target-mark
+// snapshot must therefore be associated with the original actor too, so the
+// post-action cleanup never reopens caller-owned Proxy array methods.
+{
+  const makeRuneboundPair = prefix => {
+    const attacker = fighter(prefix + '-attacker', 'ally');
+    const defender = fighter(prefix + '-defender', 'enemy');
+    const bystander = fighter(prefix + '-bystander', 'enemy');
+    attacker.class = 'Magic Knight';
+    attacker.resource = 100;
+    attacker.resourceMax = 100;
+    attacker.advancedResourceName = 'Runic Energy';
+    attacker.targetMarks = [{
+      applierId: attacker.id,
+      source: 'Condemn',
+      turns: 2,
+      multiplier: 1.15
+    }];
+    return { attacker, defender, bystander };
+  };
+  const plain = makeRuneboundPair('runebound-attacker-target-marks-plain');
+  const expected = api.engine.resolveAttack({
+    attacker: plain.attacker,
+    defender: plain.defender,
+    skill: { name: 'Runebound Slash' },
+    eventKey: 'runebound-attacker-target-marks-control',
+    rng: new api.triggers.RandomStream(55498),
+    procConfig: [],
+    combatants: [plain.attacker, plain.defender, plain.bystander],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  const source = makeRuneboundPair('runebound-attacker-target-marks-proxy');
+  let liveFilterReads = 0;
+  let liveSomeReads = 0;
+  let livePushReads = 0;
+  const originalAttackerMarks = source.attacker.targetMarks;
+  source.attacker.targetMarks = new Proxy(originalAttackerMarks, {
+    get(target, field, receiver) {
+      if (field === 'filter') liveFilterReads += 1;
+      if (field === 'some') liveSomeReads += 1;
+      if (field === 'push') livePushReads += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const actual = api.engine.resolveAttack({
+    attacker: source.attacker,
+    defender: source.defender,
+    skill: { name: 'Runebound Slash' },
+    eventKey: 'runebound-attacker-target-marks-proxy',
+    rng: new api.triggers.RandomStream(55498),
+    procConfig: [],
+    combatants: [source.attacker, source.defender, source.bystander],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+
+  assert.equal(liveFilterReads, 0,
+    'Runebound cleanup of the original attacker must not dispatch the caller Proxy filter');
+  assert.equal(liveSomeReads, 0,
+    'Runebound formula work must not dispatch the caller Proxy some');
+  assert.equal(livePushReads, 0,
+    'Runebound mark lifecycle must not dispatch the caller Proxy push');
+  assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
+    'Runebound attacker-mark snapshots preserve the control damage');
+  assert.deepEqual(source.attacker.targetMarks, plain.attacker.targetMarks,
+    'the original attacker mark cleanup must match the unproxied Runebound control');
+  assert.deepEqual(source.defender.targetMarks, plain.defender.targetMarks,
+    'Runebound defender mark cleanup must remain unchanged');
+  assert.deepEqual(source.bystander.targetMarks, plain.bystander.targetMarks,
+    'Runebound bystander mark cleanup must remain unchanged');
+}
+
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
