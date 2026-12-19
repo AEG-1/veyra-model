@@ -19,6 +19,8 @@ const combatEngine = global.__require('src/core/engine.js');
 const { RandomStream } = global.__require('src/core/random_triggers.js');
 const combatMath = require('../src/core/combat_math.js');
 const strategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+const PolicyRuntime = global.__require('src/strategy/policy_runtime.js');
 
 function battlePayload() {
   return {
@@ -732,6 +734,141 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
   assert.equal(binding.matchId, 7001);
   assert.equal(binding.turnNo, 4);
   assert.equal(binding.lastLogId, 12);
+}
+
+// R244 current effective combat values carry the exact normalized response
+// capability into the actor-only feature projection. Self-declared profile
+// watermarks or a profile object copied from another poll are not identity.
+{
+  const makeProfilePayload = () => {
+    const payload = battlePayload();
+    Object.assign(payload.teams.ally.players_by_num['1'], {
+      attack_core_effective: 200,
+      equipment_attack: 20,
+      pet_attack_contribution: 5,
+      defense_core_effective: 100,
+      equipment_defense: 10,
+      pet_defense_contribution: 4,
+      pet_defense_raw_total: 2
+    });
+    return payload;
+  };
+  const projectProfile = engineInput => {
+    const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+    const legalAction = {
+      actorId: engineInput.actorId,
+      targetId: enemy.id,
+      skill: 'Slash',
+      kind: 'attack',
+      targets: [enemy.id],
+      targetCount: 1
+    };
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: engineInput.roster,
+      actorId: engineInput.actorId,
+      legalActions: [legalAction],
+      perspectiveSide: 'ally',
+      ply: 0
+    });
+    const observation = selectorInput.observation;
+    const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
+    const features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, selectorInput.candidates[0]
+    );
+    return { observation, actorRow, features };
+  };
+
+  const firstPayload = makeProfilePayload();
+  const firstEngineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: firstPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const firstActor = firstEngineInput.roster.find(unit => unit.id === firstEngineInput.actorId);
+  const firstBinding = gameClientState.readNativeR244CurrentViewerProfileBinding(
+    firstActor, firstActor.currentCombatProfile
+  );
+  assert.ok(firstBinding && firstBinding.sourceResponseIdentity,
+    'the Native actor row carries an opaque SourceResponseIdentity capability');
+  assert.equal(firstBinding.matchId, 7001);
+  assert.equal(firstBinding.turnNo, 4);
+  assert.equal(firstBinding.lastLogId, 12);
+  assert.equal(firstBinding.actorUnitKey, 'ally:1');
+  assert.equal(firstBinding.actorSide, 'ally');
+  assert.equal(firstBinding.position, 1);
+
+  const firstProjection = projectProfile(firstEngineInput);
+  assert.equal(firstProjection.actorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(firstProjection.actorRow.actorPrivateProfile.channels.attackCore.value, 200);
+  assert.equal(firstProjection.actorRow.actorPrivateProfile.channels.attackCore.stateCategory, 'known');
+  assert.equal(firstProjection.features.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(firstProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(firstProjection.features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(firstProjection.actorRow.public, 'attackCore'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(firstProjection.actorRow.actorPrivateProfile, 'sourceResponseIdentity'), false);
+
+  // Separate normalized polls may retain every visible watermark. The private
+  // response token and the exact profile-object pointer still differ.
+  const secondPayload = makeProfilePayload();
+  const secondEngineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: secondPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const secondActor = secondEngineInput.roster.find(unit => unit.id === secondEngineInput.actorId);
+  const secondBinding = gameClientState.readNativeR244CurrentViewerProfileBinding(
+    secondActor, secondActor.currentCombatProfile
+  );
+  assert.notEqual(firstBinding.sourceResponseIdentity, secondBinding.sourceResponseIdentity,
+    'two source polls with identical public watermarks have distinct opaque identities');
+  secondActor.currentCombatProfile = firstActor.currentCombatProfile;
+  assert.equal(gameClientState.readNativeR244CurrentViewerProfileBinding(
+    secondActor, secondActor.currentCombatProfile
+  ), null, 'copying a prior response profile onto a newer Native row cannot reuse its capability');
+  const staleProjection = projectProfile(secondEngineInput);
+  assert.equal(staleProjection.actorRow.actorPrivateProfile.provenance,
+    'invalid_r244_profile_uninspectable');
+  assert.equal(staleProjection.features.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(staleProjection.features.actorPrivateR244_attackCoreProvenanceInvalid, 1);
+  assert.equal(staleProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
+
+  // Each identity component is independently compared to the immutable
+  // capability. Mutating a well-shaped old/current envelope cannot retain
+  // same-response knownness.
+  const mutations = [
+    ['matchId', 8001],
+    ['turnNo', 5],
+    ['lastLogId', 13],
+    ['actorUnitKey', 'ally:2']
+  ];
+  for (const [field, value] of mutations) {
+    const payload = makeProfilePayload();
+    const engineInput = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    actor.currentCombatProfile[field] = value;
+    const projection = projectProfile(engineInput);
+    assert.equal(projection.actorRow.actorPrivateProfile.provenance,
+      'invalid_r244_profile_uninspectable', field + ' mismatch must invalidate the profile');
+    assert.equal(projection.features.actorPrivateR244_attackCoreKnown, 0,
+      field + ' mismatch must not emit a known source feature');
+    assert.equal(projection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
+      field + ' mismatch must suppress the source numeric slot');
+  }
+
+  // The profile side cannot vouch for its own side by rewriting sourcePath to
+  // match. The adapter-bound roster side remains authoritative.
+  const transplantedPayload = makeProfilePayload();
+  const transplantedInput = gameClientState.buildGameClientNativeEngineInput({
+    payload: transplantedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const transplantedActor = transplantedInput.roster.find(unit => unit.id === transplantedInput.actorId);
+  transplantedActor.currentCombatProfile.actorSide = 'enemy';
+  for (const field of transplantedActor.currentCombatProfile.fields) {
+    field.sourcePath = field.sourcePath.replace('teams.ally.', 'teams.enemy.');
+  }
+  const sideProjection = projectProfile(transplantedInput);
+  assert.equal(sideProjection.actorRow.actorPrivateProfile.provenance,
+    'invalid_r244_profile_uninspectable');
+  assert.equal(sideProjection.features.actorPrivateR244_attackCoreKnown, 0);
+  assert.equal(sideProjection.features.actorPrivateR244_attackCoreProvenanceInvalid, 1);
 }
 
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
