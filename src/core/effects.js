@@ -5932,7 +5932,10 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
   let preDrainFailureReason = null;
   if (preparedTargetAliveReadSet !== null
       && (!EFFECTS_ARRAY_IS_ARRAY(preparedTargetAliveReadSet)
-        || preparedTargetAliveReadSet.length !== queueLength)) {
+        || preparedTargetAliveReadSet.length !== queueLength
+        || (preparedTargetAliveReadSet.length > 0
+          && (preparedTargetAliveReadSet.meteorQueue !== queue
+            || preparedTargetAliveReadSet.meteorQueueLength !== queueLength)))) {
     preDrainFailureReason = 'prepared_read_set_mismatch';
   }
 
@@ -5983,6 +5986,38 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     effectsArrayPush(pending, {
       meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot
     });
+  }
+
+  if (preparedTargetAliveReadSet !== null) {
+    // A queue callback can remove a preflighted row before Effects reads the
+    // current queue. Keep an explicit unresolved receipt for every prepared
+    // row that is no longer present, rather than returning an empty result.
+    for (let preparedIndex = 0; preparedIndex < preparedTargetAliveReadSet.length; preparedIndex += 1) {
+      const entry = preparedTargetAliveReadSet[preparedIndex];
+      let found = false;
+      for (let pendingIndex = 0; pendingIndex < pending.length; pendingIndex += 1) {
+        const item = pending[pendingIndex];
+        if (item.meteor === entry.meteor && item.target === entry.target
+            && item.targetId === entry.targetId) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        preDrainFailureReason = preDrainFailureReason || 'queue_changed_after_native_preflight';
+        effectsArrayPush(pending, {
+          meteor: entry.meteor,
+          target: entry.target,
+          targetId: entry.targetId,
+          multiplier: entry.multiplier,
+          aliveSnapshot: {
+            alive: !!(entry.snapshot && entry.snapshot.alive === true),
+            descriptor: entry.snapshot ? entry.snapshot.descriptor : null
+          },
+          preparedSnapshot: entry.snapshot
+        });
+      }
+    }
   }
 
   // Reconfirm every target descriptor after the full roster has been read.

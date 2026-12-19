@@ -732,6 +732,58 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'later DoT processing does not run after a prepared Meteor liveness mismatch');
 }
 
+// A Proxy-backed queue may remove its only row when Effects first reads its
+// length after Native preflight. The prepared row must remain an unresolved receipt.
+{
+  const applier = makeActor('r572-meteor-row-removed-applier', 'Saint');
+  const actor = makeActor('r572-meteor-row-removed-owner', 'Warrior');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const barrierLayer = actor.divineBarrierLayer;
+  const target = effects.makeCombatant({
+    id: 'r572-meteor-row-removed-target', side: 'enemy', class: 'Warrior',
+    hp: 1000, maxHP: 1000, shield: 0,
+    defenseCore: 200, defenseEquipment: 40, petDefenseContribution: 0
+  });
+  effects.meteorCast(actor, target, false);
+  const targetHpBefore = target.hp;
+  const queue = actor.meteorQueue;
+  let lengthReads = 0;
+  let queueRemoved = false;
+  actor.meteorQueue = new Proxy(queue, {
+    get(inner, key, receiver) {
+      if (key === 'length') {
+        lengthReads += 1;
+        // Native length, Array#forEach length and the pending-phase check run
+        // before the support transaction. The fourth read belongs to Effects.
+        if (lengthReads === 4 && !queueRemoved) {
+          queueRemoved = true;
+          inner.length = 0;
+        }
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const result = prepare(actor, [applier, actor, target]);
+  assert.equal(queueRemoved, true, 'the queue row is removed between Native preflight and Effects resolution');
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.actionReady, false);
+  assert.equal(result.skipReason, 'meteor_target_liveness_unresolved');
+  assert.equal(result.ownerTurnFinalized, false);
+  assert.equal(result.events.some(event => event.status === 'unresolved_target_liveness'
+    && event.reason === 'queue_changed_after_native_preflight'
+    && event.targetId === target.id), true,
+  'the missing prepared row remains visible as an unresolved receipt');
+  assert.equal(target.hp, targetHpBefore, 'a removed prepared row cannot resolve damage from a stale snapshot');
+  assert.equal(actor.meteorQueue.length, 0);
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 1,
+    'the supported shield clock can commit before the later Effects queue mutation is observed');
+  assert.equal(actor.dotOwnerStartTicksApplied, false,
+    'the unresolved Meteor receipt blocks the subsequent owner-start DOT phase');
+}
+
 // Post-drain liveness failure is a typed unresolved turn-preparation result,
 // never an ordinary action-ready candidate or a silent successful skip.
 {

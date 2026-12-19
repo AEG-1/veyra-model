@@ -999,7 +999,9 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
 }
 
 function validateMeteorResolutionInput(actor, roster) {
-  if (!actor.meteorQueue.length) return [];
+  const meteorQueueAtPreflight = actor.meteorQueue;
+  const meteorQueueLengthAtPreflight = meteorQueueAtPreflight.length;
+  if (!meteorQueueLengthAtPreflight) return [];
   const ownerFields = ['attackCore', 'attackEquipment', 'petAttackContribution'];
   const targetAliveReadSet = [];
   for (const field of ownerFields) {
@@ -1009,7 +1011,7 @@ function validateMeteorResolutionInput(actor, roster) {
       });
     }
   }
-  actor.meteorQueue.forEach((meteor, index) => {
+  meteorQueueAtPreflight.forEach((meteor, index) => {
     const target = roster.find(unit => String(unit.id) === meteor.targetId);
     if (!target || target === actor) {
       fail('NATIVE_TURN_METEOR_TARGET_INVALID',
@@ -1028,6 +1030,8 @@ function validateMeteorResolutionInput(actor, roster) {
       meteor,
       target,
       targetId: String(meteor.targetId),
+      sourceTargetId: meteor.targetId,
+      multiplier: meteor.multiplier,
       snapshot: aliveSnapshot
     });
     if (!aliveSnapshot.alive) return;
@@ -1090,9 +1094,15 @@ function validateMeteorResolutionInput(actor, roster) {
       );
     }
   }
-  // Carry the exact preflight snapshot across unrelated owner-start writes.
-  // The Effects resolver must compare against these original descriptors,
-  // not accept a changed descriptor merely because it later stabilizes.
+  // Bind the exact staged queue object and length to this decision. The
+  // Effects resolver must not accept a replacement/truncated queue or lose a
+  // prepared row simply because it disappeared before resolution.
+  Object.defineProperty(targetAliveReadSet, 'meteorQueue', {
+    value: meteorQueueAtPreflight, enumerable: false
+  });
+  Object.defineProperty(targetAliveReadSet, 'meteorQueueLength', {
+    value: meteorQueueLengthAtPreflight, enumerable: false
+  });
   return targetAliveReadSet;
 }
 
@@ -2301,6 +2311,7 @@ function createNativeTurnLifecycle({
       sacredOath: sacredOathAtStart,
       divineBarrier: divineBarrierAtStart,
       beforeCommitValidator: meteorTargetAliveReadSet.length > 0 ? () => {
+        const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
         for (let pass = 0; pass < 3; pass += 1) {
           for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
             const index = pass % 2 === 0
@@ -2309,6 +2320,53 @@ function createNativeTurnLifecycle({
             effects.confirmMeteorTargetAliveOwnData(
               entry.target, entry.targetId, entry.snapshot
             );
+          }
+          let lengthDescriptor;
+          try {
+            lengthDescriptor = Object.getOwnPropertyDescriptor(expectedQueue, 'length');
+          } catch (_reflectionError) {
+            fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue length became uninspectable before support commit', {
+              actorId: String(actor.id), field: 'meteorQueue.length', reason: 'queue_reflection_failure'
+            });
+          }
+          if (actor.meteorQueue !== expectedQueue || !lengthDescriptor
+              || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+              || lengthDescriptor.value !== meteorTargetAliveReadSet.meteorQueueLength) {
+            fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue changed before support-shield owner-start commit', {
+              actorId: String(actor.id), field: 'meteorQueue', reason: 'queue_changed_before_support_commit'
+            });
+          }
+          for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
+            const index = pass % 2 === 0
+              ? offset : meteorTargetAliveReadSet.length - 1 - offset;
+            const entry = meteorTargetAliveReadSet[index];
+            let rowDescriptor;
+            let targetIdDescriptor;
+            let multiplierDescriptor;
+            try {
+              rowDescriptor = Object.getOwnPropertyDescriptor(expectedQueue, index);
+              targetIdDescriptor = Object.getOwnPropertyDescriptor(entry.meteor, 'targetId');
+              multiplierDescriptor = Object.getOwnPropertyDescriptor(entry.meteor, 'multiplier');
+            } catch (_reflectionError) {
+              fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue row became uninspectable before support commit', {
+                actorId: String(actor.id), targetId: entry.targetId,
+                field: 'meteorQueue row', reason: 'queue_reflection_failure'
+              });
+            }
+            const rowIsOwnData = rowDescriptor
+              && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value');
+            const targetIdIsOwnData = targetIdDescriptor
+              && Object.prototype.hasOwnProperty.call(targetIdDescriptor, 'value');
+            const multiplierIsOwnData = multiplierDescriptor
+              && Object.prototype.hasOwnProperty.call(multiplierDescriptor, 'value');
+            if (!rowIsOwnData || rowDescriptor.value !== entry.meteor
+                || !targetIdIsOwnData || !Object.is(targetIdDescriptor.value, entry.sourceTargetId)
+                || !multiplierIsOwnData || !Object.is(multiplierDescriptor.value, entry.multiplier)) {
+              fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue row changed before support-shield owner-start commit', {
+                actorId: String(actor.id), targetId: entry.targetId,
+                field: 'meteorQueue row', reason: 'queue_changed_before_support_commit'
+              });
+            }
           }
         }
       } : null
