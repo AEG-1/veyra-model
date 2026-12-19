@@ -60,8 +60,17 @@ const capabilityGuardSource = calibrationRunnerSource.slice(
   capabilityGuardStart, capabilityGuardEnd
 );
 assert.ok(capabilityGuardSource.includes(
+  'verifyCalibrationPlanIntegrity(plan, Stack)'
+), 'attempt reservation and validation must call the live plan-integrity verifier');
+const integrityStart =
+  calibrationRunnerSource.indexOf('function verifyCalibrationPlanIntegrity(');
+const integrityEnd =
+  calibrationRunnerSource.indexOf('function requireCalibrationPlanCapability(', integrityStart);
+assert.ok(integrityStart >= 0 && integrityEnd > integrityStart,
+  'the calibration plan-integrity verifier must remain a separate maintained boundary');
+assert.ok(calibrationRunnerSource.slice(integrityStart, integrityEnd).includes(
   "verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack)"
-), 'an issued plan must reproduce its canonical digest whenever its private capability is consumed');
+), 'the plan-integrity verifier must reproduce the canonical calibration digest');
 
 {
   const planCore = {
