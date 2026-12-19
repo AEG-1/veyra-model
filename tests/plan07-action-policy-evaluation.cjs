@@ -3810,7 +3810,7 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v6');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA, 'veyra.owner_private_action_features.r244.v7');
   assert.equal(PolicyRuntime.model.featureNames.length, 66,
     'R455 remains the frozen 66-feature action model');
   assert.equal(Object.keys(r455Features).length, 66,
@@ -3828,6 +3828,10 @@ try {
   assert.equal(r244Features.actorPrivateR244_attackCoreSourceNativeInteraction, 0);
   assert.equal(r244Features.actorPrivateR244_effectStateBindingUnavailable, 1,
     'effect-state fields fail closed without the opaque current-response capability');
+  assert.equal(r244Features.actorPrivateR422_pageAllowedModesBindingUninspectable, 1,
+    'unbound synthetic/source-ledger observations cannot invent current-viewer allowed_modes');
+  assert.equal(r244Features.actorPrivateR422_pageAllowedModesUninspectable, 1,
+    'page mode fields remain uninspectable when the exact R420 response capability is absent');
   assert.equal(r244Features.actorPrivateR244_poisonTurnsUninspectable, 1);
   assert.equal(r244Features.actorPrivateR244_poisonTurnsMissing, 0,
     'unbound effect-state fields are not converted into source-missing claims');
@@ -4121,9 +4125,9 @@ try {
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v6');
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 327);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
   assert.equal(PolicyRuntime.model.featureNames.length, 66);
-  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 393);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 416);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
@@ -4732,6 +4736,10 @@ try {
     row.actions[0].features = attackFeatures;
     row.actions[1].features = nativeFeatures;
     if (provenance === 'r244') {
+      assert.equal(attackFeatures.actorPrivateR422_pageAllowedModesBindingBound, 1,
+        'the R422 mode feature is part of the same-response paired action-value training row');
+      assert.equal(attackFeatures.actorPrivateR422_pageAllowedModesMissing, 1,
+        'an absent page mode descriptor remains missing rather than becoming a default mode');
       assert.equal(attackFeatures.actorPrivateR420_readinessBindingBound, 1,
         'same-response R420 readiness features reach the paired action model row');
       assert.equal(attackFeatures.actorPrivateR420_cooldownRemainingValue, 2);
