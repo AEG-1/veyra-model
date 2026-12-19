@@ -1254,10 +1254,18 @@ function snapshotAttackCombatantFields(unit, fields) {
     }
     if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
     if (field === 'aegisProtections') {
-      // Reuse the canonical ledger contract before detaching its rows; missing
-      // source is permitted only for the exact Engine-owned ledger identity.
-      validateAegisProtectionState(unit);
-      value = snapshotAttackAegisProtectionRows(value, field, unitId);
+      // Use the exact ledger identity returned by canonical validation; do not
+      // validate a later read and then snapshot the earlier descriptor value.
+      const validatedLedger = validateAegisProtectionState(unit);
+      value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
+      // Revalidate the detached rows. This catches a Proxy that changes a
+      // member while its own descriptors are being copied, and the explicit
+      // null source keeps a formerly Engine-owned row valid after detachment.
+      const detachedLedgerOwner = ENGINE_OBJECT_CREATE(null);
+      ENGINE_OBJECT_DEFINE_PROPERTY(detachedLedgerOwner, 'aegisProtections', {
+        value, enumerable: true, writable: false, configurable: false
+      });
+      validateAegisProtectionState(detachedLedgerOwner);
     }
     if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
