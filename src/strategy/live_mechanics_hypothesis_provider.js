@@ -2172,15 +2172,18 @@ const aegisObservedLogIds = [];
     }
     if (!recipientsKnown) continue;
 
-    const multi = events.length > 1;
-    const first = events[0], last = events[events.length - 1];
+    // Multiple candidate events from one caster cannot establish whether the
+    // later row refreshed/replaced the first aura or followed an owner-end
+    // transition. Each event is already retained as unmodeled evidence above;
+    // do not synthesize a lifecycle tuple for an ambiguous same-caster chain.
+    if (events.length > 1) continue;
+
+    const first = events[0];
     const options = [{
       id: 'not-applied-or-expired-before-decision',
-      assumption: multi
-        ? 'Simulator alternative: none of the ' + events.length + ' ordered same-caster candidates produced a Taunt tuple that remains active at this decision cursor.'
-        : first.skillName === 'Rampage Howl'
-          ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
-          : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+      assumption: first.skillName === 'Rampage Howl'
+        ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
+        : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
       evidenceRefs,
@@ -2251,15 +2254,12 @@ const aegisObservedLogIds = [];
       );
     }
 
-    const rationale = multi
-      ? events.length + ' same-caster Taunt candidates are joined in strictly increasing R246 log-ID order (' + first.logId + ' through ' + last.logId + '). The IDs order candidates but do not prove application or elapsed owner-end count. applyTaunt replaces the caster tuple and sets a fresh latch; the first owner-end consumes the latch without decrementing, and later owner-ends decrement the clock. Preserve the inactive world and every distinct current tuple supported by the event source types; logged targets never own the aura. All options remain unweighted simulator assumptions.'
-      : hasRampageHowl
+    const rationale = hasRampageHowl
         ? 'A same-response Rampage Howl candidate binds this caster and its logged target but does not prove a non-evaded action or Taunt application. Compare inactive/expired with the base one-action and empowered two-action caster tuples at both the fresh-latch and post-first-owner-end states; all are unweighted simulator assumptions. The logged target is never the aura holder.'
         : 'A same-response Taunt candidate binds this caster and its logged target, but does not prove application. Compare inactive/expired with the caster-owned one-action tuple before and after its first owner-end transition (fresh latch true versus consumed); both are unweighted simulator assumptions. The logged target is never the aura holder.';
 
     liveMechanicsArrayAppend(tauntHypothesisGroups, {
-      id: 'taunt-caster-' + caster.sourceActorId
-        + (multi ? '-logs-' + first.logId + '-' + last.logId : '-log-' + first.logId),
+      id: 'taunt-caster-' + caster.sourceActorId + '-log-' + first.logId,
       rationale,
       evidenceRefs,
       options
