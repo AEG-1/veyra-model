@@ -1333,6 +1333,15 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
   let rosterLength = 1;
   let rosterLengthDescriptor = null;
   if (isRoster) {
+    let rosterPrototype;
+    try { rosterPrototype = ENGINE_OBJECT_GET_PROTOTYPE_OF(value); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure('combatant', 'reflection_failure', unitId);
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (rosterPrototype !== ENGINE_ARRAY_CONSTRUCTOR.prototype) {
+      attackCombatantSnapshotFailure('combatant', 'array_prototype_invalid', unitId);
+    }
     try {
       rosterLengthDescriptor =
         ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
@@ -1400,6 +1409,20 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
     // handed to Effects. A row Proxy can poison same-realm intrinsics here;
     // snapshotAttackCombatantFields checks the captured baseline immediately.
     snapshotAttackCombatantFields(participant, ['id', 'aegisProtections']);
+    let participantPrototype;
+    try { participantPrototype = ENGINE_OBJECT_GET_PROTOTYPE_OF(participant); }
+    catch (_reflectionError) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'reflection_failure', unitId
+      );
+    }
+    assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
+    if (participantPrototype !== ENGINE_OBJECT_CONSTRUCTOR.prototype
+        && participantPrototype !== null) {
+      attackCombatantSnapshotFailure(
+        'combatant[' + index + ']', 'object_prototype_invalid', unitId
+      );
+    }
 
     let keys;
     try { keys = ENGINE_REFLECT_OWN_KEYS(participant); }
