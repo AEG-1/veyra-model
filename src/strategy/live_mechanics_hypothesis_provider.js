@@ -1337,6 +1337,15 @@ const aegisObservedLogIds = [];
         sensitivity = { recipientId, events: [], patchEligible: true };
         liveMechanicsMapSet(frostfireSensitivityByRecipient, recipientId, sensitivity);
       }
+      // R246 projects effectObservations in the validated increasing log-ID
+      // order. addFrostfire is target-scoped: each later application replaces
+      // the prior active effect, including across source actors. Preserve the
+      // order proof here and never sort a caller-reordered observation set.
+      const priorFrostfireEvent = sensitivity.events.length > 0
+        ? sensitivity.events[sensitivity.events.length - 1] : null;
+      if (priorFrostfireEvent && row.logId <= priorFrostfireEvent.logId) {
+        sensitivity.patchEligible = false;
+      }
       liveMechanicsArrayAppend(sensitivity.events, {
         sourceActorId,
         logId: row.logId,
@@ -1651,13 +1660,38 @@ const aegisObservedLogIds = [];
   // simulator alternative per distinct rate observed in the pinned corpus.
   const frostfireHypothesisGroups = [];
   for (const sensitivity of frostfireSensitivityByRecipient.values()) {
-    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
-    const event = sensitivity.events[0];
-    const evidenceRefs = [event.evidenceRef, 'data/unit_frostfire_profiles.json',
-      'src/core/effects.js#addFrostfire'];
+    if (!sensitivity.patchEligible || sensitivity.events.length === 0) continue;
+    // The Effects contract is replacement, not max-clock accumulation:
+    // addFrostfire() retains a single active target-scoped effect and the
+    // latest increasing source event replaces earlier applications even when
+    // the applier changes. Use only that latest denominator for active worlds,
+    // but preserve every joined event as evidence for the refresh chain.
+    const event = sensitivity.events[sensitivity.events.length - 1];
+    const evidenceRefs = [];
+    let completeOrderedEventSet = true;
+    for (let eventIndex = 0; eventIndex < sensitivity.events.length; eventIndex += 1) {
+      const sourceEvent = sensitivity.events[eventIndex];
+      if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(sourceEvent.logId)
+          || (eventIndex > 0
+            && sourceEvent.logId <= sensitivity.events[eventIndex - 1].logId)
+          || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(sourceEvent.damageBasisAmount)
+          || sourceEvent.damageBasisAmount < 1
+          || sourceEvent.durationFullTurns !== 2) {
+        completeOrderedEventSet = false;
+        break;
+      }
+      liveMechanicsArrayAppend(evidenceRefs, sourceEvent.evidenceRef);
+    }
+    if (!completeOrderedEventSet || evidenceRefs.length !== sensitivity.events.length) continue;
+    liveMechanicsArrayAppend(evidenceRefs, 'data/unit_frostfire_profiles.json');
+    liveMechanicsArrayAppend(evidenceRefs, 'src/core/effects.js#addFrostfire');
+    const isMultiEvent = sensitivity.events.length > 1;
     const options = [{
       id: 'expired-before-decision-cursor',
-      assumption: 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed.',
+      assumption: isMultiEvent
+        ? 'Simulator alternative: the latest of ' + sensitivity.events.length
+          + ' strictly ordered same-recipient Frostfire applications has expired before this decision cursor; no current remaining ledger is assumed.'
+        : 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed.',
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
       evidenceRefs,
@@ -1672,8 +1706,11 @@ const aegisObservedLogIds = [];
       const remainingAfterFirstTick = totalDamage - firstTickDamage;
       liveMechanicsArrayAppend(options, {
         id: 'active-historical-rate-' + rateLabel,
-        assumption: 'Simulator alternative: no recipient owner-start tick has yet consumed this two-owner-turn Frostfire ledger at historical corpus rate '
-          + LIVE_MECHANICS_STRING(rate) + ' over the captured ' + LIVE_MECHANICS_STRING(event.damageBasisAmount)
+        assumption: 'Simulator alternative: ' + (isMultiEvent
+          ? 'the latest of ' + sensitivity.events.length + ' strictly ordered same-recipient Frostfire applications replaced prior active effects, '
+          : 'the same-response Frostfire application ')
+          + 'has not yet been consumed by a recipient owner-start tick at historical corpus rate '
+          + LIVE_MECHANICS_STRING(rate) + ' over the latest captured ' + LIVE_MECHANICS_STRING(event.damageBasisAmount)
           + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
         evidenceClass: 'simulator_assumption',
         confidenceBand: 'unrated',
@@ -1696,8 +1733,12 @@ const aegisObservedLogIds = [];
       if (remainingAfterFirstTick > 0) {
         liveMechanicsArrayAppend(options, {
           id: 'active-historical-rate-' + rateLabel + '-one-turn-remaining',
-          assumption: 'Simulator alternative: exactly one recipient owner-start Frostfire tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
-            + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
+          assumption: isMultiEvent
+            ? 'Simulator alternative: after the latest of ' + sensitivity.events.length
+              + ' strictly ordered same-recipient Frostfire applications replaced prior active effects, exactly one recipient owner-start tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
+              + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.'
+            : 'Simulator alternative: exactly one recipient owner-start Frostfire tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
+              + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
@@ -1718,10 +1759,18 @@ const aegisObservedLogIds = [];
     if (options.length > 1) {
       liveMechanicsArrayAppend(frostfireHypothesisGroups, {
         id: 'frostfire-recipient-' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
-          + '-log-' + LIVE_MECHANICS_STRING(event.logId),
-        rationale: 'One joined event binds source actor ' + LIVE_MECHANICS_STRING(event.sourceActorId)
-          + ', recipient ' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
-          + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
+          + (isMultiEvent
+            ? '-logs-' + LIVE_MECHANICS_STRING(sensitivity.events[0].logId)
+              + '-' + LIVE_MECHANICS_STRING(event.logId)
+            : '-log-' + LIVE_MECHANICS_STRING(event.logId)),
+        rationale: isMultiEvent
+          ? sensitivity.events.length + ' same-response Frostfire application/refresh events bind recipient '
+            + LIVE_MECHANICS_STRING(sensitivity.recipientId) + ' in strictly increasing R246 log-ID order ('
+            + LIVE_MECHANICS_STRING(sensitivity.events[0].logId) + ' through '
+            + LIVE_MECHANICS_STRING(event.logId) + '). The maintained Effects.addFrostfire() contract is one target-scoped active effect: each later application replaces the earlier active row, including across source actors. Active worlds therefore use only the latest joined event denominator and preserve all event refs. The response does not reveal recipient owner-start ticks after that latest application or the current actor loadout rate; expired, full two-turn and one-tick remaining alternatives remain unweighted assumptions.'
+          : 'One joined event binds source actor ' + LIVE_MECHANICS_STRING(event.sourceActorId)
+            + ', recipient ' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
+            + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
         evidenceRefs,
         options
       });
