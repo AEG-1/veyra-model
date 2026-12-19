@@ -3202,12 +3202,14 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
   forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null,
-  prevalidatedRootActionSet = null, prevalidatedRootDecisionStateSha256 = null }) {
+  prevalidatedRootActionSet = null, prevalidatedRootDecisionStateSha256 = null,
+  prevalidatedRootDecision = null, reusePrevalidatedRootDecision = false }) {
   let roster = clone(scenario.initialState);
   const branchId = branchIdOverride || `${scenario.scenarioId}:${arm}`;
   const traceEvents = [];
   const initialStateHash = hashJson(roster);
   const initiativeOrder = scenario.initiativeOrder.map(String);
+  const initiativeOrderSha256 = hashJson(initiativeOrder);
   const chaosProviderAudit = [];
   const actorObservableSelectorAudit = [];
   const searchTransitionAudit = [];
@@ -3218,9 +3220,44 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   let terminal = null;
   let actionCount = 0;
   let schedulerVisits = 0;
-  let next = prepareNextScheduledActor(roster, initiativeOrder, null, String(scenario.initialActorId), lifecycle,
-    traceEvents, `${branchId}:schedule`);
-  let currentActorId = next?.actorId || null;
+  // NativeTurnLifecycle is stateless between prepareActorTurn calls. When no
+  // branch-sensitive Chaos evidence providers are installed, the initial
+  // owner-start pass is a pure function of the scenario root. Reuse its exact
+  // prepared state and event snapshots rather than repeating the same roster
+  // validation/owner-start transaction once per forced root candidate.
+  const canReusePreparedRootDecision = reusePrevalidatedRootDecision === true
+    && prevalidatedRootDecision != null
+    && chaosEruptionInputsProvider == null
+    && chaosRecoveryHealMultiplierProvider == null
+    && String(prevalidatedRootDecision.actorId) === String(scenario.initialActorId)
+    && prevalidatedRootDecision.initialStateSha256 === initialStateHash
+    && prevalidatedRootDecision.initiativeOrderSha256 === initiativeOrderSha256
+    && typeof prevalidatedRootDecision.decisionStateSha256 === 'string'
+    && hashJson(prevalidatedRootDecision.decisionState) === prevalidatedRootDecision.decisionStateSha256
+    && Array.isArray(prevalidatedRootDecision.preparedRootTraceEvents);
+  let next;
+  if (canReusePreparedRootDecision) {
+    roster = clone(prevalidatedRootDecision.decisionState);
+    const rootEventPrefix = `${prevalidatedRootDecision.branchId}:schedule`;
+    const branchEventPrefix = `${branchId}:schedule`;
+    for (const sourceEvent of prevalidatedRootDecision.preparedRootTraceEvents) {
+      const event = clone(sourceEvent);
+      if (typeof event.eventId !== 'string'
+          || !event.eventId.startsWith(rootEventPrefix + ':')) {
+        throw new Error('prepared root owner-start trace does not match its preflight branch identity');
+      }
+      event.eventId = branchEventPrefix + event.eventId.slice(rootEventPrefix.length);
+      traceEvents.push(event);
+    }
+    next = {
+      actorId: String(prevalidatedRootDecision.actorId),
+      preparedStateSha256: prevalidatedRootDecision.decisionStateSha256
+    };
+  } else {
+    next = prepareNextScheduledActor(roster, initiativeOrder, null,
+      String(scenario.initialActorId), lifecycle, traceEvents, `${branchId}:schedule`);
+  }
+  const currentActorId = next?.actorId || null;
   const preparedRootDecisionStateSha256 = next?.preparedStateSha256 ?? null;
 
   while (actionCount < maxPlies && currentActorId) {
@@ -3361,13 +3398,14 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     draw: terminalOutcome.draw,
     outcomeKnown: terminalOutcome.outcomeKnown
   };
-  return { row, trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
-    initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
-    initialAegisProtections: aegisRosterSnapshot(scenario.initialState),
-    initialOwnerQueues: ownerQueueRosterSnapshot(scenario.initialState),
-    events: traceEvents, chaosProviderAudit, actorObservableSelectorAudit,
-    ...(scenario.engineTransitions?.length ? { searchTransitionAudit } : {}),
-    finalState: roster, finalOwnerQueues: ownerQueueRosterSnapshot(roster) } };
+  return { row, preparedRootDecisionReused: canReusePreparedRootDecision,
+    trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
+      initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
+      initialAegisProtections: aegisRosterSnapshot(scenario.initialState),
+      initialOwnerQueues: ownerQueueRosterSnapshot(scenario.initialState),
+      events: traceEvents, chaosProviderAudit, actorObservableSelectorAudit,
+      ...(scenario.engineTransitions?.length ? { searchTransitionAudit } : {}),
+      finalState: roster, finalOwnerQueues: ownerQueueRosterSnapshot(roster) } };
 }
 
 /**
@@ -3606,8 +3644,12 @@ function prepareCounterfactualRootDecision({
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   branchId = null,
-  allowExplicitNativeEmptySet = false
+  allowExplicitNativeEmptySet = false,
+  capturePreparedRootTraceEvents = false
 } = {}) {
+  if (typeof capturePreparedRootTraceEvents !== 'boolean') {
+    throw new TypeError('capturePreparedRootTraceEvents must be Boolean');
+  }
   if (typeof allowExplicitNativeEmptySet !== 'boolean') {
     throw new TypeError('allowExplicitNativeEmptySet must be Boolean');
   }
@@ -3652,6 +3694,10 @@ function prepareCounterfactualRootDecision({
   const resolvedBranchId = branchId == null
     ? `${scenario.scenarioId}:counterfactual:root-preflight`
     : requireText(branchId, 'branchId');
+  const initialStateSha256 = hashJson(scenario.initialState);
+  const initiativeOrder = scenario.initiativeOrder.map(String);
+  const initiativeOrderSha256 = hashJson(initiativeOrder);
+  const preparedRootTraceEvents = capturePreparedRootTraceEvents ? [] : null;
   const rootDecisionState = clone(scenario.initialState);
   const rootLifecycle = createScenarioNativeLifecycle({
     scenario,
@@ -3662,11 +3708,11 @@ function prepareCounterfactualRootDecision({
   });
   const preparedRoot = prepareNextScheduledActor(
     rootDecisionState,
-    scenario.initiativeOrder.map(String),
+    initiativeOrder,
     null,
     rootActorId,
     rootLifecycle,
-    null,
+    preparedRootTraceEvents,
     resolvedBranchId + ':schedule'
   );
   if (!preparedRoot || String(preparedRoot.actorId) !== rootActorId) {
@@ -3711,8 +3757,11 @@ function prepareCounterfactualRootDecision({
     actorId: rootActorId,
     side: String(rootActor.side),
     branchId: resolvedBranchId,
+    initialStateSha256,
+    initiativeOrderSha256,
     decisionStateSha256,
     decisionState: rootDecisionState,
+    preparedRootTraceEvents: preparedRootTraceEvents || [],
     legalActionSet: {
       complete: provided.complete === true,
       completeUnderProviderContract: provided.complete === true,
@@ -3753,10 +3802,14 @@ function runCounterfactualActionComparison({
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
   chaosOwnerStartProviderConfigHash = null,
-  reusePrevalidatedRootActionSet = false
+  reusePrevalidatedRootActionSet = false,
+  reusePrevalidatedRootDecision = false
 } = {}) {
   if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
     throw new TypeError('reusePrevalidatedRootActionSet must be a boolean');
+  }
+  if (typeof reusePrevalidatedRootDecision !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootDecision must be a boolean');
   }
   if (!Array.isArray(scenarios) || scenarios.length === 0) throw new TypeError('scenarios must be a nonempty array');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required and must be caller-certified');
@@ -3842,6 +3895,7 @@ function runCounterfactualActionComparison({
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
     reusePrevalidatedRootActionSet,
+    reusePrevalidatedRootDecision,
     simulationVersion: SIMULATION_VERSION,
     terminalOutcomeReceiptVersion: ACTION_COMPARISON_TERMINAL_RECEIPT_VERSION
   };
@@ -3849,6 +3903,7 @@ function runCounterfactualActionComparison({
   const traces = [];
   const decisions = [];
   let totalBranches = 0;
+  let preparedRootDecisionReuseCount = 0;
 
   for (const scenario of validatedScenarios) {
     const rootPreflight = prepareCounterfactualRootDecision({
@@ -3858,7 +3913,8 @@ function runCounterfactualActionComparison({
       continuationPolicy,
       maxCandidates,
       chaosEruptionInputsProvider,
-      chaosRecoveryHealMultiplierProvider
+      chaosRecoveryHealMultiplierProvider,
+      capturePreparedRootTraceEvents: reusePrevalidatedRootDecision
     });
     const rootActorId = rootPreflight.actorId;
     const rootDecisionState = rootPreflight.decisionState;
@@ -3923,9 +3979,13 @@ function runCounterfactualActionComparison({
           forcedRootActorId: rootActorId,
           branchIdOverride: branchId,
           prevalidatedRootActionSet: reusePrevalidatedRootActionSet ? rootActions : null,
-          prevalidatedRootDecisionStateSha256: reusePrevalidatedRootActionSet
-            ? rootDecisionStateHash : null
+          prevalidatedRootDecisionStateSha256:
+            (reusePrevalidatedRootActionSet || reusePrevalidatedRootDecision)
+              ? rootDecisionStateHash : null,
+          prevalidatedRootDecision: reusePrevalidatedRootDecision ? rootPreflight : null,
+          reusePrevalidatedRootDecision
         });
+        if (branch.preparedRootDecisionReused) preparedRootDecisionReuseCount += 1;
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
       }
@@ -4034,7 +4094,13 @@ function runCounterfactualActionComparison({
     },
     decisions,
     rows,
-    traces
+    traces,
+    preparedRootDecisionReuse: {
+      requested: reusePrevalidatedRootDecision,
+      reusedBranchCount: preparedRootDecisionReuseCount,
+      candidateBranchCount: totalBranches,
+      scope: 'no-chaos-owner-start-evidence-providers; exact initial-state, initiative-order and prepared-root SHA-256 matches required'
+    }
   };
 }
 
