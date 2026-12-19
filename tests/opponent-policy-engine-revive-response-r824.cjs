@@ -130,7 +130,7 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
 
 const scenarios = [
   makeScenario('r824-revive-response-standard', 0),
-  makeScenario('r824-revive-response-higher-attack-world', 200)
+  makeScenario('r824-revive-response-higher-damage-dealt-world', 200)
 ];
 const declaredSkillsByClass = new Map();
 const declaredNativeSkillsByClass = new Map();
@@ -398,7 +398,7 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
   }
 });
 const damageValueRevivePolicy = Ensemble.createR394ReviveDamageDealtPolicyDescriptor({
-  id: 'r824-opponent-cleric-revive-highest-cumulative-damage',
+  id: 'r824-opponent-cleric-revive-highest-damageDealt',
   seed: 82473,
   defaultProfile: {
     rotationSlots: ['Revive', 'Power Slash'],
@@ -417,17 +417,17 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
   'the max-HP Revive and attack response policies must have distinct immutable identities');
 assert.notEqual(revivePolicy.configSha256, damageValueRevivePolicy.configSha256,
-  'the R394 cumulative-damage Revive policy must have a distinct immutable identity');
+  'the R394 damageDealt Revive policy must have a distinct immutable identity');
 assert.equal(damageValueRevivePolicy.version,
   Ensemble.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION);
 assert.ok(
   scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).damageDealt
     > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).damageDealt,
-  'the lower-maxHP fallen candidate must have strictly greater public cumulative damageDealt');
+  'the lower-maxHP fallen candidate must have strictly greater public damageDealt field');
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
-// public cumulative damageDealt even when that recipient has lower maxHP.
+// public damageDealt field even when that recipient has lower maxHP.
 // This is a simulator proxy only, not predicted post-Revive damage.
 function makeR394ReviveSelectorInput() {
   return {
@@ -525,7 +525,7 @@ for (const [label, mutate] of [
 }
 
 // A later public descriptor callback cannot rewrite the captured
-// cumulative damageDealt value and silently change the R394 ranking input.
+// damageDealt field value and silently change the R394 ranking input.
 {
   const input = makeR394ReviveSelectorInput();
   const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
@@ -673,7 +673,7 @@ for (const cell of evaluation.evaluation.worldCells) {
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the greater public cumulative damageDealt'
+          ? 'R394 must choose the lower-maxHP target with the greater public damageDealt field'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
