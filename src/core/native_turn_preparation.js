@@ -133,7 +133,6 @@ function preflightOwnerShieldLedger(actor) {
       causeCode: error.code || null
     });
   }
-  return shieldSnapshot;
 }
 
 function validateOwnerEndState(actor, actorId) {
@@ -150,7 +149,7 @@ function validateOwnerEndState(actor, actorId) {
 
   for (const key of ['shield', 'reviveShieldAmount']) {
     const value = shieldSnapshot[key];
-    if (!Object.prototype.hasOwnProperty.call(actor, key)
+    if (!Object.prototype.hasOwnProperty.call(shieldSnapshot, key)
         || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.${key} must be an explicit nonnegative number`, {
         actorId: String(actorId), field: key, value
@@ -199,7 +198,7 @@ function validateOwnerEndState(actor, actorId) {
   } catch (error) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.manaShieldLayer is invalid or inconsistent with aggregate shield`, {
       actorId: String(actorId), field: 'manaShieldLayer', causeCode: error.code || null,
-      value: actor.manaShieldLayer, manaShieldTurns: actor.manaShieldTurns, shield: actor.shield
+      value: shieldSnapshot.manaShieldLayer, manaShieldTurns: shieldSnapshot.manaShieldTurns, shield: shieldSnapshot.shield
     });
   }
   try {
@@ -207,7 +206,7 @@ function validateOwnerEndState(actor, actorId) {
   } catch (error) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.divineBarrierLayer is invalid or inconsistent with aggregate shield`, {
       actorId: String(actorId), field: 'divineBarrierLayer', causeCode: error.code || null,
-      value: actor.divineBarrierLayer, shield: actor.shield
+      value: shieldSnapshot.divineBarrierLayer, shield: shieldSnapshot.shield
     });
   }
   try {
@@ -215,7 +214,7 @@ function validateOwnerEndState(actor, actorId) {
   } catch (error) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runicMomentumLayer is invalid or inconsistent with aggregate shield`, {
       actorId: String(actorId), field: 'runicMomentumLayer', causeCode: error.code || null,
-      value: actor.runicMomentumLayer, shield: actor.shield
+      value: shieldSnapshot.runicMomentumLayer, shield: shieldSnapshot.shield
     });
   }
   try {
@@ -223,7 +222,7 @@ function validateOwnerEndState(actor, actorId) {
   } catch (error) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.runeboundSlashLayer is invalid or inconsistent with aggregate shield`, {
       actorId: String(actorId), field: 'runeboundSlashLayer', causeCode: error.code || null,
-      value: actor.runeboundSlashLayer, shield: actor.shield
+      value: shieldSnapshot.runeboundSlashLayer, shield: shieldSnapshot.shield
     });
   }
   if (shieldSnapshot.oathShieldLayer !== null) {
@@ -235,7 +234,7 @@ function validateOwnerEndState(actor, actorId) {
         || !Number.isInteger(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 2
         || shieldSnapshot.shield + 1e-9 < layer.remaining) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.oathShieldLayer is invalid or inconsistent with aggregate shield`, {
-        actorId: String(actorId), field: 'oathShieldLayer', value: layer, shield: actor.shield
+        actorId: String(actorId), field: 'oathShieldLayer', value: layer, shield: shieldSnapshot.shield
       });
     }
     if (layer.remaining > 0 && shieldSnapshot.reviveShieldAmount > 0) {
@@ -251,7 +250,7 @@ function validateOwnerEndState(actor, actorId) {
   } catch (error) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId} support shield ledger is invalid or inconsistent with aggregate shield`, {
       actorId: String(actorId), field: error.field || 'supportShieldLayer', causeCode: error.code || null,
-      shield: actor.shield
+      shield: shieldSnapshot.shield
     });
   }
 
@@ -298,6 +297,7 @@ function validateOwnerEndState(actor, actorId) {
       }
     }
   }
+  return shieldSnapshot;
 }
 
 
