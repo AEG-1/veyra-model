@@ -2074,7 +2074,7 @@ function applyReviveTargetPreference(profile, input, selected) {
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
       publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet,
-        useResourceFraction ? ['resource'] : []));
+        useResourceFraction ? ['resource', 'resourceMax'] : []));
     }
   }
   if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
