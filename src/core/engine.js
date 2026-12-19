@@ -1082,6 +1082,9 @@ engineAppendArrayValues(attackerFormulaFields, [
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
 ]);
 const ATTACKER_FORMULA_FIELDS = Object.freeze(attackerFormulaFields);
+const ATTACKER_EFFECT_ROW_FIELDS = Object.freeze([
+  'key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind', 'source'
+]);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
@@ -1093,7 +1096,7 @@ function attackCombatantSnapshotFailure(field, reason, unitId = null) {
 }
 
 function snapshotAttackEffectRows(value, field, unitId = null) {
-  if (!Array.isArray(value)) return value;
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
   let lengthDescriptor;
   try {
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
@@ -1106,7 +1109,7 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
   const rows = new Array(lengthDescriptor.value);
-  const effectFields = ['key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind'];
+  const effectFields = ATTACKER_EFFECT_ROW_FIELDS;
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let slot;
     try {
@@ -1197,13 +1200,69 @@ function snapshotAttackCombatantFields(unit, fields) {
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
       attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
     }
-    if (field === 'effects') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
     if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
   }
   return Object.freeze(snapshot);
+}
+
+// Build a writable Engine working graph from an immutable own-data source
+// snapshot. Only effect and target-mark rows are mutable during the ordinary
+// continuation; source descriptors and formula reads remain detached.
+function mutableAttackContinuationRows(value, field, unitId = null) {
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) return value;
+  const rows = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    if (!slot) continue;
+    if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(slot, 'value')) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_accessor', unitId);
+    }
+    const sourceRow = slot.value;
+    if (sourceRow == null || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
+      rows[index] = sourceRow;
+      continue;
+    }
+    const row = ENGINE_OBJECT_CREATE(null);
+    for (let fieldIndex = 0; fieldIndex < ATTACKER_EFFECT_ROW_FIELDS.length; fieldIndex += 1) {
+      const key = ATTACKER_EFFECT_ROW_FIELDS[fieldIndex];
+      const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      if (!descriptor) continue;
+      if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(descriptor, 'value')) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    rows[index] = row;
+  }
+  return rows;
+}
+
+function mutableAttackContinuationProjection(snapshot) {
+  const projection = ENGINE_OBJECT_CREATE(null);
+  let unitId = null;
+  for (let fieldIndex = 0; fieldIndex < ATTACKER_FORMULA_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACKER_FORMULA_FIELDS[fieldIndex];
+    const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot, field);
+    if (!descriptor) continue;
+    if (!ENGINE_OBJECT_HAS_OWN_PROPERTY(descriptor, 'value')) {
+      attackCombatantSnapshotFailure(field, 'snapshot_accessor');
+    }
+    if (field === 'id') unitId = descriptor.value;
+    let value = descriptor.value;
+    if (field === 'effects' || field === 'targetMarks') {
+      value = mutableAttackContinuationRows(value, field, unitId);
+    }
+    ENGINE_OBJECT_DEFINE_PROPERTY(projection, field, {
+      value, enumerable: true, writable: true, configurable: true
+    });
+  }
+  return projection;
 }
 
 function cloneCombatantSnapshot(value) {
@@ -1544,7 +1603,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // caller Proxy in the structuredClone preview graph.
   const attackerRead = requiresShieldFormulaSnapshot
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
-    : runicIdentityUnknown ? cloneCombatantSnapshot(attackerFormulaSnapshot) : attacker;
+    : runicIdentityUnknown ? mutableAttackContinuationProjection(attackerFormulaSnapshot) : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
