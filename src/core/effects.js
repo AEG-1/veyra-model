@@ -9438,10 +9438,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
       for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
         const [field, snapshot] = sourceSnapshots[snapshotIndex];
         let write = null;
+        let writeIndexForField = -1;
         for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
           const candidate = writes[writeIndex];
           if (candidate.field === field) {
             write = candidate;
+            writeIndexForField = writeIndex;
             break;
           }
         }
@@ -9451,6 +9453,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
           unit,
           unitId,
           field,
+          writeIndex: writeIndexForField,
           beforeDescriptor,
           expectedDescriptor: write
             ? expectedPartyArmorPenDescriptor(write.destination, write.value)
@@ -9458,6 +9461,30 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
         };
         transactionCount += 1;
       }
+
+      const inspectTransaction = (completedWriteCount = writeCount) => {
+        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+          const row = transactionSet[transactionIndex];
+          let actual;
+          try {
+            actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
+          } catch (error) {
+            return { write: row, reason: 'post_write_reflection_failed', cause: error };
+          }
+          // A write callback may mutate a different field that is still
+          // scheduled later in this same transaction. Compare completed
+          // writes with their next descriptors, but keep every not-yet-written
+          // field pinned to its original read snapshot so the following write
+          // cannot silently overwrite a cross-field callback mutation.
+          const expectedDescriptor = row.writeIndex >= 0
+              && row.writeIndex < completedWriteCount
+            ? row.expectedDescriptor : row.beforeDescriptor;
+          if (!samePartyArmorPenDescriptor(actual, expectedDescriptor)) {
+            return { write: row, reason: 'postcondition_mismatch' };
+          }
+        }
+        return null;
+      };
 
       let writeFailure = null;
       for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
@@ -9468,29 +9495,18 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
           writeFailure = { write: { unitId, field: write.field }, reason: 'write_threw', cause: error };
           break;
         }
+        // Inspect the mixed before/after read-set twice after each write.
+        // The second pass catches a one-shot mutation caused by a later
+        // descriptor trap during the first verification pass.
+        writeFailure = inspectTransaction(writeIndex + 1);
+        if (!writeFailure) writeFailure = inspectTransaction(writeIndex + 1);
+        if (writeFailure) break;
       }
 
-      const inspectTransaction = () => {
-        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
-          const row = transactionSet[transactionIndex];
-          let actual;
-          try {
-            actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
-          } catch (error) {
-            return { write: row, reason: 'post_write_reflection_failed', cause: error };
-          }
-          if (!samePartyArmorPenDescriptor(actual, row.expectedDescriptor)) {
-            return { write: row, reason: 'postcondition_mismatch' };
-          }
-        }
-        return null;
-      };
-
+      // Retain the final complete two-pass postcondition sweep as a guard for
+      // callbacks raised by the transaction's last write and verification.
       if (!writeFailure) writeFailure = inspectTransaction();
       if (!writeFailure) {
-        // A later getOwnPropertyDescriptor Proxy trap can mutate an earlier
-        // field after its first-pass check. Complete a second batch pass after
-        // every first-pass reflection trap has finished.
         writeFailure = inspectTransaction();
       }
 
