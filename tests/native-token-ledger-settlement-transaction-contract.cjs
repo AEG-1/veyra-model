@@ -3648,6 +3648,49 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// A token setter can partially commit both ledger fields and then throw.
+// The bridge must restore the exact original descriptor pair before surfacing
+// the typed write failure; an exception is not evidence that no write occurred.
+{
+  let rawActor;
+  let setCalls = 0;
+  const roster = makeRoster();
+  const originalTokens = Object.getOwnPropertyDescriptor(roster[0], 'tokens');
+  const originalTokensMax = Object.getOwnPropertyDescriptor(roster[0], 'tokensMax');
+  const originalRoster = structuredClone(roster);
+
+  assert.throws(() => transitionWith(({ state }) => {
+    rawActor = state[0];
+    const proxyActor = new Proxy(rawActor, {
+      set(target, key, value) {
+        if (key === 'tokens') {
+          setCalls += 1;
+          // Simulate a partially accepted write: the balance changes and a
+          // collateral cap edit lands before the setter reports failure.
+          Reflect.set(target, 'tokens', value, target);
+          Reflect.set(target, 'tokensMax', 39, target);
+          throw new Error('token setter failed after partial ledger mutation');
+        }
+        return Reflect.set(target, key, value, target);
+      }
+    });
+    return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
+  })(roster, action(), {
+    rng: new RandomStream(7332),
+    eventKey: 'native-token-ledger-throwing-setter-rollback'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+    && error.field === 'tokens' && error.reason === 'write_threw');
+
+  assert.equal(setCalls, 1,
+    'the bridge must report the single throwing token-write attempt');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), originalTokens,
+    'rollback must restore the exact pre-write token descriptor after a partial balance write');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), originalTokensMax,
+    'rollback must undo a collateral cap mutation made before the setter throws');
+  assert.deepEqual(roster, originalRoster,
+    'a failed throwing-setter transaction must leave the caller-owned roster unchanged');
+}
+
 // The explicit null sentinel remains distinct from absence and own undefined:
  // it may be materialized from the validated action cap on the detached result,
  // while the caller-owned source descriptor stays null.
