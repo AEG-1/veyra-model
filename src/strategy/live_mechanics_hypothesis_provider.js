@@ -329,7 +329,12 @@ function readObservedSkillName(row) {
     return { valid: false, present: true };
   }
   const nameField = readOwnDataValue(skill, 'name');
-  return nameField.present ? nameField : { valid: true, present: false };
+  if (!nameField.present) return { valid: true, present: false };
+  if (!nameField.valid) return nameField;
+  if (nameField.value !== null && typeof nameField.value !== 'string') {
+    return { valid: false, present: true };
+  }
+  return nameField;
 }
 function readOwnNonemptyText(value, field) {
   const result = readOwnDataValue(value, field);
@@ -420,10 +425,12 @@ function reconcileAegisSessionActionRows({
       if (!liveMechanicsMapHas(actionLogsById, logId)) return false;
 
       const actorField = readOwnDataValue(row, 'actor');
-      const skillField = readOwnDataValue(row, 'skill');
+      const skillNameField = readObservedSkillName(row);
+      if (!skillNameField.valid) return false;
       const actorKey = actorField.valid ? readObservationUnitKey(actorField.value) : null;
-      const skillName = skillField.valid
-        ? readOwnNonemptyText(skillField.value, 'name') : null;
+      const skillName = skillNameField.present
+        && typeof skillNameField.value === 'string'
+        && skillNameField.value.trim() ? skillNameField.value : null;
       const entries = liveMechanicsMapGet(observationsByLogId, logId) || [];
       liveMechanicsArrayAppend(entries, { observationKind, actorKey, skillName });
       liveMechanicsMapSet(observationsByLogId, logId, entries);
@@ -2357,7 +2364,9 @@ const aegisObservedLogIds = [];
   const attackObservationRows = eventEvidence.attackObservations || [];
   for (let rowIndex = 0; rowIndex < attackObservationRows.length; rowIndex += 1) {
     const row = attackObservationRows[rowIndex];
-    const skillName = row?.skill?.name;
+    const skillNameField = readObservedSkillName(row);
+    if (!skillNameField.valid) return null;
+    const skillName = skillNameField.present ? skillNameField.value : null;
     const actorKey = readObservationUnitKey(row?.actor);
     const actorId = actorKey ? liveMechanicsMapGet(nativeByBattleKey, actorKey) : null;
     const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
@@ -2414,7 +2423,9 @@ const aegisObservedLogIds = [];
   const judgmentSealAttackObservationRows = eventEvidence.attackObservations || [];
   for (let rowIndex = 0; rowIndex < judgmentSealAttackObservationRows.length; rowIndex += 1) {
     const row = judgmentSealAttackObservationRows[rowIndex];
-    if (row?.skill?.name !== 'Judgment Seal') continue;
+    const skillNameField = readObservedSkillName(row);
+    if (!skillNameField.valid) return null;
+    if (!skillNameField.present || skillNameField.value !== 'Judgment Seal') continue;
     const sourceLog = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
       ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
     if (!sourceLog || sourceLog.kind !== 'attack'
