@@ -1564,6 +1564,7 @@ const R384_POISON_SYNERGY_POLICY_VERSION = GameAI.R384_POISON_SYNERGY_POLICY_VER
 const R386_SHIELD_SYNERGY_POLICY_VERSION = GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION;
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = GameAI.R388_MAX_HP_RIDER_VALUE_POLICY_VERSION;
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = GameAI.R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION;
+const R395_COMPOUND_TARGET_VALUE_POLICY_VERSION = GameAI.R395_COMPOUND_TARGET_VALUE_POLICY_VERSION;
 
 function createR384PoisonSynergyPolicyDescriptor(options = {}) {
   const supplied = snapshotR824ResponsePolicyDescriptorOptions(
@@ -1672,6 +1673,38 @@ function createR387FinalSentencePoisonedLifestealPolicyDescriptor(options = {}) 
     id,
     version: R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
     seed: supplied.seed ?? 38701,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
+
+/**
+ * Expose the maintained compound target-value response policy through R824.
+ * GameAI owns the conditional preference rules and immutable version pin;
+ * this adapter validates bounded ensemble options and preserves one policy
+ * identity across every world/policy rollout cell.
+ */
+function createR395CompoundTargetValuePolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R395');
+  const id = requiredText(supplied.id, 'R395 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R395 descriptor id must be a short stable identifier');
+  }
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R395 profiles, defaultProfile and configuration must be objects');
+  }
+  return GameAI.createR395CompoundTargetValuePolicyDescriptor({
+    id,
+    version: R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
+    seed: supplied.seed ?? 39501,
     profiles,
     defaultProfile,
     configuration
@@ -4284,6 +4317,8 @@ module.exports = Object.freeze({
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
   createR387FinalSentencePoisonedLifestealPolicyDescriptor,
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
+  createR395CompoundTargetValuePolicyDescriptor,
+  R395_COMPOUND_TARGET_VALUE_POLICY_VERSION,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
