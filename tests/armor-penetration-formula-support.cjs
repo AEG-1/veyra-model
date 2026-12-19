@@ -212,7 +212,7 @@ assert.throws(
 
 // The live-page realm can replace Object.entries. Damage validation must not
 // become an empty pass for invalid input or overflowed intermediate stages.
-function captureDamageFailureWithPoisonedObjectEntries(input) {
+function captureFailureWithPoisonedObjectEntries(operation) {
   const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
   let failure = null;
   try {
@@ -221,7 +221,7 @@ function captureDamageFailureWithPoisonedObjectEntries(input) {
       value: () => []
     });
     try {
-      deterministicDamage(input);
+      operation();
     } catch (error) {
       failure = error;
     }
@@ -248,16 +248,15 @@ function captureFiniteTreeFailureWithPoisonedObjectEntries(input) {
   }
   return failure;
 }
-const poisonedInputFailure = captureDamageFailureWithPoisonedObjectEntries({
-  targetBase: Infinity
-});
+const poisonedInputFailure = captureFailureWithPoisonedObjectEntries(() =>
+  deterministicDamage({ targetBase: Infinity })
+);
 assert.ok(poisonedInputFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass scalar input validation');
 assert.match(poisonedInputFailure.message, /targetBase must be a finite number/);
-const poisonedOverflowFailure = captureDamageFailureWithPoisonedObjectEntries({
-  targetBase: Number.MAX_VALUE,
-  skillMultiplier: Number.MAX_VALUE
-});
+const poisonedOverflowFailure = captureFailureWithPoisonedObjectEntries(() =>
+  deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE })
+);
 assert.ok(poisonedOverflowFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
 assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
