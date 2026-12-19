@@ -1514,7 +1514,7 @@ function readDeterministicTokenLedgerDescriptor(unit, field, { required = false 
 
 function sameDeterministicTokenLedgerDescriptor(actual, expected) {
   if (actual == null || expected == null) return actual === expected;
-  return MATERIAL_STATE_INTRINSICS.objectIs(actual.value, expected.value)
+  return actual.value === expected.value
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
