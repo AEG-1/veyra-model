@@ -25,6 +25,77 @@ assert.equal(direct.stunTurns, 3, 'shorter reapplication does not reduce Stun');
 effects.addStun(direct, 5);
 assert.equal(direct.stunTurns, 5, 'longer reapplication refreshes to the maximum');
 
+// A Proxy setter that acknowledges but drops a Stun max-refresh must not
+// return success. The rejected application leaves the captured own descriptor
+// untouched rather than claiming a Stun proc was applied.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-noop-write', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a no-op Stun setter cannot acknowledge a refresh that was not committed');
+}
+
+// A setter may publish the exact attempted Stun value and then throw. Restore
+// that transaction-owned descriptor before surfacing the rejected application.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-throw-after-write', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') {
+        Reflect.defineProperty(inner, key, { ...before, value });
+        throw new Error('injected Stun application setter failure after mutation');
+      }
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a failed Stun refresh rolls back the exact attempted descriptor');
+}
+
+// A callback-published third value is not this transition's write. Preserve it
+// and report a rollback conflict rather than replacing it with the old clock.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-preserves-caller-update', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'stunTurns') {
+        Reflect.defineProperty(inner, key, {
+          ...Object.getOwnPropertyDescriptor(inner, key), value: 7
+        });
+        throw new Error('injected concurrent Stun publication');
+      }
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'rollback_failure');
+  assert.equal(target.stunTurns, 7,
+    'a competing caller-published Stun value must remain visible');
+}
+
 function assertStunStateFailure(target, reason) {
   let error;
   try {
