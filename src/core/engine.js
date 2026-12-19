@@ -1472,7 +1472,7 @@ function cloneCombatantSnapshot(value) {
     let prototype;
     try {
       array = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [source]);
-      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [source]);
+      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, null, [source]);
     } catch (_reflectionError) {
       fail(field, 'reflection_failure');
     }
@@ -1488,7 +1488,7 @@ function cloneCombatantSnapshot(value) {
       copies.set(source, output);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const slot = ownDescriptor(source, ENGINE_STRING_CONSTRUCTOR(index),
-          field + '[' + String(index) + ']');
+          field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
         if (!slot) continue;
         if (!hasValue(slot)) {
           fail(field + '[' + String(index) + ']', 'own_accessor');
@@ -1512,7 +1512,7 @@ function cloneCombatantSnapshot(value) {
     }
     let keys;
     try {
-      keys = ENGINE_REFLECT_APPLY(ENGINE_REFLECT_OWN_KEYS, Reflect, [source]);
+      keys = ENGINE_REFLECT_APPLY(ENGINE_REFLECT_OWN_KEYS, null, [source]);
     } catch (_reflectionError) {
       fail(field, 'own_keys_reflection_failure');
     }
@@ -1553,7 +1553,7 @@ function cloneCombatantSnapshot(value) {
       copies.set(value, sanitized);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const slot = ownDescriptor(value, ENGINE_STRING_CONSTRUCTOR(index),
-          'combatants[' + String(index) + ']');
+          'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
         if (!slot) continue;
         if (!hasValue(slot)) fail('combatants[' + String(index) + ']', 'own_accessor');
         ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
