@@ -540,6 +540,9 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedScenarioTokenTransitionPolicy = new WeakMap();
 const trustedBuiltScenarioTokenTransitionPolicy = new WeakMap();
+const trustedScenarioActionRiderOutcomes = new WeakMap();
+const trustedBuiltScenarioActionRiderOutcomes = new WeakMap();
+const trustedHypothesisOutcomeCandidates = new LIVE_PROVIDER_WEAK_SET();
 const trustedHypothesisSets = new WeakSet();
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
@@ -767,7 +770,11 @@ function cloneCandidateActionForScoring(action) {
       writable: true
     });
   }
-  return clone(safeAction);
+  const clonedAction = clone(safeAction);
+  if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)) {
+    liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, clonedAction);
+  }
+  return clonedAction;
 }
 function stableValue(value) {
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return liveProviderArrayMap(value, stableValue);
@@ -2269,6 +2276,7 @@ function buildLiveHypothesisSet({
     trustedBuiltScenarioTokenTransitionPolicy.set(
       scenario, scenarioTokenTransitionPolicy
     );
+    trustedBuiltScenarioActionRiderOutcomes.set(scenario, LIVE_PROVIDER_OBJECT_FREEZE([]));
     liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
   }
   function visit(index) {
@@ -2366,6 +2374,525 @@ function buildLiveHypothesisSet({
   return freezeHypothesisGraph(hypothesisSet);
 }
 
+
+const R445_SPELLBREAKER_HYPOTHESIS_SCHEMA = 'veyra.r445.conditional_attack_outcome_hypotheses.v1';
+const R445_SPELLBREAKER_HYPOTHESIS_ID = 'spellbreaker_cut_buff_removal';
+const R445_SPELLBREAKER_HYPOTHESIS_REASON = 'spellbreaker_cut_outcome_unresolved';
+const LIVE_ACTION_RIDER_HYPOTHESIS_SCHEMA = 'veyra.live_action_rider_outcome_hypothesis.v1';
+const R445_SPELLBREAKER_UNRESOLVED_INPUT = 'eventTimeSpellbreakerCutBonusAppliedOutcome';
+const R445_SPELLBREAKER_EVIDENCE_REFS = LIVE_PROVIDER_OBJECT_FREEZE([
+  'src/actions/current_viewer_action_envelope_provider.js#SpellbreakerCut',
+  'data/skill_riders.json#Spellbreaker%20Cut'
+]);
+
+function liveHypothesisExactOwnDataKeys(value, expectedKeys) {
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return false;
+  const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  if (keys.length !== expectedKeys.length) return false;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = descriptors[key];
+    if (typeof key !== 'string' || !liveProviderArrayIncludes(expectedKeys, key)
+        || !descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) return false;
+  }
+  return true;
+}
+
+function validateR445SpellbreakerOutcomeCandidate(action, actorId, index) {
+  if (!action || action.actorId !== actorId || action.outcomeStatus !== 'unresolved'
+      || action.outcomeReasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
+      || action.outcomeUnresolvedInputs.length !== 1
+      || action.outcomeUnresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+      || typeof action.outcomeEvidence !== 'string' || !liveProviderStringTrim(action.outcomeEvidence)
+      || action.skill?.name !== 'Spellbreaker Cut' || action.skill.kind !== 'atk'
+      || action.skill.riders?.bonusWhenBuffRemoved !== 0.5
+      || typeof action.targetId !== 'string' || !liveProviderStringTrim(action.targetId)
+      || action.riderOutcomes != null || action.hypothesisOutcome != null) return null;
+  const outcome = action.legalityEvidence?.outcome;
+  const hypotheses = outcome?.hypotheses;
+  if (!outcome || outcome.status !== 'unresolved'
+      || outcome.reasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+      || !liveHypothesisExactOwnDataKeys(hypotheses,
+        ['schema', 'hypothesisId', 'status', 'probabilitiesAssigned', 'options', 'unresolvedInputs'])
+      || hypotheses.schema !== R445_SPELLBREAKER_HYPOTHESIS_SCHEMA
+      || hypotheses.hypothesisId !== R445_SPELLBREAKER_HYPOTHESIS_ID
+      || hypotheses.status !== 'bounded_symbolic_not_scored'
+      || hypotheses.probabilitiesAssigned !== false
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(hypotheses.unresolvedInputs)
+      || hypotheses.unresolvedInputs.length !== 1
+      || hypotheses.unresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(hypotheses.options)
+      || hypotheses.options.length !== 2) return null;
+  const notApplied = hypotheses.options[0];
+  const applied = hypotheses.options[1];
+  if (!liveHypothesisExactOwnDataKeys(notApplied, ['id', 'bonusApplied', 'evidenceClass'])
+      || notApplied.id !== 'bonus_not_applied' || notApplied.bonusApplied !== false
+      || notApplied.evidenceClass !== 'simulator_assumption'
+      || !liveHypothesisExactOwnDataKeys(applied,
+        ['id', 'bonusApplied', 'bonusWhenBuffRemoved', 'evidenceClass'])
+      || applied.id !== 'bonus_applied' || applied.bonusApplied !== true
+      || applied.bonusWhenBuffRemoved !== 0.5
+      || applied.evidenceClass !== 'simulator_assumption') return null;
+  const executionKey = candidateExecutionIdentity(action);
+  // Execution identity intentionally excludes skill mechanics. Bind the
+  // scenario capability separately to the exact own-data rider contract that
+  // authorized this R445 expansion, so a per-world provider cannot reuse the
+  // outcome for a same-target candidate with a changed kind or rider.
+  const riderContractIdentity = liveEmptyJsonStringify([
+    action.skill.name,
+    action.skill.kind,
+    action.skill.riders.bonusWhenBuffRemoved
+  ]);
+  return {
+    id: 'r445-spellbreaker-target-' + index,
+    executionKey,
+    riderContractIdentity,
+    options: [
+      {
+        id: 'bonus_not_applied',
+        assumption: 'Simulator alternative: Spellbreaker Cut does not receive its conditional buff-removal bonus for this target.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
+        policy: LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
+          riderContractIdentity, optionId: 'bonus_not_applied', bonusApplied: false,
+          evidence: 'R445 bounded alternative; event-time trigger application is not source-resolved for this decision.'
+        })
+      },
+      {
+        id: 'bonus_applied',
+        assumption: 'Simulator alternative: Spellbreaker Cut removes a supported buff and receives the canonical +50% rider for this target.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: R445_SPELLBREAKER_EVIDENCE_REFS,
+        policy: LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId, candidateExecutionIdentity: executionKey, skillName: 'Spellbreaker Cut',
+          riderContractIdentity, optionId: 'bonus_applied', bonusApplied: true,
+          evidence: 'R445 bounded alternative; the +50% rider is canonical, but its event-time application remains a simulator assumption.'
+        })
+      }
+    ]
+  };
+}
+
+function readR267OwnDataField(record, field, label, integrityBaseline) {
+  if (!record || typeof record !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(record)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be an own-data record');
+  }
+  let descriptor;
+  try {
+    descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+  } catch (_reflectionError) {
+    assertLiveProviderIntrinsicsIntact(label + '.' + field + ' descriptor failure', integrityBaseline);
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + field + ' must be an own-data property');
+  }
+  assertLiveProviderIntrinsicsIntact(label + '.' + field + ' descriptor', integrityBaseline);
+  if (!descriptor) return { present: false, value: undefined };
+  if (descriptor.enumerable !== true
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + field + ' must be an own-data property');
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function defineR267ProjectedField(target, field, fieldValue) {
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(target, field, {
+    value: fieldValue, enumerable: true, configurable: true, writable: true
+  });
+}
+
+function snapshotR267OptionalField(record, field, label, integrityBaseline) {
+  const observed = readR267OwnDataField(record, field, label, integrityBaseline);
+  return observed.present
+    ? snapshotLiveProviderData(observed.value, label + '.' + field,
+      { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
+      0, integrityBaseline)
+    : undefined;
+}
+
+/**
+ * Read only the contract needed by the R445 Spellbreaker expansion.
+ * Non-Spellbreaker candidates are identified from their own-data skill name
+ * and skipped before any unrelated metadata is traversed. In particular,
+ * currentViewerSkillDescriptor is readiness evidence owned by the R422 path:
+ * it may legitimately contain unavailable/accessor-backed fields and is not
+ * an input to Spellbreaker outcome expansion.
+ */
+function projectR445SpellbreakerCandidate(rawAction, index, integrityBaseline) {
+  if (!rawAction || typeof rawAction !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(rawAction)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('conditional outcome candidate must be an own-data record');
+  }
+  const label = 'conditional outcome candidate ' + index;
+  const skillField = readR267OwnDataField(rawAction, 'skill', label, integrityBaseline);
+  if (!skillField.present || !skillField.value
+      || typeof skillField.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(skillField.value)) return null;
+
+  const skillName = readR267OwnDataField(skillField.value, 'name', label + '.skill', integrityBaseline);
+  if (!skillName.present || skillName.value !== 'Spellbreaker Cut') return null;
+
+  const skillKind = readR267OwnDataField(skillField.value, 'kind', label + '.skill', integrityBaseline);
+  const ridersField = readR267OwnDataField(skillField.value, 'riders', label + '.skill', integrityBaseline);
+  let riderBonus;
+  if (ridersField.present && ridersField.value
+      && typeof ridersField.value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(ridersField.value)) {
+    riderBonus = readR267OwnDataField(
+      ridersField.value, 'bonusWhenBuffRemoved', label + '.skill.riders', integrityBaseline
+    ).value;
+  }
+
+  const projectedSkill = {};
+  defineR267ProjectedField(projectedSkill, 'name', skillName.value);
+  if (skillKind.present) defineR267ProjectedField(projectedSkill, 'kind', skillKind.value);
+  if (ridersField.present) {
+    const projectedRiders = {};
+    if (riderBonus !== undefined) defineR267ProjectedField(projectedRiders, 'bonusWhenBuffRemoved', riderBonus);
+    defineR267ProjectedField(projectedSkill, 'riders', projectedRiders);
+  }
+
+  const projected = {};
+  defineR267ProjectedField(projected, 'skill', projectedSkill);
+  const directFields = [
+    'actorId', 'outcomeStatus', 'outcomeReasonCode', 'outcomeEvidence',
+    'targetId', 'mode', 'variant', 'riderOutcomes', 'hypothesisOutcome'
+  ];
+  for (let fieldIndex = 0; fieldIndex < directFields.length; fieldIndex += 1) {
+    const field = directFields[fieldIndex];
+    const observed = readR267OwnDataField(rawAction, field, label, integrityBaseline);
+    if (observed.present) defineR267ProjectedField(projected, field, observed.value);
+  }
+
+  for (const field of ['targetIds', 'outcomeUnresolvedInputs']) {
+    const value = snapshotR267OptionalField(rawAction, field, label, integrityBaseline);
+    if (value !== undefined) defineR267ProjectedField(projected, field, value);
+  }
+
+  const legalityEvidenceField = readR267OwnDataField(rawAction, 'legalityEvidence', label, integrityBaseline);
+  if (legalityEvidenceField.present && legalityEvidenceField.value
+      && typeof legalityEvidenceField.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(legalityEvidenceField.value)) {
+    const outcomeField = readR267OwnDataField(
+      legalityEvidenceField.value, 'outcome', label + '.legalityEvidence', integrityBaseline
+    );
+    if (outcomeField.present && outcomeField.value
+        && typeof outcomeField.value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(outcomeField.value)) {
+      const projectedOutcome = {};
+      for (const field of ['status', 'reasonCode']) {
+        const observed = readR267OwnDataField(
+          outcomeField.value, field, label + '.legalityEvidence.outcome', integrityBaseline
+        );
+        if (observed.present) defineR267ProjectedField(projectedOutcome, field, observed.value);
+      }
+      const hypotheses = snapshotR267OptionalField(
+        outcomeField.value, 'hypotheses', label + '.legalityEvidence.outcome', integrityBaseline
+      );
+      if (hypotheses !== undefined) defineR267ProjectedField(projectedOutcome, 'hypotheses', hypotheses);
+      const projectedEvidence = {};
+      defineR267ProjectedField(projectedEvidence, 'outcome', projectedOutcome);
+      defineR267ProjectedField(projected, 'legalityEvidence', projectedEvidence);
+    }
+  }
+  assertLiveProviderIntrinsicsIntact('conditional outcome candidate projection', integrityBaseline);
+  return projected;
+}
+
+/** Expand only R445's finite Spellbreaker outcome, independently per target. */
+function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, legalActions, actorId) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
+    const error = new LIVE_PROVIDER_TYPE_ERROR('conditional outcome expansion requires a trusted hypothesis set');
+    error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
+    throw error;
+  }
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(legalActions) || typeof actorId !== 'string'
+      || !liveProviderStringTrim(actorId)) throw new LIVE_PROVIDER_TYPE_ERROR(
+    'conditional outcome expansion requires current-viewer candidate actions and actor identity');
+  const integrityBaseline = captureLiveProviderIntegrityBaseline();
+  let actionArrayPrototype;
+  let actionArrayLengthDescriptor;
+  try {
+    actionArrayPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(legalActions);
+    actionArrayLengthDescriptor =
+      LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(legalActions, 'length');
+  } catch (_reflectionError) {
+    assertLiveProviderIntrinsicsIntact('conditional outcome candidate array reflection', integrityBaseline);
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'conditional outcome candidate array must be safely inspectable own data');
+  }
+  if (actionArrayPrototype !== LIVE_EMPTY_ARRAY_PROTOTYPE
+      || !actionArrayLengthDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(
+        LIVE_EMPTY_HAS_OWN_PROPERTY, actionArrayLengthDescriptor, ['value'])
+      || actionArrayLengthDescriptor.enumerable !== false
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(actionArrayLengthDescriptor.value)
+      || actionArrayLengthDescriptor.value < 0 || actionArrayLengthDescriptor.value > 10000) {
+    assertLiveProviderIntrinsicsIntact('conditional outcome candidate array validation', integrityBaseline);
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'conditional outcome candidate array must be a bounded dense native array');
+  }
+  const actionCount = actionArrayLengthDescriptor.value;
+  const baseScenarios = hypothesisSet.scenarios;
+  const baseCoverage = hypothesisSet.coverage;
+  if (!baseScenarios.length || baseCoverage?.truncated !== false
+      || baseCoverage.generatedScenarioCount !== baseScenarios.length
+      || baseCoverage.theoreticalScenarioCount !== baseScenarios.length) {
+    fail('LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+      'conditional outcome expansion requires complete existing scenario coverage');
+  }
+  for (let index = 0; index < baseScenarios.length; index += 1) {
+    const scenario = baseScenarios[index];
+    if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioActionRiderOutcomes, scenario)) {
+      fail('LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED',
+        'conditional outcome expansion requires builder-issued scenario capabilities');
+    }
+  }
+
+  const groups = [];
+  const seen = new LIVE_PROVIDER_SET();
+  const usedGroupIds = new LIVE_PROVIDER_SET();
+  const existingCoverage = baseCoverage.optionCoverageByGroup || {};
+  const existingGroupIds = LIVE_EMPTY_REFLECT_OWN_KEYS(existingCoverage);
+  for (let index = 0; index < existingGroupIds.length; index += 1) {
+    liveProviderSetAdd(usedGroupIds, existingGroupIds[index]);
+  }
+  const prior = liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, baseScenarios[0]);
+  for (let index = 0; index < actionCount; index += 1) {
+    let actionDescriptor;
+    try {
+      actionDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(legalActions, LIVE_EMPTY_STRING(index));
+    } catch (_reflectionError) {
+      assertLiveProviderIntrinsicsIntact('conditional outcome candidate descriptor', integrityBaseline);
+      throw new LIVE_PROVIDER_TYPE_ERROR(
+        'conditional outcome candidate entries must be safely inspectable own data');
+    }
+    if (!actionDescriptor || actionDescriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, actionDescriptor, ['value'])) {
+      assertLiveProviderIntrinsicsIntact('conditional outcome candidate entry validation', integrityBaseline);
+      throw new LIVE_PROVIDER_TYPE_ERROR(
+        'conditional outcome candidate array must contain dense enumerable own-data entries');
+    }
+    const action = projectR445SpellbreakerCandidate(
+      actionDescriptor.value, index, integrityBaseline
+    );
+    if (action === null) continue;
+    if (action.actorId !== actorId) fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
+      'Spellbreaker Cut hypotheses must remain bound to the current actor');
+    const executionKey = candidateExecutionIdentity(action);
+    let alreadyExpanded = false;
+    for (let priorIndex = 0; priorIndex < prior.length; priorIndex += 1) {
+      if (prior[priorIndex].candidateExecutionIdentity === executionKey) alreadyExpanded = true;
+    }
+    if (alreadyExpanded) continue;
+    const group = validateR445SpellbreakerOutcomeCandidate(action, actorId, index);
+    if (!group) continue;
+    if (liveProviderSetHas(seen, executionKey)) fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
+      'Spellbreaker outcome groups require unique execution identities');
+    liveProviderSetAdd(seen, executionKey);
+    const baseGroupId = 'r445-spellbreaker-target-' + index;
+    let groupId = baseGroupId;
+    let suffix = 1;
+    while (liveProviderSetHas(usedGroupIds, groupId)) {
+      groupId = baseGroupId + '-' + suffix;
+      suffix += 1;
+    }
+    liveProviderSetAdd(usedGroupIds, groupId);
+    group.id = groupId;
+    groups[groups.length] = group;
+  }
+  assertLiveProviderIntrinsicsIntact('conditional outcome candidate enumeration', integrityBaseline);
+  if (!groups.length) return {
+    hypothesisSet, status: 'no_supported_candidates', addedGroupCount: 0,
+    candidateCount: 0, baseScenarioCount: baseScenarios.length,
+    generatedScenarioCount: baseScenarios.length, probabilitiesAssigned: false
+  };
+
+  let factor = 1;
+  for (let index = 0; index < groups.length; index += 1) {
+    factor *= groups[index].options.length;
+    if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(factor) || factor > 256
+        || baseScenarios.length * factor > 256) return {
+      hypothesisSet, status: 'scenario_budget_exceeded',
+      addedGroupCount: groups.length, candidateCount: groups.length,
+      baseScenarioCount: baseScenarios.length, generatedScenarioCount: baseScenarios.length,
+      maximumScenarioCount: 256, probabilitiesAssigned: false
+    };
+  }
+
+  const scenarios = [];
+  const selected = [];
+  function emit(baseScenario) {
+    const trace = liveProviderArraySlice(baseScenario.hypothesisTrace || [], 0);
+    const policies = liveProviderArraySlice(
+      liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, baseScenario), 0);
+    let suffix = '';
+    for (let index = 0; index < selected.length; index += 1) {
+      const selectedOption = selected[index];
+      liveProviderArrayPush(trace, {
+        groupId: selectedOption.group.id,
+        optionId: selectedOption.option.id,
+        assumption: selectedOption.option.assumption,
+        evidenceClass: selectedOption.option.evidenceClass,
+        evidenceRefs: liveProviderArraySlice(selectedOption.option.evidenceRefs, 0)
+      });
+      liveProviderArrayPush(policies, selectedOption.option.policy);
+      suffix += (suffix ? '+' : '') + selectedOption.group.id + '=' + selectedOption.option.id;
+    }
+    const scenario = {
+      ...baseScenario,
+      scenarioId: LIVE_EMPTY_STRING(baseScenario.scenarioId) + '|r445:' + suffix,
+      hypothesisTrace: trace
+    };
+    liveProviderWeakMapSet(trustedBuiltScenarioAegisOverkillPolicy, scenario,
+      liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, baseScenario));
+    liveProviderWeakMapSet(trustedBuiltScenarioTokenTransitionPolicy, scenario,
+      liveProviderWeakMapGet(trustedBuiltScenarioTokenTransitionPolicy, baseScenario));
+    liveProviderWeakMapSet(trustedBuiltScenarioActionRiderOutcomes, scenario,
+      LIVE_PROVIDER_OBJECT_FREEZE(policies));
+    liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
+  }
+  function visit(baseScenario, groupIndex) {
+    if (groupIndex === groups.length) return emit(baseScenario);
+    const group = groups[groupIndex];
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      liveProviderArrayPush(selected, { group, option: group.options[optionIndex] });
+      visit(baseScenario, groupIndex + 1);
+      selected.length -= 1;
+    }
+  }
+  for (let index = 0; index < baseScenarios.length; index += 1) visit(baseScenarios[index], 0);
+
+  const optionCoverageByGroup = { ...(baseCoverage.optionCoverageByGroup || {}) };
+  for (let index = 0; index < groups.length; index += 1) {
+    optionCoverageByGroup[groups[index].id] = ['bonus_not_applied', 'bonus_applied'];
+  }
+  const evidenceRefs = liveProviderArraySlice(hypothesisSet.hiddenStateSet.evidenceRefs || [], 0);
+  for (let index = 0; index < R445_SPELLBREAKER_EVIDENCE_REFS.length; index += 1) {
+    const ref = R445_SPELLBREAKER_EVIDENCE_REFS[index];
+    if (!liveProviderArrayIncludes(evidenceRefs, ref)) liveProviderArrayPush(evidenceRefs, ref);
+  }
+  liveProviderArraySort(evidenceRefs, (left, right) => left.localeCompare(right));
+  const expanded = {
+    ...hypothesisSet,
+    hypothesisSetId: LIVE_EMPTY_STRING(hypothesisSet.hypothesisSetId) + ':r445-spellbreaker:' + groups.length,
+    hiddenStateSet: { ...hypothesisSet.hiddenStateSet, evidenceRefs, probabilitiesAssigned: false },
+    coverage: {
+      ...baseCoverage,
+      hypothesisGroupCount: baseCoverage.hypothesisGroupCount + groups.length,
+      generatedScenarioCount: scenarios.length,
+      theoreticalScenarioCount: scenarios.length,
+      truncated: false,
+      optionCoverageByGroup,
+      optionCoverageComplete: baseCoverage.optionCoverageComplete !== false
+    },
+    scenarios
+  };
+  trustedHypothesisSets.add(expanded);
+  const frozen = freezeHypothesisGraph(expanded);
+  return {
+    hypothesisSet: frozen, status: 'expanded',
+    addedGroupCount: groups.length, candidateCount: groups.length,
+    baseScenarioCount: baseScenarios.length, generatedScenarioCount: scenarios.length,
+    maximumScenarioCount: 256, probabilitiesAssigned: false
+  };
+}
+
+function resolveTrustedScenarioActionRiderOutcomes(scenario) {
+  if (scenario == null) return LIVE_PROVIDER_OBJECT_FREEZE([]);
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !liveProviderWeakMapHas(trustedScenarioActionRiderOutcomes, scenario)) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'action rider outcomes require an exact scenario issued by the maintained scorer');
+  }
+  return liveProviderWeakMapGet(trustedScenarioActionRiderOutcomes, scenario);
+}
+
+function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
+  const policies = resolveTrustedScenarioActionRiderOutcomes(scenario);
+  const integrityBaseline = captureLiveProviderIntegrityBaseline();
+  const byExecutionKey = new LIVE_PROVIDER_MAP();
+  for (let index = 0; index < policies.length; index += 1) {
+    const policy = policies[index];
+    if (!policy || policy.actorId !== actorId || policy.skillName !== 'Spellbreaker Cut'
+        || typeof policy.candidateExecutionIdentity !== 'string'
+        || typeof policy.riderContractIdentity !== 'string'
+        || typeof policy.bonusApplied !== 'boolean' || typeof policy.evidence !== 'string'
+        || !liveProviderStringTrim(policy.evidence)
+        || liveProviderMapHas(byExecutionKey, policy.candidateExecutionIdentity)) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_POLICY_INVALID',
+        'scenario-bound Spellbreaker outcome policy is malformed or duplicated');
+    }
+    liveProviderMapSet(byExecutionKey, policy.candidateExecutionIdentity, policy);
+  }
+  const output = new LIVE_PROVIDER_ARRAY(actions.length);
+  let uncoveredSpellbreakerCandidateCount = 0;
+  for (let index = 0; index < actions.length; index += 1) {
+    const action = actions[index];
+    const executionKey = candidateExecutionIdentity(action);
+    const policy = liveProviderMapGet(byExecutionKey, executionKey);
+    if (!policy) {
+      // A per-world candidate provider may introduce a valid R445 Spellbreaker
+      // candidate that was absent from the baseline array used to construct
+      // scenario capabilities. Keep it unresolved and count the uncovered
+      // provider occurrence explicitly; never guess a branch or reuse another
+      // target's private outcome policy.
+      if (validateR445SpellbreakerOutcomeCandidate(action, actorId, index)) {
+        uncoveredSpellbreakerCandidateCount += 1;
+      }
+      output[index] = action;
+      continue;
+    }
+    // The execution key binds actor/skill/target/mode/variant but deliberately
+    // omits mechanics. Re-read the narrow own-data rider contract before
+    // applying a baseline capability to a per-world candidate. A same-identity
+    // candidate with a changed/missing kind or rider is provider-only for this
+    // outcome and must remain unresolved rather than inherit the baseline.
+    const projectedContract = projectR445SpellbreakerCandidate(
+      action, index, integrityBaseline
+    );
+    const currentRiderContractIdentity = projectedContract
+      ? liveEmptyJsonStringify([
+        projectedContract.skill.name,
+        projectedContract.skill.kind ?? null,
+        projectedContract.skill.riders?.bonusWhenBuffRemoved ?? null
+      ]) : null;
+    if (currentRiderContractIdentity !== policy.riderContractIdentity) {
+      uncoveredSpellbreakerCandidateCount += 1;
+      output[index] = action;
+      continue;
+    }
+    if (action.actorId !== actorId || action.skill?.name !== 'Spellbreaker Cut'
+        || action.outcomeStatus !== 'unresolved'
+        || action.outcomeReasonCode !== R445_SPELLBREAKER_HYPOTHESIS_REASON
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
+        || action.outcomeUnresolvedInputs.length !== 1
+        || action.outcomeUnresolvedInputs[0] !== R445_SPELLBREAKER_UNRESOLVED_INPUT
+        || action.riderOutcomes != null) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_SOURCE_CONFLICT',
+        'per-world Spellbreaker candidate conflicts with its source-unresolved outcome contract');
+    }
+    const resolved = cloneCandidateActionForScoring(action);
+    delete resolved.outcomeStatus;
+    delete resolved.outcomeReasonCode;
+    delete resolved.outcomeUnresolvedInputs;
+    delete resolved.outcomeEvidence;
+    resolved.riderOutcomes = { spellbreakerCut: {
+      bonusApplied: policy.bonusApplied, evidence: policy.evidence
+    } };
+    resolved.hypothesisOutcome = {
+      schema: LIVE_ACTION_RIDER_HYPOTHESIS_SCHEMA,
+      outcomeKey: 'spellbreakerCut',
+      optionId: policy.optionId,
+      evidenceClass: 'simulator_assumption'
+    };
+    liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, resolved);
+    output[index] = resolved;
+  }
+  return { actions: output, uncoveredSpellbreakerCandidateCount };
+}
+
 function candidateContractIdentity(action) {
   record(action, 'candidate action');
   // Decision keys, callback echoes and source receipts are invocation-bound
@@ -2377,6 +2904,8 @@ function candidateContractIdentity(action) {
   const identityInput = {};
   for (let index = 0; index < actionKeys.length; index += 1) {
     const key = actionKeys[index];
+    if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)
+        && (key === 'riderOutcomes' || key === 'hypothesisOutcome')) continue;
     if (key === 'actionId' || key === 'legalityEvidence'
         || key === 'tokenTransitionEvidence' || key === 'currentViewerSkillDescriptor'
         || key === 'providerCallbackBinding' || key === 'decisionBinding'
@@ -3187,13 +3716,18 @@ function scoreLiveCandidatesAcrossHypotheses({
   let candidateSetsComplete = true;
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
+  let providerOutcomeUncoveredCandidateWorldCount = 0;
+  let providerUnexpandedSpellbreakerCandidateCount = 0;
+  const providerUnexpandedSpellbreakerExecutionKeys = new LIVE_PROVIDER_SET();
+  const providerUnexpandedSpellbreakerWorldIndexes = new LIVE_PROVIDER_SET();
 
   for (let worldIndex = 0; worldIndex < hypothesisSet.scenarios.length; worldIndex += 1) {
     const scenario = hypothesisSet.scenarios[worldIndex];
     // This capability is a WeakMap (the companion policy lookup is in the
     // same map); use its captured has operation, not the WeakSet intrinsic.
     if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)
-        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)) {
+        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioActionRiderOutcomes, scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
       throw error;
@@ -3208,6 +3742,8 @@ function scoreLiveCandidatesAcrossHypotheses({
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, scenario));
     liveProviderWeakMapSet(trustedScenarioTokenTransitionPolicy,
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioTokenTransitionPolicy, scenario));
+    liveProviderWeakMapSet(trustedScenarioActionRiderOutcomes,
+      scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioActionRiderOutcomes, scenario));
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
         'live hypothesis worlds cannot change actor identity, side or roster position');
@@ -3245,7 +3781,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       reportStage('per_world_candidate_provider_result_snapshot_complete');
       worldSetComplete = providerResult.complete;
     }
-    const worldActions = candidateSetProvider
+    let worldActions = candidateSetProvider
       ? providerResult.legalActions : providerResult;
     let worldMetadata = null;
     if (candidateSetProvider) {
@@ -3264,6 +3800,15 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
+    const outcomeProjection = applyTrustedScenarioActionRiderOutcomes(
+      worldActions, actorId, scenarioForConsumer);
+    worldActions = outcomeProjection.actions;
+    providerOutcomeUncoveredCandidateWorldCount +=
+      outcomeProjection.uncoveredSpellbreakerCandidateCount;
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
+      fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_PROJECTION_INVALID',
+        'scenario-bound outcome projection must preserve the candidate array');
+    }
     if (!worldSetComplete) candidateSetsComplete = false;
     const worldRows = [];
     const executionKeys = new LIVE_PROVIDER_SET();
@@ -3273,6 +3818,47 @@ function scoreLiveCandidatesAcrossHypotheses({
 
     for (let actionIndex = 0; actionIndex < worldActions.length; actionIndex += 1) {
       const action = worldActions[actionIndex];
+      if (candidateSetProvider
+          && action?.skill?.name === 'Spellbreaker Cut'
+          && action.outcomeStatus === 'unresolved'
+          && action.outcomeReasonCode === R445_SPELLBREAKER_HYPOTHESIS_REASON) {
+        const providerExecutionKey = candidateExecutionIdentity(action);
+        let hasScenarioExecutionPolicy = false;
+        let hasScenarioOutcomePolicy = false;
+        const policies = resolveTrustedScenarioActionRiderOutcomes(scenarioForConsumer);
+        for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
+          const policy = policies[policyIndex];
+          if (policy.candidateExecutionIdentity !== providerExecutionKey) continue;
+          hasScenarioExecutionPolicy = true;
+          const projectedContract = projectR445SpellbreakerCandidate(
+            action, actionIndex, providerIntegrityBaseline
+          );
+          const riderContractIdentity = projectedContract
+            ? liveEmptyJsonStringify([
+              projectedContract.skill.name,
+              projectedContract.skill.kind ?? null,
+              projectedContract.skill.riders?.bonusWhenBuffRemoved ?? null
+            ]) : null;
+          if (policy.riderContractIdentity === riderContractIdentity) {
+            hasScenarioOutcomePolicy = true;
+          }
+          break;
+        }
+        // A matching execution key is insufficient: the mechanics-world
+        // provider must also preserve the exact rider contract used when the
+        // scenario outcome capability was issued. Contract-mismatched
+        // baseline candidates are explicit unsupported outcomes, just like
+        // provider-only candidates, and must withhold the recommendation.
+        if (!hasScenarioOutcomePolicy
+            && (hasScenarioExecutionPolicy
+              || !liveProviderSetHas(baselineExecutionKeySet, providerExecutionKey))) {
+          if (!liveProviderSetHas(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey)) {
+            liveProviderSetAdd(providerUnexpandedSpellbreakerExecutionKeys, providerExecutionKey);
+            providerUnexpandedSpellbreakerCandidateCount += 1;
+          }
+          liveProviderSetAdd(providerUnexpandedSpellbreakerWorldIndexes, worldIndex);
+        }
+      }
       record(action, 'world candidate ' + actionIndex);
       if (LIVE_EMPTY_STRING(action.actorId ?? '') !== LIVE_EMPTY_STRING(actorId)) {
         fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
@@ -3667,7 +4253,27 @@ function scoreLiveCandidatesAcrossHypotheses({
     uniquelyBestInEveryAvailableWorld: true,
     absentWorldsHaveNoAlternatives: true
   });
-  const recommendation = !completeWorldPolicyGrid ? {
+  const providerOutcomeExpansionBlocked = providerUnexpandedSpellbreakerCandidateCount > 0;
+  const providerOutcomeExpansionWorldIndexes = [];
+  for (let worldIndex = 0; worldIndex < worldCount; worldIndex += 1) {
+    if (liveProviderSetHas(providerUnexpandedSpellbreakerWorldIndexes, worldIndex)) {
+      liveProviderArrayPush(providerOutcomeExpansionWorldIndexes, worldIndex);
+    }
+  }
+  const providerOutcomeExpansion = {
+    status: providerOutcomeExpansionBlocked
+      ? 'provider_produced_spellbreaker_candidate_not_expanded'
+      : 'no_unexpanded_provider_spellbreaker_candidates',
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerCandidateCount,
+    affectedWorldIndexes: providerOutcomeExpansionWorldIndexes
+  };
+  const recommendation = providerOutcomeExpansionBlocked ? {
+    status: 'withheld_provider_produced_spellbreaker_outcome_not_expanded',
+    candidateHandle: null,
+    unsupportedCandidateCount: providerUnexpandedSpellbreakerCandidateCount,
+    affectedWorldIndexes: providerOutcomeExpansionWorldIndexes,
+    liveSubmissionAuthorized: false
+  } : !completeWorldPolicyGrid ? {
     status: 'withheld_incomplete_world_candidate_coverage',
     candidateHandle: null,
     liveSubmissionAuthorized: false
@@ -3735,6 +4341,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   const candidateSetCoverage = {
     complete: completeWorldPolicyGrid,
     variesAcrossWorlds: candidateSetsVary,
+    providerOutcomeUncoveredCandidateWorldCount,
     allWorlds: liveProviderArrayMap(worldCandidateSets, row => ({
       worldIndex: row.worldIndex,
       scenarioId: row.scenarioId,
@@ -3756,6 +4363,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       : 'caller_verified_current_viewer_legal_action_set',
     candidateSetUnchangedAcrossWorlds: !candidateSetsVary,
     candidateSetCoverage,
+    providerOutcomeExpansion,
     hypothesisSet: {
       complete: false,
       probabilitiesAssigned: false,
@@ -3814,5 +4422,6 @@ module.exports = {
   candidateExecutionIdentity,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
-  resolveTrustedHypothesisScenarioTokenTransitionPolicy
+  resolveTrustedHypothesisScenarioTokenTransitionPolicy,
+  extendLiveHypothesisSetWithCandidateOutcomeAlternatives
 };
