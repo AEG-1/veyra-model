@@ -134,6 +134,92 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// A subsequent Native candidate must consume the previous action's settled
+// balance, not the earlier decision snapshot. Heal settles 10 - 5 + 4 = 9;
+// a following canonical Revive costs 10 and must therefore be rejected
+// before its resolver runs. The original caller-owned root remains unchanged.
+{
+  const initialRoster = makeRoster();
+  const initialRosterSnapshot = structuredClone(initialRoster);
+  let healResolverCalls = 0;
+  const healTransition = transitionWith(({ state }) => {
+    healResolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  });
+  const healResult = healTransition(initialRoster, action(), {
+    rng: new RandomStream(760), eventKey: 'native-token-sequential-heal-settlement'
+  });
+
+  assert.equal(healResolverCalls, 1);
+  assert.deepEqual(initialRoster, initialRosterSnapshot,
+    'the first Native transition leaves the entire caller-owned input roster unchanged');
+  assert.equal(healResult.afterState[0].tokens, 9,
+    'the first action publishes the canonical settled balance');
+
+  const nextAction = {
+    actorId: 'token-ledger-owner',
+    targetId: 'token-ledger-target',
+    skill: skillRules.getSkill('Revive'),
+    turnBonus: 0,
+    resourceTransition: null,
+    tokenTransition: {
+      cost: 10,
+      gain: 0,
+      max: 40,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const staleSnapshotPreparation = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: nextAction.tokenTransition,
+    skillName: 'Revive',
+    canonicalCost: nextAction.skill.cost,
+    suppliedSkillCost: nextAction.skill.cost,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorId: nextAction.actorId,
+    actorTokens: initialRoster[0].tokens,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  const settledPreparation = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: nextAction.tokenTransition,
+    skillName: 'Revive',
+    canonicalCost: nextAction.skill.cost,
+    suppliedSkillCost: nextAction.skill.cost,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorId: nextAction.actorId,
+    actorTokens: healResult.afterState[0].tokens,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(staleSnapshotPreparation.affordable, true,
+    'the pre-action balance would incorrectly admit Revive at exactly 10 tokens');
+  assert.equal(settledPreparation.affordable, false,
+    'the settled post-Heal balance of 9 correctly fails the 10-token readiness check');
+
+  let reviveResolverCalls = 0;
+  const reviveTransition = NativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      Revive({ state }) {
+        reviveResolverCalls += 1;
+        return { afterState: state.slice(), mutations: [], uncertainty: [] };
+      }
+    }
+  });
+  const settledRosterBeforeNextDecision = effects.cloneNativeSnapshotCombatants(healResult.afterState);
+  assert.throws(() => reviveTransition(healResult.afterState, nextAction, {
+    rng: new RandomStream(761), eventKey: 'native-token-sequential-revive-shortfall'
+  }), error => error?.code === 'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+  'the next Native action preflight rejects against the previous action\'s settled ledger');
+  assert.equal(reviveResolverCalls, 0,
+    'an unaffordable next action is rejected before any resolver or side effect');
+  assert.deepEqual(healResult.afterState, settledRosterBeforeNextDecision,
+    'a rejected next decision preserves the previously committed settled roster exactly');
+}
+
 // Both maintained consumers share this pure post-action projection. Exercise
 // cost phases, survival gating, cap headroom and safe-integer overflow here;
 // the Native and StrategicPolicy integration checks below then prove both
@@ -3530,6 +3616,67 @@ function noMutationResolver({ state }) {
     'a failed collateral token settlement must not mutate caller-owned actor HP');
   assert.equal(roster[1].hp, 1000,
     'a failed collateral token settlement must not mutate caller-owned target HP');
+}
+
+// Token settlement is the final bridge-owned write, but its postcondition spans the
+// complete detached roster. Pin that a token Proxy cannot hide collateral changes
+// to the combat status clocks, owner cooldowns, or advanced-resource ledger.
+{
+  const collateralCases = [
+    {
+      name: 'status counters',
+      mutate(actor, target) {
+        target.poisonTurns = 1;
+        target.poisoned = true;
+      }
+    },
+    {
+      name: 'owner cooldown',
+      mutate(actor) {
+        actor.oathShieldCooldown = 1;
+      }
+    },
+    {
+      name: 'advanced resource',
+      mutate(actor) {
+        actor.resource = 1;
+      }
+    }
+  ];
+
+  for (const [index, testCase] of collateralCases.entries()) {
+    const roster = makeRoster();
+    const original = structuredClone(roster);
+    let rawActor = null;
+    let rawTarget = null;
+    const resolver = ({ state }) => {
+      rawActor = state[0];
+      rawTarget = state[1];
+      const proxyActor = new Proxy(rawActor, {
+        set(record, field, value) {
+          if (field === 'tokens') testCase.mutate(record, rawTarget);
+          return Reflect.set(record, field, value, record);
+        }
+      });
+      return { afterState: [proxyActor, rawTarget], mutations: [], uncertainty: [] };
+    };
+
+    assert.throws(() => transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(7352 + index),
+      eventKey: 'native-token-ledger-collateral-' + testCase.name.replace(/ /g, '-')
+    }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+      && error.field === 'roster'
+      && error.reason === 'collateral_state_mutation',
+    'token settlement must reject collateral ' + testCase.name + ' mutation');
+
+    assert.deepStrictEqual(roster, original,
+      'failed ' + testCase.name + ' settlement must not alter the caller-owned root');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[1].poisonTurns, 0);
+    assert.equal(roster[1].poisoned, false);
+    assert.equal(roster[0].oathShieldCooldown, 0);
+    assert.equal(roster[0].resource, 0);
+  }
 }
 
 // Resolver-owned token ledgers are immutable by descriptor as well as value.
