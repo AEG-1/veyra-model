@@ -91,17 +91,29 @@ function assertMechanicError(fn, field, reason) {
 }
 
 {
+  const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
+  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  const unrelated = makeUnit('unrelated-roster-participant', 'ally');
+  delete attacker.petDefenseRaw;
+  delete unrelated.petDefenseRaw;
+  assert.doesNotThrow(
+    () => preview(attacker, defender, [attacker, defender, unrelated]),
+    'an attacker and unrelated roster participant do not require the defender-only raw pet-defense channel'
+  );
+}
+
+{
   const attacker = makeUnit('attacker-with-raw-pet-defense', 'ally');
   const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
   const unrelated = makeUnit('unrelated-roster-participant', 'ally');
-  delete unrelated.petDefenseRaw;
+  delete unrelated.attackCore;
   assert.throws(
     () => preview(attacker, defender, [attacker, defender, unrelated]),
     error => error
       && error.code === 'DETERMINISTIC_INPUT_INCOMPLETE'
       && error.message.includes('combatants[2]')
-      && error.missingFields.includes('petDefenseRaw'),
-    'unrelated roster participants retain the conservative full stat read set'
+      && error.missingFields.includes('attackCore'),
+    'unrelated roster participants retain the conservative non-role-specific stat contract'
   );
 }
 
