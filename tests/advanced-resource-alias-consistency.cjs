@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   readAdvancedResource,
   readAdvancedResourceName,
+  readAdvancedResourceNameAndState,
   snapshotResourceTransition,
   applyAdvancedResourceAction,
   previewResourceTransition
@@ -1726,6 +1727,57 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 // Resource identity is an own-data contract just like the numeric meter.
 // Aliases may be present singly or agree together, but they cannot be guessed
 // from inherited, null, accessor-backed or conflicting state.
+// Resource identity and its numeric meter must be one observation. A Proxy
+// cannot swap Oath for Rage while the numeric resource descriptor is read.
+{
+  const unit = {
+    advancedResourceName: 'Oath',
+    advanced_resource_name: 'Oath',
+    resource: 25,
+    resourceMax: 100,
+    sourceFieldStates: {
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    }
+  };
+  assert.deepEqual(readAdvancedResourceNameAndState(unit), {
+    name: 'Oath', value: 25, max: 100, sourceKey: 'resource'
+  });
+}
+{
+  const backing = {
+    advancedResourceName: 'Oath',
+    resource: 25,
+    resourceMax: 100,
+    sourceFieldStates: {
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    }
+  };
+  let changedIdentity = false;
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'resource' && !changedIdentity) {
+        changedIdentity = true;
+        Reflect.defineProperty(target, 'advancedResourceName', {
+          ...Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName'),
+          value: 'Rage'
+        });
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(() => readAdvancedResourceNameAndState(unit), error =>
+    error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('advancedResourceName'),
+  'the combined resource snapshot rejects identity changes during numeric-meter inspection');
+  assert.equal(changedIdentity, true,
+    'the resource descriptor trap must run in the combined-snapshot regression');
+  assert.equal(backing.resource, 25,
+    'rejecting a changed identity must not mutate the numeric meter');
+}
+
 assert.equal(readAdvancedResourceName({ advancedResourceName: 'Focus' }), 'Focus');
 assert.equal(readAdvancedResourceName({ advanced_resource_name: 'Focus' }), 'Focus');
 assert.equal(readAdvancedResourceName({
