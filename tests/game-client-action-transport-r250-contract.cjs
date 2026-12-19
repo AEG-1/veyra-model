@@ -4897,6 +4897,11 @@ async function main() {
         } } }
       }
     });
+    // me is the same controlled actor as ally:1 in this current-viewer state
+    // response. Keep its duplicate token balance in sync with the row varied
+    // by this source-knownness test; deliberately malformed strings remain
+    // paired on both sides and are not promoted to numeric source evidence.
+    payload.me.tokens = tokens;
     const bridged = gameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
