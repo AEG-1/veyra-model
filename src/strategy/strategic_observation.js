@@ -1083,7 +1083,8 @@ function actorObservationCombatProfileStateCategory(state) {
       || state === 'source_state_accessor' || state === 'source_state_uninspectable'
       || state === 'source_state_missing' || state === 'source_state_malformed'
       || state === 'source_state_reflection_error'
-      || state === 'source_profile_uninspectable') return 'uninspectable';
+      || state === 'source_profile_uninspectable'
+      || state === 'source_ledger_uninspectable') return 'uninspectable';
   return 'malformed';
 }
 
@@ -1248,7 +1249,8 @@ function projectActorPrivateCombatProfile(unit) {
       ? r244Proofs[spec.engineField] : null;
     const provenance = proof ? 'r244_same_response_declared'
       : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
-        : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection';
+        : sourceStatesAuthoritative ? 'source_field_state_projection'
+          : sourceLedgerUninspectable ? 'source_ledger_uninspectable' : 'engine_state_projection';
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(channels, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
       value: Object.freeze({ sourceField: spec.sourceField, sourcePath: proof ? proof.sourcePath : null,
@@ -1260,7 +1262,8 @@ function projectActorPrivateCombatProfile(unit) {
     schema: R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
     provenance: r244Proofs ? 'r244_same_response_declared'
       : invalidCurrentCombatProfile ? 'invalid_r244_profile_uninspectable'
-        : sourceStatesAuthoritative ? 'source_field_state_projection' : 'engine_state_projection',
+        : sourceStatesAuthoritative ? 'source_field_state_projection'
+          : sourceLedgerUninspectable ? 'source_ledger_uninspectable' : 'engine_state_projection',
     status: knownCount === R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length ? 'complete' : 'incomplete',
     knownChannelCount: knownCount, channelCount: R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length,
     channels: Object.freeze(channels)
