@@ -74,6 +74,7 @@ const NATIVE_SNAPSHOT_MATH_MIN = Math.min;
 const NATIVE_SNAPSHOT_MATH_MAX = Math.max;
 const NATIVE_SNAPSHOT_NUMBER = Number;
 const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
+const NATIVE_SNAPSHOT_STRING_TRIM = String.prototype.trim;
 const NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
 
 function nativeSnapshotMapHas(map, key) {
@@ -944,7 +945,8 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
     const tableKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(table);
     for (let keyIndex = 0; keyIndex < tableKeys.length; keyIndex += 1) {
       const key = tableKeys[keyIndex];
-      if (typeof key !== 'string' || !key.trim()) {
+      if (typeof key !== 'string'
+          || NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_STRING_TRIM, key, []).length === 0) {
         throw new TypeError('actionResolvers keys must be nonempty strings');
       }
       const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(table, key);
