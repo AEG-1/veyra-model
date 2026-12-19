@@ -57,6 +57,16 @@ function effectsWeakSetDelete(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, value, [item]);
 }
 const EFFECTS_DOT_OWNER_START_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
+// Owner-end consumes recipient-owned clocks and shields in one lifecycle
+// boundary. Reject a Proxy callback that re-enters the same boundary before
+// the first descriptor read can publish any phase marker.
+const EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS = new EFFECTS_WEAKSET_CONSTRUCTOR();
+// An arbitrary Proxy wrapper cannot be safely unwrapped to its raw target.
+// These synchronous public lifecycle transitions therefore also share a
+// module-scoped execution-context guard, installed before any descriptor trap.
+// This closes Proxy/raw-target alias re-entry while the identity WeakSets retain
+// their per-object diagnostics and the guard is always released in finally.
+let EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
 function effectsSetHas(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_SET_HAS, value, [item]);
 }
@@ -4988,12 +4998,26 @@ function dotOwnerStartStateFailure(field, reason, message, observedDescriptor) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     message || 'Owner-start DoT transaction could not safely snapshot target state: ' + field
   );
-  error.code = 'STRATEGY_DOT_OWNER_START_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
+  // These failures can be raised after a caller-owned Proxy callback. Define
+  // metadata directly so inherited Error/TypeError setters cannot intercept
+  // the typed lifecycle rejection.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_DOT_OWNER_START_STATE_INVALID',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
   if (arguments.length >= 4) {
-    error.hasObservedDescriptor = true;
-    error.observedDescriptor = observedDescriptor;
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'hasObservedDescriptor', {
+      value: true, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'observedDescriptor', {
+      value: observedDescriptor, writable: true, enumerable: true, configurable: true
+    });
   }
   throw error;
 }
@@ -5271,13 +5295,16 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // The durable phase marker rejects sequential duplicate calls. This private
   // identity guard also rejects a Proxy callback that re-enters this public
   // entrypoint before the first invocation can publish that marker.
-  if (effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
+  if (EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS
+      || effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)
+      || effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)) {
     dotOwnerStartStateFailure(
       'dotOwnerStartTicksApplied',
       'in_progress',
-      'DoT owner-start is already executing for this combatant'
+      'Owner-turn lifecycle is already executing for this combatant'
     );
   }
+  EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = true;
   effectsWeakSetAdd(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
   try {
   const events = [];
@@ -5388,6 +5415,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   }
   } finally {
     effectsWeakSetDelete(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit);
+    EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
   }
 }
 function tickBurnWhenDueWithSnapshot(unit, {
@@ -9766,7 +9794,41 @@ function writeDotOwnerStartPhaseMarker(unit, status) {
   verify(expected, 'postcondition_mismatch');
   verify(expected, 'postcondition_mismatch');
 }
+function ownerTurnAdvanceReentryFailure() {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Owner-turn advancement is already executing for this combatant'
+  );
+  // This rejection can occur from inside a caller-owned Proxy callback.
+  // Publish typed metadata as own data rather than using inherited setters.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_OWNER_TURN_ADVANCE_REENTRANT',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: 'ownerTurnAdvance',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: 'in_progress',
+    writable: true, enumerable: true, configurable: true
+  });
+  throw error;
+}
 function advanceOwnerTurn(unit) {
+  const canTrackOwnerTurnAdvance = unit !== null
+    && (typeof unit === 'object' || typeof unit === 'function');
+  if (canTrackOwnerTurnAdvance) {
+    if (EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS
+        || effectsWeakSetHas(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit)
+        || effectsWeakSetHas(EFFECTS_DOT_OWNER_START_IN_PROGRESS, unit)) {
+      ownerTurnAdvanceReentryFailure();
+    }
+    // A Proxy trap receives its raw target, not this wrapper. Install the
+    // synchronous context guard before the first reflection-capable preflight.
+    EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = true;
+    effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
+  }
+  try {
   const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
@@ -9964,6 +10026,12 @@ function advanceOwnerTurn(unit) {
     tauntSkipNextOwnerEnd: tauntStateAfter.skip,
     tauntSource: tauntStateAfter.source,
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
+  } finally {
+    if (canTrackOwnerTurnAdvance) {
+      effectsWeakSetDelete(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
+      EFFECTS_OWNER_TURN_LIFECYCLE_IN_PROGRESS = false;
+    }
+  }
 }
 function isValidTimedModifierApplierId(value) {
   return (typeof value === 'string'
