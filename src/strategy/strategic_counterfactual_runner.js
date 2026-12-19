@@ -1691,7 +1691,10 @@ function validateInitialRoster(roster) {
   const sides = new Set();
   const validatedTargetMarksByIndex = new R824_ARRAY_CONSTRUCTOR(roster.length);
   roster.forEach((unit, index) => {
-    validatedTargetMarksByIndex[index] = validateCombatant(unit, index);
+    const validatedTargetMarks = validateCombatant(unit, index);
+    R824_OBJECT_DEFINE_PROPERTY(validatedTargetMarksByIndex, index, {
+      value: validatedTargetMarks, enumerable: true, configurable: true, writable: true
+    });
     const id = String(unit.id);
     if (ids.has(id)) throw new TypeError(`duplicate combatant ID ${id}`);
     ids.add(id);
