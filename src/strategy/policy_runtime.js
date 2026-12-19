@@ -17,6 +17,7 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   stringStartsWith: String.prototype.startsWith,
   numberIsSafeInteger: Number.isSafeInteger,
   numberIsFinite: Number.isFinite,
+  numberConstructor: Number,
   objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
   objectGetPrototypeOf: Object.getPrototypeOf,
   objectDefineProperty: Object.defineProperty,
@@ -180,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v2';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v3';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -207,6 +208,39 @@ for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFI
   const suffix = OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFIXES[suffixIndex];
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push('actorPrivateR244_sourceMaxHpScale' + suffix);
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push('actorPrivateR244_engineMaxHpScale' + suffix);
+}
+const OWNER_PRIVATE_R420_BINDING_FEATURE_SUFFIXES = Object.freeze([
+  'Bound', 'Missing', 'Stale', 'SkillMismatch', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELDS = Object.freeze([
+  'cooldownRemaining', 'chargesRemaining'
+]);
+const OWNER_PRIVATE_R420_NUMERIC_READINESS_SUFFIXES = Object.freeze([
+  'Value', 'Known', 'Zero', 'Missing', 'Null', 'Malformed',
+  'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases',
+  'NumericString', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES = Object.freeze([
+  'True', 'False', 'Missing', 'Null', 'Malformed',
+  'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases', 'Uninspectable'
+]);
+for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R420_BINDING_FEATURE_SUFFIXES.length; suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR420_readinessBinding' + OWNER_PRIVATE_R420_BINDING_FEATURE_SUFFIXES[suffixIndex]
+  );
+}
+for (let fieldIndex = 0; fieldIndex < OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELDS.length; fieldIndex += 1) {
+  const field = OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELDS[fieldIndex];
+  for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R420_NUMERIC_READINESS_SUFFIXES.length; suffixIndex += 1) {
+    OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+      'actorPrivateR420_' + field + OWNER_PRIVATE_R420_NUMERIC_READINESS_SUFFIXES[suffixIndex]
+    );
+  }
+}
+for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES.length; suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR420_available' + OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES[suffixIndex]
+  );
 }
 Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
@@ -262,6 +296,28 @@ function policyReadOwnDataField(record, field) {
   )) {
     return { status: 'accessor', value: undefined };
   }
+  return { status: 'data', value: descriptor.value };
+}
+
+function policyReadOwnEnumerableDataField(record, field) {
+  if (!record || typeof record !== 'object') return { status: 'invalid_record', value: undefined };
+  const arrayCheck = policyIsArray(record);
+  if (arrayCheck.status !== 'data') return { status: arrayCheck.status, value: undefined };
+  if (arrayCheck.value) return { status: 'invalid_record', value: undefined };
+  let descriptor;
+  try {
+    descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: undefined };
+  }
+  if (!descriptor) {
+    const inherited = policyInheritedFieldStatus(record, field);
+    return { status: inherited === 'absent' ? 'missing' : inherited, value: undefined };
+  }
+  if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
+  )) return { status: 'accessor', value: undefined };
+  if (descriptor.enumerable !== true) return { status: 'non_enumerable', value: undefined };
   return { status: 'data', value: descriptor.value };
 }
 
@@ -621,6 +677,45 @@ function captureOwnerPrivateActionActor(observation) {
     : { status: 'uninspectable', actor: null };
 }
 
+function policySetR420ReadinessFeatures(features, readiness) {
+  features.actorPrivateR420_readinessBindingBound = readiness.bindingStatus === 'bound' ? 1 : 0;
+  features.actorPrivateR420_readinessBindingMissing = readiness.bindingStatus === 'missing' ? 1 : 0;
+  features.actorPrivateR420_readinessBindingStale = readiness.bindingStatus === 'stale' ? 1 : 0;
+  features.actorPrivateR420_readinessBindingSkillMismatch =
+    readiness.bindingStatus === 'skill_mismatch' ? 1 : 0;
+  features.actorPrivateR420_readinessBindingUninspectable = readiness.bindingStatus === 'uninspectable' ? 1 : 0;
+  for (let index = 0; index < OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELDS.length; index += 1) {
+    const field = OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELDS[index];
+    const observation = readiness[field];
+    const prefix = 'actorPrivateR420_' + field;
+    const known = observation.category === 'known' || observation.category === 'numeric_string';
+    features[prefix + 'Value'] = known ? observation.value : 0;
+    features[prefix + 'Known'] = known ? 1 : 0;
+    features[prefix + 'Zero'] = known && observation.value === 0 ? 1 : 0;
+    features[prefix + 'Missing'] = observation.category === 'missing' ? 1 : 0;
+    features[prefix + 'Null'] = observation.category === 'null' ? 1 : 0;
+    features[prefix + 'Malformed'] = observation.category === 'malformed' ? 1 : 0;
+    features[prefix + 'Accessor'] = observation.category === 'accessor' ? 1 : 0;
+    features[prefix + 'Inherited'] = observation.category === 'inherited' ? 1 : 0;
+    features[prefix + 'NonEnumerable'] = observation.category === 'non_enumerable' ? 1 : 0;
+    features[prefix + 'MultipleAliases'] = observation.category === 'multiple_aliases' ? 1 : 0;
+    features[prefix + 'NumericString'] = observation.category === 'numeric_string' ? 1 : 0;
+    features[prefix + 'Uninspectable'] = observation.category === 'uninspectable' ? 1 : 0;
+  }
+  const available = readiness.available;
+  const availablePrefix = 'actorPrivateR420_available';
+  features[availablePrefix + 'True'] = available.category === 'true' ? 1 : 0;
+  features[availablePrefix + 'False'] = available.category === 'false' ? 1 : 0;
+  features[availablePrefix + 'Missing'] = available.category === 'missing' ? 1 : 0;
+  features[availablePrefix + 'Null'] = available.category === 'null' ? 1 : 0;
+  features[availablePrefix + 'Malformed'] = available.category === 'malformed' ? 1 : 0;
+  features[availablePrefix + 'Accessor'] = available.category === 'accessor' ? 1 : 0;
+  features[availablePrefix + 'Inherited'] = available.category === 'inherited' ? 1 : 0;
+  features[availablePrefix + 'NonEnumerable'] = available.category === 'non_enumerable' ? 1 : 0;
+  features[availablePrefix + 'MultipleAliases'] = available.category === 'multiple_aliases' ? 1 : 0;
+  features[availablePrefix + 'Uninspectable'] = available.category === 'uninspectable' ? 1 : 0;
+}
+
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   // The private provider may encode unknown Engine maxHP as explicit scale
   // knownness. The public R455 builder below remains strict.
@@ -839,6 +934,16 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_engineMaxHpScaleNull = engineScaleCategory === 'null' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleMalformed = engineScaleCategory === 'malformed' ? 1 : 0;
   features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
+  const readiness = StrategicObservation.readCurrentViewerSkillReadiness(
+    candidate, observation
+  );
+  const resolvedReadiness = readiness || {
+    bindingStatus: 'uninspectable',
+    cooldownRemaining: { category: 'uninspectable', value: 0 },
+    chargesRemaining: { category: 'uninspectable', value: 0 },
+    available: { category: 'uninspectable', value: 0 }
+  };
+  policySetR420ReadinessFeatures(features, resolvedReadiness);
   return features;
 }
 function policyDefineDataField(record, field, value, enumerable = true) {
