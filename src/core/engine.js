@@ -1267,6 +1267,23 @@ function snapshotAttackResourceSourceStates(value, unitId = null) {
   return ENGINE_OBJECT_FREEZE(snapshot);
 }
 
+function validateAttackAegisProtectionState(unit, unitId = null) {
+  initializeRiderSnapshotIntrinsicGuard();
+  let validated;
+  let validationError = null;
+  try {
+    validated = validateAegisProtectionState(unit);
+  } catch (error) {
+    validationError = error;
+  }
+  // Every validation can execute caller Proxy descriptor traps, including
+  // all-combatant checks outside snapshotAttackCombatantFields(). Check the
+  // captured realm immediately before exposing a result or propagating error.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (validationError) throw validationError;
+  return validated;
+}
+
 function snapshotAttackCombatantFields(unit, fields) {
   let isArray;
   try { isArray = ENGINE_ARRAY_IS_ARRAY(unit); }
@@ -1284,7 +1301,7 @@ function snapshotAttackCombatantFields(unit, fields) {
     if (!descriptor) {
       if (field === 'aegisProtections') {
         assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
-        validateAegisProtectionState(unit);
+        validateAttackAegisProtectionState(unit, unitId);
       }
       continue;
     }
@@ -1305,7 +1322,7 @@ function snapshotAttackCombatantFields(unit, fields) {
       assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       let validatedLedger;
       try {
-        validatedLedger = validateAegisProtectionState(unit);
+        validatedLedger = validateAttackAegisProtectionState(unit, unitId);
       } catch (validationError) {
         let codeDescriptor = null;
         try { codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code'); }
@@ -1329,7 +1346,7 @@ function snapshotAttackCombatantFields(unit, fields) {
       ENGINE_OBJECT_DEFINE_PROPERTY(detachedLedgerOwner, 'aegisProtections', {
         value, enumerable: true, writable: false, configurable: false
       });
-      validateAegisProtectionState(detachedLedgerOwner);
+      validateAttackAegisProtectionState(detachedLedgerOwner, unitId);
     }
     if (field === 'sourceFieldStates') {
       value = snapshotAttackResourceSourceStates(value, unitId);
@@ -2436,7 +2453,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let incomingAegisPreviewProtector = null;
   const aegisLifecycleUncertainty = [];
   if (targetDamageInputPreflight > 0) {
-    const activeLinks = validateAegisProtectionState(defender).filter(link => link.actionsRemaining > 0);
+    const activeLinks = validateAttackAegisProtectionState(defender).filter(link => link.actionsRemaining > 0);
     if (activeLinks.length > 1) {
       const error = new Error(`Recipient ${defender.id} has multiple active Aegis protectors; damage priority is unresolved`);
       error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
@@ -2570,7 +2587,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const secondaryAegisTargets = allCombatants.filter(unit => unit.side !== attackerRead.side
     && unit.alive === true && String(unit.id) !== String(defender.id)
-    && validateAegisProtectionState(unit).some(link => link.actionsRemaining > 0));
+    && validateAttackAegisProtectionState(unit).some(link => link.actionsRemaining > 0));
   if (secondaryAegisTargets.length && (riders.splashRate || riders.splashSkillDamageMultiplier || riders.rainRate)) {
     const error = new Error('This area/secondary-damage action would bypass an active Aegis recipient; secondary interception is not yet capture-resolved');
     error.code = 'STRATEGY_AEGIS_SECONDARY_DAMAGE_INTERACTION_UNRESOLVED';
@@ -2618,7 +2635,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // source graph and retain Engine ownership across every replacement in the
   // preview graph whenever any Aegis ledger is present.
   const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
-    || allCombatants.some(unit => validateAegisProtectionState(unit).length > 0);
+    || allCombatants.some(unit => validateAttackAegisProtectionState(unit).length > 0);
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
   const previewDefender = incomingAegisPreviewTarget
@@ -2712,7 +2729,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // ordinary exchange even when the attacker has an unrelated active Aegis
     // link; target-side Aegis still blocks unresolved trigger attribution.
     const recipientAegisLinks = triggerWillFire
-      ? validateAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
+      ? validateAttackAegisProtectionState(attackerRead).filter(link => link.actionsRemaining > 0)
       : [];
     if (incomingAegis || aegisLifecycleUncertainty.length > 0 || recipientAegisLinks.length > 0) {
       const error = new Error('Mirror Aegis counter hypothesis requires a direct hit without unresolved Aegis interception or recipient protection');
