@@ -1848,10 +1848,12 @@ try {
       splitPartition: 'model_selection'
     }))
   };
+  let selectionInventoryReadCount = 0;
   const selectionCapabilityRootSource = {
     ...rootSource,
     authorizeR557V4ModelSelection: () => testSelectionAuthorization,
     getModelSelectionSeedInventory(version, authorization) {
+      selectionInventoryReadCount += 1;
       assert.equal(version, 'r557.4');
       assert.strictEqual(authorization, testSelectionAuthorization,
         'selection inventory projection must receive the issuer result held by the new plan');
@@ -1907,6 +1909,8 @@ try {
       'issued-plan digest rejection must happen before selection source-root generation');
     assert.equal(populationRootGeneratorCalls.count, populationRootsBeforeCapabilityCheck,
       'issued-plan digest rejection must happen before selection population-root generation');
+    assert.equal(selectionInventoryReadCount, 1,
+      'reservation and marker validation must reject the tampered issued plan before another model-selection inventory read');
   } finally {
     fs.rmSync(capabilityAttemptDirectory, { recursive: true, force: true });
   }
@@ -1933,6 +1937,7 @@ try {
     );
     assert.equal(fs.existsSync(postReservationMarkerPath), true,
       'an intact issued plan can reserve its one-shot attempt marker');
+    const inventoryReadsBeforePostReservationExecution = selectionInventoryReadCount;
     postReservationPlan.modelSelectionSeeds[0].seed -= 1;
     assert.throws(
       () => selectionRunner.executeSelection(
@@ -1950,6 +1955,8 @@ try {
       'post-reservation plan mutation must be rejected before selection source-root generation');
     assert.equal(populationRootGeneratorCalls.count, rootsBeforePostReservationCheck.population,
       'post-reservation plan mutation must be rejected before selection population-root generation');
+    assert.equal(selectionInventoryReadCount, inventoryReadsBeforePostReservationExecution,
+      'post-reservation execution must reject the mutated plan before another model-selection inventory read');
   } finally {
     fs.rmSync(postReservationDirectory, { recursive: true, force: true });
   }
