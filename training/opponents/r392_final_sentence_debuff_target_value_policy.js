@@ -95,6 +95,7 @@ const R392_INTRINSICS = (() => {
   return {
     objectGetPrototypeOf, objectGetOwnPropertyDescriptor, objectDefineProperty,
     objectCreate, objectFreeze, objectIs, objectKeys,
+    objectPrototype: Object.prototype, arrayPrototype: Array.prototype,
     reflectOwnKeys, reflectApply, hasOwnProperty,
     arrayIsArray, ArrayConstructor, NumberIsFinite, NumberIsSafeInteger,
     StringConstructor, TypeErrorConstructor, ErrorConstructor, mathMin, mathMax,
@@ -201,7 +202,7 @@ function r392PlainRecord(value) {
   try {
     if (R392_INTRINSICS.arrayIsArray(value)) return false;
     const prototype = R392_INTRINSICS.objectGetPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
+    return prototype === R392_INTRINSICS.objectPrototype || prototype === null;
   } catch (_error) {
     return false;
   }
@@ -234,7 +235,7 @@ function r392SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
   r392ArrayAppend(ancestors, value);
   let output;
   if (isArray) {
-    if (prototype !== Array.prototype) {
+    if (prototype !== R392_INTRINSICS.arrayPrototype) {
       ancestors.length -= 1;
       return R392_SNAPSHOT_FAILURE;
     }
@@ -286,7 +287,7 @@ function r392SnapshotOwnDataTree(value, readSet, ancestors, budget, depth) {
       });
     }
   } else {
-    if (prototype !== Object.prototype && prototype !== null) {
+    if (prototype !== R392_INTRINSICS.objectPrototype && prototype !== null) {
       ancestors.length -= 1;
       return R392_SNAPSHOT_FAILURE;
     }
@@ -388,8 +389,8 @@ function r392RobustCondemnWinner(targetRows, maxDebuffStacks) {
       // this Inquisitor's own Condemn mark. Reversing these operations changes
       // the score for targets above the rider cap and can invent a false
       // robust winner when the real Engine scores tie.
-      const cappedDebuffCount = Math.min(maxDebuffStacks, targetRows[index].debuffCount);
-      const score = Math.max(0, cappedDebuffCount - (hasOwnCondemn ? 1 : 0));
+      const cappedDebuffCount = R392_INTRINSICS.mathMin(maxDebuffStacks, targetRows[index].debuffCount);
+      const score = R392_INTRINSICS.mathMax(0, cappedDebuffCount - (hasOwnCondemn ? 1 : 0));
       if (score > bestScore) {
         bestIndex = index;
         bestScore = score;
@@ -608,7 +609,7 @@ function createR392PolicyInstance(baseOptions, identity, rider) {
     };
   }
 
-  return Object.freeze({
+  return R392_INTRINSICS.objectFreeze({
     id: identity.id,
     version: identity.version,
     configSha256: identity.configSha256,
@@ -696,7 +697,7 @@ function createR392FinalSentenceDebuffTargetValuePolicyDescriptor(options = {}) 
   });
 }
 
-module.exports = Object.freeze({
+module.exports = R392_INTRINSICS.objectFreeze({
   R392_POLICY_VERSION,
   R392_BASE_POLICY_VERSION,
   createR392FinalSentenceDebuffTargetValuePolicyDescriptor
