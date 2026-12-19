@@ -777,16 +777,25 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
   const comparisonByCell = new Map(comparisons.map(row =>
     [row.scenarioId + '|' + row.policyId, row.comparison]
   ));
-  const r392DecisionInputs = r392InputTrace.filter(row => row.actorClass === 'Inquisitor');
+  const r392DecisionInputs = r392InputTrace.filter(row =>
+    row.actorClass === 'Inquisitor' && row.finalSentenceTargets.length > 0
+  );
   assert.ok(r392DecisionInputs.length >= 2,
-    'the R392 policy must receive the live actor-observable Inquisitor decision in each world');
+    'the R392 policy must receive a live Inquisitor Final Sentence candidate set in each world');
   for (const input of r392DecisionInputs) {
     assert.deepEqual(input.finalSentenceTargets.map(row => row.debuffCount).sort((a, b) => a - b),
       [0, 1, 3],
-      'the actual legal target projection must retain every explicit own-data debuffCount');
+      'the actual legal Final Sentence target projection must retain every explicit own-data debuffCount');
     assert.ok(input.finalSentenceTargets.every(row =>
       row.targetSide === 'opponent' && row.alive === true && row.hp > 0 && row.debuffCountPresent),
     'every current legal Final Sentence recipient must be an alive opponent with a known debuff count');
+    assert.deepEqual(input.shapeIssues, [],
+      'the real Engine selector input must satisfy R392 own-data detached-tree requirements');
+    const selectedTarget = input.finalSentenceTargets.find(row => row.handle === input.selectedHandle);
+    assert.ok(selectedTarget,
+      'the R392 policy must return one of the current legal Final Sentence handles');
+    assert.equal(selectedTarget.debuffCount, 3,
+      'R392 must return the target with the unique robust capped debuff-rider winner');
   }
 
   for (const cell of evaluation.evaluation.worldCells) {
