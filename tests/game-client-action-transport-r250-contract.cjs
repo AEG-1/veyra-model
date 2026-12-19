@@ -6374,6 +6374,7 @@ async function main() {
     // to the 240-world status/Aegis product. The 480-world product must be
     // rejected wholesale at the shared 256-world bound, never prefix-truncated.
     let missingLedgerSubmitCalls = 0;
+    let missingLedgerHypothesisProviderError = null;
     const missingLedgerProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const missingLedgerResult = await actionTransport.runGameClientEngineTurn({
       payload: livePayload,
@@ -6389,9 +6390,20 @@ async function main() {
         }),
       legalActionsProvider: (roster, actorId, context) =>
         missingLedgerProvider(roster, actorId, context),
-      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-        ...options, decisionModule: LiveHypothesisDecision
-      }),
+      hypothesisAnalysisProvider: options => {
+        try {
+          return LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+            ...options, decisionModule: LiveHypothesisDecision
+          });
+        } catch (error) {
+          missingLedgerHypothesisProviderError = {
+            name: error && error.name || null,
+            code: error && error.code || null,
+            message: String(error && error.message || error)
+          };
+          throw error;
+        }
+      },
       chooseMove({ legalActions }) { return { chosenAction: legalActions[0] }; },
       transport: {
         async submit() {
@@ -6404,7 +6416,10 @@ async function main() {
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysisStatus.status,
       'no_actionable_hypothesis_worlds',
       'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation: '
-        + JSON.stringify(missingLedgerResult.decision.liveHypothesisAnalysisStatus));
+        + JSON.stringify({
+          status: missingLedgerResult.decision.liveHypothesisAnalysisStatus,
+          providerError: missingLedgerHypothesisProviderError
+        }));
     assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
       'no partial prefix or misleading analysis may escape an over-budget envelope');
     assert.equal(missingLedgerResult.submission.requestSent, false);
