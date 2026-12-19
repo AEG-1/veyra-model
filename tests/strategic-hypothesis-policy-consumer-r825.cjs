@@ -3654,6 +3654,37 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     assert.equal(continuationDecision.rankedActions[0].search.status, 'deterministic_reply_search');
     assert.equal(continuationDecision.rankedActions[0].search.nodes, 1,
       'the exact same candidate is evaluated once as a later reply under its own canonical transition');
+
+    const scheduledResolverBalances = [];
+    const scheduledDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          scheduledResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      maxPlies: 2,
+      turnProvider() {
+        return { actorId: tokenActor.id, legalActions: [tokenAction] };
+      },
+      advanceState(roster) {
+        return { afterState: roster, events: [] };
+      },
+      hypothesisScenario: trustedTokenScenarios[1]
+    });
+    assert.deepEqual(scheduledResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost * 2
+    ],
+    'scheduled continuations also apply only their own canonical token transition after a root-only hypothesis');
+    assert.equal(scheduledDecision.rankedActions[0].search.status,
+      'deterministic_minimax_with_caller_scheduler');
+    assert.equal(scheduledDecision.rankedActions[0].search.nodes, 1,
+      'the scheduled continuation resolves once under its canonical transition');
   }
 
   const unaffordableBaseline = structuredClone(tokenBaseline);
