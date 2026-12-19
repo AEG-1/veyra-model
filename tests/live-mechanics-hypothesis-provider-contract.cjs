@@ -1806,6 +1806,29 @@ assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observatio
   assert.equal(nameGetterCalls, 0,
     'an accessor-backed nested skill name remains unmodeled without invoking the getter');
 }
+const projectedTauntObservation = { ...tauntObservation };
+delete projectedTauntObservation.skill;
+projectedTauntObservation.tauntSkill = 'Taunt';
+const projectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [projectedTauntObservation] }
+});
+assert.equal(projectedTauntResult.coverage.hypothesisGroupCount, 1,
+  'the minimized R246/R250 Taunt discriminator preserves the identified skill family');
+assert.equal(projectedTauntResult.coverage.generatedScenarioCount, 3);
+assert.ok(projectedTauntResult.scenarios.every(scenario =>
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource === 'Taunt'));
+
+const privateProjectedTaunt = { ...projectedTauntObservation, tauntSkill: 'PRIVATE_TAUNT_SKILL' };
+const privateProjectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [privateProjectedTaunt] }
+});
+assert.equal(privateProjectedTauntResult.coverage.hypothesisGroupCount, 0,
+  'an unallowlisted private skill string cannot create Taunt lifecycle alternatives');
+assert.ok(privateProjectedTauntResult.coverage.unmodeledMechanics.some(row =>
+  row.disposition === 'taunt_skill_identity_unestablished'));
+
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
 });
