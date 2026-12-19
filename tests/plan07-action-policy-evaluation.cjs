@@ -3706,6 +3706,7 @@ try {
     const decisionContext = {
       rootConstruction,
       gameClientNormalizedState: normalizedState,
+      gameClientState: sourceContext.payload,
       gameClientActorId: sourceContext.engineInput.actorId,
       gameClientActorBattleKey: sourceContext.engineInput.actorBattleKey,
       gameClientActorUserId: 'u-1',
@@ -4162,8 +4163,41 @@ try {
   const noReadinessDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, noReadinessCandidate
   );
-  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_readinessBindingMissing, 1);
-  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_cooldownRemainingMissing, 1);
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_readinessBindingUninspectable, 1,
+    'a model candidate without the Native source capability is not confused with an absent wire field');
+  assert.equal(noReadinessDescriptorFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
+
+  // Re-normalizing the same raw payload after mutating readiness reuses its
+  // SourceResponseIdentity token, but it is not the transport-registered
+  // pre-callback state and must not mint a readiness capability.
+  const samePayloadObservation = makeSourceBoundR244TrainingObservation(200);
+  const samePayloadContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(samePayloadObservation);
+  const registeredSnapshot = samePayloadContext.normalizedState;
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+    registeredSnapshot, samePayloadContext.payload
+  ), true);
+  samePayloadContext.payload.me.skills[0].cooldown_remaining = 9;
+  const reNormalizedAfterMutation = GameClientState.normalizeGameClientBattleState(
+    samePayloadContext.payload, { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+  assert.equal(SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+    reNormalizedAfterMutation, samePayloadContext.payload
+  ), false,
+  'later normalization of the same payload object cannot replace its first trusted snapshot');
+  const reNormalizedReadinessCandidate = makeR420ReadinessCandidate(
+    samePayloadObservation, r244AttackCandidate, {
+      normalizedStateOverride: reNormalizedAfterMutation,
+      expectCapability: false
+    }
+  );
+  const reNormalizedReadinessFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    samePayloadObservation, reNormalizedReadinessCandidate
+  );
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_readinessBindingBound, 0);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_readinessBindingUninspectable, 1);
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 0,
+    'mutated readiness from an unregistered re-normalization never enters action features');
+  assert.equal(reNormalizedReadinessFeatures.actorPrivateR420_cooldownRemainingUninspectable, 1);
 
   // Same visible watermarks do not make two different polls interchangeable.
   // A candidate projected from the second payload must not be paired with the
