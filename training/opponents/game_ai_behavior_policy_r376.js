@@ -2158,9 +2158,9 @@ function applyReviveTargetPreference(profile, input, selected) {
     };
   });
   if (useDamageDealt) {
-    // The public damageDealt field records contribution already
-    // realized in this combat. It is not a prediction of future damage after
-    // Revive or evidence of opponent targeting behavior.
+    // Consume damageDealt exactly as supplied in the current actor-observable
+    // decision state. This policy does not derive or update the counter inside
+    // Engine, and it does not forecast future damage after Revive.
     ranked.sort((left, right) => right.damageDealtScore - left.damageDealtScore
       || right.maxHP - left.maxHP
       || left.slot - right.slot
