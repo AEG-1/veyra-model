@@ -549,10 +549,14 @@ function noMutationResolver({ state }) {
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
     let sourceFieldsTrapTriggered = false;
+    let sourceFieldsLengthTrapCalls = 0;
 
     metadata.sourceFieldsPresent = new Proxy(sourceFields, {
       getOwnPropertyDescriptor(target, key) {
-        if (key === 'length' && !sourceFieldsTrapTriggered) {
+        if (key === 'length') {
+          sourceFieldsLengthTrapCalls += 1;
+        }
+        if (key === 'length' && sourceFieldsLengthTrapCalls === 2) {
           sourceFieldsTrapTriggered = true;
           if (mutateIdentity) {
             // Keep the top-level and nested identity values mutually bound so
@@ -585,6 +589,7 @@ function noMutationResolver({ state }) {
       originalPushDescriptor,
       wasPushPoisoned: () => pushPoisoned,
       wasSourceFieldsTrapTriggered: () => sourceFieldsTrapTriggered,
+      sourceFieldsLengthTrapCalls: () => sourceFieldsLengthTrapCalls,
       restore() {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
         metadata.sourceFieldsPresent = sourceFields;
@@ -615,7 +620,9 @@ function noMutationResolver({ state }) {
     assert.equal(setup.wasPushPoisoned(), true,
       'an early descriptor Proxy must poison ambient Array.prototype.push');
     assert.equal(setup.wasSourceFieldsTrapTriggered(), true,
-      'the later sourceFieldsPresent length Proxy must run during descriptor validation');
+      'the second sourceFieldsPresent length descriptor inspection must mutate during final validation');
+    assert.ok(setup.sourceFieldsLengthTrapCalls() >= 2,
+      'the sourceFieldsPresent array must be traversed before the final confirmation callback');
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
     assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
     assert.equal(failure.field, expectedField);
