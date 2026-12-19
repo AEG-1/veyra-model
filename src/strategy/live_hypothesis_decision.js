@@ -2497,6 +2497,7 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
       || actionArrayLengthDescriptor.enumerable !== false
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(actionArrayLengthDescriptor.value)
       || actionArrayLengthDescriptor.value < 0 || actionArrayLengthDescriptor.value > 10000) {
+    assertLiveProviderIntrinsicsIntact('conditional outcome candidate array validation', integrityBaseline);
     throw new LIVE_PROVIDER_TYPE_ERROR(
       'conditional outcome candidate array must be a bounded dense native array');
   }
@@ -2539,16 +2540,23 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
     }
     if (!actionDescriptor || actionDescriptor.enumerable !== true
         || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, actionDescriptor, ['value'])) {
+      assertLiveProviderIntrinsicsIntact('conditional outcome candidate entry validation', integrityBaseline);
       throw new LIVE_PROVIDER_TYPE_ERROR(
         'conditional outcome candidate array must contain dense enumerable own-data entries');
     }
-    const action = snapshotLiveProviderData(
-      actionDescriptor.value,
-      'conditional outcome candidate ' + index,
-      { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
-      0,
-      integrityBaseline
-    );
+    let action;
+    try {
+      action = snapshotLiveProviderData(
+        actionDescriptor.value,
+        'conditional outcome candidate ' + index,
+        { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 },
+        0,
+        integrityBaseline
+      );
+    } catch (error) {
+      assertLiveProviderIntrinsicsIntact('conditional outcome candidate snapshot failure', integrityBaseline);
+      throw error;
+    }
     assertLiveProviderIntrinsicsIntact('conditional outcome candidate snapshot', integrityBaseline);
     if (action?.skill?.name !== 'Spellbreaker Cut') continue;
     if (action.actorId !== actorId) fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
