@@ -1116,7 +1116,8 @@ export function mountVeyraStatusPanel({
               ownDataValue(row, 'candidateIndex'), 0, 999999);
             const rank = boundedDisplayInteger(ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
             const score = ownDataValue(row, 'worstCaseScore');
-            if (candidateIndex === null || rank === null || !Number.isFinite(score)
+            if (candidateIndex === null || totalCandidates === null
+                || candidateIndex >= totalCandidates || rank === null || !Number.isFinite(score)
                 || Math.abs(score) > 1000000000) continue;
             const roundedScore = Math.round(score * 1000) / 1000;
             const displayScore = Object.is(roundedScore, -0) ? 0 : roundedScore;
