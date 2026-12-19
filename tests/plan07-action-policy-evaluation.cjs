@@ -3594,6 +3594,12 @@ try {
     const registeredNormalizedState = GameClientState.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
     });
+    if (readinessOverrides && readinessOverrides.sourceStateOverrides) {
+      const metadata = registeredNormalizedState.me.skills[0].descriptorMetadata;
+      for (const [field, sourceState] of Object.entries(readinessOverrides.sourceStateOverrides)) {
+        metadata.readinessSourceStates[field] = sourceState;
+      }
+    }
     GameClientState.freezeNormalizedR244State(registeredNormalizedState);
     assert.equal(
       SourceResponseIdentity.registerPreCallbackNormalizedR244State(
@@ -4258,6 +4264,39 @@ try {
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_cooldownRemainingValue, 3);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_chargesRemainingZero, 1);
   assert.equal(numericStringReadinessFeatures.actorPrivateR420_availableTrue, 1);
+
+  // The capability is issued from a transport-registered normalized snapshot,
+  // but the numeric value must still agree with the recorded original JSON
+  // wire type. A stale/mistyped normalized knownness tag cannot relabel a
+  // numeric raw value as a numeric string or vice versa.
+  const numericWireMislabelObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      sourceStateOverrides: { cooldownRemaining: 'numeric_string_positive' }
+    }
+  );
+  const numericWireMislabelFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    numericWireMislabelObservation,
+    makeR420ReadinessCandidate(numericWireMislabelObservation, r244AttackCandidate)
+  );
+  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
+  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
+  assert.equal(numericWireMislabelFeatures.actorPrivateR420_cooldownRemainingValue, 0);
+
+  const stringWireMislabelObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { cooldown_remaining: '3' },
+      sourceStateOverrides: { cooldownRemaining: 'number_positive' }
+    }
+  );
+  const stringWireMislabelFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    stringWireMislabelObservation,
+    makeR420ReadinessCandidate(stringWireMislabelObservation, r244AttackCandidate)
+  );
+  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingMalformed, 1);
+  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingKnown, 0);
+  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingNumericString, 0);
+  assert.equal(stringWireMislabelFeatures.actorPrivateR420_cooldownRemainingValue, 0);
 
   const maximumNumericReadinessObservation = makeSourceBoundR244TrainingObservation(
     200, null, undefined, {
