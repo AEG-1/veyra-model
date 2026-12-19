@@ -5899,10 +5899,15 @@ function confirmMeteorTargetAliveOwnData(target, targetId, expectedSnapshot) {
   return current.alive;
 }
 
-function resolveMeteorAtTurnStart(owner, units) {
+function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = null) {
   const queue = owner.meteorQueue;
   const queueLength = queue.length;
   const pending = [];
+  if (preparedTargetAliveReadSet !== null
+      && (!EFFECTS_ARRAY_IS_ARRAY(preparedTargetAliveReadSet)
+        || preparedTargetAliveReadSet.length !== queueLength)) {
+    meteorTargetStateFailure(null, 'prepared_read_set_mismatch');
+  }
 
   // Resolve the complete target/liveness read set before consuming any queued
   // work. A caller-owned target Proxy may throw during descriptor inspection;
@@ -5919,10 +5924,30 @@ function resolveMeteorAtTurnStart(owner, units) {
         break;
       }
     }
-    const aliveSnapshot = target
-      ? readMeteorTargetAliveSnapshot(target, targetId)
-      : { alive: false, descriptor: null };
-    effectsArrayPush(pending, { meteor, target, targetId, multiplier, aliveSnapshot });
+    const preparedEntry = preparedTargetAliveReadSet === null
+      ? null : preparedTargetAliveReadSet[index];
+    if (preparedTargetAliveReadSet !== null
+        && (!preparedEntry || preparedEntry.target !== target
+          || preparedEntry.targetId !== targetId)) {
+      meteorTargetStateFailure(targetId, 'prepared_read_set_mismatch');
+    }
+    let aliveSnapshot;
+    const preparedSnapshot = preparedEntry ? preparedEntry.snapshot : null;
+    if (!target) {
+      aliveSnapshot = { alive: false, descriptor: null };
+    } else if (preparedSnapshot) {
+      // Reconfirm the exact descriptor captured by Native preflight. A changed
+      // but now-stable descriptor is still a different decision-time input.
+      const alive = confirmMeteorTargetAliveOwnData(
+        target, targetId, preparedSnapshot
+      );
+      aliveSnapshot = { alive, descriptor: preparedSnapshot.descriptor };
+    } else {
+      aliveSnapshot = readMeteorTargetAliveSnapshot(target, targetId);
+    }
+    effectsArrayPush(pending, {
+      meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot
+    });
   }
 
   // Reconfirm every target descriptor after the full roster has been read.
@@ -5931,6 +5956,12 @@ function resolveMeteorAtTurnStart(owner, units) {
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
     if (!item.target) continue;
+    if (item.preparedSnapshot) {
+      confirmMeteorTargetAliveOwnData(
+        item.target, item.targetId, item.preparedSnapshot
+      );
+      continue;
+    }
     const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
     if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
       meteorTargetStateFailure(item.targetId, 'read_set_changed');
