@@ -1092,4 +1092,80 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   }
 }
 
+// The original descriptor-only shield-ledger snapshot remains authoritative
+// after Mana/Oath validators access nested Proxy layers. A getter trap that
+// changes remaining to another otherwise-valid amount must abort owner-end
+// before recipient timer, DoT, shield, or Party AP state is committed.
+for (const kind of ['mana', 'oath']) {
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-' + kind + '-layer-get-drift', 'ally', [row]);
+  target.shield = 100;
+  const rawLayer = kind === 'mana'
+    ? { remaining: 50, grantedTotal: 100, turnsRemaining: 2 }
+    : { remaining: 50, capacity: 100, turnsRemaining: 2 };
+  let changed = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    get(inner, key, receiver) {
+      if (key === 'remaining' && !changed) {
+        changed = true;
+        const descriptor = Object.getOwnPropertyDescriptor(inner, 'remaining');
+        Object.defineProperty(inner, 'remaining', { ...descriptor, value: 60 });
+        return 60;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  if (kind === 'mana') {
+    target.manaShieldLayer = proxyLayer;
+    target.manaShieldTurns = 2;
+  } else {
+    target.oathShieldLayer = proxyLayer;
+  }
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'layer-get-drift-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const layerField = kind === 'mana' ? 'manaShieldLayer' : 'oathShieldLayer';
+  const originalLayerDescriptor = Object.getOwnPropertyDescriptor(target, layerField);
+  const beforeFields = [
+    'shield', 'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer',
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'dotOwnerStartTicksApplied', 'miracleThreadHealCut',
+    'oathShieldCooldown', 'partyArmorPenTurns', 'partyArmorPenBuff',
+    'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const beforeDescriptors = Object.fromEntries(beforeFields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_SHIELD_STATE_INVALID'
+      && error.field === layerField
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(changed, true,
+    kind + ' nested get trap must run during the existing validator');
+  assert.strictEqual(target.effects, originalEffects);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer);
+  assert.strictEqual(Object.getOwnPropertyDescriptor(target, layerField).value, proxyLayer);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, layerField), originalLayerDescriptor);
+  assert.equal(rawLayer.remaining, 60,
+    'the caller-published nested layer update remains visible after rejection');
+  for (const [field, descriptor] of Object.entries(beforeDescriptors)) {
+    if (field === layerField) continue;
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'snapshot drift aborts before owner-turn field changes: ' + field);
+  }
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
