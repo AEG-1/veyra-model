@@ -223,7 +223,7 @@ function resolveCrit(baseDamage, triggered, multiplier) {
 
 function assertFiniteTree(o, path = 'root') {
   for (const [k, v] of Object.entries(o)) {
-    if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError(`Non-finite value at ${path}.${k}`);
+    if (typeof v === 'number' && !FINITE_MATH_IS_FINITE(v)) throw new TypeError(`Non-finite value at ${path}.${k}`);
     if (v && typeof v === 'object') assertFiniteTree(v, `${path}.${k}`);
   }
 }
