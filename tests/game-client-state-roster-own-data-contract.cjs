@@ -544,7 +544,9 @@ function coercionSentinel(counter, label) {
       sourcePath: 'me.advanced_resource_max',
       sourceState: 'number_positive',
       value: 50,
+      preClampValue: 50,
       fallbackApplied: false,
+      minimumClampApplied: false,
       temporalScope: 'same_response_viewer_ui_precheck'
     }
   });
