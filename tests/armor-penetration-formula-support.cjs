@@ -261,6 +261,7 @@ const originalMathDescriptors = Object.fromEntries(
   ['min', 'max', 'floor'].map(name => [name, Object.getOwnPropertyDescriptor(Math, name)])
 );
 let poisonedDamage;
+let poisonedArmor;
 let poisonedCrit;
 try {
   for (const name of ['min', 'max', 'floor']) {
@@ -270,6 +271,7 @@ try {
     });
   }
   poisonedDamage = deterministicDamage(arithmeticPoisonInput);
+  poisonedArmor = armorChannels({ core: 100, equipment: 20, pet: 10 }, 0.2);
   poisonedCrit = resolveCrit(10, true, 1.5);
 } finally {
   for (const name of ['min', 'max', 'floor']) {
@@ -278,6 +280,11 @@ try {
 }
 assert.deepEqual(poisonedDamage, unpoisonedDamage,
   'page-replaced Math min/max/floor must not alter deterministic damage');
+assert.deepEqual(poisonedArmor, {
+  raw: { core: 100, equipment: 20, pet: 10 },
+  used: { core: 80, equipment: 16, pet: 8 },
+  ignored: { core: 20, equipment: 4, pet: 2 }
+}, 'page-replaced Math min/max must not alter armor-channel calculations');
 assert.equal(poisonedCrit, 15,
   'page-replaced Math.floor must not alter critical rounding');
 
