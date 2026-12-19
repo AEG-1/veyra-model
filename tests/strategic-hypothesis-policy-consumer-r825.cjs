@@ -3710,6 +3710,34 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     ],
     'a root-only free-proc alternative must not waive the repeated continuation action cost');
     assert.equal(freeProcDecision.rankedActions[0].search.nodes, 1);
+
+    const refundResolverBalances = [];
+    const refundDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          refundResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id, tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[4]
+    });
+    assert.deepEqual(refundResolverBalances, [
+      tokenActor.tokens - tokenSkill.cost,
+      tokenActor.tokens - tokenSkill.cost,
+      tokenActor.tokens - tokenSkill.cost * 2
+    ],
+    'a root refund hypothesis must not refund repeated continuation actions; the second reply sees both canonical debits');
+    assert.equal(refundDecision.rankedActions[0].search.status, 'deterministic_reply_search');
+    assert.equal(refundDecision.rankedActions[0].search.nodes, 2,
+      'both repeated continuation actions settle canonically after the one root refund alternative');
   }
 
   const unaffordableBaseline = structuredClone(tokenBaseline);
