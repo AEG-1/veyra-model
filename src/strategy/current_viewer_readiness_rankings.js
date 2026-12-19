@@ -20,6 +20,7 @@ const SAFE_SET_HAS = Set.prototype.has;
 const SAFE_REFLECT_APPLY = Reflect.apply;
 const SAFE_ERROR = Error;
 const SAFE_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_CREATE = Object.create;
 const SAFE_OBJECT_FREEZE = Object.freeze;
 
 function setAdd(set, value) {
@@ -136,6 +137,7 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
     ? analysis.readinessHypotheses : [];
 
   const seenCandidateHandles = new SAFE_SET();
+  const candidateIndexByHandle = SAFE_OBJECT_CREATE(null);
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
     const handle = candidate && candidate.candidateHandle;
@@ -144,6 +146,9 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
         'baseline mechanics ranking contains an invalid or duplicate candidate handle');
     }
     setAdd(seenCandidateHandles, handle);
+    SAFE_DEFINE_PROPERTY(candidateIndexByHandle, handle, {
+      value: index, enumerable: true, configurable: false, writable: false
+    });
   }
 
   const readinessRankings = [];
@@ -189,6 +194,7 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
       const rankValue = index === 0 || score !== previousScore ? index + 1 : previousRank;
       candidateRankings[candidateRankings.length] = {
         candidateHandle: candidate.candidateHandle,
+        candidateIndex: candidateIndexByHandle[candidate.candidateHandle],
         rank: rankValue,
         worstCaseScore: score
       };
