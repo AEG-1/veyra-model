@@ -10013,14 +10013,14 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   };
 
   const rootFields = [
-    ['shield', true, shieldLedger.aggregate],
+    // inspectShieldLedger normalizes nullish aggregate/Revive fields to zero.
+    // Pin their exact descriptors and identity, not the normalized numeric view.
+    ['shield', false, undefined],
     ['manaShieldTurns', manaShieldTurnsBefore !== undefined, manaShieldTurnsBefore],
     ['manaShieldLayer', Boolean(mana), mana ? mana.layer : undefined],
     ['oathShieldLayer', Boolean(oath), oath ? oath.layer : undefined],
-    ['reviveShieldTurns', Boolean(reviveShieldState),
-      reviveShieldState ? reviveShieldState.turnsRemaining : undefined],
-    ['reviveShieldAmount', Boolean(reviveShieldState),
-      reviveShieldState ? reviveShieldState.remaining : undefined]
+    ['reviveShieldTurns', false, undefined],
+    ['reviveShieldAmount', false, undefined]
   ];
   for (let index = 0; index < rootFields.length; index += 1) {
     const [field, checkValue, expectedValue] = rootFields[index];
@@ -10111,6 +10111,7 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
   let oathShieldExpired = 0;
   let oathShieldLayerAfter = oathShieldLayerForReceipt;
   let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
+  let shieldAggregateStaged = false;
   if (oath) {
     stage(nested.oathShieldLayer.turnsRemaining, oathTurnsAfter);
     if (oathTurnsAfter === 0) {
@@ -10118,6 +10119,12 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
       shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
         0, shieldRemainingAfterOwnerTurn - oathShieldExpired
       );
+      // Preserve the established expiry order: remove the Oath contribution
+      // from aggregate shield before publishing a null source layer.
+      if (oathShieldExpired > 0) {
+        stage(root.shield, shieldRemainingAfterOwnerTurn);
+        shieldAggregateStaged = true;
+      }
       stage(root.oathShieldLayer, null);
       oathShieldLayerAfter = null;
     } else {
@@ -10136,11 +10143,16 @@ function prepareOwnerTurnShieldTransitionPlan(unit, shieldLedger, oath, mana, re
         shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
           0, shieldRemainingAfterOwnerTurn - reviveShieldExpired
         );
+        if (!shieldAggregateStaged) {
+          stage(root.shield, shieldRemainingAfterOwnerTurn);
+          shieldAggregateStaged = true;
+        }
       }
       stage(root.reviveShieldAmount, 0);
     }
   }
-  if (!EFFECTS_OBJECT_IS(shieldRemainingAfterOwnerTurn, shieldLedger.aggregate)) {
+  if (!shieldAggregateStaged
+      && !EFFECTS_OBJECT_IS(shieldRemainingAfterOwnerTurn, shieldLedger.aggregate)) {
     stage(root.shield, shieldRemainingAfterOwnerTurn);
   }
 
@@ -10331,6 +10343,15 @@ function advanceOwnerTurn(unit) {
     ? manaShieldTurnsDescriptor.value : undefined;
   const manaShieldLayerForReceipt = mana ? { ...mana.layer } : null;
   const oathShieldLayerForReceipt = oath ? { ...oath.layer } : null;
+  // Captures establish a five-turn Mana Shield duration, but do not establish
+  // what happens to a positive residual at expiry. Never silently delete it or
+  // reclassify it as generic shield. Reject before changing any owner-turn state.
+  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON) {
+    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
+    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
+    error.manaShieldRemaining = mana.remaining; throw error;
+  }
+
   const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
     unit, shieldLedger, oath, mana, reviveShieldState, {
       manaShieldTurnsBefore, manaShieldLayerForReceipt, oathShieldLayerForReceipt
@@ -10343,14 +10364,6 @@ function advanceOwnerTurn(unit) {
     assertOwnerTurnShieldTransitionState(ownerTurnShieldPlan, 'after');
   const validateOwnerTurnShieldBefore = () =>
     assertOwnerTurnShieldTransitionState(ownerTurnShieldPlan, 'before');
-  // Captures establish a five-turn Mana Shield duration, but do not establish
-  // what happens to a positive residual at expiry. Never silently delete it or
-  // reclassify it as generic shield. Reject before changing any owner-turn state.
-  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON) {
-    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
-    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
-    error.manaShieldRemaining = mana.remaining; throw error;
-  }
   const poisonStatus = inspectPoisonStatus(unit);
   // Burn is consumed by both its owner-turn countdown and its outgoing-action
   // penalty latch. Capture all three fields once from own writable data before
