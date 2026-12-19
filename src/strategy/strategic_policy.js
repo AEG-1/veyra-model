@@ -1523,12 +1523,16 @@ function readDeterministicTokenLedgerDescriptor(unit, field, { required = false 
     error.reason = 'accessor';
     throw error;
   }
-  return MATERIAL_STATE_INTRINSICS.objectFreeze({
-    value: descriptor.value,
-    writable: descriptor.writable === true,
-    enumerable: descriptor.enumerable === true,
-    configurable: descriptor.configurable === true
-  });
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.objectFreeze,
+    undefined,
+    [{
+      value: descriptor.value,
+      writable: descriptor.writable === true,
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    }]
+  );
 }
 
 function sameDeterministicTokenLedgerDescriptor(actual, expected) {
