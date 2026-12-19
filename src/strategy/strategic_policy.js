@@ -1685,7 +1685,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       : tokenTransitionPolicy.gainMode === 'declared_gain' ? detachedTransition.gain : 0;
     effectiveGainOnlyIfActorAlive = tokenTransitionPolicy.gainOnlyIfActorAlive;
   }
-  const effectiveAfterCost = beforeActor.tokens - effectiveCost;
+  const effectiveAfterCost = actorTokens - effectiveCost;
   const executionRoster = cloneCombatantRoster(roster);
   const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
   if (effectiveCostPhase === 'before_action') executionActor.tokens = effectiveAfterCost;
@@ -1695,7 +1695,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     ledger: {
       actorId: String(action.actorId),
       skillName: action.skill.name,
-      before: beforeActor.tokens,
+      before: actorTokens,
       afterCost: effectiveAfterCost,
       cost: effectiveCost,
       gain: effectiveGain,
