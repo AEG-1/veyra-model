@@ -9370,6 +9370,22 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
     }
   };
 
+  // Stage additional fields first, so a later Party AP Proxy callback cannot
+  // silently overwrite a cross-field cooldown mutation before verification.
+  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
+    const additional = additionalSourceSnapshots[additionalIndex];
+    if (additional.length <= 4
+        || PARTY_AP_OBJECT_IS(additional[1].value, additional[4])) continue;
+    writes[writeCount] = {
+      field: additional[0],
+      destination: preparePartyArmorPenField(
+        unit, unitId, additional[0], additional[2], descriptorOps
+      ),
+      value: additional[4]
+    };
+    writeCount += 1;
+  }
+
   if (turns.value > 0) {
     if (skipNextOwnerEnd.value === true) {
       // The casting action owns this first owner-end; consume only its skip latch.
@@ -9392,24 +9408,6 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
     // Preserve the existing owner-end normalization of the skip latch.
     nextSkip = false;
     stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip, true);
-  }
-
-  // Additional own-data fields can join this exact same transaction. Each
-  // entry supplies [field, snapshot, fallback, validateSnapshot, nextValue].
-  // This keeps the cooldown decrement in the same write/verify/rollback set as
-  // Party AP instead of exposing a late, unguarded assignment after commit.
-  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
-    const additional = additionalSourceSnapshots[additionalIndex];
-    if (additional.length <= 4
-        || PARTY_AP_OBJECT_IS(additional[1].value, additional[4])) continue;
-    writes[writeCount] = {
-      field: additional[0],
-      destination: preparePartyArmorPenField(
-        unit, unitId, additional[0], additional[2], descriptorOps
-      ),
-      value: additional[4]
-    };
-    writeCount += 1;
   }
 
   // Staging the destinations uses another set of reflection calls. Recheck
