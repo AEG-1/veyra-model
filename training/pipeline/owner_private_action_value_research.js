@@ -64,6 +64,31 @@ function validateFeatureSchema(featureNames) {
   }
 }
 
+function hasCompletePairedR455Baseline(summary, oracleRows) {
+  const selection = summary?.selection;
+  const coverage = summary?.candidateSetCoverage;
+  return Number.isSafeInteger(oracleRows) && oracleRows > 0
+    && summary?.policy?.id === R455_BASELINE_ID
+    && summary.policy.version === R455_BASELINE_VERSION
+    && summary.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
+    && summary.rootCount === oracleRows
+    && coverage?.completeRootCount === oracleRows
+    && coverage.incompleteRootCount === 0
+    && coverage.denominator === oracleRows
+    && coverage.completeRate === 1
+    && selection?.attemptCount === oracleRows
+    && selection.completeCandidateSetAttemptCount === oracleRows
+    && selection.selectedCount === oracleRows
+    && selection.observedSynchronousOutcomeCount === oracleRows
+    && selection.completeCandidateSetOutcomeCount === oracleRows
+    && selection.asyncCount === 0
+    && selection.failureCount === 0
+    && selection.invalidSelectionCount === 0
+    && selection.outOfSetCount === 0
+    && selection.illegalSelectionCount === 0
+    && selection.illegalSelectionDenominator === oracleRows;
+}
+
 function runOwnerPrivateActionValueResearch(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     fail('research options must be an object');
@@ -104,9 +129,8 @@ function runOwnerPrivateActionValueResearch(options = {}) {
       && row.policy.version === R455_BASELINE_VERSION
       && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
   );
-  if (!baseline || baseline.rootCount !== result.evaluation.oracleRows
-      || baseline.selection?.attemptCount !== result.evaluation.oracleRows) {
-    fail('the frozen public R455 policy was not paired across every private-model held-out oracle root',
+  if (!hasCompletePairedR455Baseline(baseline, result.evaluation.oracleRows)) {
+    fail('the frozen public R455 policy did not successfully select from every complete held-out candidate root',
       'OWNER_PRIVATE_ACTION_BASELINE_EVALUATION_INCOMPLETE');
   }
 
@@ -148,34 +172,14 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
   }
   const pairedBaseline = researchRun.pairedPublicR455Baseline;
   const oracleRows = researchRun.result.evaluation?.oracleRows;
-  const baselineSelection = pairedBaseline?.selection;
   const resultBaselines = researchRun.result.evaluation?.decisionBaselines;
   const resultBaseline = Array.isArray(resultBaselines)
     ? resultBaselines.find(row => row?.policy?.id === R455_BASELINE_ID
       && row.policy.version === R455_BASELINE_VERSION
       && row.policy.configSha256 === R455_BASELINE_CONFIG_SHA256)
     : null;
-  const resultBaselineSelection = resultBaseline?.selection;
-  const baselineIsComplete = Number.isSafeInteger(oracleRows) && oracleRows > 0
-    && pairedBaseline?.policy?.id === R455_BASELINE_ID
-    && pairedBaseline.policy.version === R455_BASELINE_VERSION
-    && pairedBaseline.policy.configSha256 === R455_BASELINE_CONFIG_SHA256
-    && pairedBaseline.rootCount === oracleRows
-    && baselineSelection?.attemptCount === oracleRows
-    && baselineSelection.selectedCount === oracleRows
-    && baselineSelection.observedSynchronousOutcomeCount === oracleRows
-    && baselineSelection.outOfSetCount === 0
-    && baselineSelection.invalidSelectionCount === 0
-    && baselineSelection.asyncCount === 0
-    && baselineSelection.failureCount === 0
-    && resultBaseline?.rootCount === oracleRows
-    && resultBaselineSelection?.attemptCount === oracleRows
-    && resultBaselineSelection.selectedCount === oracleRows
-    && resultBaselineSelection.observedSynchronousOutcomeCount === oracleRows
-    && resultBaselineSelection.outOfSetCount === 0
-    && resultBaselineSelection.invalidSelectionCount === 0
-    && resultBaselineSelection.asyncCount === 0
-    && resultBaselineSelection.failureCount === 0;
+  const baselineIsComplete = hasCompletePairedR455Baseline(pairedBaseline, oracleRows)
+    && hasCompletePairedR455Baseline(resultBaseline, oracleRows);
   const resultBinding = researchRun.result.providerBindings?.actionFeatures;
   if (!baselineIsComplete
       || !resultBinding || resultBinding.id !== PROVIDER_ID
@@ -218,6 +222,7 @@ module.exports = Object.freeze({
   PROVIDER_VERSION,
   PROVIDER_CONFIG_SHA256,
   R455_BASELINE_ID,
+  hasCompletePairedR455Baseline,
   createR455BaselineDescriptor,
   runOwnerPrivateActionValueResearch,
   createOwnerPrivateActionValueResearchRuntime
