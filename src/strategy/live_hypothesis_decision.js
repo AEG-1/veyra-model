@@ -1505,16 +1505,18 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     return;
   }
   if (length === 2) {
-    if (arrayKeys.length !== 3 || !arrayKeys.includes('0')
-        || !arrayKeys.includes('1') || !arrayKeys.includes('length')) {
+    if (arrayKeys.length !== 3 || !liveProviderArrayIncludes(arrayKeys, '0')
+        || !liveProviderArrayIncludes(arrayKeys, '1')
+        || !liveProviderArrayIncludes(arrayKeys, 'length')) {
       throw new TypeError('Elemental Dominion effects alternative must be a dense pair of Engine rows');
     }
     const pair = [];
     const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
+    const hasOwnValue = descriptor => descriptor != null
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
     for (let index = 0; index < 2; index += 1) {
       const rowDescriptor = arrayDescriptors[index];
-      if (!rowDescriptor || !Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')
-          || !rowDescriptor.enumerable) {
+      if (!hasOwnValue(rowDescriptor) || !rowDescriptor.enumerable) {
         throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
       }
       const row = rowDescriptor.value;
@@ -1529,27 +1531,26 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
       }
       const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
       if (keys.length !== expectedKeys.length
-          || keys.some(key => typeof key !== 'string')
-          || LIVE_PROVIDER_ARRAY_SORT(keys.slice()).join('|') !== expectedKeys.join('|')) {
+          || liveProviderArraySome(keys, key => typeof key !== 'string')
+          || liveProviderArraySort(liveProviderArraySlice(keys, 0)).join('|') !== expectedKeys.join('|')) {
         throw new TypeError('Elemental Dominion effect rows require exactly applierId, key, multiplier, source and turns');
       }
       const normalized = {};
       for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
         const key = expectedKeys[keyIndex];
         const descriptor = descriptors[key];
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || !descriptor.enumerable) {
+        if (!hasOwnValue(descriptor) || !descriptor.enumerable) {
           throw new TypeError('Elemental Dominion effect row fields must be enumerable own data properties');
         }
         normalized[key] = descriptor.value;
       }
-      pair.push(normalized);
+      liveProviderArrayPush(pair, normalized);
     }
-    const outgoing = pair.filter(row => row.key === 'outgoing_damage');
-    const sourceTaken = pair.filter(row => row.key === 'source_damage_taken');
+    const outgoing = liveProviderArrayFilter(pair, row => row.key === 'outgoing_damage');
+    const sourceTaken = liveProviderArrayFilter(pair, row => row.key === 'source_damage_taken');
     const applierId = pair[0].applierId;
     if (outgoing.length !== 1 || sourceTaken.length !== 1
-        || pair.some(row => row.source !== 'Elemental Dominion'
+        || liveProviderArraySome(pair, row => row.source !== 'Elemental Dominion'
           || row.turns !== 2
           || typeof row.applierId !== 'string' || !liveProviderStringTrim(row.applierId)
           || row.applierId !== applierId)
@@ -1571,16 +1572,16 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
       const alive = descriptors.alive;
       const hp = descriptors.hp;
       const states = descriptors.sourceFieldStates;
-      if (!id || !Object.prototype.hasOwnProperty.call(id, 'value') || !id.enumerable
+      if (!hasOwnValue(id) || !id.enumerable
           || typeof id.value !== 'string' || !liveProviderStringTrim(id.value)
-          || !side || !Object.prototype.hasOwnProperty.call(side, 'value') || !side.enumerable
+          || !hasOwnValue(side) || !side.enumerable
           || typeof side.value !== 'string' || !liveProviderStringTrim(side.value)
-          || !alive || !Object.prototype.hasOwnProperty.call(alive, 'value') || !alive.enumerable
-          || alive.value !== true
-          || !hp || !Object.prototype.hasOwnProperty.call(hp, 'value') || !hp.enumerable
+          || !hasOwnValue(alive) || !alive.enumerable || alive.value !== true
+          || !hasOwnValue(hp) || !hp.enumerable
           || typeof hp.value !== 'number' || !LIVE_PROVIDER_NUMBER_IS_FINITE(hp.value) || hp.value <= 0
-          || !states || !Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
-          || !states.value || typeof states.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
+          || !hasOwnValue(states) || !states.enumerable
+          || !states.value || typeof states.value !== 'object'
+          || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return null;
       let statesPrototype;
       let stateDescriptors;
       try {
@@ -1592,10 +1593,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
       }
       const aliveState = stateDescriptors.alive;
       const hpState = stateDescriptors.hp;
-      if (!aliveState || !Object.prototype.hasOwnProperty.call(aliveState, 'value')
-          || !aliveState.enumerable || aliveState.value !== 'boolean_true'
-          || !hpState || !Object.prototype.hasOwnProperty.call(hpState, 'value')
-          || !hpState.enumerable || hpState.value !== 'number_positive') return null;
+      if (!hasOwnValue(aliveState) || !aliveState.enumerable || aliveState.value !== 'boolean_true'
+          || !hasOwnValue(hpState) || !hpState.enumerable || hpState.value !== 'number_positive') return null;
       return { id: id.value, side: side.value };
     }
 
