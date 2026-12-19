@@ -82,6 +82,7 @@ const LIVE_PROVIDER_ARRAY_SLICE = Array.prototype.slice;
 const LIVE_PROVIDER_ARRAY_PUSH = Array.prototype.push;
 const LIVE_PROVIDER_ARRAY_SORT = Array.prototype.sort;
 const LIVE_PROVIDER_ARRAY_INCLUDES = Array.prototype.includes;
+const LIVE_PROVIDER_ARRAY_JOIN = Array.prototype.join;
 const LIVE_PROVIDER_SET = Set;
 const LIVE_PROVIDER_SET_HAS = Set.prototype.has;
 const LIVE_PROVIDER_SET_ADD = Set.prototype.add;
@@ -131,6 +132,10 @@ function liveProviderArraySort(array, compare) {
 }
 function liveProviderArrayIncludes(array, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_INCLUDES, array, [value]);
+}
+function liveProviderArrayJoin(array, separator) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_JOIN, array,
+    separator === undefined ? [] : [separator]);
 }
 function liveProviderUniqueArray(values) {
   const seen = new LIVE_PROVIDER_SET();
@@ -639,7 +644,8 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || ![
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
-            ].includes(Object.keys(policy).sort().join('|'))
+            ], liveProviderArrayJoin(liveProviderArraySort(
+              liveProviderArraySlice(Object.keys(policy), 0)), '|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
@@ -1380,7 +1386,8 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   const expectedKeys = ['remainingDamage', 'totalDamage', 'turns', 'turnsRemaining'];
   if (recordKeys.length !== expectedKeys.length
       || recordKeys.some(key => typeof key !== 'string')
-      || recordKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+      || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(recordKeys, 0)), '|')
+        !== liveProviderArrayJoin(expectedKeys, '|')) {
     throw new TypeError('Frostfire effect requires exactly remainingDamage, totalDamage, turns and turnsRemaining');
   }
   const effect = {};
@@ -1532,7 +1539,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
       const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
       if (keys.length !== expectedKeys.length
           || liveProviderArraySome(keys, key => typeof key !== 'string')
-          || liveProviderArraySort(liveProviderArraySlice(keys, 0)).join('|') !== expectedKeys.join('|')) {
+          || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(keys, 0)), '|')
+            !== liveProviderArrayJoin(expectedKeys, '|')) {
         throw new TypeError('Elemental Dominion effect rows require exactly applierId, key, multiplier, source and turns');
       }
       const normalized = {};
@@ -1635,7 +1643,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   const effectKeys = Reflect.ownKeys(effectDescriptors);
   if (effectKeys.length !== expectedKeys.length
       || effectKeys.some(key => typeof key !== 'string')
-      || effectKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+      || liveProviderArrayJoin(liveProviderArraySort(liveProviderArraySlice(effectKeys, 0)), '|')
+        !== liveProviderArrayJoin(expectedKeys, '|')) {
     throw new TypeError('Judgment Seal effect requires exactly applierId, key, multiplier, source and turns');
   }
   const normalized = {};
@@ -2605,7 +2614,8 @@ function buildLiveHypothesisSet({
       } : {})
     }));
     const scenario = {
-      scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
+      scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':'
+        + liveProviderArrayJoin(liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId), '+'),
       sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),
       sourceMatchStartedAtMs: 0,
       sourceMatchFinalAtMs: 0,
@@ -4324,7 +4334,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
 
     const worldSetKey = liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
-      (left, right) => left.localeCompare(right)).join('\n');
+      (left, right) => left.localeCompare(right)), '\n');
     liveProviderArrayPush(worldCandidateMetadata, worldMetadata);
     reportStage('per_world_native_empty_disposition_summary');
     let emptySetSummary = null;
