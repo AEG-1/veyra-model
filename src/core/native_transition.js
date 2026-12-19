@@ -51,6 +51,8 @@ const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
 const NATIVE_SNAPSHOT_OBJECT_KEYS = Object.keys;
 const NATIVE_SNAPSHOT_OBJECT_IS_FROZEN = Object.isFrozen;
+const NATIVE_SNAPSHOT_OBJECT_CONSTRUCTOR = Object;
+const NATIVE_SNAPSHOT_OBJECT_FREEZE = NATIVE_SNAPSHOT_OBJECT_CONSTRUCTOR.freeze;
 const NATIVE_SNAPSHOT_NUMBER_IS_INTEGER = Number.isInteger;
 // Native combatant/sidecar records remain null-prototype for the terminal
 // own-data boundary. Resolver action payloads separately match structuredClone's
@@ -958,7 +960,9 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
       });
     }
   }
-  return Object.freeze(effective);
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(
+    NATIVE_SNAPSHOT_OBJECT_FREEZE, NATIVE_SNAPSHOT_OBJECT_CONSTRUCTOR, [effective]
+  );
 }
 
 function assertCaptureBackedActionResolverTable(table) {
@@ -1022,7 +1026,8 @@ function validateTokenTransition(
       `action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`
     );
   }
-  return Object.freeze({
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_OBJECT_FREEZE,
+    NATIVE_SNAPSHOT_OBJECT_CONSTRUCTOR, [{
     before: prepared.before,
     afterCost: prepared.afterCost,
     costPhase: prepared.costPhase,
@@ -1031,7 +1036,7 @@ function validateTokenTransition(
     gain: prepared.gain,
     max: prepared.max,
     gainOnlyIfActorAlive: prepared.gainOnlyIfActorAlive
-  });
+  }]);
 }
 
 function applyTokenGain(actor, token) {
