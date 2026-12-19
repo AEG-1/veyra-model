@@ -102,7 +102,12 @@ assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
 assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_repository_integrity.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
-assert.ok(!engineWorkflow.includes('download-artifact@v4'),
+const repositoryIntegrityJobStart = engineWorkflow.indexOf('  modular_source_repository_integrity:');
+const trainingEvaluationJobStart = engineWorkflow.indexOf('  modular_source_training_evaluation:', repositoryIntegrityJobStart);
+assert.ok(repositoryIntegrityJobStart >= 0 && trainingEvaluationJobStart > repositoryIntegrityJobStart,
+  'repository integrity must run in its own clean source checkout');
+const repositoryIntegrityJob = engineWorkflow.slice(repositoryIntegrityJobStart, trainingEvaluationJobStart);
+assert.ok(!repositoryIntegrityJob.includes('download-artifact@v4'),
   'generated build artifacts must not contaminate the clean repository audit workspace');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
