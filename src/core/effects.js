@@ -7179,6 +7179,21 @@ function assertManaShieldAbsorptionResolvable(unit, state = validateManaShieldLa
   return true;
 }
 
+// A Native Stun skip finalizes its owner turn inside prepareActorTurn().
+// Reuse the same residual-expiry diagnostic before that path commits any
+// owner-start clocks or consumes Stun; advanceOwnerTurn() calls this too.
+function assertManaShieldResidualExpiryResolved(unit, state, policy = null) {
+  if (state && state.turnsRemaining === 1 && state.remaining > SHIELD_EPSILON
+      && policy === null) {
+    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
+    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED';
+    error.unitId = unit.id;
+    error.manaShieldRemaining = state.remaining;
+    throw error;
+  }
+  return true;
+}
+
 function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Divine Barrier layer state requires a combatant');
   if (!effectsHasOwnProperty(unit, 'divineBarrierLayer')) {
@@ -11440,12 +11455,7 @@ function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
-  if (mana && mana.turnsRemaining === 1 && mana.remaining > SHIELD_EPSILON
-      && manaShieldResidualExpiryPolicy === null) {
-    const error = new Error(`${unit.id || 'unit'} Mana Shield reaches expiry with residual shield; residual expiry semantics are unresolved`);
-    error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
-    error.manaShieldRemaining = mana.remaining; throw error;
-  }
+  assertManaShieldResidualExpiryResolved(unit, mana, manaShieldResidualExpiryPolicy);
 
   const ownerTurnShieldPlan = prepareOwnerTurnShieldTransitionPlan(
     unit, shieldLedger, oath, mana, reviveShieldState, {
@@ -14032,7 +14042,8 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
-  validateManaShieldLayerState, assertManaShieldAbsorptionResolvable, assertShieldDamageResolvable, inspectShieldLedger,
+  validateManaShieldLayerState, assertManaShieldAbsorptionResolvable, assertManaShieldResidualExpiryResolved,
+  assertShieldDamageResolvable, inspectShieldLedger,
   validateRunicMomentumLayerState, assertNoActiveRunicMomentumShieldLayer, runicMomentumShieldAmount, applyRunicMomentumShield,
   validateCompleteShieldLedgerState,
   validateRuneboundSlashLayerState, assertNoActiveRuneboundSlashShieldLayer, runeboundSlashShieldAmount,
