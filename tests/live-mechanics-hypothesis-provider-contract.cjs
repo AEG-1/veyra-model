@@ -1811,9 +1811,9 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   });
   assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 2,
     'the repeated and independent casters each contribute one bounded Taunt tuple group');
-  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 4,
-    'the independent caster remains independently crossed with the repeated-caster tuple envelope');
-  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 4);
+  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 9,
+    'the independent and repeated casters each contribute three reachable tuple states');
+  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 9);
   assert.equal(mixedCasterSet.coverage.optionCoverageComplete, true);
   assert.equal(mixedCasterSet.coverage.mechanicCoverageComplete, false);
   assert.equal(mixedCasterSet.coverage.probabilitiesAssigned, false);
@@ -1990,7 +1990,7 @@ const rampageHowlOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlEvidence
 });
 assert.equal(rampageHowlOnly.coverage.hypothesisGroupCount, 1);
-assert.equal(rampageHowlOnly.coverage.generatedScenarioCount, 3);
+assert.equal(rampageHowlOnly.coverage.generatedScenarioCount, 5);
 assert.equal(rampageHowlOnly.coverage.optionCoverageComplete, true);
 assert.equal(rampageHowlOnly.coverage.mechanicCoverageComplete, false,
   'Rampage Howl application and Rage-consumption state remain conditional');
@@ -2012,19 +2012,29 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
     loggedTargetHasTaunt: false
   },
   {
-    option: 'active-caster-owned-base-rampage-howl',
+    option: 'active-caster-owned-base-rampage-howl-fresh-latch',
+    casterTuple: [1, true, 'Rampage Howl'],
+    loggedTargetHasTaunt: false
+  },
+  {
+    option: 'active-caster-owned-rampage-howl-one-action-remains',
     casterTuple: [1, false, 'Rampage Howl'],
     loggedTargetHasTaunt: false
   },
   {
-    option: 'active-caster-owned-empowered-rampage-howl',
+    option: 'active-caster-owned-empowered-rampage-howl-fresh-latch',
+    casterTuple: [2, true, 'Rampage Howl'],
+    loggedTargetHasTaunt: false
+  },
+  {
+    option: 'active-caster-owned-empowered-rampage-howl-after-first-owner-end',
     casterTuple: [2, false, 'Rampage Howl'],
     loggedTargetHasTaunt: false
   }
 ]);
 // A caller-owned actor/target descriptor trap may mutate page-realm intrinsics
 // after the R246 observation is issued. The Rampage Howl path must continue to
-// resolve the same three alternatives without dispatching through those globals.
+// resolve the same five alternatives without dispatching through those globals.
 {
   let poisonedNumberCalls = 0;
   let poisonedSafeIntegerCalls = 0;
@@ -2163,15 +2173,18 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
   assert.equal(result?.coverage.hypothesisGroupCount, 1);
   assert.deepEqual(result?.coverage.unmodeledMechanics?.[0]?.evidenceRefs, ['live-response:7001:log:48'],
     'the response evidence reference remains exact while same-realm String/JSON are poisoned');
-  assert.equal(result?.coverage.generatedScenarioCount, 3);
+  assert.equal(result?.coverage.generatedScenarioCount, 5);
   assert.deepEqual(result?.scenarios.map(scenario => [
     scenario.hypothesisTrace[0].optionId,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd
   ]), [
-    ['not-applied-or-expired-before-decision', 0],
-    ['active-caster-owned-base-rampage-howl', 1],
-    ['active-caster-owned-empowered-rampage-howl', 2]
-  ], 'hostile page intrinsics must not alter the three unweighted Rampage Howl alternatives');
+    ['not-applied-or-expired-before-decision', 0, false],
+    ['active-caster-owned-base-rampage-howl-fresh-latch', 1, true],
+    ['active-caster-owned-rampage-howl-one-action-remains', 1, false],
+    ['active-caster-owned-empowered-rampage-howl-fresh-latch', 2, true],
+    ['active-caster-owned-empowered-rampage-howl-after-first-owner-end', 2, false]
+  ], 'hostile page intrinsics must not alter the five unweighted Rampage Howl alternatives');
 }
 
 // A first candidate's descriptor trap may poison Map#get before the next row
@@ -2222,15 +2235,18 @@ assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
     'both event iterations and unmodeled grouping must use captured Map#get');
   assert.equal(result?.coverage.hypothesisGroupCount, 1,
     'multiple same-response candidate events share one caster-owned tuple group');
-  assert.equal(result?.coverage.generatedScenarioCount, 3);
+  assert.equal(result?.coverage.generatedScenarioCount, 5);
   assert.deepEqual(result?.scenarios.map(scenario => [
     scenario.hypothesisTrace[0].optionId,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
   ]), [
-    ['not-applied-or-expired-before-decision', 0, null],
-    ['active-caster-owned-base-rampage-howl-from-event-set', 1, 'Rampage Howl'],
-    ['active-caster-owned-empowered-rampage-howl-from-event-set', 2, 'Rampage Howl']
+    ['not-applied-or-expired-before-decision', 0, false, null],
+    ['active-caster-owned-base-rampage-howl-fresh-latch', 1, true, 'Rampage Howl'],
+    ['active-caster-owned-rampage-howl-one-action-remains', 1, false, 'Rampage Howl'],
+    ['active-caster-owned-empowered-rampage-howl-fresh-latch', 2, true, 'Rampage Howl'],
+    ['active-caster-owned-empowered-rampage-howl-after-first-owner-end', 2, false, 'Rampage Howl']
   ], 'multiple ordered Rampage candidates retain distinct Engine-shaped tuples');
   const grouped = result?.coverage.unmodeledMechanics.find(row =>
     row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1' && row.recipientId === 'warrior-2');
@@ -2496,15 +2512,17 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     'repeated Taunt rows must join unique contiguous source identities in order');
   const repeated = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: repeatedTauntEvidence });
   assert.equal(repeated.coverage.hypothesisGroupCount, 1);
-  assert.equal(repeated.coverage.generatedScenarioCount, 2);
+  assert.equal(repeated.coverage.generatedScenarioCount, 3);
   assert.deepEqual(repeated.scenarios.map(scenario => [
     scenario.hypothesisTrace[0].optionId,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
   ]), [
-    ['not-applied-or-expired-before-decision', 0, null],
-    ['active-caster-owned-one-action-taunt-from-event-set', 1, 'Taunt']
-  ], 'repeated ordinary Taunt candidates retain the bounded active caster tuple');
+    ['not-applied-or-expired-before-decision', 0, false, null],
+    ['active-caster-owned-one-action-taunt-fresh-latch', 1, true, 'Taunt'],
+    ['active-caster-owned-one-action-taunt-after-first-owner-end', 1, false, 'Taunt']
+  ], 'repeated ordinary Taunt candidates retain inactive, fresh-latch and consumed-latch tuples');
   assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [47, 48]);
   assert.deepEqual(repeated.coverage.unmodeledMechanics[0].evidenceRefs, [
     'live-response:7001:log:47', 'live-response:7001:log:48'
@@ -2593,14 +2611,16 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   });
   assert.ok(stale, 'a valid earlier Taunt event remains visible as bounded alternatives');
   assert.equal(stale.coverage.hypothesisGroupCount, 1);
-  assert.equal(stale.coverage.generatedScenarioCount, 2);
+  assert.equal(stale.coverage.generatedScenarioCount, 3);
   assert.deepEqual(stale.scenarios.map(scenario => [
     scenario.hypothesisTrace[0].optionId,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
     scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
   ]), [
-    ['not-applied-or-expired-before-decision', 0, null],
-    ['active-caster-owned-one-action-taunt', 1, 'Taunt']
+    ['not-applied-or-expired-before-decision', 0, false, null],
+    ['active-caster-owned-one-action-taunt-fresh-latch', 1, true, 'Taunt'],
+    ['active-caster-owned-one-action-taunt-after-first-owner-end', 1, false, 'Taunt']
   ]);
   assert.deepEqual(stale.coverage.unmodeledMechanics[0].eventLogIds, [47]);
 }
@@ -2621,7 +2641,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       attackObservations: [{ ...rampageHowlAttackObservation, logId: 48 }]
     }
   });
-  assert.equal(multiEventSet.coverage.generatedScenarioCount, 4);
+  assert.equal(multiEventSet.coverage.generatedScenarioCount, 7);
   for (const scenario of multiEventSet.scenarios) {
     const projected = scenario.initialState.find(unit => unit.id === 'rogue-1');
     const caster = effects.makeCombatant({
