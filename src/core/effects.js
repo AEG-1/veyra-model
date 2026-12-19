@@ -5685,8 +5685,8 @@ function tickBurnWhenDueWithSnapshot(unit, {
   hasAliveSnapshot = false
 } = {}) {
   const burnStatus = statusSnapshot;
-  // The standalone helper supplies its one captured alive decision. The
-  // private owner-start caller keeps its existing local read behavior.
+  // Both public callers pass one descriptor-captured liveness decision;
+  // retain an own-data fallback for any future private call site.
   const isAlive = hasAliveSnapshot
     ? aliveSnapshot
     : readOwnerStartAliveOwnData(unit, (field, reason) =>
