@@ -1252,9 +1252,26 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   defaultProfile: { rotationSlots: [responseSkill], targetType: 'st_high' }
 });
 
-// The paired runner's low-level opponentPolicy seam accepts a selector
-// function, while the R824 consumer uses the richer R376 policy descriptor.
-const firstLegalOpponentAction = actions => actions[0];
+// Bridge the paired runner's action-returning selector seam to the same
+// maintained actor-observable R376 descriptor used by the R824 grid. Preserve
+// state snapshots so each candidate branch starts from an identical policy.
+function createLowTargetOpponentSelector() {
+  const policy = lowTargetPolicy.createPolicy();
+  const selector = (actions, context) => {
+    const handle = policy.selectAction(context?.actorObservableInput);
+    const match = typeof handle === 'string'
+      ? /^candidate:(\\d+)$/.exec(handle) : null;
+    if (!match) throw new TypeError('R376 selector must return a structural candidate handle');
+    const index = Number(match[1]);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= actions.length) {
+      throw new RangeError('R376 selector returned an out-of-set candidate handle');
+    }
+    return actions[index];
+  };
+  selector.snapshotState = () => policy.snapshotState();
+  selector.restoreState = state => policy.restoreState(state);
+  return selector;
+}
 
 // Paired counterfactual output must attribute a scenario's lifecycle
 // hypothesis without requiring the original input list. Both alternatives
@@ -1288,7 +1305,7 @@ const firstLegalOpponentAction = actions => actions[0];
   const paired = Runner.runPairedCounterfactualSimulations({
     scenarios: pairedScenarios,
     legalActionsProvider: standardProvider,
-    opponentPolicy: firstLegalOpponentAction,
+    opponentPolicy: createLowTargetOpponentSelector(),
     opponentPolicyId: lowTargetPolicy.id,
     opponentPolicyVersion: lowTargetPolicy.version,
     opponentPolicyConfigHash: DIGEST('f'),
@@ -1367,7 +1384,7 @@ const firstLegalOpponentAction = actions => actions[0];
   const runWithPolicy = scenario => Runner.runPairedCounterfactualSimulations({
     scenarios: [scenario],
     legalActionsProvider: standardProvider,
-    opponentPolicy: firstLegalOpponentAction,
+    opponentPolicy: createLowTargetOpponentSelector(),
     opponentPolicyId: lowTargetPolicy.id,
     opponentPolicyVersion: lowTargetPolicy.version,
     opponentPolicyConfigHash: DIGEST('f'),
