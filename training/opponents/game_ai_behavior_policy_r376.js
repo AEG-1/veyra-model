@@ -2074,12 +2074,6 @@ function createGameAiBehaviorPolicy(options = {}) {
     r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
       'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
   }
-  if (!isR391AppliedHealValueVersion
-      && [normalizedDefault, ...Object.values(normalizedProfiles)]
-        .some(profile => profile.supportTargetRule === 'highest_applied_heal')) {
-    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
-      'highest_applied_heal support targeting requires the exact R391 policy version');
-  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
@@ -2097,6 +2091,12 @@ function createGameAiBehaviorPolicy(options = {}) {
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profileInputs)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfileInput);
+  if (!isR391AppliedHealValueVersion
+      && [normalizedDefault, ...Object.values(normalizedProfiles)]
+        .some(profile => profile.supportTargetRule === 'highest_applied_heal')) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'highest_applied_heal support targeting requires the exact R391 policy version');
+  }
   if (isR391AppliedHealValueVersion
       && [normalizedDefault, ...Object.values(normalizedProfiles)]
         .some(profile => profile.supportTargetRule !== 'highest_applied_heal')) {
