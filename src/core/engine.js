@@ -913,7 +913,7 @@ const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
 // they must never receive a caller-owned combatant whose `effects` [[Get]] or
 // live Array methods could run after attack-stat preflight.
 const ATTACK_MODIFIER_SNAPSHOT_FIELDS = Object.freeze([
-  'effects', 'combatOutgoingMultiplier', 'burnTurns',
+  'effects', 'targetMarks', 'combatOutgoingMultiplier', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending'
 ]);
 
@@ -2708,8 +2708,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const defenderTargetMarkRows = targetMarksByUnit.get(defender);
     if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
       for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
-        const mark = defenderTargetMarkRows[markIndex];
-        if (mark && mark.applierId === attackerRead.id && mark.source === 'Condemn') {
+        const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          defenderTargetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+        );
+        if (!slot) continue;
+        const mark = slot.value;
+        if (mark.applierId === attackerRead.id && mark.source === 'Condemn') {
           ownCondemn = true;
           break;
         }
@@ -2745,8 +2749,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const defenderTargetMarkRows = targetMarksByUnit.get(defender);
   if (ENGINE_ARRAY_IS_ARRAY(defenderTargetMarkRows)) {
     for (let markIndex = 0; markIndex < defenderTargetMarkRows.length; markIndex += 1) {
-      const mark = defenderTargetMarkRows[markIndex];
-      if (mark && mark.applierId === attackerRead.id && mark.turns > 0) {
+      const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        defenderTargetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+      );
+      if (!slot) continue;
+      const mark = slot.value;
+      if (mark.applierId === attackerRead.id && mark.turns > 0) {
         currentMarks[currentMarks.length] = mark;
       }
     }
@@ -3877,25 +3885,39 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const targetMarkRows = targetMarksByUnit.get(u);
     if (ENGINE_ARRAY_IS_ARRAY(targetMarkRows)) {
       const remainingTargetMarks = [];
+      let removedOwnedMark = false;
       for (let markIndex = 0; markIndex < targetMarkRows.length; markIndex += 1) {
-        const mark = targetMarkRows[markIndex];
+        const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          targetMarkRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+        );
+        if (!slot) continue;
+        const mark = slot.value;
         if (mark.applierId !== attackerRead.id) {
           remainingTargetMarks[remainingTargetMarks.length] = mark;
+        } else {
+          removedOwnedMark = true;
         }
       }
-      u.targetMarks = remainingTargetMarks;
-      targetMarksByUnit.set(u, remainingTargetMarks);
+      // Preserve the original array/reference when no owned marks expired and
+      // no holes were compacted. Unchanged opponent-owned marks are not new
+      // model events merely because this action inspected them.
+      if (removedOwnedMark || remainingTargetMarks.length !== targetMarkRows.length) {
+        u.targetMarks = remainingTargetMarks;
+        targetMarksByUnit.set(u, remainingTargetMarks);
+      }
     }
   }
   const appendDefenderTargetMark = mark => {
     const sourceRows = targetMarksByUnit.get(defender);
-    const nextRows = [];
-    if (ENGINE_ARRAY_IS_ARRAY(sourceRows)) {
-      for (let markIndex = 0; markIndex < sourceRows.length; markIndex += 1) {
-        nextRows[nextRows.length] = sourceRows[markIndex];
-      }
+    const sourceLength = ENGINE_ARRAY_IS_ARRAY(sourceRows) ? sourceRows.length : 0;
+    const nextRows = new ENGINE_ARRAY_CONSTRUCTOR(sourceLength + 1);
+    for (let markIndex = 0; markIndex < sourceLength; markIndex += 1) {
+      const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceRows, ENGINE_STRING_CONSTRUCTOR(markIndex)
+      );
+      if (slot) nextRows[markIndex] = slot.value;
     }
-    nextRows[nextRows.length] = mark;
+    nextRows[sourceLength] = mark;
     defender.targetMarks = nextRows;
     targetMarksByUnit.set(defender, nextRows);
   };
