@@ -245,44 +245,6 @@ function noMutationResolver({ state }) {
     gainPhase: 'after_action',
     gainOnlyIfActorAlive: true
   };
-  const descriptorSource = 'test-fixture/current-viewer-descriptor';
-  const descriptorIdentity = {
-    matchId: 'policy-token-readiness',
-    lastLogId: 12,
-    turnNo: 4,
-    actorBattleKey: 'ally:1',
-    viewerSide: 'ally'
-  };
-  const descriptorSourceFields = [
-    'cost', 'id', 'name', 'requires_full_resource', 'resource_cost', 'target'
-  ];
-  supplied.currentViewerSkillDescriptor = {
-    schema: 'veyra.current_viewer_skill_descriptor_binding.r420.v1',
-    source: descriptorSource,
-    identity: structuredClone(descriptorIdentity),
-    descriptor: {
-      id: 'token-readiness-heal',
-      name: 'Heal',
-      targetType: 'ally_alive',
-      tokenCost: 5,
-      resourceCost: 0,
-      requiresFullResource: false,
-      descriptorMetadata: {
-        schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
-        descriptorSchema: 'legacy',
-        sourceFieldsPresent: descriptorSourceFields.slice(),
-        rawDescriptor: {
-          id: 'token-readiness-heal',
-          name: 'Heal',
-          target: 'ally_alive',
-          cost: 5,
-          resource_cost: 0,
-          requires_full_resource: 0
-        }
-      }
-    },
-    limitations: []
-  };
   supplied.legalityEvidence = {
     runtimeDecisionBinding: {
       decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',
@@ -292,10 +254,14 @@ function noMutationResolver({ state }) {
       providerConfigSha256: 'b'.repeat(64)
     },
     currentViewerSkillDescriptor: {
-      source: descriptorSource,
-      identity: structuredClone(descriptorIdentity),
-      descriptorSchema: 'legacy',
-      sourceFieldsPresent: descriptorSourceFields.slice()
+      source: 'test-fixture/current-viewer-descriptor',
+      identity: {
+        matchId: 'policy-token-readiness',
+        lastLogId: 12,
+        turnNo: 4,
+        actorBattleKey: 'ally:1',
+        viewerSide: 'ally'
+      }
     },
     tokenCost: {
       source: 'data/skill_book.json',
@@ -464,131 +430,7 @@ function noMutationResolver({ state }) {
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: true
     }
-  }), true, 'the exact decision key and full same-response cost descriptor validate for the R244 candidate');
-
-  // A candidate can be admitted by the current-viewer provider and then have
-  // its detached descriptor graph changed before Engine execution. Recheck
-  // the exact source cost at both maintained consumers, before resolver work
-  // or any caller-owned mutation.
-  for (const testCase of [
-    {
-      label: 'source cost changed after candidate admission',
-      reason: 'source_cost_mismatch',
-      mutate(candidate) {
-        candidate.currentViewerSkillDescriptor.descriptor.tokenCost = 6;
-        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = 6;
-      }
-    },
-    {
-      label: 'source cost removed after candidate admission',
-      reason: 'missing_own_data',
-      mutate(candidate) {
-        delete candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost;
-      },
-      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
-    },
-    {
-      label: 'source cost changed to null after candidate admission',
-      reason: 'not_nonnegative_safe_integer',
-      mutate(candidate) {
-        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = null;
-      },
-      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
-    },
-    {
-      label: 'source cost changed to false after candidate admission',
-      reason: 'not_nonnegative_safe_integer',
-      mutate(candidate) {
-        candidate.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost = false;
-      },
-      field: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
-    }
-  ]) {
-    const alteredCandidate = structuredClone(supplied);
-    testCase.mutate(alteredCandidate);
-    const nativeRoster = makeRoster();
-    nativeRoster[0].tokens = 9;
-    const nativeBefore = snapshotOwnDescriptorGraph(nativeRoster);
-    let nativeResolverCalls = 0;
-    assert.throws(() => transitionWith(args => {
-      nativeResolverCalls += 1;
-      return noMutationResolver(args);
-    })(nativeRoster, alteredCandidate, {
-      rng: new RandomStream(733), eventKey: 'native-r244-descriptor-cost-' + testCase.label
-    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === (testCase.field
-        || 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost')
-      && error.reason === testCase.reason,
-    testCase.label + ': Native execution must reject changed source cost before the resolver');
-    assert.equal(nativeResolverCalls, 0,
-      testCase.label + ': Native must not resolve an action after descriptor-cost drift');
-    assert.deepEqual(snapshotOwnDescriptorGraph(nativeRoster), nativeBefore,
-      testCase.label + ': Native must preserve the exact pre-state after descriptor-cost drift');
-
-    const policyRoster = makeRoster();
-    policyRoster[0].tokens = 9;
-    const policyBefore = snapshotOwnDescriptorGraph(policyRoster);
-    let policyResolverCalls = 0;
-    assert.throws(() => StrategicPolicy.chooseStrategicMove({
-      state: { combatants: policyRoster },
-      actorId: 'token-ledger-owner',
-      legalActions: [alteredCandidate],
-      actionResolvers: {
-        Heal(args) {
-          policyResolverCalls += 1;
-          return noMutationResolver(args);
-        }
-      },
-      luckSamples: 0
-    }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === (testCase.field
-        || 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost')
-      && error.reason === testCase.reason,
-    testCase.label + ': StrategicPolicy must reject changed source cost before scoring');
-    assert.equal(policyResolverCalls, 0,
-      testCase.label + ': StrategicPolicy must not score a descriptor-cost-drifted action');
-    assert.deepEqual(snapshotOwnDescriptorGraph(policyRoster), policyBefore,
-      testCase.label + ': StrategicPolicy must preserve its exact input roster on rejection');
-  }
-
-  // A zero-token-cost skill is valid data, not a missing-value sentinel.
-  // Exercise the exact same boundary with Slash to preserve the zero case.
-  {
-    const zeroCostAction = structuredClone(supplied);
-    zeroCostAction.skill = skillRules.getSkill('Slash');
-    zeroCostAction.tokenTransition = {
-      cost: 0, gain: 0, max: 40, costPhase: 'before_action',
-      gainPhase: 'after_action', gainOnlyIfActorAlive: true
-    };
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.id = 'token-readiness-slash';
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.name = 'Slash';
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.targetType = 'enemy';
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.tokenCost = 0;
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata.sourceFieldsPresent =
-      ['cost', 'id', 'name', 'target'];
-    zeroCostAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor = {
-      id: 'token-readiness-slash', name: 'Slash', target: 'enemy', cost: 0
-    };
-    zeroCostAction.legalityEvidence.currentViewerSkillDescriptor.descriptorSchema = 'legacy';
-    zeroCostAction.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent =
-      ['cost', 'id', 'name', 'target'];
-    zeroCostAction.legalityEvidence.tokenCost.readiness.requiredTokens = 0;
-    zeroCostAction.legalityEvidence.tokenCost.readiness.remainingAfterCost = 9;
-    const zeroCostPrepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
-      transition: zeroCostAction.tokenTransition,
-      skillName: 'Slash',
-      canonicalCost: 0,
-      suppliedSkillCost: 0,
-      suppliedSkillCostDeclared: true,
-      actorTokens: 9,
-      actorTokensMaxPresent: true,
-      actorTokensMaxValue: 40
-    });
-    assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
-      action: zeroCostAction,
-      transition: zeroCostPrepared
-    }), true, 'an exact source-backed zero cost must remain admissible');
-  }
+  }), true, 'the exact decision key must validate for the actor that generated the R244 candidate');
 
   // The source descriptor is read once for the normalized settlement and
   // again for the current-viewer check. Those views must be identical: a

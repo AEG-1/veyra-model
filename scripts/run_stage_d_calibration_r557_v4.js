@@ -21,6 +21,12 @@ const CALIBRATION_ONCE_TAG = 'veyra-plan07-r557-v4-model-calibration-r495-once';
 const MIN_DECISIVE_ROLLOUTS = 20;
 const MIN_DECISIVE_CLUSTERS = 5;
 const BOOTSTRAP_REPLICATES = 500;
+const CALIBRATION_UNCERTAINTY_INTERVALS = Object.freeze([
+  'prevalence', 'brier', 'brier_baseline', 'brier_skill_score',
+  'log_loss', 'log_loss_baseline', 'log_loss_skill_score',
+  'fixed_bin_ece', 'adaptive_equal_mass_ece', 'calibration_intercept',
+  'calibration_slope', 'roc_auc', 'precision_recall_average_precision'
+]);
 const TRAINING_ROOT_COUNT = 20;
 const MODEL_SELECTION_ROOT_COUNT = 12;
 const CALIBRATION_ROOT_COUNT = 12;
@@ -734,7 +740,7 @@ function buildCalibrationPlan(
       draws:'retained_in_match_totals_excluded_only_from_binary_metrics',scope:'development_diagnostic_not_confirmation'},
     uncertainty:{method:'deterministic_independent_source_root_cluster_percentile_bootstrap_v1',confidenceLevel:0.95,
       requestedReplicates:500,minimumValidReplicates:400,resamplingUnit:'independent_source_root_cluster',
-      intervals:['brier','log_loss','fixed_bin_ece','adaptive_equal_mass_ece','calibration_intercept','calibration_slope','roc_auc','precision_recall_average_precision']},
+      intervals:CALIBRATION_UNCERTAINTY_INTERVALS.slice()},
     crossFit:CROSSFIT_FOLD_PROTOCOL,thresholds:{minimumValidTrainingClustersPerPolicy:12,exactCalibrationRootClustersPerSelectedPolicy:12,
       minimumCombinedIndependentClusters:24,minimumCompleteRollouts:20,minimumDecisiveRollouts:20,minimumDecisiveClusters:5,
       requireBothOutcomes:true,minimumOofRowsPerFold:2,minimumOofRowsPerClassPerFold:1,minimumOofDecisiveClustersPerFold:2,
@@ -1063,8 +1069,14 @@ function summarizeBinaryPredictionRows(rows) {
   const positives=rows.reduce((sum,row)=>sum+row.y,0),negatives=count-positives,prevalence=positives/count;
   const brier=rows.reduce((sum,row)=>sum+(row.y-row.p)**2,0)/count;
   const logLoss=rows.reduce((sum,row)=>{const p=Math.max(1e-15,Math.min(1-1e-15,row.p));return sum-(row.y*Math.log(p)+(1-row.y)*Math.log(1-p));},0)/count;
-  const brierBaseline=prevalence*(1-prevalence),logLossBaseline=prevalence>0&&prevalence<1
-    ?-(prevalence*Math.log(prevalence)+(1-prevalence)*Math.log(1-prevalence)):null;
+  const brierBaseline=prevalence*(1-prevalence);
+  // Binary entropy is defined at the boundaries by continuity: a constant
+  // prevalence forecast of 0 or 1 has exactly zero log loss on a one-class
+  // resample. The corresponding skill score remains undefined because its
+  // reference denominator is zero.
+  const negativePrevalenceLog=prevalence===0?0:prevalence*Math.log(prevalence);
+  const negativeComplementLog=prevalence===1?0:(1-prevalence)*Math.log(1-prevalence);
+  const logLossBaseline=prevalence===0||prevalence===1?0:-(negativePrevalenceLog+negativeComplementLog);
   const fixed=Array.from({length:10},(_,bin)=>({bin,lower:bin/10,upper:(bin+1)/10,count:0,sum:0,pos:0}));
   for(const row of rows){const bin=Math.min(9,Math.floor(row.p*10));fixed[bin].count++;fixed[bin].sum+=row.p;fixed[bin].pos+=row.y;}
   let ece=0;const reliabilityBins=fixed.map(bin=>{if(!bin.count)return {bin:bin.bin,lower:bin.lower,upper:bin.upper,count:0,meanProbability:null,observedRate:null};
@@ -1166,8 +1178,13 @@ function clusterBootstrapIntervals(rows, requestedReplicates = BOOTSTRAP_REPLICA
     state ^= state << 5;
     return (state >>> 0) / 0x100000000;
   };
+  // Recompute skill scores against each resample's own prevalence baseline.
+  // This keeps the uncertainty interval paired with the natural-prevalence forecast.
   const metrics = {
-    brier: [], logLoss: [], ece: [], adaptiveEce: [], rocAuc: [], precisionRecallAuc: [], calibrationIntercept: [], calibrationSlope: []
+    prevalence: [], brier: [], brierBaseline: [], brierSkillScore: [],
+    logLoss: [], logLossBaseline: [], logLossSkillScore: [],
+    ece: [], adaptiveEce: [], rocAuc: [], precisionRecallAuc: [],
+    calibrationIntercept: [], calibrationSlope: []
   };
   let validReplicates = 0;
   for (let replicate = 0; replicate < requestedReplicates; replicate++) {
@@ -1741,6 +1758,7 @@ function main(argv = process.argv.slice(2)) {
 
 module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
+  CALIBRATION_UNCERTAINTY_INTERVALS,
   TRAINING_ROOT_COUNT, MODEL_SELECTION_ROOT_COUNT, CALIBRATION_ROOT_COUNT, FINAL_TEST_ROOT_COUNT,
   validateRegisteredFeatureProvider, providerIdentityFromLock,
   MIN_TRAINING_ROOT_CLUSTERS, CROSSFIT_FOLD_PROTOCOL, buildCalibrationEvaluatorIdentity,

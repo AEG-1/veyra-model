@@ -477,7 +477,7 @@ function ownStringArray(record, field, label) {
       tokenReadinessFailure(indexLabel, 'descriptor_reflection_failed');
     }
     if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')
-        || typeof descriptor.value !== 'string' || !descriptor.value.trim()) {
+        || typeof descriptor.value !== 'string' || !isNonEmptyString(descriptor.value)) {
       tokenReadinessFailure(indexLabel, 'not_own_nonempty_string');
     }
     for (let prior = 0; prior < result.length; prior += 1) {
