@@ -772,6 +772,13 @@ function validateCalibrationPlan(
   return expected;
 }
 
+function verifyCalibrationPlanIntegrity(plan, Stack = loadModules()) {
+  // Object.freeze(plan) is shallow. Reproduce the canonical digest whenever
+  // the source-issued plan capability is consumed.
+  verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack);
+  return true;
+}
+
 function requireCalibrationPlanCapability(plan, operation, Stack = loadModules()) {
   const capability = isRecord(plan)
     ? R557_V4_CALIBRATION_AUTHORIZATION_BY_PLAN.get(plan)
@@ -780,10 +787,7 @@ function requireCalibrationPlanCapability(plan, operation, Stack = loadModules()
     fail(operation + ' requires the exact source-authorized frozen calibration plan',
       'R495_V4_PLAN_CAPABILITY_REQUIRED');
   }
-  // Object.freeze(plan) is shallow. Reproduce the canonical digest at each
-  // capability boundary so nested seed/cell/evaluator data cannot be changed
-  // while retaining the private source-issued WeakMap capability.
-  verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack);
+  verifyCalibrationPlanIntegrity(plan, Stack);
   return capability;
 }
 
@@ -1744,7 +1748,7 @@ module.exports = Object.freeze({
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
   selectedGroupRecords, validateTrainingRows, validateTrainingModelClusterCoverage,
   validateSelectedTrainingCoverage, validateFrozenSelectionPlan,
-  buildCalibrationPlan, validateCalibrationPlan,
+  buildCalibrationPlan, validateCalibrationPlan, verifyCalibrationPlanIntegrity,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
   fitLogitCalibrationRegression, clusterBootstrapIntervals, applyCalibration,
