@@ -121,7 +121,7 @@ const ALLOWED_UNIT_FIELDS = new Set([
   'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId', 'aegisProtections', 'miracleThreadUsed',
   'resourceMax', 'resource_max', 'advancedResource', 'advanced_resource', 'advancedResourceMax',
   'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name',
-  'exploitTrait', 'debuffCount', 'frostfireEffectsFieldState'
+  'exploitTrait', 'debuffCount', 'petDefenseRaw', 'frostfireEffectsFieldState'
 ]);
 
 function stableValue(value) {
@@ -1483,15 +1483,68 @@ function validateOptionalOwnNonNegativeSafeIntegerField(unit, index, field) {
   assertR824ValidationIntrinsicsIntact(index, field);
 }
 
+function validateOptionalOwnNonNegativeFiniteNumberField(unit, index, field) {
+  let descriptor;
+  try {
+    descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+  } catch (_reflectionError) {
+    throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' could not be inspected');
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = R824_OBJECT_GET_PROTOTYPE_OF(unit);
+    } catch (_prototypeError) {
+      throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' prototype could not be inspected');
+    }
+    const seen = new R824_SET_CONSTRUCTOR();
+    R824_REFLECT_APPLY(R824_SET_ADD, seen, [unit]);
+    let depth = 0;
+    while (prototype !== null) {
+      if (R824_REFLECT_APPLY(R824_SET_HAS, seen, [prototype]) || depth >= 128) {
+        throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' prototype chain is not inspectable');
+      }
+      R824_REFLECT_APPLY(R824_SET_ADD, seen, [prototype]);
+      depth += 1;
+      let inherited;
+      try {
+        inherited = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
+      } catch (_inheritedError) {
+        throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' inherited descriptor could not be inspected');
+      }
+      if (inherited) {
+        throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' must not be inherited');
+      }
+      try {
+        prototype = R824_OBJECT_GET_PROTOTYPE_OF(prototype);
+      } catch (_nextPrototypeError) {
+        throw new R824_TYPE_ERROR('combatants[' + index + '].' + field + ' prototype chain is not inspectable');
+      }
+    }
+    assertR824ValidationIntrinsicsIntact(index, field);
+    return;
+  }
+  if (!R824_OBJECT_HAS_OWN(descriptor, 'value')
+      || descriptor.enumerable !== true
+      || !R824_NUMBER_IS_FINITE(descriptor.value)
+      || descriptor.value < 0) {
+    throw new R824_TYPE_ERROR(
+      'combatants[' + index + '].' + field + ' must be an own enumerable nonnegative finite-number data property'
+    );
+  }
+  assertR824ValidationIntrinsicsIntact(index, field);
+}
+
 function validateCombatant(unit, index) {
   if (!unit || typeof unit !== 'object' || R824_ARRAY_IS_ARRAY(unit)) {
     throw new R824_TYPE_ERROR(`combatants[${index}] must be an object`);
   }
-  // Inspect the optional trait before enumerating caller-owned keys. Proxy
+  // Inspect optional fields before enumerating caller-owned keys. Proxy
   // descriptor traps may mutate same-realm intrinsics; this path uses the
   // module-captured reflection, collection and error constructors above.
   validateOptionalOwnBooleanField(unit, index, 'exploitTrait');
   validateOptionalOwnNonNegativeSafeIntegerField(unit, index, 'debuffCount');
+  validateOptionalOwnNonNegativeFiniteNumberField(unit, index, 'petDefenseRaw');
   const ownKeys = R824_OBJECT_KEYS(unit);
   assertR824ValidationIntrinsicsIntact(index, 'exploitTrait');
   const unknownFields = [];
