@@ -3806,20 +3806,26 @@ assert.deepEqual(roster[1].effects, [],
   assert.throws(() => buildElementalDominionDecision(crossApplierElementalDominion),
     /exact atomic 0\.85\/1\.20 two-applier-action pair/,
     'both riders must share one applier-owned action clock');
-  // A paired-row descriptor callback executes before pair construction and
-  // source identity validation. Poison the page Array APIs at that exact
-  // boundary; the shared decision validator must remain on captured helpers.
+  // The effects-array descriptor callback runs before its dense-key checks.
+  // Poison includes there, then poison the remaining Array operations from a
+  // nested row descriptor callback before source identity projection begins.
   {
     const originalJoin = Object.getOwnPropertyDescriptor(Array.prototype, 'join');
     const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
     const originalPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     const originalSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some');
     const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
-    let poisonInstalled = false;
+    let includesPoisonInstalled = false;
+    let rowPoisonInstalled = false;
     let poisonedCalls = 0;
     const poison = () => {
       poisonedCalls += 1;
-      throw new Error('page Array intrinsics must not run after paired-row descriptors');
+      throw new Error('page Array intrinsics must not run after paired-effect descriptors');
+    };
+    const poisonIncludes = () => {
+      if (includesPoisonInstalled) return;
+      includesPoisonInstalled = true;
+      Object.defineProperty(Array.prototype, 'includes', { ...originalIncludes, value: poison });
     };
     const poisonRow = new Proxy({
       key: 'outgoing_damage',
@@ -3829,10 +3835,9 @@ assert.deepEqual(roster[1].effects, [],
       applierId: 'paladin-1'
     }, {
       getOwnPropertyDescriptor(target, key) {
-        if (!poisonInstalled) {
-          poisonInstalled = true;
+        if (!rowPoisonInstalled) {
+          rowPoisonInstalled = true;
           Object.defineProperty(Array.prototype, 'join', { ...originalJoin, value: poison });
-          Object.defineProperty(Array.prototype, 'includes', { ...originalIncludes, value: poison });
           Object.defineProperty(Array.prototype, 'push', { ...originalPush, value: poison });
           Object.defineProperty(Array.prototype, 'some', { ...originalSome, value: poison });
           Object.defineProperty(Array, 'isArray', { ...originalArrayIsArray, value: poison });
@@ -3841,7 +3846,14 @@ assert.deepEqual(roster[1].effects, [],
       }
     });
     const poisonedGroup = structuredClone(elementalDominionDecisionGroup);
-    poisonedGroup.options[1].patches[0].value[0] = poisonRow;
+    const rows = poisonedGroup.options[1].patches[0].value;
+    const poisonedRows = new Proxy([poisonRow, rows[1]], {
+      getOwnPropertyDescriptor(target, key) {
+        poisonIncludes();
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    poisonedGroup.options[1].patches[0].value = poisonedRows;
     let failure = null;
     try {
       buildElementalDominionDecision(poisonedGroup);
@@ -3854,12 +3866,14 @@ assert.deepEqual(roster[1].effects, [],
       Object.defineProperty(Array.prototype, 'some', originalSome);
       Object.defineProperty(Array, 'isArray', originalArrayIsArray);
     }
-    assert.equal(poisonInstalled, true,
+    assert.equal(includesPoisonInstalled, true,
+      'the hostile effects-array descriptor callback must execute before dense-key validation');
+    assert.equal(rowPoisonInstalled, true,
       'the hostile paired-row descriptor callback must execute during validation');
     assert.equal(poisonedCalls, 0,
-      'all post-descriptor Array operations must use module-captured intrinsics');
+      'dense-key, normalization, pair validation and source projection must use captured Array intrinsics');
     assert.ok(failure && failure.name === 'DataCloneError',
-      'the only expected rejection is the later immutable-copy boundary refusing a Proxy value');
+      'the validated but uncloneable Proxy alternative must be rejected before an immutable decision is published');
   }
 
 }
