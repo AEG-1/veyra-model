@@ -392,14 +392,15 @@ expectInheritedStatRejected(true);
 {
   const attacker = fighter('final-wish-snapshot-attacker', 'ally');
   const defender = fighter('final-wish-snapshot-defender', 'enemy');
-  defender.hp = 5000;
-  defender.maxHP = 1000;
+  attacker.attackCore = 100;
+  defender.hp = 10000;
+  defender.maxHP = 10000;
   api.effects.addPoison(defender, 2);
   const result = resolve(attacker, defender, 'Final Wish');
   const burst = result.riderEvents.find(event =>
     event && event.source === 'Final Wish' && event.tag === 'poison_burst');
   assert.ok(burst && burst.triggered, 'poisoned Final Wish must retain its post-hit burst');
-  assert.equal(burst.input, 20,
+  assert.equal(burst.input, 200,
     'the burst amount must remain 2% of the captured own-data maxHP');
   assert.equal(defender.hp, burst.hpAfter,
     'the post-hit burst must be present in the committed recipient HP result');
