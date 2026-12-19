@@ -1695,24 +1695,24 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
           'each selected caster tuple must contain all three own fields: ' + caster.id + '.' + field);
       }
     }
-    const sourceKey = value => value === null ? '<null>'
-      : value === undefined ? '<undefined>' : value;
     return [
-      rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, sourceKey(rogue.tauntSource),
-      mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, sourceKey(mage.tauntSource)
-    ].join(':');
+      [rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, rogue.tauntSource],
+      [mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, mage.tauntSource]
+    ];
   });
-  assert.deepEqual([...new Set(multiCasterTupleKeys)].sort(), [
-    '0:false:<null>:0:false:<null>',
-    '0:false:<null>:1:false:Taunt',
-    '0:false:<null>:1:true:Taunt',
-    '1:false:Taunt:0:false:<null>',
-    '1:false:Taunt:1:false:Taunt',
-    '1:false:Taunt:1:true:Taunt',
-    '1:true:Taunt:0:false:<null>',
-    '1:true:Taunt:1:false:Taunt',
-    '1:true:Taunt:1:true:Taunt'
-  ], 'the two casters produce all nine complete independent Engine-shaped tuples');
+  multiCasterTupleKeys.sort((left, right) =>
+    JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  assert.deepEqual(multiCasterTupleKeys, [
+    [[0, false, null], [0, false, null]],
+    [[0, false, null], [1, false, 'Taunt']],
+    [[0, false, null], [1, true, 'Taunt']],
+    [[1, false, 'Taunt'], [0, false, null]],
+    [[1, false, 'Taunt'], [1, false, 'Taunt']],
+    [[1, false, 'Taunt'], [1, true, 'Taunt']],
+    [[1, true, 'Taunt'], [0, false, null]],
+    [[1, true, 'Taunt'], [1, false, 'Taunt']],
+    [[1, true, 'Taunt'], [1, true, 'Taunt']]
+  ], 'the two casters produce all nine complete independent Engine-shaped tuples with explicit null sources');
   assert.ok(multiCasterSet.scenarios.every(scenario =>
     scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
   for (const scenario of multiCasterSet.scenarios) {
