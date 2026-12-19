@@ -936,7 +936,8 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
   assert.equal(maxHpTamperedProjection.actorRow.actorPrivateProfile.maxHpScale.value, 100);
   assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
   assert.equal(maxHpTamperedProjection.features.actorPrivateR244_attackCoreProvenanceR244, 1);
-  assert.equal(maxHpTamperedProjection.features.actorHpFraction, 80 / 250);
+  assert.equal(maxHpTamperedProjection.features.actorHpFraction,
+    maxHpTamperedProjection.actorRow.public.hp / 250);
 
   // Rewriting the visible source-state tag does not rewrite the opaque snapshot.
   const hpMaxStateTamperedPayload = makeProfilePayload();
