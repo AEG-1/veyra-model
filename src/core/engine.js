@@ -1605,21 +1605,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     stunProcInputs.set(proc, input);
   }
 
-  // Capture an attacker-recipient Stun destination before any exchange action
-  // can mutate HP, shields, resources or status. The exact descriptor is carried
-  // through the later trigger/survival gate and into addStun's commit.
+  // Capture an attacker-recipient Stun destination before any exchange
+  // action can mutate HP, shields, resources or status. Preserve the descriptor
+  // even when invalid; the later trigger/survival gate decides whether this
+  // proc actually requires a writable destination, then carries this snapshot
+  // through addStun's commit.
   let attackerStunCounter = null;
   for (const [proc, input] of stunProcInputs) {
     if (proc.recipient !== 'attacker') continue;
     if (attackerStunCounter === null) attackerStunCounter = inspectStunCounter(attacker);
-    if (!attackerStunCounter.valid || !attackerStunCounter.writable) {
-      const error = new TypeError('Attacker Stun proc destination requires an own writable safe-integer data counter before the exchange');
-      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-      error.field = 'stunTurns';
-      error.reason = attackerStunCounter.reason;
-      error.unitRole = 'attacker';
-      throw error;
-    }
     input.stunCounterSnapshot = attackerStunCounter;
   }
 
