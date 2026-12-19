@@ -1708,14 +1708,14 @@ const CURRENT_VIEWER_COMBAT_STAT_SOURCE_FIELDS = Object.freeze([
   'defense_core_effective', 'equipment_defense',
   'pet_defense_contribution', 'pet_defense_raw_total'
 ]);
+// Raw pet defense is required only when this row is the defender; the actor's outgoing forecast does not consume it.
 const CURRENT_VIEWER_ATTACKER_COMBAT_CHANNELS = Object.freeze([
   Object.freeze({ field: 'attackCore', sourceField: 'attack_core_effective' }),
   Object.freeze({ field: 'attackEquipment', sourceField: 'equipment_attack' }),
   Object.freeze({ field: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
   Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
   Object.freeze({ field: 'defenseEquipment', sourceField: 'equipment_defense' }),
-  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
-  Object.freeze({ field: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' })
 ]);
 const CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS = Object.freeze([
   Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
