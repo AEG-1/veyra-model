@@ -1161,8 +1161,8 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
     error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
     'a throwing maxHP descriptor must remain unknown behind the typed Revive observation boundary'
   );
-  assert.equal(descriptorTrapCalls, 1,
-    'Revive triage must inspect the maxHP descriptor exactly once');
+  assert.equal(descriptorTrapCalls, 2,
+    'Revive triage captures maxHP once, then rechecks it in the final roster read-set pass');
   assert.deepEqual(policy.snapshotState(), stateBefore,
     'a throwing Revive recipient descriptor must not advance policy state');
 }
