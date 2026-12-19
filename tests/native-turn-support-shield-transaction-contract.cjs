@@ -489,6 +489,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 // otherwise a valid-looking getter could cause partial shield expiry first.
 {
   const actor = makeActor('r567-meteor-target-accessor-owner');
+  actor.attackCore = 1000;
+  actor.attackEquipment = 200;
+  actor.petAttackContribution = 0;
   effects.applyRadiantGuardShield(actor, {
     applierId: actor.id, connectedHit: true
   });
@@ -498,7 +501,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     class: 'Warrior',
     hp: 1000,
     maxHP: 1000,
-    shield: 0
+    shield: 0,
+    defenseCore: 200,
+    defenseEquipment: 40,
+    petDefenseContribution: 0
   });
   effects.meteorCast(actor, target, false);
 
