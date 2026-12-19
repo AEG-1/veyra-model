@@ -2104,11 +2104,10 @@ for (const mutation of [
   let injected = false;
   const proxy = new Proxy(unit, {
     getOwnPropertyDescriptor(inner, key) {
-      // Wait for Burn's own validated latch write and damage commit. The
-      // remaining alive descriptor boundary is the final Bleed gate; changing
-      // the latch here must be detected by the transaction's final read-set
-      // confirmation and roll back the earlier Burn damage.
-      if (key === 'alive' && inner.dotOwnerStartTicksApplied === true
+      // Burn's validated latch write and damage commit are complete when the
+      // post-Burn read-set sweep reaches bleedTurns. Mutate the already-read
+      // latch there; the second sweep must detect it before Bleed can execute.
+      if (key === 'bleedTurns' && inner.dotOwnerStartTicksApplied === true
           && inner.hp === 990 && inner.burnActionPending === true && !injected) {
         injected = true;
         inner.burnActionPending = false;
