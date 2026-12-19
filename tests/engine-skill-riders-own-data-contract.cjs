@@ -832,6 +832,441 @@ for (const [field, value] of [
     'the descriptor-snapshotted Party AP aggregate must feed the ordinary Engine attack formula');
 }
 
+// Runic Momentum consumes the same validated resource-name contract as
+// Focus scaling and Native R182 admission. A null secondary alias cannot let
+// the first populated Runic Energy alias activate the shield rider; conflicting
+// names are invalid rather than a precedence choice.
+{
+  const attacker = fighter({
+    id: 'runic-null-secondary-name-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  attacker.advanced_resource_name = null;
+  const defender = fighter({
+    id: 'runic-null-secondary-name-defender',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-null-secondary-resource-name',
+    rng: new api.triggers.RandomStream(55815),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+  assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
+    'an unknown Runic name must not activate Runic Momentum through nullish alias precedence');
+  assert.equal(attacker.runicMomentumLayer, null,
+    'the unverified resource identity must not create a Runic shield layer');
+}
+{
+  const attacker = fighter({
+    id: 'runic-conflicting-name-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  attacker.advanced_resource_name = 'Rage';
+  const defender = fighter({
+    id: 'runic-conflicting-name-defender',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  const before = structuredClone([attacker, defender]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-conflicting-resource-name',
+    rng: new api.triggers.RandomStream(55816),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'RESOURCE_STATE_ALIAS_CONFLICT',
+  'conflicting Runic/Rage aliases must not activate a resource-specific rider');
+  assert.deepEqual([attacker, defender], before,
+    'resource identity conflicts reject before Runic formula mutations');
+}
+
+// Revoked Aegis arrays and throwing row descriptors must be normalized by
+// the Engine snapshot boundary, not leaked as raw Proxy reflection exceptions.
+{
+  const attacker = fighter({
+    id: 'runic-revoked-aegis-array-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  // The shared fighter fixture starts with an own empty ledger. Remove it so
+  // the prototype-installed ledger below is genuinely inherited.
+  delete attacker.aegisProtections;
+  const defender = fighter({
+    id: 'runic-revoked-aegis-array-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let revokedDuringValidation = false;
+  const revoked = Proxy.revocable([], {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key === 'length' && !revokedDuringValidation) {
+        // The canonical validator has already accepted Array.isArray(proxy).
+        // Revoke during its empty-ledger length read so the detached snapshot
+        // must normalize its own subsequent Array.isArray reflection failure.
+        revokedDuringValidation = true;
+        revoked.revoke();
+      }
+      return value;
+    }
+  });
+  attacker.aegisProtections = revoked.proxy;
+  const attackerBefore = {
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  };
+  const defenderBefore = structuredClone(defender);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-revoked-aegis-array',
+    rng: new api.triggers.RandomStream(55820),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections'
+    && error.reason === 'reflection_failure',
+  'a revoked Aegis array must fail through the typed shield-ledger snapshot boundary');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  }, attackerBefore, 'revoked Aegis input must not mutate the attacker');
+  assert.deepEqual(defender, defenderBefore, 'revoked Aegis input must not mutate the defender');
+  assert.equal(revokedDuringValidation, true,
+    'the source validator must reach the array length before the snapshot sees a revoked Proxy');
+  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'aegisProtections').value, revoked.proxy,
+    'the original revoked source reference remains untouched');
+}
+
+{
+  const attacker = fighter({
+    id: 'runic-aegis-row-trap-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-aegis-row-trap-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const row = {
+    protectorId: 'runic-aegis-row-trap-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  const rowBefore = structuredClone(row);
+  let actionsDescriptorReads = 0;
+  const trappedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'actionsRemaining') {
+        actionsDescriptorReads += 1;
+        if (actionsDescriptorReads === 2) {
+          throw new Error('Aegis row descriptor trap during detached snapshot');
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  attacker.aegisProtections = [trappedRow];
+  const attackerBefore = {
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  };
+  const defenderBefore = structuredClone(defender);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-aegis-row-descriptor-trap',
+    rng: new api.triggers.RandomStream(55821),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections[0].actionsRemaining'
+    && error.reason === 'reflection_failure',
+  'a row descriptor trap must be normalized to the typed shield-ledger snapshot error');
+  assert.equal(actionsDescriptorReads, 2,
+    'the first descriptor read belongs to canonical validation and the second to detachment');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  }, attackerBefore, 'a row descriptor trap must not mutate the attacker');
+  assert.deepEqual(defender, defenderBefore, 'a row descriptor trap must not mutate the defender');
+  assert.deepEqual(row, rowBefore, 'a row descriptor trap must not mutate the source link');
+}
+
+// An inherited Aegis recipient ledger is not equivalent to an absent ledger.
+// The unknown-Runic fallback must invoke the canonical validator before it
+// creates its detached continuation projection, otherwise the inherited link
+// silently disappears from the preview's overlap check.
+{
+  const attacker = fighter({
+    id: 'runic-inherited-aegis-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-inherited-aegis-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const inheritedLinks = [{
+    protectorId: 'runic-inherited-aegis-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(attacker));
+  Object.defineProperty(inheritedPrototype, 'aegisProtections', {
+    value: inheritedLinks,
+    enumerable: true,
+    writable: false,
+    configurable: false
+  });
+  // makeCombatant() always owns an empty default ledger. Remove that shadowing
+  // own property so the inherited-ledger validator path is actually exercised.
+  delete attacker.aegisProtections;
+  Object.setPrototypeOf(attacker, inheritedPrototype);
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-inherited-aegis-ledger-rejection',
+    rng: new api.triggers.RandomStream(55819),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_AEGIS_STATE_INVALID',
+  'an inherited recipient-protection ledger must remain unresolved rather than disappear from the no-Runic preview');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'rejecting inherited recipient-protection state must leave attacker and defender unchanged');
+  assert.deepEqual(inheritedPrototype.aegisProtections, inheritedLinks,
+    'the inherited source ledger remains unchanged');
+}
+
+// The unknown-Runic fallback still snapshots Aegis recipient links through
+// the canonical own-data boundary. A revoked array must become a typed shield
+// ledger failure, not a raw revoked-Proxy exception or an absent-link fallback.
+{
+  const attacker = fighter({
+    id: 'runic-revoked-aegis-array-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-revoked-aegis-array-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let revokedDuringValidation = false;
+  const revokedLedger = Proxy.revocable([], {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key === 'length' && !revokedDuringValidation) {
+        // The canonical validator has already confirmed Array.isArray(proxy).
+        // Revoke while it reads the empty ledger length so the later detached
+        // snapshot exercises its own Array.isArray reflection guard.
+        revokedDuringValidation = true;
+        revokedLedger.revoke();
+      }
+      return value;
+    }
+  });
+  attacker.aegisProtections = revokedLedger.proxy;
+  const actorHp = attacker.hp;
+  const actorResource = attacker.resource;
+  const defenderHp = defender.hp;
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-revoked-aegis-ledger-reflection',
+    rng: new api.triggers.RandomStream(55820),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections'
+    && error.reason === 'reflection_failure'
+    && error.unitId === attacker.id,
+  'a revoked Aegis array must use the typed shield-ledger reflection boundary');
+  assert.equal(attacker.hp, actorHp);
+  assert.equal(attacker.resource, actorResource);
+  assert.equal(defender.hp, defenderHp);
+  assert.equal(revokedDuringValidation, true,
+    'the canonical validator must reach the length read before the array becomes revoked');
+  assert.equal(attacker.aegisProtections, revokedLedger.proxy,
+    'the rejected source ledger remains installed and unchanged');
+}
+
+// The canonical Aegis validator reads each row first; the continuation
+// snapshot then reads it again. Throw only on that second own-data descriptor
+// read to exercise snapshotAttackAegisProtectionRows()'s row-field catch.
+{
+  const attacker = fighter({
+    id: 'runic-aegis-row-descriptor-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-aegis-row-descriptor-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const rowTarget = {
+    protectorId: 'runic-aegis-row-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  let protectorDescriptorReads = 0;
+  const rowProxy = new Proxy(rowTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'protectorId') {
+        protectorDescriptorReads += 1;
+        if (protectorDescriptorReads === 2) {
+          throw new Error('caller-controlled Aegis row descriptor trap');
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const ledger = [rowProxy];
+  attacker.aegisProtections = ledger;
+  const actorHp = attacker.hp;
+  const actorResource = attacker.resource;
+  const defenderHp = defender.hp;
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-aegis-row-descriptor-reflection',
+    rng: new api.triggers.RandomStream(55821),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections[0].protectorId'
+    && error.reason === 'reflection_failure'
+    && error.unitId === attacker.id,
+  'a row-field reflection failure must use the typed shield-ledger error');
+  assert.equal(protectorDescriptorReads, 2,
+    'the canonical validator and continuation snapshot each read the row descriptor once');
+  assert.equal(attacker.hp, actorHp);
+  assert.equal(attacker.resource, actorResource);
+  assert.equal(defender.hp, defenderHp);
+  assert.equal(attacker.aegisProtections, ledger,
+    'the rejected source ledger remains unchanged');
+  assert.equal(attacker.aegisProtections[0], rowProxy);
+}
+
+// A Magic Knight's full-meter Runic check must bind identity to the numeric
+// meter from the original actor, not the already-copied attacker probe. When
+// the resource alias changes during that combined read, suppress only Runic
+// Momentum and continue the ordinary action from a detached own-data preview.
+{
+  const attacker = fighter({
+    id: 'runic-original-actor-resource-readset-race',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  const defender = fighter({
+    id: 'runic-original-actor-resource-readset-race-target',
+    side: 'enemy',
+    className: 'Warrior',
+    critChance: 0
+  });
+  let resourceDescriptorReads = 0;
+  let changedIdentity = false;
+  let result = null;
+  let failure = null;
+  const proxiedAttacker = new Proxy(attacker, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resource') {
+        resourceDescriptorReads += 1;
+        if (resourceDescriptorReads === 2) {
+          changedIdentity = true;
+          const nameDescriptor = Reflect.getOwnPropertyDescriptor(target, 'advancedResourceName');
+          Reflect.defineProperty(target, 'advancedResourceName', { ...nameDescriptor, value: 'Rage' });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    result = api.engine.resolveAttack({
+      attacker: proxiedAttacker,
+      defender,
+      skill: { name: 'Power Slash' },
+      eventKey: 'runic-original-actor-resource-readset-race',
+      rng: new api.triggers.RandomStream(55817),
+      combatants: [proxiedAttacker, defender],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    // Restore the deliberate page-side mutation before inspecting the result.
+    attacker.advancedResourceName = 'Runic Energy';
+  }
+  assert.equal(changedIdentity, true,
+    'the original-actor resource descriptor callback must change identity during Runic qualification');
+  assert.ok(resourceDescriptorReads >= 2,
+    'the Runic decision must re-read the original actor after the detached probe snapshot');
+  assert.equal(failure, null,
+    'unknown Runic identity suppresses the optional rider but must not reject an otherwise-valid Power Slash');
+  assert.ok(result && result.damage && Number.isFinite(result.damage.targetPreCrit),
+    'the ordinary Power Slash must complete through its detached attacker projection');
+  assert.equal(result.riderEvents.some(row => row.effect === 'runic_momentum_shield'), false,
+    'a mixed Runic Energy/Rage snapshot must not grant the Runic Momentum shield');
+  assert.equal(attacker.runicMomentumLayer, null,
+    'an unknown Runic identity cannot create a shield layer');
+}
+
 // Direct Runic and Runebound actions must establish the descriptor-safe ledger
 // boundary before legacy residual checks inspect typed shield sources. The
 // Runic case also uses a resource transition, whose preview must not spread the
