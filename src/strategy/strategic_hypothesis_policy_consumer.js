@@ -8,6 +8,7 @@
 const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
 const StrategicPolicy = __require("src/strategy/strategic_policy.js");
 const PolicyRuntime = __require("src/strategy/policy_runtime.js");
+const NativeTransition = __require("src/core/native_transition.js");
 
 const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
@@ -132,10 +133,10 @@ function normalizePolicyOptions(policyOptions) {
     ? SAFE_OBJECT_CREATE(null)
     : ownDataRecord(policyOptions, 'policyOptions', allowed);
 
-  const actionResolvers = SAFE_OBJECT_HAS_OWN(supplied, 'actionResolvers')
+  const callerActionResolvers = SAFE_OBJECT_HAS_OWN(supplied, 'actionResolvers')
     ? ownDataRecord(supplied.actionResolvers, 'policyOptions.actionResolvers')
     : SAFE_OBJECT_CREATE(null);
-  const resolverEntries = safeObjectEntries(actionResolvers);
+  const resolverEntries = safeObjectEntries(callerActionResolvers);
   for (let index = 0; index < resolverEntries.length; index += 1) {
     const name = resolverEntries[index][0];
     const resolver = resolverEntries[index][1];
@@ -144,6 +145,13 @@ function normalizePolicyOptions(policyOptions) {
       throw new TypeError('policyOptions.actionResolvers must map safe nonempty names to resolver functions');
     }
   }
+
+  // Every mechanics-world decision gets the maintained Native support-action
+  // resolvers by default. Caller entries are explicit overrides, merged through
+  // NativeTransition's own-data composer; missing Heal inputs still fail in the
+  // canonical resolver rather than receiving a neutral multiplier.
+  const actionResolvers = NativeTransition.composeCaptureBackedActionResolvers(callerActionResolvers);
+  NativeTransition.assertCaptureBackedActionResolverTable(actionResolvers);
 
   const weights = { ...StrategicPolicy.DEFAULT_WEIGHTS };
   if (SAFE_OBJECT_HAS_OWN(supplied, 'weights')) {
@@ -163,7 +171,11 @@ function normalizePolicyOptions(policyOptions) {
     }
   }
 
-  return { actionResolvers, weights };
+  return {
+    actionResolvers,
+    callerActionResolverCount: SAFE_OBJECT_KEYS(callerActionResolvers).length,
+    weights
+  };
 }
 
 function scorePolicyWorld({
@@ -486,9 +498,15 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
           && row.evaluatorQualification === POLICY_QUALIFICATION).length,
       abstainedWorldCount: safeArrayFilter(worldPolicyEvaluations, row =>
         safeStringStartsWith(row.status, 'abstained_')).length,
-      actionResolverCount: SAFE_OBJECT_KEYS(normalized.actionResolvers).length,
-      actionResolverProvenance: SAFE_OBJECT_KEYS(normalized.actionResolvers).length
+      // Preserve the historical fields as caller-override diagnostics;
+      // effective* reports the maintained defaults plus those overrides.
+      actionResolverCount: normalized.callerActionResolverCount,
+      actionResolverProvenance: normalized.callerActionResolverCount
         ? 'caller_supplied_not_authenticated_by_adapter' : 'none',
+      effectiveActionResolverCount: SAFE_OBJECT_KEYS(normalized.actionResolvers).length,
+      effectiveActionResolverProvenance: normalized.callerActionResolverCount
+        ? 'maintained_capture_backed_defaults_with_caller_overrides_not_authenticated_by_adapter'
+        : 'maintained_capture_backed_defaults',
       weights: { ...normalized.weights },
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
     },
