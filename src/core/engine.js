@@ -37,6 +37,7 @@ const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
+const ENGINE_ARRAY_CONSTRUCTOR = Array;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
@@ -1490,8 +1491,28 @@ function cloneCombatantSnapshot(value) {
   let sanitized;
   try {
     if (ENGINE_ARRAY_IS_ARRAY(value)) {
-      sanitized = new Array(value.length);
-      for (let index = 0; index < value.length; index += 1) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+      } catch (_reflectionError) {
+        const error = new ENGINE_TYPE_ERROR('Combatant snapshot array length must be inspectable own data');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'reflection_failure';
+        throw error;
+      }
+      if (!lengthDescriptor
+          || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+          || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 0) {
+        const error = new ENGINE_TYPE_ERROR('Combatant snapshot array length must be a nonnegative own-data integer');
+        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+        error.field = 'stunTurns';
+        error.reason = 'invalid_value';
+        throw error;
+      }
+      sanitized = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, ENGINE_STRING_CONSTRUCTOR(index));
         if (!descriptor) continue;
         if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
