@@ -39,6 +39,7 @@ const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
 const ENGINE_ARRAY_CONSTRUCTOR = Array;
+const ENGINE_STRING_CONSTRUCTOR = String;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
