@@ -136,6 +136,8 @@ assert.equal(
 
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const CurrentViewerSkillDescriptorMetadata =
+  require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 
 // The viewer-level me.tokens value is a client button precheck, not the
 // Native per-unit token ledger. A disabled optimistic button must not suppress
@@ -226,9 +228,39 @@ const gameClientState = require('../runtime/adapters/game_client_state_adapter.j
   assert.equal(normalized.me.tokens, 0,
     'the viewer-level button balance remains a separate observation');
 
+  const sourceSkill = payload.me.skills[0];
+  const currentViewerSkillDescriptorBinding =
+    CurrentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side,
+      pageUserId: 'u-1',
+      pageUserIdType: normalized.decision.pageUserIdType,
+      skills: [{
+        id: sourceSkill.id,
+        name: sourceSkill.name,
+        targetType: sourceSkill.target,
+        tokenCost: null,
+        resourceCost: null,
+        requiresFullResource: false,
+        descriptorMetadata: CurrentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(sourceSkill, 0)
+      }]
+    });
   const provider = currentViewerProvider.createCurrentViewerNativeLegalActionProvider();
-  const actions = provider(bridge.roster, bridge.actorId, {
+  const context = {
     ...bridge.context,
+    rootConstruction: {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding,
     gameClientState: payload,
     gameClientNormalizedState: normalized,
     gameClientBattleSide: 'ally',
@@ -236,9 +268,13 @@ const gameClientState = require('../runtime/adapters/game_client_state_adapter.j
     gameClientActorId: bridge.actorId,
     gameClientActorUserId: 'u-1',
     gameClientPageUserId: 'u-1'
-  });
+  };
+  const actions = provider(bridge.roster, bridge.actorId, context);
+  const fireballDisposition = actions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Fireball');
   assert.equal(actions.length, 1,
-    'the production Native provider must retain Fireball because the roster ledger covers its canonical six-token cost');
+    'the production Native provider must retain Fireball because the roster ledger covers its canonical six-token cost; disposition='
+      + JSON.stringify(fireballDisposition));
   assert.equal(actions[0].skill.name, 'Fireball');
   assert.equal(actions[0].tokenTransition.cost, 6);
 }
