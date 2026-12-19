@@ -80,6 +80,7 @@ const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS = new WeakMap();
+const R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_CURRENT_TURN_ROW_IDENTITIES = new WeakMap();
@@ -185,6 +186,18 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
       'same-response Native status field is missing its normalizer-owned snapshot', {
         field, valueType: 'uninspectable'
+      });
+  }
+  return snapshot;
+}
+
+function readNormalizedR244MaxHpScaleSnapshot(unit) {
+  const snapshot = unit && typeof unit === 'object'
+    ? R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS.get(unit) : null;
+  if (!snapshot) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PROFILE_SCALE_SNAPSHOT_MISSING',
+      'same-response Native maxHP scale is missing its normalizer-owned snapshot', {
+        field: 'hp_max', valueType: 'uninspectable'
       });
   }
   return snapshot;
@@ -1141,6 +1154,21 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
       clientStateObjectFromEntries(NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
         spec.sourceField, Object.freeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
       ]))));
+    const hpMaxRawValue = reads.hp_max.present ? reads.hp_max.value : undefined;
+    const hpMaxSourceState = sourceFieldStates.hp_max;
+    const hpMaxScaleSnapshot = {
+      sourceField: 'hp_max',
+      sourcePath: rowPath + '.hp_max',
+      state: hpMaxSourceState
+    };
+    if (typeof hpMaxRawValue === 'number' && Number.isFinite(hpMaxRawValue)
+        && hpMaxRawValue >= 0
+        && (hpMaxSourceState === 'number_zero' || hpMaxSourceState === 'number_positive')) {
+      hpMaxScaleSnapshot.value = hpMaxRawValue;
+    }
+    R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS.set(
+      normalizedUnit, Object.freeze(hpMaxScaleSnapshot)
+    );
     units.push(normalizedUnit);
   }
   return units;
@@ -2107,6 +2135,7 @@ function buildGameClientNativeEngineInput({
         });
       }
       if (isCurrentViewerActor) {
+        const maxHpScaleSnapshot = readNormalizedR244MaxHpScaleSnapshot(unit);
         nativeUnit.currentCombatProfile = {
           schema: 'veyra.current_viewer_combat_profile.r244.v1',
           source: 'pvp_battle_state.php',
@@ -2151,6 +2180,7 @@ function buildGameClientNativeEngineInput({
             sourceResponseIdentity,
             profile: nativeUnit.currentCombatProfile,
             profileChannelSnapshots,
+            maxHpScaleSnapshot,
             actorId: nativeId,
             actorUnitKey: battleKey,
             actorSide: side,
