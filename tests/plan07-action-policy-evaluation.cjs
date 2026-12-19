@@ -3801,6 +3801,20 @@ try {
     assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreUninspectable, 1);
   }
 
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    'veyra.owner_private_action_features.r244.v2');
+  const directR244Observation = makeSourceBoundR244TrainingObservation(200);
+  const directR244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    directR244Observation, r244AttackCandidate
+  );
+  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceR244, 1);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
+  assert.equal(directR244Features.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
+
   const r244UnknownObservation = makeR244Observation({
     attackCore: { state: 'null' },
     attackEquipment: { state: 'absent' },
