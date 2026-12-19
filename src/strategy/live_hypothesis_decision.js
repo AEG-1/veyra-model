@@ -4136,6 +4136,5 @@ module.exports = {
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy,
-  extendLiveHypothesisSetWithCandidateOutcomeAlternatives,
-  resolveTrustedScenarioActionRiderOutcomes
+  extendLiveHypothesisSetWithCandidateOutcomeAlternatives
 };
