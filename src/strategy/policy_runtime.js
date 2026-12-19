@@ -181,7 +181,7 @@ const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLower
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 
-const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v4';
+const OWNER_PRIVATE_ACTION_FEATURE_SCHEMA = 'veyra.owner_private_action_features.r244.v6';
 const OWNER_PRIVATE_ACTION_FEATURE_SUFFIXES = Object.freeze([
   'SourceFractionOfMaxHP', 'EngineFractionOfMaxHP',
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable',
@@ -240,6 +240,43 @@ for (let fieldIndex = 0; fieldIndex < OWNER_PRIVATE_R420_NUMERIC_READINESS_FIELD
 for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES.length; suffixIndex += 1) {
   OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
     'actorPrivateR420_available' + OWNER_PRIVATE_R420_AVAILABLE_SUFFIXES[suffixIndex]
+  );
+}
+const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_BINDING_SUFFIXES = Object.freeze([
+  'Bound', 'Stale', 'SkillMismatch', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_NUMERIC_SUFFIXES = Object.freeze([
+  'Value', 'Known', 'Zero', 'Missing', 'Null', 'False', 'EmptyString',
+  'WhitespaceString', 'Malformed', 'Accessor', 'Inherited', 'NonEnumerable',
+  'MultipleAliases', 'Uninspectable'
+]);
+const OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_MODE_SUFFIXES = Object.freeze([
+  'Observed', 'Missing', 'Null', 'False', 'EmptyString', 'WhitespaceString',
+  'Malformed', 'Accessor', 'Inherited', 'NonEnumerable', 'MultipleAliases',
+  'Uninspectable'
+]);
+for (let suffixIndex = 0;
+  suffixIndex < OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_BINDING_SUFFIXES.length;
+  suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_tokenDescriptorBinding'
+      + OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_BINDING_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+  suffixIndex < OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_NUMERIC_SUFFIXES.length;
+  suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_freeTokenChance'
+      + OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_NUMERIC_SUFFIXES[suffixIndex]
+  );
+}
+for (let suffixIndex = 0;
+  suffixIndex < OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_MODE_SUFFIXES.length;
+  suffixIndex += 1) {
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
+    'actorPrivateR422_freeTokenChanceMode'
+      + OWNER_PRIVATE_R422_TOKEN_DESCRIPTOR_MODE_SUFFIXES[suffixIndex]
   );
 }
 const OWNER_PRIVATE_R244_EFFECT_BINDING_SUFFIXES = Object.freeze([
@@ -747,6 +784,71 @@ function policySetR420ReadinessFeatures(features, readiness) {
   features[availablePrefix + 'Uninspectable'] = available.category === 'uninspectable' ? 1 : 0;
 }
 
+function policySetR422TokenDescriptorFeatures(features, descriptor) {
+  const bindingField = descriptor && typeof descriptor === 'object'
+    ? policyReadOwnDataField(descriptor, 'bindingStatus') : { status: 'missing', value: undefined };
+  const bindingStatus = bindingField.status === 'data'
+    && typeof bindingField.value === 'string' ? bindingField.value : 'uninspectable';
+  const bindingPrefix = 'actorPrivateR422_tokenDescriptorBinding';
+  features[bindingPrefix + 'Bound'] = bindingStatus === 'bound' ? 1 : 0;
+  features[bindingPrefix + 'Stale'] = bindingStatus === 'stale' ? 1 : 0;
+  features[bindingPrefix + 'SkillMismatch'] = bindingStatus === 'skill_mismatch' ? 1 : 0;
+  features[bindingPrefix + 'Uninspectable'] = bindingStatus === 'uninspectable' ? 1 : 0;
+
+  const chanceField = descriptor && typeof descriptor === 'object'
+    ? policyReadOwnDataField(descriptor, 'freeTokenChance') : { status: 'missing', value: undefined };
+  const chanceCategoryField = chanceField.status === 'data'
+    ? policyReadOwnDataField(chanceField.value, 'category') : { status: 'missing', value: undefined };
+  const chanceValueField = chanceField.status === 'data'
+    ? policyReadOwnDataField(chanceField.value, 'value') : { status: 'missing', value: undefined };
+  const chanceCategory = chanceCategoryField.status === 'data'
+    && typeof chanceCategoryField.value === 'string' ? chanceCategoryField.value : 'uninspectable';
+  const chanceKnown = chanceCategory === 'known' && chanceValueField.status === 'data'
+    && typeof chanceValueField.value === 'number'
+    && POLICY_RUNTIME_INTRINSICS.numberIsFinite(chanceValueField.value);
+  const chancePrefix = 'actorPrivateR422_freeTokenChance';
+  features[chancePrefix + 'Value'] = chanceKnown ? chanceValueField.value : 0;
+  features[chancePrefix + 'Known'] = chanceKnown ? 1 : 0;
+  features[chancePrefix + 'Zero'] = chanceKnown && chanceValueField.value === 0 ? 1 : 0;
+  features[chancePrefix + 'Missing'] = chanceCategory === 'missing' ? 1 : 0;
+  features[chancePrefix + 'Null'] = chanceCategory === 'null' ? 1 : 0;
+  features[chancePrefix + 'False'] = chanceCategory === 'false' ? 1 : 0;
+  features[chancePrefix + 'EmptyString'] = chanceCategory === 'empty_string' ? 1 : 0;
+  features[chancePrefix + 'WhitespaceString'] = chanceCategory === 'whitespace_string' ? 1 : 0;
+  features[chancePrefix + 'Malformed'] = chanceCategory === 'malformed' ? 1 : 0;
+  features[chancePrefix + 'Accessor'] = chanceCategory === 'accessor' ? 1 : 0;
+  features[chancePrefix + 'Inherited'] = chanceCategory === 'inherited' ? 1 : 0;
+  features[chancePrefix + 'NonEnumerable'] = chanceCategory === 'non_enumerable' ? 1 : 0;
+  features[chancePrefix + 'MultipleAliases'] = chanceCategory === 'multiple_aliases' ? 1 : 0;
+  features[chancePrefix + 'Uninspectable'] = !chanceKnown && ![
+    'missing', 'null', 'false', 'empty_string', 'whitespace_string', 'malformed',
+    'accessor', 'inherited', 'non_enumerable', 'multiple_aliases'
+  ].includes(chanceCategory) ? 1 : 0;
+
+  const modeField = descriptor && typeof descriptor === 'object'
+    ? policyReadOwnDataField(descriptor, 'freeTokenChanceMode') : { status: 'missing', value: undefined };
+  const modeCategoryField = modeField.status === 'data'
+    ? policyReadOwnDataField(modeField.value, 'category') : { status: 'missing', value: undefined };
+  const modeCategory = modeCategoryField.status === 'data'
+    && typeof modeCategoryField.value === 'string' ? modeCategoryField.value : 'uninspectable';
+  const modePrefix = 'actorPrivateR422_freeTokenChanceMode';
+  features[modePrefix + 'Observed'] = modeCategory === 'observed' ? 1 : 0;
+  features[modePrefix + 'Missing'] = modeCategory === 'missing' ? 1 : 0;
+  features[modePrefix + 'Null'] = modeCategory === 'null' ? 1 : 0;
+  features[modePrefix + 'False'] = modeCategory === 'false' ? 1 : 0;
+  features[modePrefix + 'EmptyString'] = modeCategory === 'empty_string' ? 1 : 0;
+  features[modePrefix + 'WhitespaceString'] = modeCategory === 'whitespace_string' ? 1 : 0;
+  features[modePrefix + 'Malformed'] = modeCategory === 'malformed' ? 1 : 0;
+  features[modePrefix + 'Accessor'] = modeCategory === 'accessor' ? 1 : 0;
+  features[modePrefix + 'Inherited'] = modeCategory === 'inherited' ? 1 : 0;
+  features[modePrefix + 'NonEnumerable'] = modeCategory === 'non_enumerable' ? 1 : 0;
+  features[modePrefix + 'MultipleAliases'] = modeCategory === 'multiple_aliases' ? 1 : 0;
+  features[modePrefix + 'Uninspectable'] = ![
+    'observed', 'missing', 'null', 'false', 'empty_string', 'whitespace_string',
+    'malformed', 'accessor', 'inherited', 'non_enumerable', 'multiple_aliases'
+  ].includes(modeCategory) ? 1 : 0;
+}
+
 function policySetR244OwnerPrivateEffectStateFeatures(features, effectState) {
   const bindingStatus = effectState && typeof effectState.bindingStatus === 'string'
     ? effectState.bindingStatus : 'unavailable';
@@ -1038,6 +1140,10 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
     available: { category: 'uninspectable', value: 0 }
   };
   policySetR420ReadinessFeatures(features, resolvedReadiness);
+  const tokenDescriptor = StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+    candidate, observation
+  );
+  policySetR422TokenDescriptorFeatures(features, tokenDescriptor);
   const effectState = StrategicObservation.readCurrentViewerPrivateEffectState(observation);
   policySetR244OwnerPrivateEffectStateFeatures(features, effectState);
   return features;

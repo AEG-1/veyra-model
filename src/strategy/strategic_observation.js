@@ -661,6 +661,7 @@ const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE = new ACTOR_OBSERVATION_WEAK_MAP();
 const ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -2003,6 +2004,17 @@ function projectLegalActions(
           readiness
         })]
       );
+      const tokenDescriptorObservations =
+        CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerTokenDescriptorObservations(
+          action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
+        );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION,
+        [projected, Object.freeze({
+          sourceResponseIdentity: ownerProfileBinding.sourceResponseIdentity,
+          tokenDescriptorObservations
+        })]
+      );
     }
     return projected;
   });
@@ -2185,6 +2197,24 @@ function readCurrentViewerSkillReadiness(action, observation) {
   return binding.readiness;
 }
 
+function readCurrentViewerTokenDescriptorObservations(action, observation) {
+  if (!action || typeof action !== 'object') return null;
+  const ownerProfileBinding = resolveActorObservableR244ProfileBinding(observation);
+  if (!ownerProfileBinding) return null;
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION, [action]
+  );
+  if (!binding || !binding.sourceResponseIdentity) return null;
+  if (binding.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity) {
+    return {
+      bindingStatus: 'stale',
+      freeTokenChance: { category: 'uninspectable', value: 0 },
+      freeTokenChanceMode: { category: 'uninspectable', value: 0 }
+    };
+  }
+  return binding.tokenDescriptorObservations;
+}
+
 function deepFreezeSelectorInput(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -2244,6 +2274,19 @@ function cloneActorObservableLegalAction(action) {
   CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
     action, safe
   );
+  // Preserve the separate same-response token-descriptor sidecar across this
+  // structural clone. It contains only typed observations; the source identity
+  // stays inside this module and is rechecked against the actor observation
+  // when policy features read the candidate.
+  const tokenDescriptorBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION, [action]
+  );
+  if (tokenDescriptorBinding) {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R422_TOKEN_DESCRIPTOR_BY_ACTION,
+      [safe, tokenDescriptorBinding]
+    );
+  }
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
@@ -2623,6 +2666,7 @@ module.exports = {
   getActorObservableR244ProfileBindingTransferDiagnostics,
   readCurrentViewerPrivateEffectState,
   readCurrentViewerSkillReadiness,
+  readCurrentViewerTokenDescriptorObservations,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
