@@ -5507,7 +5507,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   const savedDefineProperty = Object.defineProperty;
   const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const savedMapPrototype = Map.prototype;
-  const savedWeakSetPrototype = WeakSet.prototype;
   const originalArrayDescriptors = {};
   const originalMapDescriptors = {};
   for (let index = 0; index < arrayMethodNames.length; index += 1) {
