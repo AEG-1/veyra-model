@@ -1663,7 +1663,7 @@ function noMutationResolver({ state }) {
   assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
     'the policy parity probe requires a maintained positive-cost Heal rule');
 
-  function chooseHeal(suppliedAction, resolverImplementation = null, suppliedRoster = null) {
+  function chooseHeal(suppliedAction, resolverImplementation = null, suppliedRoster = null, stateEvaluator = null) {
     let resolverCalls = 0;
     const implementation = resolverImplementation || (({ state }) => ({
       afterState: state.slice(), events: [], uncertainty: []
@@ -1682,6 +1682,7 @@ function noMutationResolver({ state }) {
         actorId: 'token-ledger-owner',
         legalActions: [suppliedAction],
         actionResolvers: { Heal: resolver },
+        ...(typeof stateEvaluator === 'function' ? { stateEvaluator } : {}),
         luckSamples: 0,
         nodeBudget: 16
       });
@@ -1753,13 +1754,21 @@ function noMutationResolver({ state }) {
     const suppliedRoster = makeRoster();
     if (maximumCase === 'null') suppliedRoster[0].tokensMax = null;
     else delete suppliedRoster[0].tokensMax;
-    const result = chooseHeal(candidate, null, suppliedRoster);
+    const evaluatedStates = [];
+    const result = chooseHeal(candidate, null, suppliedRoster, evaluatedState => {
+      evaluatedStates.push(evaluatedState);
+      return 0;
+    });
     assert.equal(result.failure, null,
       maximumCase + ' token maximum should be accepted when the action ledger supplies the declared cap');
     assert.equal(result.resolverCalls, 1);
-    const afterActor = result.decision.rankedActions[0]._afterState.find(
-      unit => unit.id === 'token-ledger-owner'
-    );
+    const afterState = evaluatedStates.find(units => {
+      const actor = units.find(unit => unit.id === 'token-ledger-owner');
+      return actor && actor.tokens === 10 - healCost;
+    });
+    assert.ok(afterState,
+      maximumCase + ' state evaluator must observe the actual detached post-action counterfactual');
+    const afterActor = afterState.find(unit => unit.id === 'token-ledger-owner');
     assert.equal(afterActor.tokens, 10 - healCost,
       maximumCase + ' token maximum must preserve the shared post-cost settlement');
     assert.equal(afterActor.tokensMax, candidate.tokenTransition.max,
