@@ -1632,7 +1632,10 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
       const scenarioContext = Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
-        hypothesisOnly: scenario.hypothesisOnly === true
+        hypothesisOnly: scenario.hypothesisOnly === true,
+        ...(scenario.manaShieldResidualExpiryPolicy !== undefined ? {
+          manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy
+        } : {})
       });
       const supplied = invokeR824CallerCallback(options.rolloutContextProvider, options, [{
         actorId,
