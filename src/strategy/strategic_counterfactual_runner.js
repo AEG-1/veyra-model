@@ -26,6 +26,7 @@ const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const R824_OBJECT_PROTOTYPE = Object.prototype;
 const R824_OBJECT_PROTOTYPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const R824_OBJECT_KEYS = Object.keys;
+const R824_OBJECT_ENTRIES = Object.entries;
 const R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const R824_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const R824_OBJECT_HAS_OWN = Object.hasOwn;
@@ -1227,6 +1228,7 @@ function r824ValidationIntrinsicsIntact() {
     && R824_OBJECT_CONSTRUCTOR.prototype === R824_OBJECT_PROTOTYPE
     && R824_OBJECT_PROTOTYPE.hasOwnProperty === R824_OBJECT_PROTOTYPE_HAS_OWN_PROPERTY
     && R824_OBJECT_CONSTRUCTOR.keys === R824_OBJECT_KEYS
+    && R824_OBJECT_CONSTRUCTOR.entries === R824_OBJECT_ENTRIES
     && R824_OBJECT_CONSTRUCTOR.getOwnPropertyDescriptor === R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
     && R824_OBJECT_CONSTRUCTOR.getPrototypeOf === R824_OBJECT_GET_PROTOTYPE_OF
     && R824_OBJECT_CONSTRUCTOR.hasOwn === R824_OBJECT_HAS_OWN
