@@ -77,10 +77,9 @@ function preflightOwnerShieldLedger(actor) {
     // This must be the first shield read on the owner-turn path. Legacy semantic
     // validators below retain their established codes, but they may only run
     // after every shield input has been proven to be own data.
-    const validated = effects.validateCompleteShieldLedgerState(actor, {
+    return effects.validateCompleteShieldLedgerState(actor, {
       verifyIdentityStability: true
     });
-    return validated.sourceSnapshot;
   } catch (error) {
     // Use only the descriptor reader's captured identity in this catch path.
     // Re-reading actorId/shield here could re-enter a Proxy get trap after the
@@ -139,7 +138,8 @@ function validateOwnerEndState(actor, actorId) {
   // One complete descriptor-only shield snapshot is the source of truth for
   // every shield check in this owner-turn preflight. Semantic validators below
   // run only against the detached own-data graph, never against a caller Proxy.
-  const shieldSnapshot = preflightOwnerShieldLedger(actor);
+  const shieldValidation = preflightOwnerShieldLedger(actor);
+  const shieldSnapshot = shieldValidation.sourceSnapshot;
   if (String(shieldSnapshot.id) !== String(actorId)) {
     fail('NATIVE_TURN_ACTOR_ID_INVALID',
       'Native actor identity changed between roster selection and owner-turn shield snapshot', {
@@ -1413,12 +1413,13 @@ function createNativeTurnLifecycle({
           actorId: String(actor.id), activeEffects: activeFrostfireCount
         });
     }
-    const ownerShieldSnapshot = validateOwnerEndState(actor, actorId);
+    const ownerShieldValidation = validateOwnerEndState(actor, actorId);
     return {
       dotOwnerStartTicksApplied,
       stunTurns: counters.stunTurns.value,
       stunTurnsWritable: counters.stunTurns.writable,
-      ownerShieldSnapshot
+      ownerShieldSnapshot: ownerShieldValidation.snapshot,
+      ownerShieldReadSet: ownerShieldValidation.sourceReadSet
     };
   }
 
@@ -2310,6 +2311,19 @@ function createNativeTurnLifecycle({
       // validateActorState already captured and semantically validated the
       // complete shield ledger once. Reuse that exact detached snapshot instead
       // of inspecting the Proxy again or reading actor identity/ledger by [[Get]].
+      try {
+        effects.assertShieldLedgerSourceSnapshotStable(
+          actor, actorState.ownerShieldReadSet, actorState.ownerShieldSnapshot.id
+        );
+      } catch (error) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID',
+          'Native shield source state changed after the owner-turn snapshot was validated', {
+            actorId: String(actorState.ownerShieldSnapshot.id),
+            field: error.field || 'shieldLedger',
+            reason: error.reason || 'source_changed_after_snapshot',
+            causeCode: error.code || null
+          });
+      }
       const manaShieldAtStart = effects.validateManaShieldLayerState(
         actorState.ownerShieldSnapshot, { allowAbsent: false }
       );
