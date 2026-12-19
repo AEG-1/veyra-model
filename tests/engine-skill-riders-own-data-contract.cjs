@@ -899,6 +899,112 @@ for (const [field, value] of [
     'resource identity conflicts reject before Runic formula mutations');
 }
 
+// Revoked Aegis arrays and throwing row descriptors must be normalized by
+// the Engine snapshot boundary, not leaked as raw Proxy reflection exceptions.
+{
+  const attacker = fighter({
+    id: 'runic-revoked-aegis-array-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-revoked-aegis-array-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+  attacker.aegisProtections = revoked.proxy;
+  const attackerBefore = {
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  };
+  const defenderBefore = structuredClone(defender);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-revoked-aegis-array',
+    rng: new api.triggers.RandomStream(55820),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections'
+    && error.reason === 'reflection_failure',
+  'a revoked Aegis array must fail through the typed shield-ledger snapshot boundary');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  }, attackerBefore, 'revoked Aegis input must not mutate the attacker');
+  assert.deepEqual(defender, defenderBefore, 'revoked Aegis input must not mutate the defender');
+  assert.equal(Object.getOwnPropertyDescriptor(attacker, 'aegisProtections').value, revoked.proxy,
+    'the original revoked source reference remains untouched');
+}
+
+{
+  const attacker = fighter({
+    id: 'runic-aegis-row-trap-attacker',
+    side: 'ally',
+    className: 'Magic Knight',
+    resource: 100,
+    advancedResourceName: 'Runic Energy'
+  });
+  delete attacker.advancedResourceName;
+  const defender = fighter({
+    id: 'runic-aegis-row-trap-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const row = {
+    protectorId: 'runic-aegis-row-trap-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  const rowBefore = structuredClone(row);
+  let actionsDescriptorReads = 0;
+  const trappedRow = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'actionsRemaining') {
+        actionsDescriptorReads += 1;
+        if (actionsDescriptorReads === 2) {
+          throw new Error('Aegis row descriptor trap during detached snapshot');
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  attacker.aegisProtections = [trappedRow];
+  const attackerBefore = {
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  };
+  const defenderBefore = structuredClone(defender);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Power Slash' },
+    eventKey: 'runic-aegis-row-descriptor-trap',
+    rng: new api.triggers.RandomStream(55821),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'aegisProtections[0].actionsRemaining'
+    && error.reason === 'reflection_failure',
+  'a row descriptor trap must be normalized to the typed shield-ledger snapshot error');
+  assert.equal(actionsDescriptorReads, 2,
+    'the first descriptor read belongs to canonical validation and the second to detachment');
+  assert.deepEqual({
+    hp: attacker.hp, shield: attacker.shield, resource: attacker.resource, alive: attacker.alive
+  }, attackerBefore, 'a row descriptor trap must not mutate the attacker');
+  assert.deepEqual(defender, defenderBefore, 'a row descriptor trap must not mutate the defender');
+  assert.deepEqual(row, rowBefore, 'a row descriptor trap must not mutate the source link');
+}
+
 // An inherited Aegis recipient ledger is not equivalent to an absent ledger.
 // The unknown-Runic fallback must invoke the canonical validator before it
 // creates its detached continuation projection, otherwise the inherited link
