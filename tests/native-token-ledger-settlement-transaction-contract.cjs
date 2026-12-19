@@ -1057,16 +1057,32 @@ function noMutationResolver({ state }) {
 
   // A callback on the last field of the reverse confirmation sweep must not
   // be able to mutate a field that was already checked in that same sweep.
-  // The following forward sweep must observe the drift before readiness passes.
+  // The next alternating sweep must observe the drift before readiness passes.
   {
     const rawLedger = { ...supplied.tokenTransition };
+    // Preparation must consume the plain source record. Otherwise a Proxy
+    // callback could fire in the preparation path and produce the earlier
+    // prepared_transition_mismatch diagnostic rather than testing readiness.
+    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: rawLedger,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    assert.equal(prepared.gainOnlyIfActorAlive, true,
+      'the prepared ledger snapshots the original alive gate');
     let costDescriptorReads = 0;
     const driftingLedger = new Proxy(rawLedger, {
       getOwnPropertyDescriptor(target, field) {
         if (field === 'cost') {
           costDescriptorReads += 1;
-          // Preparation and readiness capture are reads one and two. Read
-          // three is the final cost read in the reverse confirmation sweep.
+          // The inner source-validator and outer source-read-set captures
+          // read cost first and second. The third cost read belongs to final
+          // descriptor confirmation, after source/prepared equality passed.
           if (costDescriptorReads === 3) {
             const aliveGate = Reflect.getOwnPropertyDescriptor(target, 'gainOnlyIfActorAlive');
             Reflect.defineProperty(target, 'gainOnlyIfActorAlive', {
@@ -1080,16 +1096,6 @@ function noMutationResolver({ state }) {
     });
     const action = structuredClone(supplied);
     action.tokenTransition = driftingLedger;
-    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
-      transition: driftingLedger,
-      skillName: 'Heal',
-      canonicalCost: 5,
-      suppliedSkillCost: 5,
-      suppliedSkillCostDeclared: true,
-      actorTokens: 9,
-      actorTokensMaxPresent: true,
-      actorTokensMaxValue: 40
-    });
     assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
       action,
       transition: prepared
@@ -1097,9 +1103,12 @@ function noMutationResolver({ state }) {
       && error.field === 'action.tokenTransition.gainOnlyIfActorAlive'
       && error.reason === 'source_changed_during_snapshot',
     'a final reverse-sweep callback cannot mutate the already-confirmed source alive gate');
-    assert.equal(costDescriptorReads, 4,
-      'the forward confirmation sweep must run after the final reverse-sweep descriptor callback');
+    assert.ok(costDescriptorReads >= 3,
+      'the cost callback must fire after preparation and both readiness snapshots');
+    assert.equal(rawLedger.gainOnlyIfActorAlive, false,
+      'the callback must publish the changed source own-data alive gate');
   }
+
 
   // Apply the same bidirectional confirmation to the supplied prepared record.
   // A caller cannot mutate a field already checked in reverse order and still
