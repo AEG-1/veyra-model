@@ -345,7 +345,11 @@ function readObservedTauntSkillName(row) {
   if (!projected.present) return readObservedSkillName(row);
   if (!projected.valid) return projected;
   if (projected.value == null) return { valid: true, present: false };
-  if (projected.value === 'Taunt' || projected.value === 'Rampage Howl') {
+  // A well-formed but unrecognized string is still valid source data. The
+  // caller's exact allowlist comparison below will keep it unmodeled and never
+  // copy the private value into policy output. Accessors/non-strings remain
+  // invalid at readOwnDataValue / this type check.
+  if (typeof projected.value === 'string') {
     return { valid: true, present: true, value: projected.value };
   }
   return { valid: false, present: true };
