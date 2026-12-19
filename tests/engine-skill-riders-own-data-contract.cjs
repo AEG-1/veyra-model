@@ -1291,6 +1291,81 @@ for (const [field, value] of [
     'the original caller-owned Aegis row remains installed');
 }
 
+// A third-party Aegis roster participant must bind its identity through
+// own data before preview deduplication or cloning. An accessor-backed bystander
+// ID must not execute a caller callback before the Engine rejects the graph.
+{
+  const attacker = fighter({
+    id: 'aegis-preview-identity-attacker',
+    side: 'ally',
+    className: 'Warrior'
+  });
+  const defender = fighter({
+    id: 'aegis-preview-identity-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const bystander = fighter({
+    id: 'aegis-preview-identity-bystander',
+    side: 'ally',
+    className: 'Paladin'
+  });
+  const row = {
+    protectorId: attacker.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  bystander.aegisProtections = [row];
+  const before = {
+    attackerHp: attacker.hp,
+    attackerShield: attacker.shield,
+    defenderHp: defender.hp,
+    defenderShield: defender.shield,
+    bystanderHp: bystander.hp,
+    bystanderShield: bystander.shield,
+    bystanderAegis: bystander.aegisProtections,
+    row
+  };
+  let idGetterCalls = 0;
+  Object.defineProperty(bystander, 'id', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      idGetterCalls += 1;
+      bystander.hp = 1;
+      attacker.shield = 999;
+      return 'forged-aegis-preview-identity';
+    }
+  });
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey: 'aegis-preview-third-party-identity-own-data',
+    rng: new api.triggers.RandomStream(55823),
+    combatants: [attacker, defender, bystander],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.field === 'id'
+    && error.reason === 'own_accessor',
+  'the third-party Aegis preview participant must reject an accessor-backed ID at its first identity snapshot');
+  assert.equal(idGetterCalls, 0,
+    'the bystander identity getter must never run during deduplication or clone preparation');
+  assert.equal(attacker.hp, before.attackerHp);
+  assert.equal(attacker.shield, before.attackerShield,
+    'the hostile bystander getter must not mutate the attacker');
+  assert.equal(defender.hp, before.defenderHp);
+  assert.equal(defender.shield, before.defenderShield);
+  assert.equal(bystander.hp, before.bystanderHp);
+  assert.equal(bystander.shield, before.bystanderShield);
+  assert.strictEqual(bystander.aegisProtections, before.bystanderAegis,
+    'the caller-owned Aegis ledger must remain installed and unchanged');
+  assert.strictEqual(bystander.aegisProtections[0], before.row);
+}
+
 // A Magic Knight's full-meter Runic check must bind identity to the numeric
 // meter from the original actor, not the already-copied attacker probe. When
 // the resource alias changes during that combined read, suppress only Runic
