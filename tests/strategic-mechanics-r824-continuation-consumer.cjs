@@ -2221,6 +2221,53 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
     'paired policy outcomes must compare every exact same-seed root candidate with receipt-bound terminal results');
 }
 
+// Pairing/accounting alone is insufficient: this fixture must demonstrate that
+// changing only the simulated opponent response policy can change a downstream
+// Engine continuation for the exact same world and root candidate.
+const changedPolicyPair = result.worldPolicyEvaluations
+  .flatMap(mechanicsWorld => mechanicsWorld.matrix.pairedPolicyTerminalOutcomeComparisons.comparisons
+    .map(comparison => ({ mechanicsWorld, comparison })))
+  .find(({ comparison }) => comparison.status === 'complete'
+    && (comparison.trajectoryChangedCount > 0
+      || comparison.utilityImprovedCount + comparison.utilityRegressedCount > 0));
+assert.ok(changedPolicyPair,
+  'the low-target and high-target policies must produce at least one changed utility or Engine trajectory for a paired root candidate');
+const { mechanicsWorld: changedPolicyWorld, comparison: changedComparison } = changedPolicyPair;
+const changedExample = changedComparison.changedCandidateExamples.find(example =>
+  example.trajectoryChanged === true || example.utilityDelta !== 0);
+assert.ok(changedExample,
+  'a non-unchanged policy-paired result must be represented by a bounded changed-candidate example');
+const policyCellFor = policy => changedPolicyWorld.matrix.cells.find(cell =>
+  cell.worldId === changedComparison.worldId
+    && cell.opponentPolicyIdentity?.id === policy.id
+    && cell.opponentPolicyIdentity?.version === policy.version
+    && cell.opponentPolicyIdentity?.configSha256 === policy.configSha256);
+const changedPolicyCellA = policyCellFor(changedComparison.policyA);
+const changedPolicyCellB = policyCellFor(changedComparison.policyB);
+assert.ok(changedPolicyCellA && changedPolicyCellB,
+  'the changed comparison must resolve to both source world-policy cells');
+const changedSourceRowA = changedPolicyCellA.candidateOutcomes[changedExample.candidateIndex];
+const changedSourceRowB = changedPolicyCellB.candidateOutcomes[changedExample.candidateIndex];
+assert.ok(changedSourceRowA && changedSourceRowB);
+assert.equal(changedExample.candidateHandle, changedSourceRowA.candidateHandle);
+assert.equal(changedExample.candidateHandle, changedSourceRowB.candidateHandle);
+assert.equal(changedExample.candidateExecutionIdentitySha256,
+  changedSourceRowA.candidateExecutionIdentitySha256);
+assert.equal(changedExample.candidateExecutionIdentitySha256,
+  changedSourceRowB.candidateExecutionIdentitySha256);
+assert.equal(changedExample.policyAUtility, changedSourceRowA.utility);
+assert.equal(changedExample.policyBUtility, changedSourceRowB.utility);
+assert.equal(changedExample.utilityDelta, changedSourceRowB.utility - changedSourceRowA.utility);
+assert.equal(changedExample.terminalOutcomeChanged,
+  changedSourceRowA.terminalOutcome.outcome !== changedSourceRowB.terminalOutcome.outcome
+    || changedSourceRowA.terminalOutcome.winnerSide !== changedSourceRowB.terminalOutcome.winnerSide);
+assert.equal(changedExample.terminalStateChanged,
+  changedSourceRowA.finalStateSha256 !== changedSourceRowB.finalStateSha256);
+assert.equal(changedExample.trajectoryChanged,
+  changedSourceRowA.trajectorySha256 !== changedSourceRowB.trajectorySha256);
+assert.ok(changedExample.trajectoryChanged || changedExample.utilityDelta !== 0,
+  'the published example must match the actual non-unchanged source rows');
+
 const candidateIdentityParts = row => JSON.parse(row.executionKey);
 const candidateTargetId = row => candidateIdentityParts(row)[2];
 const omittedCandidate = result.ranking.rankedCandidates.find(row => {
