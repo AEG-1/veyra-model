@@ -473,7 +473,7 @@
     const richAdvanced = advancedSkillId.present || advancedClassId.present || advancedEffectKey.present
       || advancedEffectJson.present || damageMultiplier.present;
     const presentFields = Object.keys(raw).sort();
-    return {
+    const metadata = {
       schema: METADATA_SCHEMA,
       descriptorSchema: richAdvanced ? 'rich_advanced' : richBase ? 'rich_base' : 'legacy',
       skillNumericId: skillNumericId.value,
@@ -503,6 +503,18 @@
       // R422: lossless JSON observation, not a rule or legality input.
       rawDescriptor: jsonValue(raw, `me.skills[${index}]`)
     };
+    // Private source classifications survive normalization without changing
+    // the JSON descriptor contract or leaking raw descriptor state.
+    R420_DEFINE_PROPERTY(metadata, 'tokenDescriptorSourceStates', {
+      value: Object.freeze({
+        freeTokenChance: readinessFieldSourceState(raw, ['free_token_chance'], index),
+        freeTokenChanceMode: readinessFieldSourceState(raw, ['free_token_chance_mode'], index)
+      }),
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    return metadata;
   }
   
   function positiveIdentity(value, name) {
@@ -987,6 +999,83 @@
     return { status: 'data', value: rawField.value };
   }
 
+  function tokenDescriptorRawWireValue(metadata, alias) {
+    const rawDescriptorField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'rawDescriptor');
+    const sourceFieldsField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'sourceFieldsPresent');
+    if (!rawDescriptorField || !own(rawDescriptorField, 'value')
+        || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
+        || !sourceFieldsField || !own(sourceFieldsField, 'value')
+        || !R420_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    const rawDescriptor = rawDescriptorField.value;
+    const sourceFields = sourceFieldsField.value;
+    const lengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, 'length');
+    if (!lengthDescriptor || !own(lengthDescriptor, 'value')
+        || !R420_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
+      return { status: 'uninspectable', value: undefined };
+    }
+    let sourceMatches = 0;
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, R420_STRING(index));
+      if (!fieldDescriptor || !own(fieldDescriptor, 'value')
+          || fieldDescriptor.enumerable !== true || typeof fieldDescriptor.value !== 'string') {
+        return { status: 'uninspectable', value: undefined };
+      }
+      if (fieldDescriptor.value === alias) sourceMatches += 1;
+    }
+    const rawField = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptor, alias);
+    if (!rawField) {
+      return sourceMatches === 0
+        ? { status: 'missing', value: undefined }
+        : { status: 'uninspectable', value: undefined };
+    }
+    if (!own(rawField, 'value')) return { status: 'accessor', value: undefined };
+    if (rawField.enumerable !== true) return { status: 'non_enumerable', value: undefined };
+    if (sourceMatches !== 1) return { status: 'uninspectable', value: undefined };
+    return { status: 'data', value: rawField.value };
+  }
+
+  function tokenDescriptorFieldObservation(sourceState, rawWire, fieldKind) {
+    if (sourceState === 'absent' && rawWire.status === 'missing') {
+      return { category: 'missing', value: 0 };
+    }
+    if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
+    if (sourceState === 'multiple_aliases') return { category: 'multiple_aliases', value: 0 };
+    if (sourceState === 'non_enumerable' || rawWire.status === 'non_enumerable') {
+      return { category: 'non_enumerable', value: 0 };
+    }
+    if (sourceState === 'accessor' || rawWire.status === 'accessor') {
+      return { category: 'accessor', value: 0 };
+    }
+    if (sourceState === 'reflection_error' || sourceState === 'not_reported'
+        || rawWire.status === 'uninspectable') {
+      return { category: 'uninspectable', value: 0 };
+    }
+    if (rawWire.status !== 'data') return { category: 'uninspectable', value: 0 };
+    if (rawWire.value === null) {
+      return sourceState === 'null'
+        ? { category: 'null', value: 0 }
+        : { category: 'malformed', value: 0 };
+    }
+    if (fieldKind === 'number') {
+      if (typeof rawWire.value === 'number' && R420_NUMBER_IS_FINITE(rawWire.value)) {
+        // Raw numeric value only: not a probability, proc rate, cost, or rule.
+        return { category: 'known', value: rawWire.value };
+      }
+      return { category: 'malformed', value: 0 };
+    }
+    if (fieldKind === 'mode') {
+      if (typeof rawWire.value === 'string'
+          && R420_REFLECT_APPLY(R420_STRING_TRIM, rawWire.value, []).length > 0) {
+        return { category: 'observed', value: 0 };
+      }
+      return { category: 'malformed', value: 0 };
+    }
+    return { category: 'uninspectable', value: 0 };
+  }
+
   function readinessCategory(sourceState, value, field, rawWire) {
     if (sourceState === 'absent') return { category: 'missing', value: 0 };
     if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
@@ -1097,6 +1186,70 @@
     return { bindingStatus: 'bound', ...readiness };
   }
 
+  function readBoundCurrentViewerTokenDescriptorObservations(
+    source, ownerProfileBinding, actorId, skillName
+  ) {
+    const uninspectable = {
+      bindingStatus: 'uninspectable',
+      freeTokenChance: { category: 'uninspectable', value: 0 },
+      freeTokenChanceMode: { category: 'uninspectable', value: 0 }
+    };
+    const stale = {
+      bindingStatus: 'stale',
+      freeTokenChance: { category: 'uninspectable', value: 0 },
+      freeTokenChanceMode: { category: 'uninspectable', value: 0 }
+    };
+    const skillMismatch = {
+      bindingStatus: 'skill_mismatch',
+      freeTokenChance: { category: 'uninspectable', value: 0 },
+      freeTokenChanceMode: { category: 'uninspectable', value: 0 }
+    };
+    if (!source || typeof source !== 'object') return uninspectable;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
+    );
+    if (!capability) return uninspectable;
+    if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
+        || !ownerProfileBinding.sourceResponseIdentity
+        || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
+        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
+        || capability.lastLogId !== ownerProfileBinding.lastLogId
+        || capability.turnNo !== ownerProfileBinding.turnNo
+        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
+        || capability.viewerUserId !== ownerProfileBinding.viewerUserId
+        || capability.viewerSide !== ownerProfileBinding.actorSide
+        || capability.pageUserId !== ownerProfileBinding.pageUserId
+        || capability.pageUserIdType !== ownerProfileBinding.pageUserIdType
+        || capability.actorId !== R420_STRING(actorId)
+        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)) return stale;
+    if (capability.skillName !== R420_STRING(skillName)) return skillMismatch;
+
+    const metadata = capability.descriptorMetadata;
+    if (!metadata || typeof metadata !== 'object' || R420_ARRAY_IS_ARRAY(metadata)) {
+      return uninspectable;
+    }
+    const statesDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'tokenDescriptorSourceStates');
+    if (!statesDescriptor || !own(statesDescriptor, 'value')
+        || !statesDescriptor.value || typeof statesDescriptor.value !== 'object'
+        || R420_ARRAY_IS_ARRAY(statesDescriptor.value)) return uninspectable;
+    const states = statesDescriptor.value;
+    const chanceState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'freeTokenChance');
+    const modeState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'freeTokenChanceMode');
+    if (!chanceState || !own(chanceState, 'value') || typeof chanceState.value !== 'string'
+        || !modeState || !own(modeState, 'value') || typeof modeState.value !== 'string') {
+      return uninspectable;
+    }
+    return {
+      bindingStatus: 'bound',
+      freeTokenChance: tokenDescriptorFieldObservation(
+        chanceState.value, tokenDescriptorRawWireValue(metadata, 'free_token_chance'), 'number'
+      ),
+      freeTokenChanceMode: tokenDescriptorFieldObservation(
+        modeState.value, tokenDescriptorRawWireValue(metadata, 'free_token_chance_mode'), 'mode'
+      )
+    };
+  }
+
   // Reconcile the complete post-adapter inventory with the exact descriptor
   // snapshot captured before page callbacks. Per-skill checks alone miss skills
   // removed from the later inventory because those rows are never enumerated.
@@ -1181,5 +1334,6 @@
     resolveCurrentViewerSkillDescriptorBinding,
     assertCurrentViewerSkillInventoryBinding,
     copyCurrentViewerSkillReadinessCapability,
-    readBoundCurrentViewerSkillReadiness
+    readBoundCurrentViewerSkillReadiness,
+    readBoundCurrentViewerTokenDescriptorObservations
   };
