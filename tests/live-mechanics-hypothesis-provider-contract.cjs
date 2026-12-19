@@ -2507,7 +2507,19 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(poisoned, true);
   assert.equal(poisonedCalls, 0);
   assert.equal(result.coverage.hypothesisGroupCount, 1);
-  assert.equal(result.coverage.generatedScenarioCount, 2);
+  assert.equal(result.coverage.generatedScenarioCount, 3);
+  assert.deepEqual(result.scenarios.map(scenario => {
+    const caster = scenario.initialState.find(unit => unit.id === 'rogue-1');
+    return [
+      caster.tauntTurnsRemaining,
+      caster.tauntSkipNextOwnerEnd,
+      caster.tauntSource
+    ];
+  }), [
+    [0, false, null],
+    [1, true, 'Taunt'],
+    [1, false, 'Taunt']
+  ], 'the captured-intrinsic Proxy path must preserve every ordinary-Taunt Engine tuple');
 }
 
 // Multiple Taunt events can represent refreshes or a consumed owner-action
