@@ -9922,6 +9922,19 @@ function ownerTurnStatusDescriptorEntries(
   ];
 }
 
+function setOwnerTurnStatusDescriptorValue(expectedEntries, field, beforeDescriptor, afterValue) {
+  for (let index = 0; index < expectedEntries.length; index += 1) {
+    if (expectedEntries[index][0] !== field) continue;
+    if (beforeDescriptor === null || beforeDescriptor === undefined) {
+      if (afterValue !== undefined) ownerTurnStatusDescriptorFailure(field, 'missing_after_destination');
+      return;
+    }
+    expectedEntries[index][1] = { ...beforeDescriptor, value: afterValue };
+    return;
+  }
+  ownerTurnStatusDescriptorFailure(field, 'missing_snapshot');
+}
+
 function captureOwnerTurnStatusDescriptorEntries(unit, expectedEntries) {
   const captured = [];
   for (let index = 0; index < expectedEntries.length; index += 1) {
@@ -10622,6 +10635,18 @@ function advanceOwnerTurn(unit) {
 
     ownerTurnStatusAfterDescriptors = captureOwnerTurnStatusDescriptorEntries(
       unit, ownerTurnStatusBeforeDescriptors
+    );
+    // Oath cooldown and Miracle Thread are committed by the immediately
+    // following Party AP owner-turn transaction. Record their planned
+    // post-transaction descriptors here, so its own writes are not mistaken
+    // for an external callback mutation by the after-write validator.
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'oathShieldCooldown',
+      oathShieldCooldownState.descriptor, oathShieldCooldownAfter
+    );
+    setOwnerTurnStatusDescriptorValue(
+      ownerTurnStatusAfterDescriptors, 'miracleThreadHealCut',
+      miracleThreadHealCutState.descriptor, miracleThreadHealCutAfter
     );
     ownerTurnShieldCommit = commitOwnerTurnShieldTransition(ownerTurnShieldPlan);
     ownerTurnShieldExpectedPhase = 'after';
