@@ -3222,7 +3222,7 @@ function createLiveMechanicsHypothesisSession({
 
   function provide(input = {}) {
     const matchId = LIVE_MECHANICS_STRING(input.matchId ?? '');
-    const actorId = typeof input.actorId === 'string' && input.liveMechanicsStringTrim(actorId)
+    const actorId = typeof input.actorId === 'string' && liveMechanicsStringTrim(input.actorId)
       ? input.actorId : null;
     const evidence = input.eventEvidence;
     const cursor = evidence?.cursor;
