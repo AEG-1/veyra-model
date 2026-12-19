@@ -1342,14 +1342,14 @@ function createNativeTurnLifecycle({
       frostfireDescriptor = Object.getOwnPropertyDescriptor(actor, 'frostfireEffects');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state is invalid', {
-        actorId: String(actor.id), field: 'frostfireEffects'
+        actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireDescriptor
         || !Object.prototype.hasOwnProperty.call(frostfireDescriptor, 'value')
         || !Array.isArray(frostfireDescriptor.value)) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state must be an own array', {
-        actorId: String(actor.id), field: 'frostfireEffects'
+        actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     const frostfire = frostfireDescriptor.value;
@@ -1358,7 +1358,7 @@ function createNativeTurnLifecycle({
       frostfireLengthDescriptor = Object.getOwnPropertyDescriptor(frostfire, 'length');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
-        actorId: String(actor.id), field: 'frostfireEffects'
+        actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireLengthDescriptor
@@ -1366,7 +1366,7 @@ function createNativeTurnLifecycle({
         || !Number.isSafeInteger(frostfireLengthDescriptor.value)
         || frostfireLengthDescriptor.value < 0) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
-        actorId: String(actor.id), field: 'frostfireEffects'
+        actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     const frostfireCounters = [];
@@ -1376,13 +1376,13 @@ function createNativeTurnLifecycle({
         slot = Object.getOwnPropertyDescriptor(frostfire, String(index));
       } catch (_reflectionError) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
-          actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+          actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
       if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
           || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
-          actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+          actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
       const counters = {};
@@ -1392,13 +1392,13 @@ function createNativeTurnLifecycle({
           descriptor = Object.getOwnPropertyDescriptor(slot.value, field);
         } catch (_reflectionError) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
-            actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+            actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
-            actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+            actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
         counters[field] = descriptor.value;
@@ -1410,7 +1410,7 @@ function createNativeTurnLifecycle({
     if (activeFrostfireCount > 1) {
       fail('NATIVE_TURN_FROSTFIRE_STACK_STATE_UNSUPPORTED',
         'actor has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect', {
-          actorId: String(actor.id), activeEffects: activeFrostfireCount
+          actorId: String(actorId), activeEffects: activeFrostfireCount
         });
     }
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
