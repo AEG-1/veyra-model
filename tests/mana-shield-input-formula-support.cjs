@@ -675,9 +675,10 @@ function freshManaResidualExpiryOwner(id) {
   Object.defineProperty(actor, 'manaShieldLayer', { ...originalLayer, value: hostileLayer });
   const hostileActor = new Proxy(actor, {
     get(target, key, receiver) {
-      if (key === 'manaShieldLayer' || key === 'manaShieldTurns') {
+      if (key === 'id' || key === 'shield'
+          || key === 'manaShieldLayer' || key === 'manaShieldTurns') {
         shieldGetCalls += 1;
-        throw new Error('Native Mana Shield preflight must not use caller-owned [[Get]]');
+        throw new Error('Native owner-turn shield preflight must not use caller-owned [[Get]]');
       }
       return Reflect.get(target, key, receiver);
     }
@@ -697,6 +698,52 @@ function freshManaResidualExpiryOwner(id) {
   assert.deepEqual(actor, before,
     'Proxy-backed unresolved residual rejection must leave Poison, Stun, shield and phase state unchanged');
 }
+
+
+ // A changing descriptor Proxy must not splice a later aggregate shield
+ // value into the already-captured source snapshot. The shield-ledger validator
+ // rechecks its original own-data read set before the Native turn proceeds.
+ {
+   const actor = freshManaResidualExpiryOwner('mana-residual-native-stun-descriptor-drift');
+   api.effects.addPoison(actor, 1);
+   actor.stunTurns = 1;
+   const before = structuredClone(actor);
+   let shieldDescriptorReads = 0;
+   let shieldGetCalls = 0;
+   const driftingActor = new Proxy(actor, {
+     get(target, key, receiver) {
+       if (key === 'id' || key === 'shield'
+           || key === 'manaShieldLayer' || key === 'manaShieldTurns') {
+         shieldGetCalls += 1;
+         throw new Error('Native owner-turn shield preflight must not use caller-owned [[Get]]');
+       }
+       return Reflect.get(target, key, receiver);
+     },
+     getOwnPropertyDescriptor(target, key) {
+       const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+       if (key !== 'shield' || !descriptor
+           || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return descriptor;
+       shieldDescriptorReads += 1;
+       return shieldDescriptorReads === 1
+         ? descriptor : { ...descriptor, value: descriptor.value + 1000 };
+     }
+   });
+   let failure = null;
+   try {
+     createNativeTurnLifecycle().prepareActorTurn([driftingActor], actor.id);
+   } catch (error) {
+     failure = error;
+   }
+   assert.equal(shieldGetCalls, 0,
+     'descriptor drift rejection must not fall back to caller-owned shield getters');
+   assert.ok(shieldDescriptorReads >= 2,
+     'the complete shield validator must recheck the original descriptor read set');
+   assert.ok(failure && failure.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+       && failure.field === 'shield',
+     'a changing aggregate shield descriptor must be rejected as an inconsistent source snapshot');
+   assert.deepEqual(actor, before,
+     'changing shield descriptors must reject before Poison, Stun or owner-start state mutates');
+ }
 
 // The Native Stun-skip path finalizes the owner turn inside prepareActorTurn.
 // Exercise discard semantics there, not only through the ordinary public
