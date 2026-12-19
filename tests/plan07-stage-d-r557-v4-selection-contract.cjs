@@ -61,8 +61,19 @@ const selectionCapabilitySource = selectionRunnerSource.slice(
   selectionCapabilityStart, selectionCapabilityEnd
 );
 assert.ok(selectionCapabilitySource.includes(
+  'verifyR557V4SelectionPlanIntegrity(plan, runtime)'
+), 'reservation capability lookup must call the live plan-integrity verifier');
+const selectionIntegrityStart = selectionRunnerSource.indexOf(
+  'function verifyR557V4SelectionPlanIntegrity('
+);
+const selectionIntegrityEnd = selectionRunnerSource.indexOf(
+  'function getR557V4SelectionTrainingAuthorization(', selectionIntegrityStart
+);
+assert.ok(selectionIntegrityStart >= 0 && selectionIntegrityEnd > selectionIntegrityStart,
+  'the selection plan-integrity verifier must remain a separate maintained boundary');
+assert.ok(selectionRunnerSource.slice(selectionIntegrityStart, selectionIntegrityEnd).includes(
   'runtime.Learning.digest(core) !== requireSha(plan.planSha256, \'planSha256\')'
-), 'nested plan data must reproduce the canonical digest before its capability can disclose the selection inventory');
+), 'the plan-integrity verifier must reproduce the canonical selection digest');
 
 {
   const planCore = {
