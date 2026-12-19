@@ -3837,6 +3837,9 @@ try {
     PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION);
   assert.equal(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
     PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256);
+  assert.match(PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
+    /^[a-f0-9]{64}$/,
+    'the R369 private feature implementation is source-bound in the immutable provider identity');
   assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{64}$/);
   const publicR455Baseline = OwnerPrivateActionValueResearch.createR455BaselineDescriptor();
   const publicR455BaselinePolicy = publicR455Baseline.createPolicy();
@@ -3889,11 +3892,14 @@ try {
   const privateResearchChooser = PolicyRuntime.createOwnerPrivateActionValueResearchChooser({
     schema: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
     featureSchema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    providerId: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    providerVersion: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
+    providerConfigSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
     featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
     providerBinding: {
       id: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
       configSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
-      implementationSha256: 'a'.repeat(64)
+      implementationSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256
     },
     model: privateResearchTestModel
   });
