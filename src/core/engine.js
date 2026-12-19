@@ -1075,7 +1075,7 @@ engineAppendArrayValues(attackerFormulaFields, [
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
   'poisonTurns', 'poisoned', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
-  'effects', 'targetMarks',
+  'effects', 'targetMarks', 'aegisProtections',
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
   'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
   'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
@@ -1084,6 +1084,9 @@ engineAppendArrayValues(attackerFormulaFields, [
 const ATTACKER_FORMULA_FIELDS = Object.freeze(attackerFormulaFields);
 const ATTACKER_EFFECT_ROW_FIELDS = Object.freeze([
   'key', 'turns', 'multiplier', 'applierId', 'buff', 'debuff', 'kind', 'source'
+]);
+const ATTACKER_AEGIS_ROW_FIELDS = Object.freeze([
+  'protectorId', 'actionsRemaining', 'sacredOathExtended', 'source'
 ]);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
@@ -1148,6 +1151,53 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
   return Object.freeze(rows);
 }
 
+function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
+  if (value == null) return value;
+  if (!ENGINE_ARRAY_IS_ARRAY(value)) {
+    attackCombatantSnapshotFailure(field, 'invalid_array_type', unitId);
+  }
+  const lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  if (!lengthDescriptor
+      || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
+    attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
+  }
+  const rows = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    if (!slot || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_data_element_required', unitId);
+    }
+    const sourceRow = slot.value;
+    if (!sourceRow || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'record_required', unitId);
+    }
+    const row = ENGINE_OBJECT_CREATE(null);
+    for (let fieldIndex = 0; fieldIndex < ATTACKER_AEGIS_ROW_FIELDS.length; fieldIndex += 1) {
+      const key = ATTACKER_AEGIS_ROW_FIELDS[fieldIndex];
+      const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      if (!descriptor) {
+        if (key === 'source') {
+          ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+            value: null, enumerable: true, writable: false, configurable: false
+          });
+          continue;
+        }
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'missing_required_field', unitId);
+      }
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        attackCombatantSnapshotFailure(field + '[' + index + '].' + key, 'own_accessor', unitId);
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
+        value: descriptor.value, enumerable: true, writable: false, configurable: false
+      });
+    }
+    rows[index] = ENGINE_OBJECT_FREEZE(row);
+  }
+  return ENGINE_OBJECT_FREEZE(rows);
+}
+
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
@@ -1201,6 +1251,12 @@ function snapshotAttackCombatantFields(unit, fields) {
       attackCombatantSnapshotFailure(field, 'invalid_value', unitId);
     }
     if (field === 'effects' || field === 'targetMarks') value = snapshotAttackEffectRows(value, field, unitId);
+    if (field === 'aegisProtections') {
+      // Reuse the canonical ledger contract before detaching its rows; missing
+      // source is permitted only for the exact Engine-owned ledger identity.
+      validateAegisProtectionState(unit);
+      value = snapshotAttackAegisProtectionRows(value, field, unitId);
+    }
     if (field === 'sourceFieldStates') value = snapshotAttackResourceSourceStates(value, unitId);
     Object.defineProperty(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
@@ -1227,8 +1283,10 @@ function mutableAttackContinuationRows(value, field, unitId = null) {
       continue;
     }
     const row = ENGINE_OBJECT_CREATE(null);
-    for (let fieldIndex = 0; fieldIndex < ATTACKER_EFFECT_ROW_FIELDS.length; fieldIndex += 1) {
-      const key = ATTACKER_EFFECT_ROW_FIELDS[fieldIndex];
+    const rowFields = field === 'aegisProtections'
+      ? ATTACKER_AEGIS_ROW_FIELDS : ATTACKER_EFFECT_ROW_FIELDS;
+    for (let fieldIndex = 0; fieldIndex < rowFields.length; fieldIndex += 1) {
+      const key = rowFields[fieldIndex];
       const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
       if (!descriptor) continue;
       if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
