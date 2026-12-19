@@ -1390,7 +1390,10 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
     }
   });
 
-  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), /first poison descriptor read failed/);
+  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_POISON_STATUS_STATE_INVALID'
+      && error.field === 'poisonTurns'
+      && error.reason === 'reflection_failure');
   const events = effects.tickStartOfOwnerTurn(proxy);
   assert.equal(events.length, 1,
     'the failed first invocation must release the guard so the next invocation can tick');
