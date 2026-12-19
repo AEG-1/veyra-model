@@ -1067,7 +1067,7 @@ function makeActorProfile(profile = {}) {
   const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
-  if (!['first_legal', 'lowest_hp_fraction', 'highest_effective_heal'].includes(supportTargetRule)) {
+  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal'].includes(supportTargetRule)) {
     const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
@@ -1150,17 +1150,17 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
 function applySupportTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'heal'
       || profile.supportTargetRule === 'first_legal') return selected;
-  if (!['lowest_hp_fraction', 'highest_effective_heal'].includes(profile.supportTargetRule)) {
+  if (!['lowest_hp_fraction', 'highest_nominal_base_heal'].includes(profile.supportTargetRule)) {
     const error = new TypeError('unsupported support target rule in normalized actor profile');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
   }
 
-  const useHighestEffectiveHeal = profile.supportTargetRule === 'highest_effective_heal';
+  const useHighestNominalBaseHeal = profile.supportTargetRule === 'highest_nominal_base_heal';
   const healRate = getSkill(selected.skill)?.healRate;
-  if (useHighestEffectiveHeal
+  if (useHighestNominalBaseHeal
       && (typeof healRate !== 'number' || !Number.isFinite(healRate) || healRate <= 0)) {
-    const error = new TypeError('effective-heal triage requires a positive canonical Heal rate');
+    const error = new TypeError('nominal base-heal triage requires a positive canonical Heal rate');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
   }
@@ -1228,19 +1228,19 @@ function applySupportTargetPreference(profile, input, selected) {
       error.targetRef = row?.target ?? null;
       throw error;
     }
-    const effectiveHealAmount = useHighestEffectiveHeal
+    const nominalBaseHealAmount = useHighestNominalBaseHeal
       ? Math.min(maxHP - hp, Math.round(maxHP * healRate))
       : null;
     return {
       candidate: row,
       healthFraction: hp / maxHP,
-      effectiveHealAmount,
+      nominalBaseHealAmount,
       slot: targetSlot,
       index: candidateIndex
     };
   });
-  if (useHighestEffectiveHeal) {
-    ranked.sort((left, right) => right.effectiveHealAmount - left.effectiveHealAmount
+  if (useHighestNominalBaseHeal) {
+    ranked.sort((left, right) => right.nominalBaseHealAmount - left.nominalBaseHealAmount
       || left.healthFraction - right.healthFraction
       || left.slot - right.slot
       || left.index - right.index);
