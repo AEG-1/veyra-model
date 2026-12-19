@@ -1587,7 +1587,8 @@ function assertAegisRowSnapshotIntrinsicMutation(ledgerOwner) {
       + String(thrown.stack));
   assert.equal(thrown.field, 'aegisProtections',
     ledgerOwner + ': mutation must reject at the Aegis row boundary; stack: '
-      + String(thrown.stack) + '; sourceDescriptorReads='
+      + String(thrown.stack) + '; integrityDetail='
+      + String(thrown.integrityDetail) + '; sourceDescriptorReads='
       + String(sourceDescriptorReads) + '; inheritedSetterCalls='
       + String(inheritedSetterCalls) + '; poisonedDescriptorObserved='
       + String(indexZeroDescriptorAtFailure?.set === poisonedIndexZeroSetter));
