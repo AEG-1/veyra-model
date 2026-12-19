@@ -1458,6 +1458,48 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnTurns, 1);
 }
 
+// A callback on the first transaction field can change liveness after the
+// public entrypoint's initial own-data read but before the snapshot captures
+// alive. The standalone Burn tick must use the transaction-bound false value.
+{
+  const target = makeTarget('burn-dead-during-transaction-snapshot', {
+    hp: 1000,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  let hpDescriptorCalls = 0;
+  let aliveGetCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'hp' && hpDescriptorCalls++ === 0) {
+        const alive = Reflect.getOwnPropertyDescriptor(inner, 'alive');
+        Object.defineProperty(inner, 'alive', { ...alive, value: false });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    },
+    get(inner, field, receiver) {
+      if (field === 'alive') {
+        aliveGetCalls += 1;
+        throw new Error('standalone Burn must not use Proxy [[Get]] for liveness');
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+
+  const event = effects.tickBurnWhenDue(proxy);
+  assert.equal(event, null,
+    'a target made dead during transaction snapshot must not receive a standalone Burn tick');
+  assert.equal(hpDescriptorCalls, 1,
+    'the caller mutation occurs inside the transaction snapshot after the initial alive read');
+  assert.equal(target.alive, false, 'the caller-published liveness change is preserved');
+  assert.equal(target.hp, 1000, 'the stale pre-snapshot true value must not apply Burn damage');
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, false);
+  assert.equal(aliveGetCalls, 0, 'standalone Burn liveness remains descriptor-only');
+}
+
 // The standalone Burn liveness read must be rebound after the transaction
 // snapshot. The fifth alive descriptor request is the first post-snapshot read;
 // its Proxy trap publishes a new value but returns the stale descriptor. The
