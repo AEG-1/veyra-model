@@ -2689,7 +2689,7 @@ const tokenTransitionHypothesisGroups = [];
         throw new RangeError('current Native token candidate scope exceeds the bounded hypothesis capacity');
       }
       liveMechanicsSetAdd(tokenCandidateIdentities, executionIdentity);
-      tokenCandidateBindings.push({
+      liveMechanicsArrayAppend(tokenCandidateBindings, {
         actorId,
         candidateExecutionIdentity: executionIdentity,
         canonicalCost: cost.value,
@@ -2774,7 +2774,7 @@ const tokenTransitionHypothesisGroups = [];
         const alternative = settlementAlternatives[alternativeIndex];
         if (candidate.hypothesisOnly && alternative.id !== 'eligible-free-proc-no-debit') continue;
         if (alternative.requiresDeclaredGain && candidate.declaredGain <= 0) continue;
-        tokenOptions.push({
+        liveMechanicsArrayAppend(tokenOptions, {
           id: 'candidate-' + candidateIndex + '-' + alternative.id,
           assumption: alternative.assumption + ' Candidate skill: ' + candidate.skillName
             + '; canonical cost: ' + candidate.canonicalCost + '.',
