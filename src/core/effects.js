@@ -3781,17 +3781,28 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
 }
 
 function stunStatusFailure(reason) {
-  const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
-  error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-  error.field = 'stunTurns';
-  error.reason = reason;
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Stun status requires an own writable data counter with a safe-integer owner-turn clock'
+  );
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_STUN_STATUS_STATE_INVALID',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: 'stunTurns',
+    writable: true, enumerable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason,
+    writable: true, enumerable: true, configurable: true
+  });
   throw error;
 }
 
 function inspectStunStatus(target) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'stunTurns');
   } catch (_reflectionError) {
     stunStatusFailure('reflection_failure');
   }
@@ -3804,7 +3815,70 @@ function inspectStunStatus(target) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     stunStatusFailure('invalid_value');
   }
-  return { turns };
+  return { turns, descriptor: { ...descriptor } };
+}
+
+function writeStunTurns(target, beforeDescriptor, nextTurns) {
+  const expectedDescriptor = { ...beforeDescriptor, value: nextTurns };
+  const readCurrentDescriptor = () => {
+    try {
+      return EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'stunTurns') || null;
+    } catch (_reflectionError) {
+      stunStatusFailure('reflection_failure');
+    }
+  };
+  const restoreIfOwned = () => {
+    let actual = readCurrentDescriptor();
+    if (sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor)) return;
+    // Restore only the exact value this transition attempted. A different
+    // value is a caller-published update and must remain visible on rejection.
+    if (!sameOwnerTurnOwnDataDescriptor(actual, expectedDescriptor)) {
+      stunStatusFailure('rollback_failure');
+    }
+    let restored = false;
+    try {
+      restored = EFFECTS_REFLECT_DEFINE_PROPERTY(target, 'stunTurns', beforeDescriptor);
+    } catch (_rollbackError) {
+      stunStatusFailure('rollback_failure');
+    }
+    if (!restored) stunStatusFailure('rollback_failure');
+    for (let pass = 0; pass < 2; pass += 1) {
+      actual = readCurrentDescriptor();
+      if (!sameOwnerTurnOwnDataDescriptor(actual, beforeDescriptor)) {
+        stunStatusFailure('rollback_failure');
+      }
+    }
+  };
+
+  // Recheck after the snapshot and immediately before the write. A Proxy
+  // descriptor callback may have changed the counter during preflight.
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (!sameOwnerTurnOwnDataDescriptor(readCurrentDescriptor(), beforeDescriptor)) {
+      stunStatusFailure('source_changed_after_preflight');
+    }
+  }
+
+  let accepted = false;
+  try {
+    accepted = EFFECTS_REFLECT_SET(target, 'stunTurns', nextTurns);
+  } catch (_writeError) {
+    restoreIfOwned();
+    stunStatusFailure('write_failure');
+  }
+  if (!accepted) {
+    restoreIfOwned();
+    stunStatusFailure('write_failure');
+  }
+
+  // Proxy [[Set]] acknowledgement does not prove the max-refresh was stored.
+  // Verify the exact own-data descriptor twice, and undo only this transition's
+  // attempted value if a callback rejects or corrupts its postcondition.
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (!sameOwnerTurnOwnDataDescriptor(readCurrentDescriptor(), expectedDescriptor)) {
+      restoreIfOwned();
+      stunStatusFailure('write_failure');
+    }
+  }
 }
 
 function addStun(target, turns = 1) {
@@ -3816,7 +3890,8 @@ function addStun(target, turns = 1) {
   }
   const current = inspectStunStatus(target);
   const nextTurns = EFFECTS_MATH_MAX(current.turns, turns);
-  target.stunTurns = nextTurns;
+  writeStunTurns(target, current.descriptor, nextTurns);
+  return nextTurns;
 }
 function frostfireCounterStateError(index, field, reason) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Frostfire status counters must be own nonnegative safe-integer data');
