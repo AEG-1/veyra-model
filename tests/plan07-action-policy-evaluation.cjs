@@ -4159,6 +4159,15 @@ try {
   const tokenChanceCandidate = makeR420ReadinessCandidate(
     tokenChanceObservation, r244AttackCandidate
   );
+  const tokenChanceDescriptorRead =
+    StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+      tokenChanceCandidate, tokenChanceObservation
+    );
+  assert.ok(tokenChanceDescriptorRead,
+    'the selector candidate must retain its opaque token-descriptor response capability');
+  assert.equal(tokenChanceDescriptorRead.bindingStatus, 'bound',
+    'the token descriptor must bind to the exact registered response: '
+      + JSON.stringify(tokenChanceDescriptorRead));
   const tokenChanceFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     tokenChanceObservation, tokenChanceCandidate
   );
