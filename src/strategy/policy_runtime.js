@@ -212,6 +212,51 @@ Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
   Object.freeze(runtimeArrayConcat(model.featureNames, OWNER_PRIVATE_ACTION_FEATURE_NAMES));
 
+// R422 readiness is an additional, opt-in candidate feature contract. The
+// frozen R455 vector and the existing R244 v2 combat-profile vector remain
+// unchanged; readiness never alters candidate presence or legality.
+const OWNER_PRIVATE_ACTION_R244_R422_FEATURE_SCHEMA =
+  'veyra.owner_private_action_features.r244_r422.v3';
+const OWNER_PRIVATE_ACTION_R422_READINESS_FIELDS = Object.freeze([
+  'cooldownRemaining', 'chargesRemaining', 'available'
+]);
+const OWNER_PRIVATE_ACTION_R422_READINESS_STATES = Object.freeze([
+  'Known', 'Coerced', 'Missing', 'Null', 'Undefined', 'Inherited',
+  'Ambiguous', 'Malformed', 'Uninspectable'
+]);
+const OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES = [];
+OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES.push(
+  'actorPrivateR422_readinessSourceBound',
+  'actorPrivateR422_readinessSourceUnbound'
+);
+for (let readinessIndex = 0;
+    readinessIndex < OWNER_PRIVATE_ACTION_R422_READINESS_FIELDS.length;
+    readinessIndex += 1) {
+  const field = OWNER_PRIVATE_ACTION_R422_READINESS_FIELDS[readinessIndex];
+  if (field !== 'available') {
+    OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES.push(
+      'actorPrivateR422_' + field + 'Value'
+    );
+  } else {
+    OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES.push(
+      'actorPrivateR422_availableTrue',
+      'actorPrivateR422_availableFalse'
+    );
+  }
+  for (let stateIndex = 0;
+      stateIndex < OWNER_PRIVATE_ACTION_R422_READINESS_STATES.length;
+      stateIndex += 1) {
+    OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES.push(
+      'actorPrivateR422_' + field + OWNER_PRIVATE_ACTION_R422_READINESS_STATES[stateIndex]
+    );
+  }
+}
+Object.freeze(OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES);
+const OWNER_PRIVATE_ACTION_R244_R422_FEATURE_NAMES = Object.freeze(
+  runtimeArrayConcat(OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES)
+);
+
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
@@ -841,6 +886,70 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   features.actorPrivateR244_engineMaxHpScaleUninspectable = engineScaleCategory === 'uninspectable' ? 1 : 0;
   return features;
 }
+function classifyR422ReadinessSourceState(sourceState, field) {
+  if (sourceState === 'number_zero' || sourceState === 'number_positive'
+      || sourceState === 'boolean_true' || sourceState === 'boolean_false') return 'Known';
+  if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') return 'Coerced';
+  if (sourceState === 'absent') return 'Missing';
+  if (sourceState === 'null') return 'Null';
+  if (sourceState === 'undefined') return 'Undefined';
+  if (sourceState === 'inherited') return 'Inherited';
+  if (sourceState === 'multiple_aliases') return 'Ambiguous';
+  return 'Malformed';
+}
+
+function buildOwnerPrivateActionValueFeaturesR422(observation, candidate) {
+  const features = buildOwnerPrivateActionValueFeatures(observation, candidate);
+  const readiness = StrategicObservation.readCurrentViewerSkillReadiness(candidate);
+  features.actorPrivateR422_readinessSourceBound = readiness ? 1 : 0;
+  features.actorPrivateR422_readinessSourceUnbound = readiness ? 0 : 1;
+
+  for (let fieldIndex = 0;
+      fieldIndex < OWNER_PRIVATE_ACTION_R422_READINESS_FIELDS.length;
+      fieldIndex += 1) {
+    const field = OWNER_PRIVATE_ACTION_R422_READINESS_FIELDS[fieldIndex];
+    const prefix = 'actorPrivateR422_' + field;
+    let category = 'Uninspectable';
+    let value = null;
+    let booleanValue = null;
+    if (readiness) {
+      const sourceState = readiness[field + 'SourceState'];
+      category = classifyR422ReadinessSourceState(sourceState, field);
+      const observed = readiness[field];
+      if (category === 'Known' || category === 'Coerced') {
+        if (field === 'available') {
+          if (typeof observed === 'boolean') booleanValue = observed;
+          else category = 'Malformed';
+        } else if (typeof observed === 'number'
+            && POLICY_RUNTIME_INTRINSICS.numberIsFinite(observed)
+            && observed >= 0) {
+          value = observed;
+        } else {
+          category = 'Malformed';
+        }
+      } else if (observed !== null) {
+        // A non-known wire state must never smuggle a normalized scalar into
+        // the value channel. Keep the state category and drop the value.
+        category = 'Malformed';
+      }
+    }
+
+    if (field !== 'available') {
+      features[prefix + 'Value'] = value === null ? 0 : value;
+    } else {
+      features[prefix + 'True'] = booleanValue === true ? 1 : 0;
+      features[prefix + 'False'] = booleanValue === false ? 1 : 0;
+    }
+    for (let stateIndex = 0;
+        stateIndex < OWNER_PRIVATE_ACTION_R422_READINESS_STATES.length;
+        stateIndex += 1) {
+      const state = OWNER_PRIVATE_ACTION_R422_READINESS_STATES[stateIndex];
+      features[prefix + state] = category === state ? 1 : 0;
+    }
+  }
+  return features;
+}
+
 function policyDefineDataField(record, field, value, enumerable = true) {
   POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.objectDefineProperty, Object, [record, field, {
@@ -1330,7 +1439,11 @@ module.exports = Object.freeze({
   model,
   buildActionValueFeatures,
   buildOwnerPrivateActionValueFeatures,
+  buildOwnerPrivateActionValueFeaturesR422,
   OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+  OWNER_PRIVATE_ACTION_R244_R422_FEATURE_SCHEMA,
+  OWNER_PRIVATE_ACTION_R422_READINESS_FEATURE_NAMES,
+  OWNER_PRIVATE_ACTION_R244_R422_FEATURE_NAMES,
   OWNER_PRIVATE_ACTION_FEATURE_NAMES,
   OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
   assertActorFeatureKnownness,
