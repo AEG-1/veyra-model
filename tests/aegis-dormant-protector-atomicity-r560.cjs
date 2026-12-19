@@ -71,7 +71,10 @@ function activeLink(protectorId) {
     side: 'ally',
     className: 'Warrior'
   });
-  recipient.aegisProtections = [activeLink(deadProtector.id)];
+  const protection = api.effects.applyAegisProtection(recipient, deadProtector, {
+    sacredOathExtended: false
+  });
+  assert.equal(protection.actionsRemaining, 1);
   const hostile = fighter({
     id: 'r560-hostile-attacker',
     side: 'enemy',
@@ -123,10 +126,14 @@ function activeLink(protectorId) {
     side: 'ally',
     className: 'Warrior'
   });
-  recipient.aegisProtections = [
-    activeLink(guardianOne.id),
-    activeLink(guardianTwo.id)
-  ];
+  const firstProtection = api.effects.applyAegisProtection(recipient, guardianOne, {
+    sacredOathExtended: false
+  });
+  assert.equal(firstProtection.actionsRemaining, 1);
+  // Preserve the Engine-owned ledger identity while adding the second
+  // adversarial active row; assigning a caller-created array is not a valid
+  // Engine-owned Aegis ledger.
+  recipient.aegisProtections.push(activeLink(guardianTwo.id));
   const hostile = fighter({
     id: 'r560-multiple-protector-hostile',
     side: 'enemy',
