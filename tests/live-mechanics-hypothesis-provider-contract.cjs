@@ -2294,10 +2294,30 @@ const rampageHowlAttackObservation = {
       effectObservations: [hostileStatus]
     }
   });
-  assert.equal(statusResult, null,
-    'an accessor-backed R246 status skill name cannot qualify as a typed Taunt event');
+  assert.ok(statusResult,
+    'an accessor-backed R246 status skill name remains visible as unmodeled event evidence');
+  assert.equal(statusResult.coverage.hypothesisGroupCount, 0,
+    'an accessor-backed skill name cannot create a Taunt lifecycle hypothesis');
+  assert.equal(statusResult.coverage.generatedScenarioCount, 1,
+    'an unqualified status skill contributes no Taunt state patch');
+  assert.ok(statusResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt'
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'taunt_skill_identity_unestablished'
+      && row.eventLogIds.includes(48)
+      && row.evidenceRefs.includes('live-response:7001:log:48')),
+  'the original status actor/recipient/log identity remains in unmodeled evidence');
+  const statusCaster = statusResult.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  const statusRecipient = statusResult.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(statusCaster, field), false,
+      'an accessor-backed skill name cannot fabricate caster state: ' + field);
+    assert.equal(Object.hasOwn(statusRecipient, field), false,
+      'an accessor-backed skill name cannot transfer state to the logged target: ' + field);
+  }
   assert.equal(skillNameGetterCalls, 0,
-    'status classification must inspect the nested skill name descriptor without invoking it');
+    'status classification inspects the nested skill name descriptor without invoking its getter');
 
   const hostileAttack = {
     ...rampageHowlAttackObservation,
