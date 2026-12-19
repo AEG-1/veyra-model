@@ -12496,6 +12496,7 @@ function inspectBlackSkyRainQueue(owner) {
     blackSkyRainQueueFailure('owner_accessor',
       'Black Sky rain owner queue destination must be an own data property', 'blackSkyRainQueue');
   }
+  EFFECTS_OBJECT_FREEZE(ownerDescriptor);
   if (!EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)) {
     blackSkyRainQueueFailure('queue_shape_invalid',
       'An existing Black Sky rain queue destination must contain an array', 'blackSkyRainQueue');
@@ -12517,6 +12518,7 @@ function inspectBlackSkyRainQueue(owner) {
     blackSkyRainQueueFailure('queue_shape_invalid',
       'Black Sky rain queue must be a bounded ordinary array', 'blackSkyRainQueue');
   }
+  EFFECTS_OBJECT_FREEZE(lengthDescriptor);
 
   const rows = [];
   const seenTargetIds = [];
@@ -12535,6 +12537,7 @@ function inspectBlackSkyRainQueue(owner) {
       blackSkyRainQueueFailure('queue_row_invalid',
         'Black Sky rain queue rows must be dense enumerable own-data entries', fieldPrefix);
     }
+    EFFECTS_OBJECT_FREEZE(slotDescriptor);
     const row = slotDescriptor.value;
     if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
       blackSkyRainQueueFailure('queue_row_invalid',
@@ -12568,6 +12571,7 @@ function inspectBlackSkyRainQueue(owner) {
         blackSkyRainQueueFailure('queue_row_invalid',
           'Black Sky rain queue rows require enumerable own-data fields', fieldPrefix + '.' + field);
       }
+      EFFECTS_OBJECT_FREEZE(descriptor);
       EFFECTS_OBJECT_DEFINE_PROPERTY(descriptors, field, {
         value: descriptor, enumerable: true, configurable: false, writable: false
       });
