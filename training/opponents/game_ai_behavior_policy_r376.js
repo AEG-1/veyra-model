@@ -2027,7 +2027,12 @@ function createGameAiBehaviorPolicy(options = {}) {
       const staged = new Map();
       for (const [actorRef, actorState] of Object.entries(snapshot.actors)) {
         if (!/^self:\d+$/.test(actorRef)) throw new TypeError(`invalid saved actor reference: ${actorRef}`);
-        staged.set(actorRef, makeActorProfile(actorState));
+        const restoredProfile = makeActorProfile(actorState);
+        if (isR391AppliedHealValueVersion && restoredProfile.supportTargetRule !== 'highest_applied_heal') {
+          r391ConfigurationError('R391_POLICY_PROFILE_MISMATCH',
+            'restored R391 actor state must retain the version-pinned highest_applied_heal support-target rule');
+        }
+        staged.set(actorRef, restoredProfile);
       }
       states.clear();
       for (const [actorRef, actorState] of staged.entries()) states.set(actorRef, actorState);

@@ -162,6 +162,12 @@ function engineHeal(target, multiplier = MULTIPLIER) {
   assert.equal(fixture.poisoned.hp, 2800);
   assert.equal(fixture.healthyStatus.hp, 800,
     'ranking must apply healing only to detached recipient snapshots, never the source roster');
+
+  const saved = policy.snapshotState();
+  saved.actors['self:1'].supportTargetRule = 'lowest_hp_fraction';
+  assert.throws(() => policy.restoreState(saved),
+    error => error?.code === 'R391_POLICY_PROFILE_MISMATCH',
+    'restored policy snapshots cannot bypass the version-pinned applied-heal rule');
 }
 
 // Incomplete, accessor-backed, and inconsistent per-candidate modifiers must
