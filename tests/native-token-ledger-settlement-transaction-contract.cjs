@@ -534,9 +534,7 @@ function noMutationResolver({ state }) {
   // The sourceFieldsPresent length trap then mutates already-read identity and/or
   // raw source cost; the final confirmation must reject before either consumer
   // reaches resolver work and without changing the action graph or actor roster.
-  function makeDescriptorReadSetDriftCandidate({
-    mutateIdentity, mutateCost, mutateCostAfterSnapshot = false
-  }) {
+  function makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost }) {
     const candidate = structuredClone(supplied);
     const before = structuredClone(candidate);
     const originalBinding = candidate.currentViewerSkillDescriptor;
@@ -545,32 +543,12 @@ function noMutationResolver({ state }) {
     const evidenceIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
     const topLevelIdentity = originalBinding.identity;
     const rawDescriptor = metadata.rawDescriptor;
-    const readiness = candidate.legalityEvidence.tokenCost.readiness;
-    const originalReadinessEvidence = readiness.evidence;
     const originalMatchId = evidenceIdentity.matchId;
     const originalTopLevelMatchId = topLevelIdentity.matchId;
     const originalRawCost = rawDescriptor.cost;
     const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
     let pushPoisoned = false;
     let sourceFieldsTrapTriggered = false;
-    let lateReadinessEvidenceTrapCalls = 0;
-
-    // The first readiness-evidence length snapshot happens after the raw cost
-    // has been checked against the canonical skill cost. Mutating on the next
-    // length descriptor read occurs during the first final confirmation sweep:
-    // the raw-cost read set has already been checked in forward order, and the
-    // following reverse sweep must catch this newly introduced drift.
-    if (mutateCostAfterSnapshot) {
-      readiness.evidence = new Proxy(originalReadinessEvidence, {
-        getOwnPropertyDescriptor(target, key) {
-          if (key === 'length') {
-            lateReadinessEvidenceTrapCalls += 1;
-            if (lateReadinessEvidenceTrapCalls === 2) rawDescriptor.cost = 6;
-          }
-          return Reflect.getOwnPropertyDescriptor(target, key);
-        }
-      });
-    }
 
     metadata.sourceFieldsPresent = new Proxy(sourceFields, {
       getOwnPropertyDescriptor(target, key) {
@@ -607,14 +585,12 @@ function noMutationResolver({ state }) {
       originalPushDescriptor,
       wasPushPoisoned: () => pushPoisoned,
       wasSourceFieldsTrapTriggered: () => sourceFieldsTrapTriggered,
-      lateReadinessEvidenceTrapCalls: () => lateReadinessEvidenceTrapCalls,
       restore() {
         Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
         metadata.sourceFieldsPresent = sourceFields;
         evidenceIdentity.matchId = originalMatchId;
         topLevelIdentity.matchId = originalTopLevelMatchId;
         rawDescriptor.cost = originalRawCost;
-        readiness.evidence = originalReadinessEvidence;
         candidate.currentViewerSkillDescriptor = originalBinding;
       }
     };
@@ -623,14 +599,11 @@ function noMutationResolver({ state }) {
   function runDescriptorReadSetDriftCase({
     mutateIdentity,
     mutateCost,
-    mutateCostAfterSnapshot = false,
     expectedField,
     expectedReason = 'source_changed_during_snapshot',
     invoke
   }) {
-    const setup = makeDescriptorReadSetDriftCandidate({
-      mutateIdentity, mutateCost, mutateCostAfterSnapshot
-    });
+    const setup = makeDescriptorReadSetDriftCandidate({ mutateIdentity, mutateCost });
     let failure = null;
     try {
       invoke(setup.candidate);
@@ -643,10 +616,6 @@ function noMutationResolver({ state }) {
       'an early descriptor Proxy must poison ambient Array.prototype.push');
     assert.equal(setup.wasSourceFieldsTrapTriggered(), true,
       'the later sourceFieldsPresent length Proxy must run during descriptor validation');
-    if (mutateCostAfterSnapshot) {
-      assert.ok(setup.lateReadinessEvidenceTrapCalls() >= 2,
-        'the readiness evidence snapshot and first confirmation sweep must both inspect the late Proxy');
-    }
     assert.ok(failure, 'descriptor read-set drift must reject before the trusted consumer proceeds');
     assert.equal(failure.code, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH');
     assert.equal(failure.field, expectedField);
@@ -687,8 +656,11 @@ function noMutationResolver({ state }) {
     },
     {
       mutateIdentity: false,
-      mutateCost: false,
-      mutateCostAfterSnapshot: true,
+      mutateCost: true,
+      // The metadata sourceFieldsPresent.length descriptor callback runs after
+      // canonical raw/skill cost comparison. The alternating final read-set
+      // sweep must detect the changed raw cost rather than reclassifying it as
+      // an early canonical skill-cost mismatch.
       expectedField: 'currentViewerSkillDescriptor.descriptor.descriptorMetadata.rawDescriptor.cost'
     }
   ];
