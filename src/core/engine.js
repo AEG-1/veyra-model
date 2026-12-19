@@ -3114,27 +3114,56 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // belong in the preview roster, but may carry unrelated accessor-backed
   // status fields that the generic combatant snapshot safely strips.
   const aegisPreviewParticipantSources = [];
-  function appendAegisPreviewParticipant(unit) {
-    if (!unit || unit.id == null) return;
-    const participantId = String(unit.id);
-    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
-      if (String(aegisPreviewParticipantSources[index].id) === participantId) return;
+  function appendAegisPreviewParticipant(unit, identitySnapshot) {
+    if (!unit || !identitySnapshot || typeof identitySnapshot !== 'object') return;
+    // Bind source object identity once through the same own-data snapshot
+    // boundary used by the later clone. Never reopen unit.id for deduplication
+    // or diagnostics after a caller-owned roster Proxy has been inspected.
+    const participantId = identitySnapshot.id;
+    if (participantId == null) return;
+    const validParticipantId = typeof participantId === 'string'
+      ? participantId.length > 0
+      : typeof participantId === 'number'
+        ? ENGINE_NUMBER_IS_FINITE(participantId)
+        : typeof participantId === 'bigint';
+    if (!validParticipantId) {
+      attackCombatantSnapshotFailure('id', 'invalid_value');
     }
+    const participantIdKey = ENGINE_STRING_CONSTRUCTOR(participantId);
+    for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
+      if (aegisPreviewParticipantSources[index].idKey === participantIdKey) return;
+    }
+    const source = ENGINE_OBJECT_CREATE(null);
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'unit', {
+      value: unit, enumerable: true, writable: false, configurable: false
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'id', {
+      value: participantId, enumerable: true, writable: false, configurable: false
+    });
+    ENGINE_OBJECT_DEFINE_PROPERTY(source, 'idKey', {
+      value: participantIdKey, enumerable: true, writable: false, configurable: false
+    });
     ENGINE_OBJECT_DEFINE_PROPERTY(
       aegisPreviewParticipantSources,
-      String(aegisPreviewParticipantSources.length),
-      { value: unit, enumerable: true, writable: true, configurable: true }
+      ENGINE_STRING_CONSTRUCTOR(aegisPreviewParticipantSources.length),
+      { value: source, enumerable: true, writable: true, configurable: true }
     );
   }
   for (let index = 0; index < allCombatants.length; index += 1) {
     const unit = allCombatants[index];
-    if (validateAttackAegisProtectionState(unit).length > 0) {
-      appendAegisPreviewParticipant(unit);
+    if (!unit || typeof unit !== 'object') continue;
+    const participantSnapshot = snapshotAttackCombatantFields(unit, ['id', 'aegisProtections']);
+    const ledger = participantSnapshot.aegisProtections;
+    if (ENGINE_ARRAY_IS_ARRAY(ledger) && ledger.length > 0) {
+      appendAegisPreviewParticipant(unit, participantSnapshot);
     }
   }
   if (Array.isArray(aegisRecipients)) {
     for (let index = 0; index < aegisRecipients.length; index += 1) {
-      appendAegisPreviewParticipant(aegisRecipients[index]);
+      const recipient = aegisRecipients[index];
+      if (!recipient || typeof recipient !== 'object') continue;
+      const identitySnapshot = snapshotAttackCombatantFields(recipient, ['id']);
+      appendAegisPreviewParticipant(recipient, identitySnapshot);
     }
   }
   const hasAegisLifecycle = aegisPreviewParticipantSources.length > 0;
@@ -3193,7 +3222,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     for (let index = 0; index < aegisPreviewParticipantSources.length; index += 1) {
       const source = aegisPreviewParticipantSources[index];
       ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedAegisParticipants, String(index), {
-        value: cloneAttackAegisCombatantSnapshot(source, source.id),
+        value: cloneAttackAegisCombatantSnapshot(source.unit, source.id),
         enumerable: true,
         writable: true,
         configurable: true
