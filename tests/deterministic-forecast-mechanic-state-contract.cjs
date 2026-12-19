@@ -61,7 +61,7 @@ function assertMechanicError(fn, field, reason) {
   delete attacker.petDefenseRaw;
   const result = preview(attacker, defender);
   assert.equal(result.selectedAction.skill, 'Slash',
-    "an outgoing attack does not require the attacker unused raw pet-defense input");
+    "an outgoing attack does not require the attacker's unused raw pet-defense input");
 }
 
 {
@@ -92,13 +92,16 @@ function assertMechanicError(fn, field, reason) {
 
 {
   const attacker = makeUnit('attacker-without-raw-pet-defense', 'ally');
-  const defender = makeUnit('defender-with-raw-pet-defense', 'enemy');
+  const defender = makeUnit('defender-without-attack-channels', 'enemy');
   const unrelated = makeUnit('unrelated-roster-participant', 'ally');
   delete attacker.petDefenseRaw;
+  delete defender.attackCore;
+  delete defender.attackEquipment;
+  delete defender.petAttackContribution;
   delete unrelated.petDefenseRaw;
   assert.doesNotThrow(
-    () => preview(attacker, defender, [attacker, defender, unrelated]),
-    'an attacker and unrelated roster participant do not require the defender-only raw pet-defense channel'
+    () => preview(attacker, defender, [defender, unrelated, attacker]),
+    'exact attacker and defender objects keep their role-specific read sets when the roster order differs'
   );
 }
 
