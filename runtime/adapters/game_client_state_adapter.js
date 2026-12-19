@@ -8,7 +8,12 @@ const CLIENT_STATE_SET = Set;
 const CLIENT_STATE_SET_ADD = Set.prototype.add;
 const CLIENT_STATE_SET_HAS = Set.prototype.has;
 const CLIENT_STATE_REFLECT_APPLY = Reflect.apply;
+const CLIENT_STATE_OBJECT = Object;
+const CLIENT_STATE_OBJECT_FREEZE = CLIENT_STATE_OBJECT.freeze;
 const CLIENT_STATE_DEFINE_PROPERTY = Object.defineProperty;
+function clientStateFreeze(value) {
+  return CLIENT_STATE_REFLECT_APPLY(CLIENT_STATE_OBJECT_FREEZE, CLIENT_STATE_OBJECT, [value]);
+}
 function clientStateSetHas(set, value) {
   return CLIENT_STATE_REFLECT_APPLY(CLIENT_STATE_SET_HAS, set, [value]);
 }
@@ -42,13 +47,13 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 
 const SIDES = clientStateSetFromArray(['ally', 'enemy']);
 const TARGET_KINDS = clientStateSetFromArray(['enemy', 'self', 'ally_alive', 'ally_dead']);
-const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
-const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
+const EFFECT_SOURCE_FIELDS = clientStateFreeze(['key', 'kind', 'label', 'turns', 'value']);
+const NATIVE_ENGINE_SOURCE_FIELDS = clientStateFreeze([
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
   'advanced_resource', 'advanced_resource_max',
   'advanced_resource_name', 'advanced_class_name', 'role'
 ]);
-const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
+const NATIVE_STATUS_SOURCE_FIELDS = clientStateFreeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
@@ -57,14 +62,14 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
 // Only direct same-response roster fields are eligible to seed the Native
 // combat profile. These are current effective channels, not exchange-log
 // snapshots, historical loadouts, UI display values, or reconstructed totals.
-const NATIVE_COMBAT_PROFILE_FIELDS = Object.freeze([
-  Object.freeze({ sourceField: 'attack_core_effective', nativeField: 'attackCore', role: 'actor' }),
-  Object.freeze({ sourceField: 'equipment_attack', nativeField: 'attackEquipment', role: 'actor' }),
-  Object.freeze({ sourceField: 'pet_attack_contribution', nativeField: 'petAttackContribution', role: 'actor' }),
-  Object.freeze({ sourceField: 'defense_core_effective', nativeField: 'defenseCore', role: 'both' }),
-  Object.freeze({ sourceField: 'equipment_defense', nativeField: 'defenseEquipment', role: 'both' }),
-  Object.freeze({ sourceField: 'pet_defense_contribution', nativeField: 'petDefenseContribution', role: 'both' }),
-  Object.freeze({ sourceField: 'pet_defense_raw_total', nativeField: 'petDefenseRaw', role: 'both' })
+const NATIVE_COMBAT_PROFILE_FIELDS = clientStateFreeze([
+  clientStateFreeze({ sourceField: 'attack_core_effective', nativeField: 'attackCore', role: 'actor' }),
+  clientStateFreeze({ sourceField: 'equipment_attack', nativeField: 'attackEquipment', role: 'actor' }),
+  clientStateFreeze({ sourceField: 'pet_attack_contribution', nativeField: 'petAttackContribution', role: 'actor' }),
+  clientStateFreeze({ sourceField: 'defense_core_effective', nativeField: 'defenseCore', role: 'both' }),
+  clientStateFreeze({ sourceField: 'equipment_defense', nativeField: 'defenseEquipment', role: 'both' }),
+  clientStateFreeze({ sourceField: 'pet_defense_contribution', nativeField: 'petDefenseContribution', role: 'both' }),
+  clientStateFreeze({ sourceField: 'pet_defense_raw_total', nativeField: 'petDefenseRaw', role: 'both' })
 ]);
 const NATIVE_TAUNT_SOURCES = clientStateSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
@@ -90,7 +95,7 @@ const R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS = new WeakMap();
 
 function freezeNormalizedSnapshot(value, preserveTokenDescriptorSourceStates = false) {
   if (Array.isArray(value)) {
-    return Object.freeze(value.map(item => freezeNormalizedSnapshot(item)));
+    return clientStateFreeze(value.map(item => freezeNormalizedSnapshot(item)));
   }
   if (value !== null && typeof value === 'object') {
     const snapshot = {};
@@ -123,7 +128,7 @@ function freezeNormalizedSnapshot(value, preserveTokenDescriptorSourceStates = f
           'the normalized current-viewer skill descriptor source-state sidecars could not be preserved');
       }
     }
-    return Object.freeze(snapshot);
+    return clientStateFreeze(snapshot);
   }
   return value;
 }
@@ -163,7 +168,7 @@ function freezeNormalizedR244State(normalizedState) {
       }
       freezeOwnData(descriptor.value, field + '.' + key);
     }
-    Object.freeze(value);
+    clientStateFreeze(value);
   };
   freezeOwnData(normalizedState, 'normalizedState');
   R244_FROZEN_NORMALIZED_STATES.add(normalizedState);
@@ -817,11 +822,11 @@ function resolveGameClientMatchIdentity(payload, {
       });
     }
   }
-  return Object.freeze({
+  return clientStateFreeze({
     matchId,
     matchIdString: String(matchId),
     expectedMatchId: expected,
-    sources: Object.freeze(identities.map(identity => Object.freeze({ ...identity })))
+    sources: clientStateFreeze(identities.map(identity => clientStateFreeze({ ...identity })))
   });
 }
 
@@ -1038,7 +1043,7 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
       const rowUserId = readOwnClientStateField(raw, 'user_id', rowPath + '.user_id');
       const identitySource = rowUserId.present
         ? clientStateObjectFromEntries([['user_id', rowUserId.value]]) : Object.create(null);
-      currentTurnRowIdentity = Object.freeze({
+      currentTurnRowIdentity = clientStateFreeze({
         sourcePath: rowPath + '.user_id',
         sourceState: classifySourceFieldState(identitySource, 'user_id'),
         present: rowUserId.present,
@@ -1108,7 +1113,7 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
       const sourceField = NATIVE_COMBAT_PROFILE_FIELDS[profileIndex].sourceField;
       nativeEngineSourceFieldStates[sourceField] = nativeCombatProfileSourceFields[sourceField].state;
     }
-    Object.freeze(nativeEngineSourceFieldStates);
+    clientStateFreeze(nativeEngineSourceFieldStates);
 
     // Preserve the stable public R244 source-state contract consumed by
     // Revive qualification. Native-only fields have a separate opaque
@@ -1121,7 +1126,7 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
     sourceFieldStates.shield = classifySourceFieldState(nativeSourceValues, 'shield');
     sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
     sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
-    Object.freeze(sourceFieldStates);
+    clientStateFreeze(sourceFieldStates);
 
     const normalizedUnit = {
       key,
@@ -1162,16 +1167,16 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
     }
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
     const nativeStatusFieldSnapshots = NATIVE_STATUS_SOURCE_FIELDS.map(field => [
-      field, Object.freeze({ ...nativeStatusSourceFields[field] })
+      field, clientStateFreeze({ ...nativeStatusSourceFields[field] })
     ]);
     nativeStatusFieldSnapshots[nativeStatusFieldSnapshots.length] = [
-      'frostfireEffects', Object.freeze({ ...frostfireEffectsSource })
+      'frostfireEffects', clientStateFreeze({ ...frostfireEffectsSource })
     ];
-    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, clientStateFreeze(
       clientStateObjectFromEntries(nativeStatusFieldSnapshots)));
-    R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+    R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS.set(normalizedUnit, clientStateFreeze(
       clientStateObjectFromEntries(NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
-        spec.sourceField, Object.freeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
+        spec.sourceField, clientStateFreeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
       ]))));
     const hpMaxRawValue = reads.hp_max.present ? reads.hp_max.value : undefined;
     const hpMaxSourceState = sourceFieldStates.hp_max;
@@ -1186,7 +1191,7 @@ function normalizeClientUnitMap(rawMap, side, currentTurnKey = null) {
       hpMaxScaleSnapshot.value = hpMaxRawValue;
     }
     R244_NORMALIZED_MAX_HP_SCALE_SNAPSHOTS.set(
-      normalizedUnit, Object.freeze(hpMaxScaleSnapshot)
+      normalizedUnit, clientStateFreeze(hpMaxScaleSnapshot)
     );
     units.push(normalizedUnit);
   }
@@ -1451,13 +1456,13 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // These are viewer-level UI precheck inputs, not aliases for the per-unit
   // Native roster ledger. Preserve wire knownness and the exact frontend
   // fallback behavior on every affordance candidate that consumes them.
-  const meResourceSourceFieldStates = Object.freeze({
+  const meResourceSourceFieldStates = clientStateFreeze({
     tokens: classifySourceFieldState(meSource, 'tokens'),
     advanced_resource: classifySourceFieldState(meSource, 'advanced_resource'),
     advanced_resource_max: classifySourceFieldState(meSource, 'advanced_resource_max'),
     advanced_resource_name: classifySourceFieldState(meSource, 'advanced_resource_name')
   });
-  const viewerUiResponseBinding = Object.freeze({
+  const viewerUiResponseBinding = clientStateFreeze({
     sourceEndpoint: 'pvp_battle_state.php',
     responseScope: 'same_normalized_response_object',
     matchId: matchIdentity.matchId,
@@ -1473,24 +1478,24 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     rosterUserIdSourceState: currentTurnRowIdentity?.sourceState || 'not_observed',
     rosterUserIdMatchesPageUserId: currentTurnRowUserIdMatchesPageUserId
   });
-  const uiResourceInputEvidence = Object.freeze({
+  const uiResourceInputEvidence = clientStateFreeze({
     schema: 'veyra.current_viewer_ui_resource_precheck.r244.v1',
     responseBinding: viewerUiResponseBinding,
-    tokenBalance: Object.freeze({
+    tokenBalance: clientStateFreeze({
       sourcePath: 'me.tokens',
       sourceState: meResourceSourceFieldStates.tokens,
       value: uiTokens,
       fallbackApplied: !meSource.tokens,
       temporalScope: 'same_response_viewer_ui_precheck'
     }),
-    advancedResource: Object.freeze({
+    advancedResource: clientStateFreeze({
       sourcePath: 'me.advanced_resource',
       sourceState: meResourceSourceFieldStates.advanced_resource,
       value: uiAdvancedResource,
       fallbackApplied: !meSource.advanced_resource,
       temporalScope: 'same_response_viewer_ui_precheck'
     }),
-    advancedResourceMax: Object.freeze({
+    advancedResourceMax: clientStateFreeze({
       sourcePath: 'me.advanced_resource_max',
       sourceState: meResourceSourceFieldStates.advanced_resource_max,
       value: uiAdvancedResourceMax,
@@ -1544,7 +1549,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
           : 'rule-derived-full-roster-target; visible-card-affordance-is-diagnostic-only',
         clientButtonEnabledAfterTargetSelection: actionBaseReasons.length === 0,
         clientDisableReasons: actionBaseReasons.slice(),
-        clientInputEvidence: Object.freeze(clientInputEvidence),
+        clientInputEvidence: clientStateFreeze(clientInputEvidence),
         evidenceScope: 'frontend optimistic checks only; not server legality'
       });
     }
@@ -1685,7 +1690,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       .filter(unit => unit.key === normalizedState.turn.key);
     if (currentTurnRows.length === 1) {
       const currentTurnUnit = currentTurnRows[0];
-      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, Object.freeze({
+      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, clientStateFreeze({
         source: 'r244_same_response_turn_binding',
         currentViewerTurnVerified: true,
         matchId: normalizedState.match.matchId,
@@ -1720,7 +1725,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
         actors: effectActors
       }));
     if (includeSkillInventory === true && meSnapshot.reads.skills?.present === true) {
-      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, Object.freeze({
+      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, clientStateFreeze({
         schemaVersion: '1.0.0',
         source: 'r244_normalized_me_skills',
         sourceEndpoint: 'pvp_battle_state.php',
@@ -2185,9 +2190,9 @@ function buildGameClientNativeEngineInput({
               && typeof snapshot.value === 'number' && snapshot.value >= 0) {
             channel.value = snapshot.value;
           }
-          profileChannelSnapshots[profileChannelSnapshots.length] = Object.freeze(channel);
+          profileChannelSnapshots[profileChannelSnapshots.length] = clientStateFreeze(channel);
         }
-        Object.freeze(profileChannelSnapshots);
+        clientStateFreeze(profileChannelSnapshots);
         const effectStateFieldSnapshots = [];
         for (let statusIndex = 0; statusIndex < NATIVE_STATUS_SOURCE_FIELDS.length; statusIndex += 1) {
           const sourceField = NATIVE_STATUS_SOURCE_FIELDS[statusIndex];
@@ -2205,10 +2210,10 @@ function buildGameClientNativeEngineInput({
               && (snapshot.value === null || ['undefined', 'boolean', 'number', 'string'].includes(typeof snapshot.value))) {
             fieldSnapshot.value = snapshot.value;
           }
-          effectStateFieldSnapshots.push(Object.freeze(fieldSnapshot));
+          effectStateFieldSnapshots.push(clientStateFreeze(fieldSnapshot));
         }
-        Object.freeze(effectStateFieldSnapshots);
-        const ownerPrivateEffectStateSnapshot = Object.freeze({
+        clientStateFreeze(effectStateFieldSnapshots);
+        const ownerPrivateEffectStateSnapshot = clientStateFreeze({
           schema: 'veyra.current_viewer_effect_state.r244.v1',
           source: 'pvp_battle_state.php',
           temporalScope: 'current_same_response_roster_snapshot',
@@ -2227,7 +2232,7 @@ function buildGameClientNativeEngineInput({
             && currentViewerBinding.matchId === nativeUnit.currentCombatProfile.matchId
             && currentViewerBinding.turnNo === nativeUnit.currentCombatProfile.turnNo
             && currentViewerBinding.lastLogId === nativeUnit.currentCombatProfile.lastLogId) {
-          R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(nativeUnit, Object.freeze({
+          R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(nativeUnit, clientStateFreeze({
             sourceResponseIdentity,
             profile: nativeUnit.currentCombatProfile,
             profileChannelSnapshots,
