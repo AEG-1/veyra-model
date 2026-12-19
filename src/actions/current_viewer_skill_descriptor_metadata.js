@@ -4,6 +4,7 @@
   const CURRENT_VIEWER_SKILL_READINESS_CAPABILITY = new WeakMap();
   const R420_WEAK_MAP_GET = WeakMap.prototype.get;
   const R420_WEAK_MAP_SET = WeakMap.prototype.set;
+  const R420_READINESS_NUMERIC_MAX = 100000;
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
@@ -905,12 +906,14 @@
       return { category: value ? 'true' : 'false', value: 0 };
     }
     if (sourceState === 'number_zero' || sourceState === 'number_positive') {
-      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value) && value >= 0
+      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
+          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
         ? { category: 'known', value }
         : { category: 'malformed', value: 0 };
     }
     if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
-      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value) && value >= 0
+      return typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
+          && value >= 0 && value <= R420_READINESS_NUMERIC_MAX
         ? { category: 'numeric_string', value }
         : { category: 'malformed', value: 0 };
     }
