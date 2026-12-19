@@ -13,8 +13,15 @@ const preCallbackNormalizedStates = new WeakMap();
 // snapshot after cloneDecisionContext removes the mutable raw payload from
 // later provider callbacks.
 const preCallbackNormalizedStateSet = new WeakSet();
+const SOURCE_RESPONSE_OBJECT = Object;
+const SOURCE_RESPONSE_OBJECT_FREEZE = SOURCE_RESPONSE_OBJECT.freeze;
 const SOURCE_RESPONSE_REFLECT_APPLY = Reflect.apply;
 const SOURCE_RESPONSE_WEAK_SET_ADD = WeakSet.prototype.add;
+function sourceResponseFreeze(value) {
+  return SOURCE_RESPONSE_REFLECT_APPLY(
+    SOURCE_RESPONSE_OBJECT_FREEZE, SOURCE_RESPONSE_OBJECT, [value]
+  );
+}
 const SOURCE_RESPONSE_WEAK_SET_HAS = WeakSet.prototype.has;
 
 function requireObject(value, label) {
@@ -28,7 +35,7 @@ function identityFor(payload) {
   requireObject(payload, 'source response');
   let identity = responseIdentities.get(payload);
   if (!identity) {
-    identity = Object.freeze({});
+    identity = sourceResponseFreeze({});
     responseIdentities.set(payload, identity);
   }
   return identity;
@@ -86,7 +93,7 @@ function isRegisteredPreCallbackNormalizedR244State(normalizedState, sourcePaylo
   return preCallbackNormalizedStates.get(sourcePayload) === normalizedState;
 }
 
-module.exports = Object.freeze({
+module.exports = sourceResponseFreeze({
   bindNormalizedR244State,
   getNormalizedR244SourceResponseIdentity,
   areSameSourceResponse,
