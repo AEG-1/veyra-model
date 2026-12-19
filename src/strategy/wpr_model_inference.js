@@ -96,7 +96,8 @@ const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   mathMin: Math.min,
   errorConstructor: Error,
   symbolConstructor: Symbol,
-  symbolIterator: Symbol.iterator
+  symbolIterator: Symbol.iterator,
+  symbolSpecies: Symbol.species
 });
 
 const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
