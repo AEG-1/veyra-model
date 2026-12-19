@@ -1518,21 +1518,25 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
   }
   return frozenPlan;
 }
-function getR557V4SelectionTrainingAuthorization(plan, runtime = loadModules()) {
-  const authorization = plan && R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan);
-  if (!authorization) {
-    fail('selection plan has no verified protected-main training authorization',
-      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
-  }
-  // Object.freeze(plan) is shallow. Reproduce the canonical digest whenever
-  // this capability is consumed so nested seed/cell/candidate data cannot be
-  // changed after protected-main authorization while retaining WeakMap identity.
+function verifyR557V4SelectionPlanIntegrity(plan, runtime = loadModules()) {
   const core = Object.assign({}, plan);
   delete core.planSha256;
   if (runtime.Learning.digest(core) !== requireSha(plan.planSha256, 'planSha256')) {
     fail('source-authorized model-selection plan changed after it was frozen',
       'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
   }
+  return true;
+}
+
+function getR557V4SelectionTrainingAuthorization(plan, runtime = loadModules()) {
+  const authorization = plan && R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan);
+  if (!authorization) {
+    fail('selection plan has no verified protected-main training authorization',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
+  // Object.freeze(plan) is shallow; verify nested plan values before the
+  // private capability can disclose the model-selection seed inventory.
+  verifyR557V4SelectionPlanIntegrity(plan, runtime);
   return authorization;
 }
 function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
@@ -2261,7 +2265,7 @@ module.exports = Object.freeze({
   validateModelPolicyKey,
   buildCandidateShortlist,
   buildSelectionPlan,
-  getR557V4SelectionTrainingAuthorization,
+  getR557V4SelectionTrainingAuthorization, verifyR557V4SelectionPlanIntegrity,
   validateSelectionPlan,
   validateCurrentMainSourceAgainstTrainingLock,
   reserveSelectionAttempt,
