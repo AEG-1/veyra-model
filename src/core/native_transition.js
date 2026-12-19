@@ -2991,12 +2991,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             }
           }
           if (matches.length !== 0 && matches.length !== group.count) {
-            const error = new Error(
-              'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row'
+            throw nativeErrorWithOwnData(
+              'STRATEGY_NATIVE_TIMED_EFFECT_IDENTITY_UNRESOLVED',
+              'Native non-attack resolver left an ambiguous copied/replaced source-owned timed-effect row',
+              { unitId }
             );
-            error.code = 'STRATEGY_NATIVE_TIMED_EFFECT_IDENTITY_UNRESOLVED';
-            error.unitId = unitId;
-            throw error;
           }
           for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
             nativeSnapshotWeakSetAdd(eligibleEffectRows, matches[matchIndex]);
