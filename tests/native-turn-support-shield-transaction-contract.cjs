@@ -883,9 +883,11 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   actor.radiantGuardShieldLayer = proxyLayer;
 
   assert.throws(() => prepare(actor), error => {
-    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
-    assert.equal(error.field, 'actor');
-    assert.equal(error.reason, 'proxy_target_rejected');
+    // The complete descriptor-backed shield snapshot now rejects this
+    // root-reference drift before the later support-expiry clone boundary.
+    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+    assert.equal(error.field, 'radiantGuardShieldLayer');
+    assert.equal(error.causeCode, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
     return true;
   });
 
