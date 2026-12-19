@@ -137,18 +137,19 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
     ? analysis.readinessHypotheses : [];
 
   const seenCandidateHandles = new SAFE_SET();
-  const candidateIndexByHandle = SAFE_OBJECT_CREATE(null);
+  const seenCandidateIndexes = new SAFE_SET();
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
     const handle = candidate && candidate.candidateHandle;
-    if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)) {
+    const candidateIndex = candidate && candidate.inputOrder;
+    if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)
+        || !SAFE_NUMBER_IS_SAFE_INTEGER(candidateIndex) || candidateIndex < 0
+        || setHas(seenCandidateIndexes, candidateIndex)) {
       fail('R422_READINESS_RANKING_CANDIDATE_IDENTITY_INVALID',
-        'baseline mechanics ranking contains an invalid or duplicate candidate handle');
+        'baseline mechanics ranking must retain unique candidate handles and source input ordinals');
     }
     setAdd(seenCandidateHandles, handle);
-    SAFE_DEFINE_PROPERTY(candidateIndexByHandle, handle, {
-      value: index, enumerable: true, configurable: false, writable: false
-    });
+    setAdd(seenCandidateIndexes, candidateIndex);
   }
 
   const readinessRankings = [];
@@ -194,7 +195,7 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
       const rankValue = index === 0 || score !== previousScore ? index + 1 : previousRank;
       candidateRankings[candidateRankings.length] = {
         candidateHandle: candidate.candidateHandle,
-        candidateIndex: candidateIndexByHandle[candidate.candidateHandle],
+        candidateIndex: candidate.inputOrder,
         rank: rankValue,
         worstCaseScore: score
       };
