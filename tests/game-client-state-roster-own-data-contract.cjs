@@ -619,6 +619,20 @@ for (const userIdState of ['absent', 'null', 'undefined']) {
   assert.equal(normalized.decision.canSubmitServerRequest, true);
 }
 
+// A turn key that resolves to multiple viewer-side roster rows is
+// ambiguous even when the first row's owner ID matches. Do not let the public
+// decision path pick a first match while the private capability path refuses it.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['2'] = {
+    ...payload.teams.ally.players_by_num['1']
+  };
+  assert.throws(() => normalize(payload), error =>
+    error?.code === 'GAME_CLIENT_TURN_KEY_AMBIGUOUS_IN_TEAM_ROSTER'
+      && error.turnKey === 'ally:1'
+      && error.matchingRows === 2);
+}
+
 // Descriptor-only read of the selected row owner: an accessor is rejected
 // without executing caller code while the current-viewer identity is checked.
 {
