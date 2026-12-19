@@ -871,8 +871,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'neither preflight nor post-drain resolution may use target.alive [[Get]]');
 }
 
-// A target descriptor callback immediately after the Meteor queue drain
-// removes the prepared own alive field. The post-drain read must preserve the
+// A target descriptor callback removes the prepared own alive field only
+// when the exact queue has been drained. Pre-drain descriptor sweeps may read
+// the target any number of times; the first post-drain read must preserve the
 // unresolved receipt instead of downgrading that previously-live target to dead.
 {
   const actor = makeActor('r570-meteor-post-drain-alive-owner', 'Warrior');
@@ -897,23 +898,21 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   let deletionObservedAfterDrain = false;
   const target = new Proxy(rawTarget, {
     getOwnPropertyDescriptor(inner, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(inner, key);
       if (key === 'alive') {
         aliveDescriptorReads += 1;
-        // One initial capture + three Native confirmation passes, three
-        // support-transaction confirmation passes, then three Effects pre-drain
-        // reads. The next descriptor callback is the first post-drain check.
-        if (aliveDescriptorReads === 11) {
-          deletionObservedAfterDrain = actor.meteorQueue.length === 0;
+        if (!deleteSucceeded && actor.meteorQueue.length === 0 && descriptor) {
+          deletionObservedAfterDrain = true;
           deleteSucceeded = Reflect.deleteProperty(inner, 'alive');
         }
       }
-      return Reflect.getOwnPropertyDescriptor(inner, key);
+      return descriptor;
     }
   });
 
   const result = prepare(actor, [actor, target]);
-  assert.equal(aliveDescriptorReads, 11,
-    'the target callback must fire on the first Effects post-drain liveness read');
+  assert.ok(aliveDescriptorReads > 0,
+    'Native and Effects must inspect the target through own descriptors');
   assert.equal(deletionObservedAfterDrain, true,
     'the own alive descriptor is removed only after the queue has drained');
   assert.equal(deleteSucceeded, true,
