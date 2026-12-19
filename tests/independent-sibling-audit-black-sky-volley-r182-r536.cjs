@@ -255,6 +255,576 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   'the detached unrelated row retains its original 4-damage target instead of following the mutated 999-damage alias');
 }
 
+// Black Sky's delayed owner-start tick is one transaction across every target
+// and the caster queue. If a later target's shield source fails after publishing
+// its attempted layer decrement, earlier target HP and every queue clock roll
+// back to their exact pre-tick descriptors.
+{
+ const owner=fighter({id:'black-sky-tick-atomic-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-tick-atomic-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-tick-atomic-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(secondTarget,{connectedHit:true});
+ const rawLayer=secondTarget.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
+ let injected=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    // Apply the caller-visible backing mutation, then reject. The production
+    // shield consumer stages and commits nested shield descriptors with
+    // Object.defineProperty; exercise that exact write boundary so the
+    // transaction must restore a genuinely partial commit.
+    Reflect.defineProperty(inner,key,descriptor);
+    throw new Error('injected Black Sky second-target shield write failure');
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{
+  ...layerParent,value:proxyLayer
+ });
+ const queueBefore=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(firstTarget,'hp');
+ const firstAlive=Object.getOwnPropertyDescriptor(firstTarget,'alive');
+ const secondHp=Object.getOwnPropertyDescriptor(secondTarget,'hp');
+ const secondShield=Object.getOwnPropertyDescriptor(secondTarget,'shield');
+ const secondLayerRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const firstRow=queueBefore[0],secondRow=queueBefore[1];
+ const beforeTurns=[
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ];
+ const tickCombatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,tickCombatants);
+ assert.ok(prepared,'the complete two-target damage plan must preflight before writes');
+ let tickFailure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,tickCombatants,prepared);
+ } catch(error) {
+  tickFailure=error;
+ }
+ assert.ok(tickFailure,'the later target shield Proxy must reject the tick');
+ assert.equal(injected,true,
+  'the later target must fail during its actual shield commit, not preflight; failure='
+    + JSON.stringify({
+      code:tickFailure.code||null,
+      reason:tickFailure.reason||null,
+      field:tickFailure.field||null,
+      message:tickFailure.message||String(tickFailure)
+    }));
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstHp,
+  'the earlier target HP damage rolls back when the later target rejects');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstAlive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),secondHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),secondLayerRemaining,
+  'the later target shield layer returns to its exact pre-tick balance');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore,
+  'the queue parent is not replaced when any target tick fails');
+ assert.strictEqual(owner.blackSkyRainQueue[0],firstRow);
+ assert.strictEqual(owner.blackSkyRainQueue[1],secondRow);
+ assert.deepEqual([
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ],beforeTurns,'neither caster-owned clock decrements on a failed multi-target tick');
+}
+
+// A first target's callback-capable Shield commit cannot publish drift
+// into a later target's preflight state and then let that later target tick.
+// Preserve the caller-published HP descriptor on the affected sibling while
+// rolling back the first target's partial Shield/HP transaction and the queue.
+{
+ const owner=fighter({id:'black-sky-sibling-forward-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-sibling-forward-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-sibling-forward-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(firstTarget,{connectedHit:true});
+ const rawLayer=firstTarget.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(firstTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(firstTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(firstTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(rawLayer,'remaining')
+ };
+ const secondBefore={
+  hp:Object.getOwnPropertyDescriptor(secondTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(secondTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(secondTarget,'shield')
+ };
+ const queueBefore=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const firstRow=queueBefore[0],secondRow=queueBefore[1];
+ const beforeTurns=[
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ];
+ let injected=false;
+ let publishedHp=null;
+ let publishedShield=null;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedHp={
+     ...secondBefore.hp,
+     value:secondBefore.hp.value-7
+    };
+    publishedShield={
+     ...secondBefore.shield,
+     value:secondBefore.shield.value+9
+    };
+    Reflect.defineProperty(secondTarget,'hp',publishedHp);
+    Reflect.defineProperty(secondTarget,'shield',publishedShield);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(firstTarget,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared,'the sibling target read-set is part of the complete Native preflight');
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'the first target Shield callback must reject sibling state drift');
+ assert.equal(injected,true,'the callback must run inside the first target Shield commit');
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'hp');
+ assert.deepEqual(
+  failure.blackSkyRainTargetReadSetConflicts.map(conflict=>conflict.field),
+  ['hp','shield'],
+  'the abort receipt must capture every descriptor changed on the affected sibling'
+ );
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstBefore.hp,
+  'the first target HP write is rolled back after the sibling drift');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'shield'),firstBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstBefore.remaining,
+  'the first target Shield-layer decrement is rolled back');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),publishedHp,
+  'the caller-published later-target HP descriptor is preserved exactly');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),publishedShield,
+  'a second caller-published descriptor on the same target is also preserved');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive,
+  'the later target receives no tick-generated life-state write after read-set drift');
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore,
+  'the owner queue is not published after sibling read-set drift');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.strictEqual(owner.blackSkyRainQueue[0],firstRow);
+ assert.strictEqual(owner.blackSkyRainQueue[1],secondRow);
+ assert.deepEqual([
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ],beforeTurns,'neither owner-start queue clock advances after the failed sibling transaction');
+}
+
+// The reverse direction is equally unsafe: after target 1 commits its tick,
+// target 2's Shield callback must not overwrite the already committed target
+// state. Roll back target 1's Veyra tick, but preserve the caller's independent
+// HP publication; target 2 and both queue rows remain at their pre-tick state.
+{
+ const owner=fighter({id:'black-sky-sibling-reverse-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-sibling-reverse-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-sibling-reverse-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(secondTarget,{connectedHit:true});
+ const rawLayer=secondTarget.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(firstTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(firstTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(firstTarget,'shield')
+ };
+ const secondBefore={
+  hp:Object.getOwnPropertyDescriptor(secondTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(secondTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(secondTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(rawLayer,'remaining')
+ };
+ const queueBefore=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const firstRow=queueBefore[0],secondRow=queueBefore[1];
+ const beforeTurns=[
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ];
+ let injected=false;
+ let publishedHp=null;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedHp={
+     ...firstBefore.hp,
+     value:firstBefore.hp.value-7
+    };
+    Reflect.defineProperty(firstTarget,'hp',publishedHp);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared,'both target snapshots must be bound before the first tick');
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'the second target Shield callback must reject a prior-target mutation');
+ assert.equal(injected,true,'the callback must run during the second target Shield commit');
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'hp');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),publishedHp,
+  'the first target rollback preserves the exact caller-published HP descriptor');
+ assert.notEqual(publishedHp.value,firstBefore.hp.value-20,
+  'the preserved caller value is independent of the first target tick damage');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'shield'),firstBefore.shield,
+  'the first target Shield/HP transaction is rolled back except for the caller-owned HP publication');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),secondBefore.hp,
+  'the later target HP is unchanged because its own damage did not commit');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),secondBefore.remaining,
+  'the second target Shield-layer decrement is rolled back');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.strictEqual(owner.blackSkyRainQueue[0],firstRow);
+ assert.strictEqual(owner.blackSkyRainQueue[1],secondRow);
+ assert.deepEqual([
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ],beforeTurns,'the queue rows and both clocks remain unchanged on reverse sibling drift');
+}
+
+// The current target is not exempt from the callback read-set. A Shield
+// layer Proxy can publish an unrelated owner-start root field on that same
+// target after the shield write. Only the exact staged Shield descriptors are
+// allowed to differ before HP/alive commit; the unrelated publication aborts.
+{
+ const owner=fighter({id:'black-sky-same-target-drift-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-same-target-drift-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(target,{connectedHit:true});
+ Object.defineProperty(target,'burnActionPending',{
+  value:false,writable:true,enumerable:true,configurable:true
+ });
+ const burnBefore=Object.getOwnPropertyDescriptor(target,'burnActionPending');
+ const hpBefore=Object.getOwnPropertyDescriptor(target,'hp');
+ const aliveBefore=Object.getOwnPropertyDescriptor(target,'alive');
+ const shieldBefore=Object.getOwnPropertyDescriptor(target,'shield');
+ const rawLayer=target.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(target,'radiantGuardShieldLayer');
+ const remainingBefore=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const queueBefore=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const row=queueBefore[0];
+ const turnsBefore=Object.getOwnPropertyDescriptor(row,'turnsRemaining');
+ let injected=false;
+ let publishedBurn=null;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedBurn={...burnBefore,value:true};
+    Reflect.defineProperty(target,'burnActionPending',publishedBurn);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(target,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,target];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'same-target non-Shield read-set drift must reject the tick');
+ assert.equal(injected,true,'the unrelated field is published from the current target Shield callback');
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'burnActionPending');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'burnActionPending'),publishedBurn,
+  'the caller-published burn latch remains visible after rollback');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'hp'),hpBefore,
+  'the owner-start HP mutation does not begin after unrelated same-target drift');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'alive'),aliveBefore);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldBefore,
+  'the committed Shield aggregate is rolled back');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),remainingBefore,
+  'the Shield-layer decrement is rolled back');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(target,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.strictEqual(owner.blackSkyRainQueue[0],row);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(row,'turnsRemaining'),turnsBefore);
+}
+
+// A nested Shield-layer descriptor is also a caller-owned conflict.
+// The rollback path must restore VEYRA's earlier shield aggregate write while
+// retaining the exact nested layer descriptor published by the later callback.
+{
+ const owner=fighter({id:'black-sky-sibling-layer-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-sibling-layer-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-sibling-layer-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(firstTarget,{connectedHit:true});
+ api.effects.applyRadiantGuardShield(secondTarget,{connectedHit:true});
+ const firstLayer=firstTarget.radiantGuardShieldLayer;
+ const secondRawLayer=secondTarget.radiantGuardShieldLayer;
+ const firstParent=Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer');
+ const secondParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(firstTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(firstTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(firstTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(firstLayer,'remaining')
+ };
+ const secondBefore={
+  hp:Object.getOwnPropertyDescriptor(secondTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(secondTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(secondTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(secondRawLayer,'remaining')
+ };
+ const queueBefore=owner.blackSkyRainQueue;
+ const firstRow=queueBefore[0],secondRow=queueBefore[1];
+ const beforeTurns=[
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ];
+ let injected=false;
+ let publishedRemaining=null;
+ const proxyLayer=new Proxy(secondRawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    publishedRemaining={
+     ...firstBefore.remaining,
+     value:firstBefore.remaining.value-7
+    };
+    Reflect.defineProperty(firstLayer,'remaining',publishedRemaining);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{...secondParent,value:proxyLayer});
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,firstParent.value);
+ const combatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'a nested sibling Shield-layer write must abort the full tick');
+ assert.equal(injected,true);
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ assert.equal(failure.field,'radiantGuardShieldLayer.remaining');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),firstBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'shield'),firstBefore.shield,
+  'the earlier target shield aggregate returns to its pre-tick value');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstLayer,'remaining'),publishedRemaining,
+  'the caller-published nested descriptor survives exact rollback verification');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,firstParent.value);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),secondBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondRawLayer,'remaining'),secondBefore.remaining);
+ assert.strictEqual(Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.strictEqual(owner.blackSkyRainQueue[0],firstRow);
+ assert.strictEqual(owner.blackSkyRainQueue[1],secondRow);
+ assert.deepEqual([
+  Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
+  Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
+ ],beforeTurns);
+}
+
+// A single Shield callback may publish several caller-owned descriptors
+// on an already-committed sibling. Rollback must preserve the entire conflict
+// set, not just whichever descriptor is reported first.
+{
+ const owner=fighter({id:'black-sky-multi-conflict-owner',side:'ally',className:'Archer'});
+ const firstTarget=fighter({id:'black-sky-multi-conflict-first',side:'enemy',className:'Paladin'});
+ const secondTarget=fighter({id:'black-sky-multi-conflict-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,firstTarget,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,secondTarget,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(firstTarget,{connectedHit:true});
+ api.effects.applyRadiantGuardShield(secondTarget,{connectedHit:true});
+ const firstLayer=firstTarget.radiantGuardShieldLayer;
+ const secondRawLayer=secondTarget.radiantGuardShieldLayer;
+ const firstParent=Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer');
+ const secondParent=Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer');
+ const firstBefore={
+  alive:Object.getOwnPropertyDescriptor(firstTarget,'alive'),
+  remaining:Object.getOwnPropertyDescriptor(firstLayer,'remaining')
+ };
+ const secondBefore={
+  hp:Object.getOwnPropertyDescriptor(secondTarget,'hp'),
+  alive:Object.getOwnPropertyDescriptor(secondTarget,'alive'),
+  shield:Object.getOwnPropertyDescriptor(secondTarget,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(secondRawLayer,'remaining')
+ };
+ const queueBefore=owner.blackSkyRainQueue;
+ const rows=[queueBefore[0],queueBefore[1]];
+ const turnsBefore=rows.map(row=>Object.getOwnPropertyDescriptor(row,'turnsRemaining'));
+ let injected=false;
+ let publishedHp=null;
+ let publishedShield=null;
+ const proxyLayer=new Proxy(secondRawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!injected){
+    injected=true;
+    const currentHp=Object.getOwnPropertyDescriptor(firstTarget,'hp');
+    const currentShield=Object.getOwnPropertyDescriptor(firstTarget,'shield');
+    publishedHp={...currentHp,value:currentHp.value+7};
+    publishedShield={...currentShield,value:currentShield.value+11};
+    Reflect.defineProperty(firstTarget,'hp',publishedHp);
+    Reflect.defineProperty(firstTarget,'shield',publishedShield);
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(secondTarget,'radiantGuardShieldLayer',{...secondParent,value:proxyLayer});
+ const combatants=[owner,firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ let failure=null;
+ try {
+  api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ } catch(error) {
+  failure=error;
+ }
+ assert.ok(failure,'a two-field sibling publication must abort the full Rain transaction');
+ assert.equal(injected,true);
+ assert.equal(failure.code,'STRATEGY_DOT_OWNER_START_STATE_INVALID');
+ assert.equal(failure.reason,'read_set_changed_after_preflight');
+ const conflictFields=(failure.blackSkyRainTargetReadSetConflicts||[])
+  .filter(row=>row.targetPlanIndex===0)
+  .map(row=>row.field).sort();
+ assert.deepEqual(conflictFields,['hp','shield'],
+  'the failure receipt retains every caller-published descriptor on the affected sibling');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'hp'),publishedHp,
+  'rollback preserves the caller-published HP descriptor');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'shield'),publishedShield,
+  'rollback also preserves the caller-published Shield descriptor');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstTarget,'alive'),firstBefore.alive,
+  'the unrelated Veyra-owned life-state remains at its pre-tick value');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(firstLayer,'remaining'),firstBefore.remaining,
+  'the earlier Veyra-owned nested Shield decrement is rolled back');
+ assert.strictEqual(Object.getOwnPropertyDescriptor(firstTarget,'radiantGuardShieldLayer').value,firstParent.value);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'hp'),secondBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'alive'),secondBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondTarget,'shield'),secondBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(secondRawLayer,'remaining'),secondBefore.remaining);
+ assert.strictEqual(Object.getOwnPropertyDescriptor(secondTarget,'radiantGuardShieldLayer').value,proxyLayer);
+ assert.strictEqual(owner.blackSkyRainQueue,queueBefore);
+ assert.strictEqual(owner.blackSkyRainQueue[0],rows[0]);
+ assert.strictEqual(owner.blackSkyRainQueue[1],rows[1]);
+ assert.deepEqual(rows.map(row=>Object.getOwnPropertyDescriptor(row,'turnsRemaining')),turnsBefore);
+}
+
+// Queue-row accessors are rejected from own descriptors before any target
+// damage. Neither direct helper callers nor Native owner-start preflight may
+// invoke a caller-controlled damage/turn getter.
+{
+ const owner=fighter({id:'black-sky-accessor-queue-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-accessor-queue-target',side:'enemy',className:'Paladin'});
+ let getterCalls=0;
+ // Start with an Engine-branded owner, queue and row. Then corrupt only one
+ // own-data field so inspection reaches the accessor check instead of the
+ // earlier untrusted-queue capability boundary.
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
+ const row=owner.blackSkyRainQueue[0];
+ Object.defineProperty(row,'damage',{
+  enumerable:true,configurable:true,
+  get(){getterCalls+=1;return 10;}
+ });
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const targetHp=Object.getOwnPropertyDescriptor(target,'hp');
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,[target]),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.field==='blackSkyRainQueue[0].damage');
+ assert.equal(getterCalls,0,'direct tick validation must not invoke queue-row accessors');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'hp'),targetHp);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
+  .prepareActorTurn([owner,target],owner.id),error=>
+   error?.code==='NATIVE_TURN_BLACK_SKY_INPUT_INVALID'
+    && error.field==='blackSkyRainQueue[0].damage');
+ assert.equal(getterCalls,0,'Native owner-start queue snapshot must not invoke queue-row accessors');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'hp'),targetHp);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+}
+
+// Engine preview cloning must carry the exact existing owner/queue/row
+// capabilities forward. It must not drop a valid delayed-rain transaction or
+// manufacture ownership for a caller-replaced queue.
+{
+ const owner=fighter({id:'black-sky-cloned-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-cloned-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,8,{turns:2,applyImmediately:false});
+ const cloned=api.effects.cloneCombatantsPreservingExistingOwnership([owner,target]);
+ assert.ok(Array.isArray(cloned));
+ const snapshot=api.effects.inspectBlackSkyRainQueue(cloned[0]);
+ assert.equal(snapshot.rows.length,1);
+ const plan=api.effects.preflightBlackSkyRainTick(cloned[0],cloned);
+ const events=api.effects.tickBlackSkyRainWhenDue(cloned[0],cloned,plan);
+ assert.equal(events.length,1);
+ assert.equal(events[0].input,8);
+ assert.equal(cloned[0].blackSkyRainQueue[0].turnsRemaining,1);
+}
+
+// The exported queue inspector is a capability snapshot. Freeze nested
+// descriptor objects as well as its outer records so a caller cannot rewrite
+// the expected read-set and then present the weakened snapshot to preflight.
+{
+ const owner=fighter({id:'black-sky-frozen-snapshot-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-frozen-snapshot-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,8,{turns:2,applyImmediately:false});
+ const snapshot=api.effects.inspectBlackSkyRainQueue(owner);
+ const row=snapshot.rows[0];
+ assert.throws(()=>{snapshot.ownerDescriptor.value=[];},TypeError);
+ assert.throws(()=>{snapshot.lengthDescriptor.value=0;},TypeError);
+ assert.throws(()=>{row.slotDescriptor.value={};},TypeError);
+ assert.throws(()=>{row.descriptors.damage.value=999;},TypeError);
+ assert.throws(()=>{row.values.damage=999;},TypeError);
+ const combatants=[owner,target];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants,snapshot);
+ const events=api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared);
+ assert.equal(events.length,1);
+ assert.equal(events[0].input,8,
+  'the one-use plan must retain the original immutable row snapshot value');
+ assert.equal(owner.blackSkyRainQueue[0].turnsRemaining,1);
+}
+
 // A queue destination that cannot be committed is rejected before damage.
 {
  const owner=fighter({id:'black-sky-nonwritable-queue-owner',side:'ally',className:'Archer'});
@@ -465,7 +1035,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
      ...queueDescriptor,writable:false,configurable:false
     });
    }
-   return Reflect.getOwnPropertyDescriptor(inner,key);
+   return Object.getOwnPropertyDescriptor(inner,key);
   }
  });
  target.shield=10;
@@ -609,25 +1179,29 @@ lifecycle.finalizeActorTurn(rig,firstCast.owner.id);
 
 // Native owner-start preflight rejects queue/DOT overlaps and does not silently
 // expire rain for defeated or missing target identities.
-function makeQueuedOwner(targetId){
+function makeQueuedOwner(target){
  const owner=fighter({id:'queued-owner',side:'ally',className:'Archer'});
- owner.blackSkyRainQueue=[{targetId,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
  return owner;
 }
-const overlapOwner=makeQueuedOwner('live-enemy');
-overlapOwner.poisonTurns=1;
 const overlapTarget=fighter({id:'live-enemy',side:'enemy',className:'Paladin'});
+const overlapOwner=makeQueuedOwner(overlapTarget);
+overlapOwner.poisonTurns=1;
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([overlapOwner,overlapTarget],overlapOwner.id),
  error=>error.code==='NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED');
-const deadOwner=makeQueuedOwner('dead-enemy');
 const deadTarget=fighter({id:'dead-enemy',side:'enemy',className:'Paladin',hp:0});
 deadTarget.alive=false;
+const deadOwner=makeQueuedOwner(deadTarget);
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([deadOwner,deadTarget],deadOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_UNRESOLVED');
-const missingOwner=makeQueuedOwner('missing-enemy');
+const missingTarget=fighter({id:'missing-enemy',side:'enemy',className:'Paladin'});
+const missingOwner=makeQueuedOwner(missingTarget);
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([missingOwner],missingOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_INVALID');
-const conflictingOwner=makeQueuedOwner('conflicting-enemy');
+const initialConflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
+const conflictingOwner=makeQueuedOwner(initialConflictingTarget);
+// Reuse the queue's target ID with a different roster object carrying a
+// contradictory Poison alias; the Native preflight must reject that conflict.
 const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
 conflictingTarget.poisonTurns=1;
 conflictingTarget.poisoned=false;
@@ -641,7 +1215,7 @@ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareA
 function assertBlackSkyTargetShieldAccessor({ nested }) {
  const owner=fighter({id:'black-sky-accessor-owner',side:'ally',className:'Archer',resource:0});
  const target=fighter({id:'black-sky-accessor-target',side:'enemy',className:'Paladin',resource:25});
- owner.blackSkyRainQueue=[{targetId:target.id,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
  api.effects.applyRadiantGuardShield(target,{connectedHit:true});
  const originalHp=target.hp, originalQueue=structuredClone(owner.blackSkyRainQueue);
  const layer=target.radiantGuardShieldLayer;
@@ -668,5 +1242,267 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
 }
 assertBlackSkyTargetShieldAccessor({nested:false});
 assertBlackSkyTargetShieldAccessor({nested:true});
+
+// A target shield Proxy can republish owner identity after the complete
+// rain/target preflight. The shared tick guard must detect that exact owner
+// descriptor drift before damage or queue advancement, then roll back the
+// shield transaction while preserving the callback's caller-owned identity.
+{
+ const owner=fighter({id:'black-sky-identity-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-identity-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-identity-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const ownerIdBefore=Object.getOwnPropertyDescriptor(owner,'id');
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(first,'hp'),
+  alive:Object.getOwnPropertyDescriptor(first,'alive'),
+  shield:Object.getOwnPropertyDescriptor(first,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(rawLayer,'remaining')
+ };
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(owner,'id',{
+     ...ownerIdBefore,value:'black-sky-identity-owner-republished'
+    });
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,first,second];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_identity_changed'
+    && error.field==='id');
+ assert.equal(changed,true,'the owner-ID mutation must run from a real shield-layer commit callback');
+ assert.equal(owner.id,'black-sky-identity-owner-republished',
+  'the tick rollback preserves the caller-published owner identity');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstBefore.remaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'later roster targets are not damaged after owner identity drift');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'the owner queue clocks do not advance after the identity conflict');
+}
+
+// Same-ID replacement is still a roster membership change. A callback during
+// the first target's shield transaction must not let the tick damage the old
+// captured object after the live roster slot points at a replacement.
+{
+ const owner=fighter({id:'black-sky-roster-slot-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-slot-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-slot-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const replacement=fighter({id:second.id,side:'enemy',className:'Paladin'});
+ const slotDescriptor=Object.getOwnPropertyDescriptor(combatants,'2');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(combatants,'2',{...slotDescriptor,value:replacement});
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants[2]');
+ assert.equal(changed,true,'the roster slot replacement must occur inside shield commit');
+ assert.strictEqual(combatants[2],replacement);
+ assert.equal(combatants[2].id,second.id,
+  'the hostile replacement deliberately reuses the original participant ID');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'the detached old participant is never damaged after it leaves the roster');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2]);
+}
+
+// A slot can be removed without changing the array length. The read-set
+// therefore validates every own slot descriptor, not only the roster length
+// and the identities of objects that were originally found there.
+{
+ const owner=fighter({id:'black-sky-roster-hole-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-hole-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-hole-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const originalLength=Object.getOwnPropertyDescriptor(combatants,'length');
+ const secondSlot=Object.getOwnPropertyDescriptor(combatants,'2');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let removed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!removed){
+    removed=true;
+    Reflect.deleteProperty(combatants,'2');
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants[2]');
+ assert.equal(removed,true,'slot removal must occur from the first target shield commit callback');
+ assert.equal(combatants.length,originalLength.value,
+  'the adversarial mutation deliberately preserves the array length');
+ assert.equal(Object.getOwnPropertyDescriptor(combatants,'2'),undefined,
+  'the sparse slot remains caller-published after the failed transaction');
+ assert.strictEqual(secondSlot.value,second);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'the detached participant is not damaged after its roster slot is removed');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'queue clocks do not advance after slot removal');
+}
+
+// The array's length descriptor is an independent part of the roster
+// read-set. Truncating the roster from a target shield callback must reject
+// before a later detached target can be damaged or the queue can advance.
+{
+ const owner=fighter({id:'black-sky-roster-length-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-length-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-length-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const lengthBefore=Object.getOwnPropertyDescriptor(combatants,'length');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let truncated=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!truncated){
+    truncated=true;
+    combatants.length=2;
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants.length');
+ assert.equal(truncated,true,'roster truncation must occur from the first target shield commit callback');
+ assert.equal(combatants.length,2,
+  'the caller-published roster length remains visible after the rejected transaction');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(combatants,'length'),{
+  ...lengthBefore,value:2
+ });
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'a later target is not damaged after the roster length changes');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'queue clocks do not advance after roster truncation');
+}
+
+// Participant IDs are part of the roster read-set independently of slot
+// identity. A same-object ID rewrite from the shield callback must reject
+// before HP or the Rain queue can commit.
+{
+ const owner=fighter({id:'black-sky-roster-id-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-id-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-id-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const secondIdBefore=Object.getOwnPropertyDescriptor(second,'id');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(second,'id',{
+     ...secondIdBefore,value:'black-sky-roster-id-republished'
+    });
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,first,second];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='participant_identity_changed'
+    && error.field==='combatants[2].id');
+ assert.equal(changed,true);
+ assert.equal(second.id,'black-sky-roster-id-republished',
+  'the caller-published participant identity remains visible after rejection');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2]);
+}
 
 console.log('R536 Black Sky Volley R182 audit passed: 15 exact Focus 5v5 action candidates; wrong Oath and 1v1 quarantined; 10% immediate target rain and two caster-owner-start ticks; poison ×1.5 is evaluated at cast/tick time; recast refreshes target entries; native lifecycle rejects DOT overlap and dead/missing target queue expiry; Tier 1 only');

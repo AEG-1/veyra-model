@@ -815,6 +815,170 @@ for (const [name, overrides, expectedCode] of [
 // priority can be derived. Reject the direct helper before changing either
 // the recipient aggregate/layer or the owner's cooldown.
 {
+  const owner = fighter('oathshield-success-owner', 'ally');
+  const rawRecipient = fighter('oathshield-success-recipient', 'ally');
+  let layerCommitted = false;
+  let recipientIdGetCalls = 0;
+  const recipient = new Proxy(rawRecipient, {
+    get(target, key, receiver) {
+      if (key === 'id') {
+        recipientIdGetCalls += 1;
+        if (layerCommitted) {
+          throw new Error('Oathshield receipt must not reread recipient id after commit');
+        }
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    set(target, key, value, receiver) {
+      const result = Reflect.set(target, key, value, receiver);
+      if (key === 'oathShieldLayer' && result) layerCommitted = true;
+      return result;
+    }
+  });
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.equal(applied.activated, true);
+  assert.equal(applied.recipientId, rawRecipient.id);
+  assert.equal(recipientIdGetCalls, 0,
+    'recipient identity is captured from an own-data descriptor without invoking Proxy [[Get]]');
+  assert.equal(layerCommitted, true);
+  assert.equal(rawRecipient.shield, 12000);
+  assert.equal(rawRecipient.oathShieldLayer.remaining, 12000);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
+// A callback during the layer write must not republish the recipient identity
+// and leave a grant/cooldown committed under the previous receipt identity.
+{
+  const owner = fighter('oathshield-identity-drift-owner', 'ally');
+  const rawRecipient = fighter('oathshield-identity-drift-recipient', 'ally');
+  const originalId = Object.getOwnPropertyDescriptor(rawRecipient, 'id');
+  const shieldBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'shield');
+  const layerBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer');
+  const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
+  let republished = false;
+  const recipient = new Proxy(rawRecipient, {
+    set(target, key, value, receiver) {
+      const accepted = Reflect.set(target, key, value, receiver);
+      if (key === 'oathShieldLayer' && accepted && !republished) {
+        republished = true;
+        Object.defineProperty(target, 'id', {
+          ...originalId,
+          value: 'oathshield-identity-drift-republished'
+        });
+      }
+      return accepted;
+    }
+  });
+
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID'
+      && error.field === 'id'
+      && error.reason === 'identity_changed_after_preflight');
+  assert.equal(republished, true,
+    'the competing identity publication must occur inside the real layer write');
+  assert.equal(rawRecipient.id, 'oathshield-identity-drift-republished',
+    'rollback preserves the caller-published identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'shield'), shieldBefore,
+    'the aggregate shield grant is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer'), layerBefore,
+    'the Oathshield layer grant is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore,
+    'the applier cooldown is rolled back');
+}
+
+// The Oathshield transaction's private destination list must not use an
+// inherited Array index setter installed by recipient-controlled descriptor code.
+{
+  const owner = effects.makeCombatant({
+    id: 'oathshield-array-setter-owner', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const rawRecipient = effects.makeCombatant({
+    id: 'oathshield-array-setter-recipient', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  const previousIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const previousArrayLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
+  let setterCalls = 0;
+  let installed = false;
+  const recipient = new Proxy(rawRecipient, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'id' && !installed) {
+        installed = true;
+        Object.defineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          set() { setterCalls += 1; }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  let applied;
+  try {
+    applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  } finally {
+    if (previousIndexZero) {
+      Object.defineProperty(Array.prototype, '0', previousIndexZero);
+    } else {
+      delete Array.prototype[0];
+    }
+    // Array.prototype is itself an Array: defining index 0 increments its
+    // length, and deleting/restoring the index does not shrink that length.
+    Object.defineProperty(Array.prototype, 'length', previousArrayLength);
+  }
+  assert.equal(installed, true,
+    'the recipient descriptor callback must install the inherited setter before transaction entry capture');
+  assert.equal(setterCalls, 0,
+    'the transaction destination array must publish each entry as an own data slot');
+  assert.equal(applied.activated, true);
+  assert.equal(applied.recipientId, rawRecipient.id);
+  assert.equal(rawRecipient.shield, 120,
+    'the owner-safe transaction retains the 12% grant for a 1,000 HP recipient');
+  assert.equal(rawRecipient.oathShieldLayer.remaining, 120);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
+// An absent optional layer ledger retains the existing no-layer behavior;
+// the transaction creates it as an own data property and can delete it on rollback.
+{
+  const owner = fighter('oathshield-absent-layer-owner', 'ally');
+  const recipient = fighter('oathshield-absent-layer-recipient', 'ally');
+  delete recipient.oathShieldLayer;
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.equal(applied.activated, true);
+  assert.equal(Object.hasOwn(recipient, 'oathShieldLayer'), true);
+  assert.equal(recipient.oathShieldLayer.remaining, 12000);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
+// Accessor-backed recipient identity is not a valid receipt binding. Do
+// not invoke it, and leave both the shield recipient and cooldown owner intact.
+{
+  const owner = fighter('oathshield-accessor-id-owner', 'ally');
+  const recipient = fighter('oathshield-accessor-id-recipient', 'ally');
+  const shieldBefore = Object.getOwnPropertyDescriptor(recipient, 'shield');
+  const layerBefore = Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer');
+  const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
+  let idGetterCalls = 0;
+  const hostileIdGetter = () => {
+    idGetterCalls += 1;
+    throw new Error('Oathshield must not invoke an accessor-backed recipient identity');
+  };
+  Object.defineProperty(recipient, 'id', {
+    enumerable: true,
+    configurable: true,
+    get: hostileIdGetter
+  });
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.deepEqual(applied, { activated: false, reason: 'recipient_required' });
+  assert.equal(idGetterCalls, 0,
+    'Oathshield identity binding must inspect the descriptor rather than call the getter');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'shield'), shieldBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'oathShieldLayer'), layerBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore);
+  assert.equal(Object.getOwnPropertyDescriptor(recipient, 'id').get, hostileIdGetter);
+}
+
+{
   const owner = fighter('oathshield-generic-overlap-owner', 'ally');
   const recipient = fighter('oathshield-generic-overlap-recipient', 'ally');
   recipient.shield = 25;
