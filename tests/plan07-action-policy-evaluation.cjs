@@ -4751,6 +4751,13 @@ try {
       assert.equal(attackFeatures.actorPrivateR420_cooldownRemainingValue, 2);
       assert.equal(attackFeatures.actorPrivateR420_chargesRemainingZero, 1);
       assert.equal(attackFeatures.actorPrivateR420_availableFalse, 1);
+      assert.equal(attackFeatures.actorPrivateR422_resourceDescriptorBindingBound, 1,
+        'resource descriptor features must reach the same-response paired training row');
+      assert.equal(attackFeatures.actorPrivateR422_descriptorResourceCostKnown, 1);
+      assert.equal(attackFeatures.actorPrivateR422_descriptorResourceCostZero, 1,
+        'an exact zero-cost observation must remain explicit in the owner-private model row');
+      assert.equal(attackFeatures.actorPrivateR422_requiresFullResourceNumberZero, 1,
+        'the numeric zero source encoding for full-resource requirements must remain distinct from boolean false');
     }
     row.actions[0].meanUtility = attackUtility;
     row.actions[1].meanUtility = nativeUtility;
