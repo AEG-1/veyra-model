@@ -330,9 +330,25 @@ export function createUnattendedMatchmakingController({
   function readAdapterResult(value, { requireMatchId = false } = {}) {
     const resultStatus = ownData(value, 'status');
     if (typeof resultStatus !== 'string' || !isAdapterStatus(resultStatus)) return null;
-    const rawMatchId = ownData(value, 'matchId');
-    const matchId = matchmakingIdIsValid(rawMatchId)
-      ? rawMatchId : null;
+    let matchIdField;
+    try {
+      const descriptor = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(value, 'matchId');
+      matchIdField = !descriptor
+        ? { present: false, valid: true, value: undefined }
+        : matchmakingHasOwn(descriptor, 'value')
+          ? { present: true, valid: true, value: descriptor.value }
+          : { present: true, valid: false, value: undefined };
+    } catch (_) {
+      matchIdField = { present: true, valid: false, value: undefined };
+    }
+    // An omitted/null echo is permitted for direct start acknowledgements.
+    // An explicitly present malformed ID or accessor is not omission: reject
+    // the adapter result rather than letting it masquerade as an unbound ack.
+    if (!matchIdField.valid
+        || (matchIdField.present && matchIdField.value != null
+          && !matchmakingIdIsValid(matchIdField.value))) return null;
+    const matchId = matchmakingIdIsValid(matchIdField.value)
+      ? matchIdField.value : null;
     if (requireMatchId && resultStatus === 'matched' && matchId === null) return null;
     return MATCHMAKING_OBJECT_FREEZE({ status: resultStatus, matchId });
   }
@@ -507,6 +523,15 @@ export function createUnattendedMatchmakingController({
       }
     } else if (operation === 'start') {
       if (result.status === 'started' || result.status === 'in_match') {
+        // The request is bound to the match selected before the write. A direct
+        // acknowledgement may omit an echoed ID, but an explicit different ID
+        // cannot confirm this request or release its idempotency identity.
+        if (result.matchId !== null && result.matchId !== matchId) {
+          status = 'ambiguous_reconciliation_required';
+          lastErrorCode = 'MATCHMAKING_START_RESPONSE_MATCH_ID_MISMATCH';
+          lastRequestOutcome = 'ambiguous';
+          return;
+        }
         pending = null;
         matchedMatchId = null;
         status = 'in_match';
@@ -515,8 +540,8 @@ export function createUnattendedMatchmakingController({
         return;
       }
       // startMatch is bound to the match selected by the preceding readStatus.
-      // A "matched" response is outside the adapter contract; leave the original
-      // request pending so only reconciliation can establish its outcome.
+      // An out-of-contract or mismatched response leaves the original request
+      // pending so only exact-match reconciliation can establish its outcome.
     } else if (operation === 'reconcile') {
       if ((result.status === 'started' || result.status === 'in_match')
           && pending?.operation === 'start' && result.matchId !== pending.matchId) {
