@@ -5,18 +5,22 @@ const ReadinessConsumer = __require('src/strategy/strategic_hypothesis_policy_co
 const RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1';
 const RANKING_METRIC = 'highest_worst_case_policy_score_across_mechanics_worlds';
 
-// Capture the collection primitives before any caller-owned descriptor or
-// Proxy callback can replace them. The data read below is produced by the
-// maintained readiness consumer, which owns validation of external inputs.
+// Capture collection and comparison primitives before caller-owned descriptor
+// callbacks can replace them. The data projected below is produced by the
+// maintained readiness consumer, which validates all external inputs.
+const SAFE_ARRAY = Array;
 const SAFE_ARRAY_IS_ARRAY = Array.isArray;
 const SAFE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const SAFE_NUMBER_IS_FINITE = Number.isFinite;
+const SAFE_MATH_MIN = Math.min;
+const SAFE_STRING_TRIM = String.prototype.trim;
 const SAFE_SET = Set;
 const SAFE_SET_ADD = Set.prototype.add;
 const SAFE_SET_HAS = Set.prototype.has;
 const SAFE_REFLECT_APPLY = Reflect.apply;
 const SAFE_ERROR = Error;
 const SAFE_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_FREEZE = Object.freeze;
 
 function setAdd(set, value) {
   SAFE_REFLECT_APPLY(SAFE_SET_ADD, set, [value]);
@@ -24,6 +28,11 @@ function setAdd(set, value) {
 
 function setHas(set, value) {
   return SAFE_REFLECT_APPLY(SAFE_SET_HAS, set, [value]);
+}
+
+function nonemptyString(value) {
+  return typeof value === 'string'
+    && SAFE_REFLECT_APPLY(SAFE_STRING_TRIM, value, []) !== '';
 }
 
 function fail(code, message) {
@@ -44,7 +53,7 @@ function appendHandles(set, values, field) {
   }
   for (let index = 0; index < values.length; index += 1) {
     const handle = values[index];
-    if (typeof handle !== 'string' || handle.trim() === '') {
+    if (!nonemptyString(handle)) {
       fail('R422_READINESS_RANKING_COVERAGE_INVALID',
         'readiness profile ' + field + ' contains an invalid candidate handle');
     }
@@ -56,14 +65,14 @@ function appendHandles(set, values, field) {
 // implementation. Equal scores retain the original deterministic scorer order.
 function sortByWorstCaseScore(rows) {
   const length = rows.length;
-  let source = new Array(length);
-  let target = new Array(length);
+  let source = new SAFE_ARRAY(length);
+  let target = new SAFE_ARRAY(length);
   for (let index = 0; index < length; index += 1) source[index] = rows[index];
 
   for (let width = 1; width < length; width *= 2) {
     for (let start = 0; start < length; start += width * 2) {
-      const middle = Math.min(start + width, length);
-      const end = Math.min(start + width * 2, length);
+      const middle = SAFE_MATH_MIN(start + width, length);
+      const end = SAFE_MATH_MIN(start + width * 2, length);
       let left = start;
       let right = middle;
       let output = start;
@@ -111,16 +120,15 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
   const profiles = SAFE_ARRAY_IS_ARRAY(analysis.readinessHypotheses)
     ? analysis.readinessHypotheses : [];
 
-  const candidateByHandle = new Map();
+  const seenCandidateHandles = new SAFE_SET();
   for (let index = 0; index < candidateRows.length; index += 1) {
     const candidate = candidateRows[index];
     const handle = candidate && candidate.candidateHandle;
-    if (typeof handle !== 'string' || handle.trim() === ''
-        || candidateByHandle.has(handle)) {
+    if (!nonemptyString(handle) || setHas(seenCandidateHandles, handle)) {
       fail('R422_READINESS_RANKING_CANDIDATE_IDENTITY_INVALID',
         'baseline mechanics ranking contains an invalid or duplicate candidate handle');
     }
-    candidateByHandle.set(handle, candidate);
+    setAdd(seenCandidateHandles, handle);
   }
 
   const readinessRankings = [];
@@ -196,7 +204,7 @@ function scoreStrategicMovesAcrossReadinessHypothesisRankings(options = {}) {
   };
 }
 
-module.exports = Object.freeze({
+module.exports = SAFE_OBJECT_FREEZE({
   RESULT_SCHEMA,
   RANKING_METRIC,
   scoreStrategicMovesAcrossReadinessHypothesisRankings
