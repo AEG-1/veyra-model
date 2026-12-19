@@ -1802,7 +1802,7 @@ function noMutationResolver({ state }) {
     const result = chooseHeal(candidate, ({ state }) => {
       resolverCalls += 1;
       return { afterState: state.slice(), events: [], uncertainty: [] };
-    }, suppliedRoster);
+    }, suppliedRoster, null, false);
     assert.equal(result.failure?.code, 'STRATEGY_TOKEN_LEDGER_STATE_INVALID');
     assert.equal(result.failure?.field, 'tokensMax');
     assert.equal(result.failure?.reason, 'undefined_own_data');
