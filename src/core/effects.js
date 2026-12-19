@@ -3004,7 +3004,7 @@ function restorePoisonWrite(unit, write) {
   return samePoisonOwnDataDescriptor(after, write.beforeDescriptor);
 }
 
-function writePoisonDataFields(unit, writes) {
+function writePoisonDataFields(unit, writes, validateAdditionalCommit = null) {
   const attemptedWrites = [];
   let failedWrite = null;
   let failureReason = 'write_failure';
@@ -3068,6 +3068,23 @@ function writePoisonDataFields(unit, writes) {
     }
   }
 
+  // Some callers own a wider transaction read set (for example, cleanse
+  // owner/recipient identity). Validate it after Poison writes have been read
+  // back but before this helper declares the write committed. Failure reuses
+  // the existing exact rollback path below.
+  if (!failedWrite && typeof validateAdditionalCommit === 'function') {
+    let additionalCommitValid = false;
+    try {
+      additionalCommitValid = validateAdditionalCommit() === true;
+    } catch (_validationError) {
+      additionalCommitValid = false;
+    }
+    if (!additionalCommitValid) {
+      failedWrite = writes.length > 0 ? writes[writes.length - 1] : null;
+      failureReason = 'read_set_changed';
+    }
+  }
+
   if (failedWrite) {
     let rollbackFailureField = null;
     for (let writeIndex = attemptedWrites.length - 1; writeIndex >= 0; writeIndex -= 1) {
@@ -3098,7 +3115,7 @@ function writePoisonDataFields(unit, writes) {
       { field: failedWrite.field, reason: failureReason });
   }
 }
-function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
+function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit), validateAdditionalCommit = null) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turns must be a nonnegative integer');
@@ -3138,11 +3155,11 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
       beforeDescriptor: status.poisonedDescriptor
     });
   }
-  writePoisonDataFields(unit, writes);
+  writePoisonDataFields(unit, writes, validateAdditionalCommit);
   return turns;
 }
 
-function writePoisonLegacyFlag(unit, poisoned, status = inspectPoisonStatus(unit)) {
+function writePoisonLegacyFlag(unit, poisoned, status = inspectPoisonStatus(unit), validateAdditionalCommit = null) {
   if (typeof poisoned !== 'boolean' || !status.poisonedDescriptor
       || status.poisonedDescriptor.writable !== true) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
@@ -3153,7 +3170,7 @@ function writePoisonLegacyFlag(unit, poisoned, status = inspectPoisonStatus(unit
     field: 'poisoned',
     value: poisoned,
     beforeDescriptor: status.poisonedDescriptor
-  }]);
+  }], validateAdditionalCommit);
   return poisoned;
 }
 
@@ -4387,6 +4404,63 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
     return matched;
   };
+  // Poison writers already own their field rollback. Let the cleanse supply
+  // its wider identity/read-set postcondition so a callback during the write
+  // cannot leave a committed status change with stale owner/recipient identity.
+  const commitPoisonWrites = (writes, commit) => {
+    if (!validateReadSet()) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'Blessed Recovery cleanse inputs changed before the Poison commit',
+        { field: 'poisonTurns|poisoned', reason: 'read_set_changed' });
+    }
+    const expectedAfter = [];
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      const before = write.beforeDescriptor;
+      if (!before || !effectsHasOwnProperty(before, 'value')) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          'Blessed Recovery Poison write lacks a captured own-data descriptor',
+          { field: write.field, reason: 'missing_own_data' });
+      }
+      effectsAppendArrayValue(expectedAfter, {
+        configurable: before.configurable,
+        enumerable: before.enumerable,
+        writable: before.writable,
+        value: write.value
+      });
+    }
+    const validateCommittedReadSet = () => {
+      for (let index = 0; index < writes.length; index += 1) {
+        const write = writes[index];
+        let current;
+        try {
+          current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, write.field) || null;
+        } catch (_reflectionError) {
+          return false;
+        }
+        if (!sameDescriptor(current, expectedAfter[index])
+            || !advanceReadExpectation(recipient, write.field, write.beforeDescriptor, current)) {
+          return false;
+        }
+      }
+      return validateReadSet();
+    };
+    try {
+      commit(validateCommittedReadSet);
+    } catch (error) {
+      if (error && error.reason === 'read_set_changed') {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          'Blessed Recovery owner, recipient or Poison state changed during commit',
+          { field: 'poisonTurns|poisoned', reason: 'read_set_changed' });
+      }
+      throw error;
+    }
+  };
+  const rememberPoisonStatus = status => {
+    rememberRead(recipient, 'poisonTurns', status.turnsDescriptor);
+    rememberRead(recipient, 'poisoned', status.poisonedDescriptor);
+  };
+
   const ownData = (record, field, label, required = true, track = true) => {
     if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4719,6 +4793,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   switch (effectName) {
     case 'Poison': {
       const poisonStatus = inspectPoisonStatus(recipient);
+      rememberPoisonStatus(poisonStatus);
       if (!poisonStatus.hasTurnCounter) {
         if (!poisonStatus.hasLegacyFlag) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4738,7 +4813,10 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         // The caller names a status cleanse, not a duration. Clear the
         // explicit legacy flag but never synthesize poisonTurns or an
         // invented "turns removed" count.
-        writePoisonLegacyFlag(recipient, false, poisonStatus);
+        commitPoisonWrites([{
+          field: 'poisoned', value: false,
+          beforeDescriptor: poisonStatus.poisonedDescriptor
+        }], validate => writePoisonLegacyFlag(recipient, false, poisonStatus, validate));
         return {
           type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
           recipientId, effectName,
@@ -4752,7 +4830,18 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           { recipientId, effectName });
       }
       const turnsBefore = poisonStatus.turns;
-      writePoisonTurns(recipient, 0, poisonStatus);
+      const writes = [{
+        field: 'poisonTurns', value: 0,
+        beforeDescriptor: poisonStatus.turnsDescriptor
+      }];
+      if (poisonStatus.hasLegacyFlag) {
+        effectsAppendArrayValue(writes, {
+          field: 'poisoned', value: false,
+          beforeDescriptor: poisonStatus.poisonedDescriptor
+        });
+      }
+      commitPoisonWrites(writes,
+        validate => writePoisonTurns(recipient, 0, poisonStatus, validate));
       return {
         type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
         recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0
