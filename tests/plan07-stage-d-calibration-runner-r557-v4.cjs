@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,17 @@ assert.equal(evaluatorIdentity.schema, 'veyra.plan07.stage_d.calibration_evaluat
 assert.equal(evaluatorIdentity.protocolVersion, 'r557.4');
 assert.equal(evaluatorIdentity.calibrationRunnerPath, 'scripts/run_stage_d_calibration_r557_v4.js');
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.calibrationRunnerSha256));
+assert.equal(evaluatorIdentity.calibrationRunnerSha256,
+  crypto.createHash('sha256').update(fs.readFileSync(
+    path.join(__dirname, '../scripts/run_stage_d_calibration_r557_v4.js')
+  )).digest('hex'),
+  'the exact changed calibration runner source must be bound into evaluator provenance');
+assert.deepEqual(Runner.CALIBRATION_UNCERTAINTY_INTERVALS, [
+  'prevalence', 'brier', 'brier_baseline', 'brier_skill_score',
+  'log_loss', 'log_loss_baseline', 'log_loss_skill_score',
+  'fixed_bin_ece', 'adaptive_equal_mass_ece', 'calibration_intercept',
+  'calibration_slope', 'roc_auc', 'precision_recall_average_precision'
+], 'the frozen plan interval inventory must cover every bootstrapped WPR skill and baseline metric');
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.implementationSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.identitySha256));
 assert.ok(evaluatorIdentity.dependencyFiles.length >= 15);

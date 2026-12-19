@@ -21,6 +21,12 @@ const CALIBRATION_ONCE_TAG = 'veyra-plan07-r557-v4-model-calibration-r495-once';
 const MIN_DECISIVE_ROLLOUTS = 20;
 const MIN_DECISIVE_CLUSTERS = 5;
 const BOOTSTRAP_REPLICATES = 500;
+const CALIBRATION_UNCERTAINTY_INTERVALS = Object.freeze([
+  'prevalence', 'brier', 'brier_baseline', 'brier_skill_score',
+  'log_loss', 'log_loss_baseline', 'log_loss_skill_score',
+  'fixed_bin_ece', 'adaptive_equal_mass_ece', 'calibration_intercept',
+  'calibration_slope', 'roc_auc', 'precision_recall_average_precision'
+]);
 const TRAINING_ROOT_COUNT = 20;
 const MODEL_SELECTION_ROOT_COUNT = 12;
 const CALIBRATION_ROOT_COUNT = 12;
@@ -734,7 +740,7 @@ function buildCalibrationPlan(
       draws:'retained_in_match_totals_excluded_only_from_binary_metrics',scope:'development_diagnostic_not_confirmation'},
     uncertainty:{method:'deterministic_independent_source_root_cluster_percentile_bootstrap_v1',confidenceLevel:0.95,
       requestedReplicates:500,minimumValidReplicates:400,resamplingUnit:'independent_source_root_cluster',
-      intervals:['brier','log_loss','fixed_bin_ece','adaptive_equal_mass_ece','calibration_intercept','calibration_slope','roc_auc','precision_recall_average_precision']},
+      intervals:CALIBRATION_UNCERTAINTY_INTERVALS.slice()},
     crossFit:CROSSFIT_FOLD_PROTOCOL,thresholds:{minimumValidTrainingClustersPerPolicy:12,exactCalibrationRootClustersPerSelectedPolicy:12,
       minimumCombinedIndependentClusters:24,minimumCompleteRollouts:20,minimumDecisiveRollouts:20,minimumDecisiveClusters:5,
       requireBothOutcomes:true,minimumOofRowsPerFold:2,minimumOofRowsPerClassPerFold:1,minimumOofDecisiveClustersPerFold:2,
@@ -1746,6 +1752,7 @@ function main(argv = process.argv.slice(2)) {
 
 module.exports = Object.freeze({
   PLAN_SCHEMA, ATTEMPT_SCHEMA, RECEIPT_SCHEMA, CALIBRATION_ONCE_TAG,
+  CALIBRATION_UNCERTAINTY_INTERVALS,
   TRAINING_ROOT_COUNT, MODEL_SELECTION_ROOT_COUNT, CALIBRATION_ROOT_COUNT, FINAL_TEST_ROOT_COUNT,
   validateRegisteredFeatureProvider, providerIdentityFromLock,
   MIN_TRAINING_ROOT_CLUSTERS, CROSSFIT_FOLD_PROTOCOL, buildCalibrationEvaluatorIdentity,
