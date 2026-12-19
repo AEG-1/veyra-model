@@ -524,7 +524,17 @@ function noMutationResolver({ state }) {
   // their different before/cost/afterCost values.
   {
     let transitionGetCalls = 0;
-    const preparedWithLyingGets = new Proxy(structuredClone(supplied.tokenTransition), {
+    const plainPreparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: supplied.tokenTransition,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    const preparedWithLyingGets = new Proxy(plainPreparedTransition, {
       get(target, field, receiver) {
         if (field === 'before' || field === 'cost' || field === 'afterCost') {
           transitionGetCalls += 1;
