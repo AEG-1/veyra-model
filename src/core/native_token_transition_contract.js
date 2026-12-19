@@ -34,6 +34,12 @@ const OBJECT_IS = Object.is;
 const TOKEN_TRANSITION_REVALIDATION_ORDER = Object.freeze([
   'gainOnlyIfActorAlive', 'gainPhase', 'costPhase', 'max', 'gain', 'cost'
 ]);
+const PREPARED_TRANSITION_FIELDS = Object.freeze([
+  'before', 'cost', 'afterCost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
+const PREPARED_TRANSITION_REVALIDATION_ORDER = Object.freeze([
+  'gainOnlyIfActorAlive', 'gainPhase', 'costPhase', 'max', 'gain', 'afterCost', 'cost', 'before'
+]);
 
 function hasOwn(value, key) {
   return REFLECT_APPLY(HAS_OWN_PROPERTY, value, [key]);
@@ -379,11 +385,16 @@ function isSha256Hex(value) {
   return true;
 }
 
-function captureTokenTransitionReadSet(record, label) {
+function captureTokenTransitionReadSet(
+  record,
+  label,
+  fields = FIELDS,
+  revalidationOrder = TOKEN_TRANSITION_REVALIDATION_ORDER
+) {
   const values = {};
   const descriptors = {};
-  for (let fieldIndex = 0; fieldIndex < FIELDS.length; fieldIndex += 1) {
-    const field = FIELDS[fieldIndex];
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
@@ -409,8 +420,8 @@ function captureTokenTransitionReadSet(record, label) {
   }
 
   function revalidatePass(reverse) {
-    for (let index = 0; index < FIELDS.length; index += 1) {
-      const field = reverse ? TOKEN_TRANSITION_REVALIDATION_ORDER[index] : FIELDS[index];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = reverse ? revalidationOrder[index] : fields[index];
       const expected = descriptors[field];
       let current;
       try {
@@ -713,7 +724,13 @@ function validateCurrentViewerSkillDescriptorCost({
   const sourceTransitionReadSet = captureTokenTransitionReadSet(
     actionReadSet.values.tokenTransition, 'action.tokenTransition'
   );
-  const preparedTransitionReadSet = captureTokenTransitionReadSet(transition, 'transition');
+  // The Engine-prepared transition carries before and afterCost in addition
+  // to the source ledger fields. Capture all fields in this exact prepared shape
+  // so readiness never has to re-read those values through caller [[Get]].
+  const preparedTransitionReadSet = captureTokenTransitionReadSet(
+    transition, 'transition', PREPARED_TRANSITION_FIELDS,
+    PREPARED_TRANSITION_REVALIDATION_ORDER
+  );
   appendOwnArrayValues(readSets, sourceTransitionReadSet, preparedTransitionReadSet);
   const skill = actionReadSet.values.skill;
   if (!skill || typeof skill !== 'object' || ARRAY_IS_ARRAY(skill)) {
