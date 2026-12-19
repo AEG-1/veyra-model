@@ -62,12 +62,12 @@ assert.deepEqual(historicalAegisCandidates.rates, [0.06, 0.08, 0.10, 0.12, 0.15]
 assert.equal(historicalAegisCandidates.matchedApplicationCount, 138);
 assert.equal(historicalAegisCandidates.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
 assert.equal(historicalAegisCandidates.applicationFormula,
-  'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
+  'floor(target_damage_dealt * unit_rate) for non-Aegis; floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
 assert.equal(historicalAegisCandidates.recipientDamageFormula,
   'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector');
 assert.equal(historicalAegisCandidates.rateBasis, 'subtractive_aegis_recipient_hp_damage_denominator');
 assert.equal(historicalAegisCandidates.applicationFormula,
-  'floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
+  'floor(target_damage_dealt * unit_rate) for non-Aegis; floor((target_damage_dealt - aegis_redirected_protector_post_shield_hp_damage) * unit_rate) for Aegis');
 assert.equal(historicalAegisCandidates.recipientDamageFormula,
   'target_damage_dealt - single numeric Aegis redirected damage value; capture message labels the latter as damage delivered to the protector');
 assert.equal(historicalAegisCandidates.historical, true);
