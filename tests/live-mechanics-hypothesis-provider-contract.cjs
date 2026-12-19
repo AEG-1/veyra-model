@@ -2260,8 +2260,9 @@ assert.deepEqual(staleRampageHowl.scenarios.map(scenario => [
 ]);
 assert.deepEqual(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds, [48]);
 
-// Repeated candidate skills cannot collapse into one guessed refresh/resource
-// phase or choose one event's source-owned owner-action clock.
+// Repeated candidate skills retain the union of valid current caster tuples.
+// The source rows do not identify which event applied or how many owner ends
+// followed the application.
 const repeatedRampageHowlEvidence = {
   ...rampageHowlEvidence,
   cursor: { sinceLogId: 47, lastLogId: 49, status: 'contiguous_response_batch_only' },
@@ -2276,8 +2277,17 @@ const repeatedRampageHowlEvidence = {
 const repeatedRampageHowl = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: repeatedRampageHowlEvidence
 });
-assert.equal(repeatedRampageHowl.coverage.hypothesisGroupCount, 0);
-assert.equal(repeatedRampageHowl.coverage.generatedScenarioCount, 1);
+assert.equal(repeatedRampageHowl.coverage.hypothesisGroupCount, 1);
+assert.equal(repeatedRampageHowl.coverage.generatedScenarioCount, 3);
+assert.deepEqual(repeatedRampageHowl.scenarios.map(scenario => [
+  scenario.hypothesisTrace[0].optionId,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+]), [
+  ['not-applied-or-expired-before-decision', 0, null],
+  ['active-caster-owned-base-rampage-howl-from-event-set', 1, 'Rampage Howl'],
+  ['active-caster-owned-empowered-rampage-howl-from-event-set', 2, 'Rampage Howl']
+]);
 assert.deepEqual(repeatedRampageHowl.coverage.unmodeledMechanics[0].eventLogIds, [48, 49]);
 
 // The skill name cannot rescue a wrong response binding or mismatched roster
