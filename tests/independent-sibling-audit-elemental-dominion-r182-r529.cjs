@@ -132,4 +132,82 @@ assert.equal(evaded.actor.resource,25);
 assert.equal(evaded.target.effects.length,0);
 assert.equal(api.effects.activeOutgoingDamageModifier(evaded.target),1);
 assert.equal(api.effects.activeModifierFrom(evaded.target,'source_damage_taken',evaded.actor.id),1);
+// The paired rows must reach the maintained Engine formula, not only the
+// Effects lookup helpers. outgoing_damage reduces the recipient's own next
+// attack for any target; source_damage_taken increases damage only when the
+// attacking actor matches the recorded Grand Mage applier.
+const elementalPair = [
+ {key:'outgoing_damage',multiplier:0.85,turns:2,source:SKILL,applierId:'grand-mage'},
+ {key:'source_damage_taken',multiplier:1.20,turns:2,source:SKILL,applierId:'grand-mage'}
+];
+function resolveFollowUpSlash(attacker,defender,seed,eventKey){
+ return api.engine.resolveAttack({
+  attacker,defender,skill:{name:'Slash'},eventKey,rng:rng(seed),
+  resourceTransition:null,riderOutcomes:{},procConfig:[],
+  combatants:[attacker,defender]
+ });
+}
+
+// Recipient-side outgoing lane: the actual Engine stage is 0.85 of the same
+// attack with an otherwise identical unmodified recipient.
+{
+ const modifiedRecipient=fighter({id:'elemental-recipient',side:'enemy',className:'Paladin',attack:1500});
+ modifiedRecipient.effects=structuredClone(elementalPair);
+ const baselineRecipient=fighter({id:'elemental-recipient',side:'enemy',className:'Paladin',attack:1500});
+ const modifiedTarget=fighter({id:'elemental-outgoing-target',side:'ally',className:'Warrior',attack:100});
+ const baselineTarget=fighter({id:'elemental-outgoing-target',side:'ally',className:'Warrior',attack:100});
+ const modified=resolveFollowUpSlash(
+  modifiedRecipient,modifiedTarget,52930,'r529-elemental-outgoing-consumer'
+ );
+ const baseline=resolveFollowUpSlash(
+  baselineRecipient,baselineTarget,52930,'r529-elemental-outgoing-control'
+ );
+ assert.equal(modified.damage.stages.afterBar,baseline.damage.stages.afterBar,
+  'the controlled recipients have identical pre-status attack stages');
+ assert.equal(modified.damage.stages.afterOutgoing,modified.damage.stages.afterBar*0.85,
+  'the paired Elemental Dominion outgoing rider must reach the actual Engine outgoing formula');
+ assert.equal(baseline.damage.stages.afterOutgoing,baseline.damage.stages.afterBar,
+  'the unmodified control retains the neutral outgoing lane');
+ assert.equal(modified.damage.target.dealt,Math.round(
+  modified.damage.stages.afterOutgoing*modified.damage.stages.afterPowerSlash
+   / modified.damage.stages.afterOutgoing
+   * modified.damage.stages.afterTurnBonus
+   / modified.damage.stages.afterPowerSlash
+   * modified.damage.stages.afterGlobal
+   / modified.damage.stages.afterTurnBonus
+ ),'the 0.85 stage flows through later rounded Engine stages');
+ assert.ok(modified.damage.target.dealt<baseline.damage.target.dealt,
+  'the recipient deals less actual HP damage while its outgoing rider is active');
+}
+
+// Source-specific vulnerability lane: the same target and attacking stats
+// produce a 1.20 target multiplier only for the applier identity. A second
+// Grand Mage with identical stats must not inherit the first Mage's rider.
+{
+ const targetForSourceAttack=()=>{
+  const target=fighter({id:'elemental-source-recipient',side:'enemy',className:'Paladin',attack:100});
+  target.effects=structuredClone(elementalPair);
+  return target;
+ };
+ const applier=fighter({id:'grand-mage',side:'ally',className:'Grand Mage',attack:1500});
+ const otherMage=fighter({id:'other-grand-mage',side:'ally',className:'Grand Mage',attack:1500});
+ const matchedTarget=targetForSourceAttack();
+ const unmatchedTarget=targetForSourceAttack();
+ const matched=resolveFollowUpSlash(
+  applier,matchedTarget,52931,'r529-elemental-source-matched'
+ );
+ const unmatched=resolveFollowUpSlash(
+  otherMage,unmatchedTarget,52931,'r529-elemental-source-unmatched'
+ );
+ assert.equal(matched.damage.stages.afterGlobal,unmatched.damage.stages.afterGlobal,
+  'matching and non-matching appliers have identical pre-target-vulnerability stages');
+ assert.equal(matched.damage.stages.afterExchangeBuff,
+  Math.round(matched.damage.stages.afterGlobal*1.20),
+  'the recorded Grand Mage receives the 1.20 source-bound vulnerability in the real Engine formula');
+ assert.equal(unmatched.damage.stages.afterExchangeBuff,unmatched.damage.stages.afterGlobal,
+  'a different attacker must not receive the target vulnerability');
+ assert.ok(matched.damage.target.dealt>unmatched.damage.target.dealt,
+  'only the recorded applier deals the increased actual HP damage');
+}
+
 console.log('R529 Elemental Dominion R182 audit passed: 15 exact Arcane Charge 5v5 candidates; wrong resource and 1v1 quarantined; connected casts apply 15% outgoing reduction plus source-bound 20% taken vulnerability for two caster actions; evaded casts apply neither rider; Tier 1 only');
