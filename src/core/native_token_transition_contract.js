@@ -251,6 +251,99 @@ function prepareNativeTokenTransition({
 }
 
 
+/**
+ * Calculate the one supported Native token settlement result from a detached
+ * ledger snapshot and the post-action actor-life observation. NativeTransition
+ * commits this result transactionally; StrategicPolicy applies the same result
+ * to its private counterfactual roster. Keep the arithmetic here so cost phase,
+ * survival gating, cap headroom and overflow cannot drift between consumers.
+ *
+ * This helper does not establish that a source actually uses a particular
+ * gain/refund/proc rule. Callers must pass only a transition already admitted
+ * by their maintained source/decision contract.
+ */
+function calculateNativeTokenSettlement({
+  before,
+  cost,
+  costPhase,
+  gain,
+  max,
+  gainOnlyIfActorAlive,
+  actorAlive
+} = {}) {
+  const numericFields = [
+    ['before', before],
+    ['cost', cost],
+    ['gain', gain],
+    ['max', max]
+  ];
+  for (let index = 0; index < numericFields.length; index += 1) {
+    // Do not destructure the tuple: Native can resume after caller-controlled
+    // descriptor traps have replaced Array.prototype[Symbol.iterator].
+    const field = numericFields[index][0];
+    const value = numericFields[index][1];
+    if (!NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+      fail(TYPE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+        'token settlement ' + field + ' must be a nonnegative safe integer',
+        { field, reason: 'not_nonnegative_safe_integer' });
+    }
+  }
+  if (max < 1 || before > max) {
+    fail(RANGE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+      'token settlement balance must be within its positive declared maximum',
+      { field: 'before', reason: 'outside_declared_max' });
+  }
+  if (cost > before) {
+    fail(RANGE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+      'token settlement cost would make the actor balance negative',
+      { field: 'cost', reason: 'unaffordable_at_settlement' });
+  }
+  if (costPhase !== 'before_action' && costPhase !== 'after_action') {
+    fail(TYPE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+      'token settlement costPhase must be before_action or after_action',
+      { field: 'costPhase', reason: 'unsupported_phase' });
+  }
+  if (typeof gainOnlyIfActorAlive !== 'boolean') {
+    fail(TYPE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+      'token settlement gainOnlyIfActorAlive must be boolean',
+      { field: 'gainOnlyIfActorAlive', reason: 'not_boolean' });
+  }
+  if (gainOnlyIfActorAlive && typeof actorAlive !== 'boolean') {
+    fail(TYPE_ERROR, 'STRATEGY_TOKEN_SETTLEMENT_INPUT_INVALID',
+      'alive-gated token settlement requires an explicit post-action boolean life state',
+      { field: 'actorAlive', reason: 'not_boolean' });
+  }
+
+  const afterCost = before - cost;
+  const expectedTokensAtSettlement = costPhase === 'before_action' ? afterCost : before;
+  const gainAllowed = !gainOnlyIfActorAlive || actorAlive === true;
+  const eligibleGain = gainAllowed ? gain : 0;
+  const headroom = max - afterCost;
+  // Subtract headroom instead of adding an arbitrarily large declared gain to
+  // the balance. Both applied gain and overflow remain exact safe integers.
+  const appliedGain = eligibleGain < headroom ? eligibleGain : headroom;
+  const overflow = eligibleGain - appliedGain;
+  const after = afterCost + appliedGain;
+
+  return FREEZE({
+    before,
+    cost,
+    costPhase,
+    gainPhase: 'after_action',
+    afterCost,
+    requestedGain: gain,
+    eligibleGain,
+    gainOnlyIfActorAlive,
+    gainAllowed,
+    appliedGain,
+    overflow,
+    after,
+    max,
+    expectedTokensAtSettlement
+  });
+}
+
+
 const CURRENT_VIEWER_TOKEN_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
 
 function tokenReadinessFailure(field, reason) {
@@ -671,5 +764,6 @@ module.exports = Object.freeze({
   SCHEMA,
   FIELDS,
   prepareNativeTokenTransition,
+  calculateNativeTokenSettlement,
   validateNativeTokenReadinessEvidence
 });
