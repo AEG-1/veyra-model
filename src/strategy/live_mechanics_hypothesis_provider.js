@@ -314,6 +314,23 @@ function readOwnDataValue(value, field) {
     return { valid: false, present: true };
   }
 }
+
+// R246 projects skill as an own-data { id, name, cost } record on both the
+// passive/status effect and attack observation streams. Read the nested name
+// descriptor explicitly; never consume a synthetic top-level discriminator or
+// invoke a caller-owned skill getter during candidate classification.
+function readObservedSkillName(row) {
+  const skillField = readOwnDataValue(row, 'skill');
+  if (!skillField.present) return { valid: true, present: false };
+  if (!skillField.valid) return skillField;
+  const skill = skillField.value;
+  if (skill == null) return { valid: true, present: false };
+  if (typeof skill !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(skill)) {
+    return { valid: false, present: true };
+  }
+  const nameField = readOwnDataValue(skill, 'name');
+  return nameField.present ? nameField : { valid: true, present: false };
+}
 function readOwnNonemptyText(value, field) {
   const result = readOwnDataValue(value, field);
   return result.valid && typeof result.value === 'string' && result.value.trim() ? result.value : null;
@@ -1319,10 +1336,10 @@ const aegisObservedLogIds = [];
       lastTauntEffectObservationLogId = row.logId;
       if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
       liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
-      const rampageHowlField = readOwnDataValue(row, 'rampageHowl');
-      if (rampageHowlField.present
-          && (!rampageHowlField.valid || typeof rampageHowlField.value !== 'boolean')) return null;
-      const isRampageHowl = rampageHowlField.valid && rampageHowlField.value === true;
+      const skillNameField = readObservedSkillName(row);
+      if (!skillNameField.valid) return null;
+      const isRampageHowl = skillNameField.present
+        && skillNameField.value === 'Rampage Howl';
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
         isRampageHowl
           ? 'A same-response passive/status Taunt event names Rampage Howl and binds the logged actor, target, response match and cursor. It does not prove a non-evaded cast, rider application or full Rage consumption before resource gain. The logged target is not established as the aura holder.'
@@ -2126,7 +2143,9 @@ const aegisObservedLogIds = [];
   let lastRampageHowlAttackLogId = null;
   for (let rowIndex = 0; rowIndex < rampageHowlAttackRows.length; rowIndex += 1) {
     const row = rampageHowlAttackRows[rowIndex];
-    if (row?.skill?.name !== 'Rampage Howl') continue;
+    const skillNameField = readObservedSkillName(row);
+    if (!skillNameField.valid) return null;
+    if (!skillNameField.present || skillNameField.value !== 'Rampage Howl') continue;
 
     const logId = row?.logId;
     const sourceLog = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId) ? liveMechanicsMapGet(sourceLogById, logId) : null;
