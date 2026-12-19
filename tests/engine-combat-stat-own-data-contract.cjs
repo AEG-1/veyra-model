@@ -99,8 +99,7 @@ function expectInvalidStat({ role, field, value, reason = 'invalid_value', acces
     failure = error;
   }
   assert.ok(failure, role + '.' + field + ' must be rejected before arithmetic');
-  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID',
-    failure.message + '; cause=' + failure.cause?.name + ': ' + failure.cause?.message);
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
   assert.equal(failure.role, role);
   assert.equal(failure.field, field);
   assert.equal(failure.reason, reason);
@@ -404,7 +403,8 @@ expectInheritedStatRejected(true);
     failure = error;
   }
   assert.ok(failure, 'Final Wish must reject an accessor-backed recipient maxHP');
-  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID',
+    failure.message + '; cause=' + failure.cause?.name + ': ' + failure.cause?.message);
   assert.equal(failure.role, 'defender');
   assert.equal(failure.field, 'maxHP');
   assert.equal(failure.reason, 'own_accessor');
