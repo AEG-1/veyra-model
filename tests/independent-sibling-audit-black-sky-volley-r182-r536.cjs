@@ -805,4 +805,161 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
 assertBlackSkyTargetShieldAccessor({nested:false});
 assertBlackSkyTargetShieldAccessor({nested:true});
 
+// A target shield Proxy can republish owner identity after the complete
+// rain/target preflight. The shared tick guard must detect that exact owner
+// descriptor drift before damage or queue advancement, then roll back the
+// shield transaction while preserving the callback's caller-owned identity.
+{
+ const owner=fighter({id:'black-sky-identity-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-identity-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-identity-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const ownerIdBefore=Object.getOwnPropertyDescriptor(owner,'id');
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const firstBefore={
+  hp:Object.getOwnPropertyDescriptor(first,'hp'),
+  alive:Object.getOwnPropertyDescriptor(first,'alive'),
+  shield:Object.getOwnPropertyDescriptor(first,'shield'),
+  remaining:Object.getOwnPropertyDescriptor(rawLayer,'remaining')
+ };
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(owner,'id',{
+     ...ownerIdBefore,value:'black-sky-identity-owner-republished'
+    });
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,first,second];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_identity_changed'
+    && error.field==='id');
+ assert.equal(changed,true,'the owner-ID mutation must run from a real shield-layer commit callback');
+ assert.equal(owner.id,'black-sky-identity-owner-republished',
+  'the tick rollback preserves the caller-published owner identity');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstBefore.hp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'alive'),firstBefore.alive);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstBefore.shield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstBefore.remaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'later roster targets are not damaged after owner identity drift');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2],
+  'the owner queue clocks do not advance after the identity conflict');
+}
+
+// Same-ID replacement is still a roster membership change. A callback during
+// the first target's shield transaction must not let the tick damage the old
+// captured object after the live roster slot points at a replacement.
+{
+ const owner=fighter({id:'black-sky-roster-slot-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-slot-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-slot-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const combatants=[owner,first,second];
+ const replacement=fighter({id:second.id,side:'enemy',className:'Paladin'});
+ const slotDescriptor=Object.getOwnPropertyDescriptor(combatants,'2');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(combatants,'2',{...slotDescriptor,value:replacement});
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='combatants_changed'
+    && error.field==='combatants[2]');
+ assert.equal(changed,true,'the roster slot replacement must occur inside shield commit');
+ assert.strictEqual(combatants[2],replacement);
+ assert.equal(combatants[2].id,second.id,
+  'the hostile replacement deliberately reuses the original participant ID');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp,
+  'the detached old participant is never damaged after it leaves the roster');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2]);
+}
+
+// Participant IDs are part of the roster read-set independently of slot
+// identity. A same-object ID rewrite from the shield callback must reject
+// before HP or the Rain queue can commit.
+{
+ const owner=fighter({id:'black-sky-roster-id-owner',side:'ally',className:'Archer'});
+ const first=fighter({id:'black-sky-roster-id-first',side:'enemy',className:'Paladin'});
+ const second=fighter({id:'black-sky-roster-id-second',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,first,20,{turns:2,applyImmediately:false});
+ api.effects.addRain(owner,second,20,{turns:2,applyImmediately:false});
+ api.effects.applyRadiantGuardShield(first,{connectedHit:true});
+ const rawLayer=first.radiantGuardShieldLayer;
+ const layerParent=Object.getOwnPropertyDescriptor(first,'radiantGuardShieldLayer');
+ const secondIdBefore=Object.getOwnPropertyDescriptor(second,'id');
+ const queue=owner.blackSkyRainQueue;
+ const firstHp=Object.getOwnPropertyDescriptor(first,'hp');
+ const firstShield=Object.getOwnPropertyDescriptor(first,'shield');
+ const firstRemaining=Object.getOwnPropertyDescriptor(rawLayer,'remaining');
+ const secondHp=Object.getOwnPropertyDescriptor(second,'hp');
+ let changed=false;
+ const proxyLayer=new Proxy(rawLayer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!changed){
+    changed=true;
+    Reflect.defineProperty(second,'id',{
+     ...secondIdBefore,value:'black-sky-roster-id-republished'
+    });
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ Object.defineProperty(first,'radiantGuardShieldLayer',{...layerParent,value:proxyLayer});
+ const combatants=[owner,first,second];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,combatants);
+ assert.ok(prepared);
+ assert.throws(()=>api.effects.tickBlackSkyRainWhenDue(owner,combatants,prepared),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='participant_identity_changed'
+    && error.field==='combatants[2].id');
+ assert.equal(changed,true);
+ assert.equal(second.id,'black-sky-roster-id-republished',
+  'the caller-published participant identity remains visible after rejection');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'hp'),firstHp);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(first,'shield'),firstShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer,'remaining'),firstRemaining);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(second,'hp'),secondHp);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.deepEqual(owner.blackSkyRainQueue.map(row=>row.turnsRemaining),[2,2]);
+}
+
 console.log('R536 Black Sky Volley R182 audit passed: 15 exact Focus 5v5 action candidates; wrong Oath and 1v1 quarantined; 10% immediate target rain and two caster-owner-start ticks; poison ×1.5 is evaluated at cast/tick time; recast refreshes target entries; native lifecycle rejects DOT overlap and dead/missing target queue expiry; Tier 1 only');
