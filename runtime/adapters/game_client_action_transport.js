@@ -2965,11 +2965,27 @@ async function runGameClientEngineTurn({
         eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
-      const hasUnmodeledMechanicBaseline = hypothesisSet?.scenarios?.length === 1
-        && hypothesisSet.coverage?.mechanicCoverageComplete === false
-        && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
-        && hypothesisSet.coverage.unmodeledMechanics.length > 0;
-      if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
+      // The R445 candidate-outcome expansion is already part of the maintained
+      // hypothesis consumer, but the live transport scores the lower-level
+      // world matrix directly. Apply the same trusted, Native-issued expansion
+      // here before deciding whether this response has actionable worlds;
+      // otherwise provider-emitted Spellbreaker candidates remain unresolved
+      // in every world and unnecessarily force an abstention.
+      const candidateOutcomeExpansion = hypothesisSet && Array.isArray(hypothesisSet.scenarios)
+        ? LiveHypothesisDecision.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+          hypothesisSet, legalActions, actorId)
+        : {
+          hypothesisSet,
+          status: 'no_hypothesis_set',
+          addedGroupCount: 0,
+          candidateCount: 0
+        };
+      const effectiveHypothesisSet = candidateOutcomeExpansion.hypothesisSet;
+      const hasUnmodeledMechanicBaseline = effectiveHypothesisSet?.scenarios?.length === 1
+        && effectiveHypothesisSet.coverage?.mechanicCoverageComplete === false
+        && Array.isArray(effectiveHypothesisSet.coverage?.unmodeledMechanics)
+        && effectiveHypothesisSet.coverage.unmodeledMechanics.length > 0;
+      if (effectiveHypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
         worldCandidateAnalysisEnabled = true;
         hypothesisAnalysisStage = 'per_world_candidate_enumeration_and_scoring';
         const baselineInventory = nativeDecisionMetadata.runtimeInventory;
@@ -3052,7 +3068,7 @@ async function runGameClientEngineTurn({
         };
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
-            hypothesisSet,
+            hypothesisSet: effectiveHypothesisSet,
             actorId,
             legalActions,
             candidateSetProvider: perWorldCandidateProvider,
@@ -3082,7 +3098,12 @@ async function runGameClientEngineTurn({
           worldCount: rankedAnalysis.worldCount,
           hypothesisSetComplete: rankedAnalysis.hypothesisSet.complete,
           scenarioScoreBasis: hypothesisScoreBasis,
-          sourceCursorStatus: liveEventSummary.cursor.status
+          sourceCursorStatus: liveEventSummary.cursor.status,
+          candidateOutcomeExpansion: {
+            status: candidateOutcomeExpansion.status,
+            addedGroupCount: candidateOutcomeExpansion.addedGroupCount || 0,
+            candidateCount: candidateOutcomeExpansion.candidateCount || 0
+          }
         };
         hypothesisAnalysisStage = 'recommendation_binding';
         const recommendation = rankedAnalysis.recommendation;
@@ -3217,7 +3238,12 @@ async function runGameClientEngineTurn({
       } else {
         liveHypothesisAnalysisStatus = {
           status: 'no_actionable_hypothesis_worlds',
-          sourceCursorStatus: liveEventSummary.cursor.status
+          sourceCursorStatus: liveEventSummary.cursor.status,
+          candidateOutcomeExpansion: {
+            status: candidateOutcomeExpansion.status,
+            addedGroupCount: candidateOutcomeExpansion.addedGroupCount || 0,
+            candidateCount: candidateOutcomeExpansion.candidateCount || 0
+          }
         };
         decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
       }
