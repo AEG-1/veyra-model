@@ -973,7 +973,7 @@ const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
 const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v2';
 const R390_NOMINAL_BASE_HEAL_TARGET_RULE = 'highest_nominal_base_heal';
 const R391_APPLIED_HEAL_POLICY_VERSION = GameAI.R391_APPLIED_HEAL_POLICY_VERSION;
-const R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION = GameAI.R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION;
+const R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION = GameAI.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION;
 
 function normalizeR380SupportProfile(profile, label) {
   const normalized = snapshotR376ActorProfile(profile, label);
@@ -1162,7 +1162,7 @@ function createR391AppliedHealValuePolicyDescriptor(options = {}) {
  * ensemble. GameAI owns the descriptor-safe read set and deterministic target
  * ranking; this adapter binds the immutable R394 policy identity.
  */
-function createR394ReviveAttackContributionPolicyDescriptor(options = {}) {
+function createR394ReviveDamageDealtPolicyDescriptor(options = {}) {
   const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
     new Set(['id', 'profiles', 'defaultProfile', 'configuration', 'seed']), 'R394');
   const id = requiredText(supplied.id, 'R394 descriptor id');
@@ -1172,9 +1172,9 @@ function createR394ReviveAttackContributionPolicyDescriptor(options = {}) {
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('R394 profiles, defaultProfile and configuration must be objects');
   }
-  return GameAI.createR394ReviveAttackContributionPolicyDescriptor({
+  return GameAI.createR394ReviveDamageDealtPolicyDescriptor({
     id,
-    version: R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION,
+    version: R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION,
     seed: supplied.seed ?? 39401,
     profiles,
     defaultProfile,
@@ -4273,8 +4273,8 @@ module.exports = Object.freeze({
   createR380SupportTriagePolicyDescriptor,
   createR390NominalBaseHealValuePolicyDescriptor,
   createR391AppliedHealValuePolicyDescriptor,
-  createR394ReviveAttackContributionPolicyDescriptor,
-  R394_REVIVE_ATTACK_CONTRIBUTION_POLICY_VERSION,
+  createR394ReviveDamageDealtPolicyDescriptor,
+  R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
