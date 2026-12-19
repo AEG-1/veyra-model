@@ -89,6 +89,29 @@ function makeBaseScenario() {
 }
 
 const baseScenario = makeBaseScenario();
+{
+  for (const policy of ['discard_residual', 'retain_as_generic_shield']) {
+    const world = structuredClone(baseScenario);
+    world.manaShieldResidualExpiryPolicy = policy;
+    assert.doesNotThrow(() => Runner.validateScenario(world, 0),
+      'R824 accepts each explicit residual-expiry hypothesis on synthetic worlds');
+  }
+
+  const unsupported = structuredClone(baseScenario);
+  unsupported.manaShieldResidualExpiryPolicy = 'refresh_forever';
+  assert.throws(() => Runner.validateScenario(unsupported, 0),
+    /manaShieldResidualExpiryPolicy must be discard_residual, retain_as_generic_shield, or null/);
+
+  const sourceBacked = structuredClone(baseScenario);
+  sourceBacked.syntheticOnly = false;
+  sourceBacked.sourceEvidenceRef = 'fixture://r824/mana-residual-source-unresolved';
+  sourceBacked.initialStateEvidenceRef = 'fixture://r824/mana-residual-initial-state';
+  sourceBacked.sourceEvidenceSha256 = DIGEST('c');
+  sourceBacked.manaShieldResidualExpiryPolicy = 'discard_residual';
+  assert.throws(() => Runner.validateScenario(sourceBacked, 0),
+    /hypotheses are allowed only for syntheticOnly scenarios/,
+    'an unresolved Mana Shield assumption cannot alter a source-backed scenario');
+}
 // R244 raw pet-defense provenance is an optional own-data numeric field in
 // the R824 schema: absence remains distinct from an explicit zero, while
 // malformed, accessor-backed and inherited values are rejected without reads.
@@ -1304,6 +1327,20 @@ for (const malformed of [
 }
 
 const standardProvider = createLegalActionsProvider();
+for (const policy of ['discard_residual', 'retain_as_generic_shield']) {
+  const world = structuredClone(baseScenario);
+  world.manaShieldResidualExpiryPolicy = policy;
+  const root = Runner.prepareCounterfactualRootDecision({
+    scenario: world,
+    legalActionsProvider: standardProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 16
+  });
+  assert.equal(root.manaShieldResidualExpiryPolicy, policy,
+    'the maintained R824 root consumer retains the selected per-world lifecycle assumption');
+  assert.ok(root.legalActions.length > 0);
+}
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
   legalActionsProvider: standardProvider,
@@ -1331,6 +1368,166 @@ const highTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   seed: 82412,
   defaultProfile: { rotationSlots: [responseSkill], targetType: 'st_high' }
 });
+
+// Bridge the paired runner's action-returning selector seam to the same
+// maintained actor-observable R376 descriptor used by the R824 grid. Preserve
+// state snapshots so each candidate branch starts from an identical policy.
+function createLowTargetOpponentSelector() {
+  const policy = lowTargetPolicy.createPolicy();
+  const selector = (actions, context) => {
+    const handle = policy.selectAction(context?.actorObservableInput);
+    const match = typeof handle === 'string'
+      ? /^candidate:(\d+)$/.exec(handle) : null;
+    if (!match) throw new TypeError('R376 selector must return a structural candidate handle');
+    const index = Number(match[1]);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= actions.length) {
+      throw new RangeError('R376 selector returned an out-of-set candidate handle');
+    }
+    return actions[index];
+  };
+  selector.snapshotState = () => policy.snapshotState();
+  selector.restoreState = state => policy.restoreState(state);
+  return selector;
+}
+
+// Paired counterfactual output must attribute a scenario's lifecycle
+// hypothesis without requiring the original input list. Both alternatives
+// execute on otherwise identical synthetic worlds with a positive, final-turn
+// Mana Shield residual so the policy also changes the actual terminal state.
+{
+  const pairedScenarios = [];
+  for (const [index, policy] of [
+    [0, 'discard_residual'],
+    [1, 'retain_as_generic_shield']
+  ]) {
+    const scenario = structuredClone(baseScenario);
+    scenario.scenarioId = 'r824-mana-residual-paired-' + index;
+    scenario.sourceMatchId = 'r824-mana-residual-paired-match-' + index;
+    scenario.manaShieldResidualExpiryPolicy = policy;
+    for (const unit of scenario.initialState) {
+      if (unit.side === 'enemy') {
+        unit.hp = 1000;
+        unit.maxHP = 1000;
+        unit.defenseCore = 1;
+      }
+    }
+    const owner = scenario.initialState.find(unit => String(unit.id) === actorId);
+    const grant = api.effects.activateManaShield(owner, 120, 0.25, 1);
+    assert.equal(grant.status, 'activated');
+    owner.manaShieldLayer.turnsRemaining = 1;
+    owner.manaShieldTurns = 1;
+    pairedScenarios.push(scenario);
+  }
+
+  const paired = Runner.runPairedCounterfactualSimulations({
+    scenarios: pairedScenarios,
+    legalActionsProvider: standardProvider,
+    opponentPolicy: createLowTargetOpponentSelector(),
+    opponentPolicyId: lowTargetPolicy.id,
+    opponentPolicyVersion: lowTargetPolicy.version,
+    opponentPolicyConfigHash: DIGEST('f'),
+    legalActionProviderId: 'r824-mana-residual-paired-legal-actions',
+    legalActionProviderConfigHash: DIGEST('e'),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 24,
+    weights: {}
+  });
+
+  const expectedPolicyByScenario = new Map(pairedScenarios.map(scenario => [
+    scenario.scenarioId, scenario.manaShieldResidualExpiryPolicy
+  ]));
+  assert.deepEqual(
+    paired.metadata.scenarioProvenance.map(row => [
+      row.scenarioId, row.manaShieldResidualExpiryPolicy
+    ]),
+    pairedScenarios.map(scenario => [
+      scenario.scenarioId, scenario.manaShieldResidualExpiryPolicy
+    ]),
+    'paired metadata must retain each scenario policy explicitly');
+  assert.equal(paired.rows.length, 4,
+    'two lifecycle worlds each produce baseline and search-policy result rows');
+  assert.equal(paired.traces.length, 4);
+  for (const row of paired.rows) {
+    assert.equal(row.manaShieldResidualExpiryPolicy,
+      expectedPolicyByScenario.get(row.scenarioId),
+      'each paired row must identify the lifecycle policy used by that scenario');
+  }
+  for (const trace of paired.traces) {
+    assert.equal(trace.manaShieldResidualExpiryPolicy,
+      expectedPolicyByScenario.get(trace.scenarioId),
+      'each paired trace must identify the lifecycle policy used by that scenario');
+  }
+
+  const terminalRows = new Map(paired.rows.map(row => [row.scenarioId + ':' + row.policyArm, row]));
+  const traceByBranch = new Map(paired.traces.map(trace => [trace.branchId, trace]));
+  for (const scenario of pairedScenarios) {
+    const baselineRow = terminalRows.get(scenario.scenarioId + ':material_baseline');
+    const searchRow = terminalRows.get(scenario.scenarioId + ':search_policy');
+    assert.ok(baselineRow && searchRow,
+      'both paired policy arms must preserve the same scenario lifecycle attribution');
+    for (const row of [baselineRow, searchRow]) {
+      const trace = traceByBranch.get(row.branchId);
+      assert.ok(trace, 'every paired branch row has its matching full trace');
+      const ownerAfter = trace.finalState.find(unit => String(unit.id) === actorId);
+      assert.ok(ownerAfter, 'the trace retains the Mana Shield owner through terminal state');
+      assert.equal(ownerAfter.manaShieldLayer, null,
+        'the final-turn Mana layer is cleared in every paired branch');
+      assert.equal(ownerAfter.manaShieldTurns, 0);
+      assert.equal(ownerAfter.shield,
+        scenario.manaShieldResidualExpiryPolicy === 'discard_residual' ? 0 : 31,
+        'the selected lifecycle hypothesis changes the actual final aggregate shield');
+      const ledger = api.effects.inspectShieldLedger(ownerAfter);
+      assert.equal(ledger.genericRemaining,
+        scenario.manaShieldResidualExpiryPolicy === 'discard_residual' ? 0 : 31,
+        'the retained alternative becomes generic shield rather than retaining a hidden Mana layer');
+    }
+  }
+}
+
+// The selected per-scenario lifecycle assumption participates in paired
+// runner configuration identity. Replaying the exact same source-root identity,
+// initial state and seed under the alternate assumption must not collide with
+// a prior baseline/search cache or receipt namespace.
+{
+  const discardScenario = structuredClone(pairedScenarios[0]);
+  const retainScenario = structuredClone(discardScenario);
+  retainScenario.manaShieldResidualExpiryPolicy = 'retain_as_generic_shield';
+  assert.equal(discardScenario.scenarioId, retainScenario.scenarioId);
+  assert.equal(discardScenario.randomSeed, retainScenario.randomSeed);
+  assert.deepEqual(discardScenario.initialState, retainScenario.initialState);
+
+  const runWithPolicy = scenario => Runner.runPairedCounterfactualSimulations({
+    scenarios: [scenario],
+    legalActionsProvider: standardProvider,
+    opponentPolicy: createLowTargetOpponentSelector(),
+    opponentPolicyId: lowTargetPolicy.id,
+    opponentPolicyVersion: lowTargetPolicy.version,
+    opponentPolicyConfigHash: DIGEST('f'),
+    legalActionProviderId: 'r824-mana-residual-paired-legal-actions',
+    legalActionProviderConfigHash: DIGEST('e'),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 24,
+    weights: {}
+  });
+
+  const discardRun = runWithPolicy(discardScenario);
+  const retainRun = runWithPolicy(retainScenario);
+  const rowFor = (run, arm) => run.rows.find(row => row.policyArm === arm);
+  for (const arm of ['material_baseline', 'search_policy']) {
+    const discardRow = rowFor(discardRun, arm);
+    const retainRow = rowFor(retainRun, arm);
+    assert.ok(discardRow && retainRow, arm + ' paired rows must exist in both hypothesis runs');
+    assert.equal(discardRow.scenarioId, retainRow.scenarioId);
+    assert.equal(discardRow.pairId, retainRow.pairId,
+      'the controlled pair identity remains fixed for the same source-root and seed');
+    assert.notEqual(discardRow.policyConfigHash, retainRow.policyConfigHash,
+      'the lifecycle assumption must partition the ' + arm + ' config/receipt identity');
+  }
+}
 
 const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
   matchId: 824,
@@ -1484,6 +1681,118 @@ function createRolloutContextProvider({
     };
   };
 }
+// A residual-expiry Engine assumption must survive the complete
+// LiveHypothesis -> R824 immutable context -> synthetic Engine scenario path.
+// The caller builds ordinary synthetic Engine worlds without knowing how to
+// interpret the assumption; the maintained R824 consumer binds it centrally.
+{
+  const makeExpiryHypothesisSet = firstPolicy => {
+    const alternatePolicy = firstPolicy === 'discard_residual'
+      ? 'retain_as_generic_shield' : 'discard_residual';
+    return LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 824,
+      turnNo: 19,
+      actorId,
+      baselineState: baseScenario.initialState,
+      sourceCursor: {
+        sinceLogId: 900,
+        lastLogId: 901,
+        status: 'contiguous_response_batch_only'
+      },
+      hypothesisGroups: [{
+        id: 'mana-shield-residual-expiry',
+        rationale: 'The source root does not establish Mana Shield residual expiry, so bounded alternatives remain simulator-only.',
+        evidenceRefs: ['fixture://r824/mana-residual-expiry'],
+        options: [firstPolicy, alternatePolicy].map(policy => ({
+          id: 'mana-residual-' + policy,
+          assumption: policy === 'discard_residual'
+            ? 'Discard the Mana Shield residual when its recipient-owned duration expires.'
+            : 'Retain the Mana Shield residual as generic shield when Mana ownership expires.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs: ['fixture://r824/mana-residual-expiry/' + policy],
+          patches: [],
+          engineAssumptions: { manaShieldResidualExpiryPolicy: policy }
+        }))
+      }]
+    });
+  };
+
+  for (const policy of ['discard_residual', 'retain_as_generic_shield']) {
+    const expirySet = makeExpiryHypothesisSet(policy);
+    assert.equal(expirySet.scenarios[0].manaShieldResidualExpiryPolicy, policy,
+      'the trusted trace parser must materialize the exact policy on its immutable scenario');
+    const originalPrepare = Runner.prepareCounterfactualRootDecision;
+    let capturedPolicy = null;
+    let capturedSynthetic = false;
+    try {
+      Runner.prepareCounterfactualRootDecision = function captureBoundManaPolicy(args) {
+        capturedPolicy = args.scenario.manaShieldResidualExpiryPolicy;
+        capturedSynthetic = args.scenario.syntheticOnly === true;
+        throw new Error('stop after verifying the bound Engine scenario');
+      };
+      assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+        hypothesisSet: expirySet,
+        actorId,
+        baselineLegalActions,
+        rolloutContextProvider(args) {
+          const mapped = createRolloutContextProvider({
+            stateWorldCount: 1,
+            opponentPolicies: [lowTargetPolicy]
+          })({
+            initialState: args.initialState,
+            scenario: args.scenario,
+            worldIndex: args.worldIndex
+          });
+          assert.equal(Object.hasOwn(mapped.worlds[0].scenario, 'manaShieldResidualExpiryPolicy'), false,
+            'the generic rollout adapter must not silently invent or source a policy');
+          return mapped;
+        }
+      }), /stop after verifying the bound Engine scenario/);
+    } finally {
+      Runner.prepareCounterfactualRootDecision = originalPrepare;
+    }
+    assert.equal(capturedPolicy, policy,
+      'R824 must bind the exact hypothesis policy after context normalization and before Engine root preflight');
+    assert.equal(capturedSynthetic, true,
+      'the per-world policy is carried only by a simulator-owned synthetic Engine scenario');
+  }
+
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 20,
+    actorId,
+    baselineState: baseScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 902,
+      lastLogId: 903,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'invalid-mana-residual-expiry',
+      rationale: 'Unsupported lifecycle labels are rejected before scenario construction.',
+      evidenceRefs: ['fixture://r824/mana-residual-expiry/invalid'],
+      options: [
+        {
+          id: 'invalid-policy',
+          assumption: 'Invalid residual-expiry policy.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { manaShieldResidualExpiryPolicy: 'refresh_forever' }
+        },
+        {
+          id: 'valid-alternative',
+          assumption: 'A valid paired alternative that must not mask the invalid value.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { manaShieldResidualExpiryPolicy: 'discard_residual' }
+        }
+      ]
+    }]
+  }), /Mana Shield residual-expiry Engine assumption is duplicated or unsupported/,
+  'unsupported policy values must reject at the trusted trace boundary');
+}
+
 const rolloutContextProvider = createRolloutContextProvider();
 
 

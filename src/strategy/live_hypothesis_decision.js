@@ -602,7 +602,8 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   }
   const resolved = {
     aegisOverkillPolicy: null,
-    tokenTransitionPolicy: null
+    tokenTransitionPolicy: null,
+    manaShieldResidualExpiryPolicy: null
   };
   for (let index = 0; index < trace.length; index += 1) {
     if (!Object.hasOwn(trace, index)) {
@@ -691,6 +692,16 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             nativeDecisionKey: policy.nativeDecisionKey
           } : {})
         });
+        continue;
+      }
+      if (key === 'manaShieldResidualExpiryPolicy') {
+        if (resolved.manaShieldResidualExpiryPolicy !== null
+            || !['discard_residual', 'retain_as_generic_shield'].includes(
+              assumptions.manaShieldResidualExpiryPolicy
+            )) {
+          throw new TypeError('Mana Shield residual-expiry Engine assumption is duplicated or unsupported');
+        }
+        resolved.manaShieldResidualExpiryPolicy = assumptions.manaShieldResidualExpiryPolicy;
         continue;
       }
       throw new TypeError('unsupported Engine assumptions field: ' + key);
@@ -2496,6 +2507,9 @@ function buildLiveHypothesisSet({
         engineAssumptions: clone(row.option.engineAssumptions)
       } : {})
     }));
+    const engineAssumptions = engineAssumptionsFromTrustedTrace(
+      trace, nativeHypothesisOnlyTokenCandidates
+    );
     const scenario = {
       scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),
@@ -2508,11 +2522,11 @@ function buildLiveHypothesisSet({
       initialState,
       syntheticOnly: false,
       hypothesisOnly: true,
-      hypothesisTrace: trace
+      hypothesisTrace: trace,
+      ...(engineAssumptions.manaShieldResidualExpiryPolicy !== null ? {
+        manaShieldResidualExpiryPolicy: engineAssumptions.manaShieldResidualExpiryPolicy
+      } : {})
     };
-    const engineAssumptions = engineAssumptionsFromTrustedTrace(
-      trace, nativeHypothesisOnlyTokenCandidates
-    );
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, engineAssumptions.aegisOverkillPolicy
     );
@@ -4034,7 +4048,10 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scenarioForConsumer = freezeHypothesisGraph({
       scenarioId: LIVE_EMPTY_STRING(scenario.scenarioId),
       hypothesisTrace: clone(scenario.hypothesisTrace || []),
-      hypothesisOnly: true
+      hypothesisOnly: true,
+      ...(scenario.manaShieldResidualExpiryPolicy !== undefined ? {
+        manaShieldResidualExpiryPolicy: scenario.manaShieldResidualExpiryPolicy
+      } : {})
     });
     liveProviderWeakMapSet(trustedScenarioAegisOverkillPolicy,
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, scenario));
