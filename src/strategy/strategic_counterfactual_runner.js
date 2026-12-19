@@ -18,6 +18,117 @@
  */
 const crypto = __nativeRequire("crypto");
 const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+// The optional pet-defense ingress is reached through caller-owned roster
+// Proxies. Capture every reflection/knownness primitive before the first
+// callback, then verify the page realm still exposes those exact functions
+// before any downstream validator can continue.
+const R824_GLOBAL_OBJECT = Object;
+const R824_GLOBAL_SET = Set;
+const R824_GLOBAL_NUMBER = Number;
+const R824_GLOBAL_ARRAY = Array;
+const R824_GLOBAL_REFLECT = Reflect;
+const R824_GLOBAL_TYPE_ERROR = TypeError;
+const R824_OBJECT_PROTOTYPE = Object.prototype;
+const R824_SET_PROTOTYPE = Set.prototype;
+const R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const R824_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const R824_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R824_OBJECT_HAS_OWN = Object.hasOwn;
+const R824_OBJECT_KEYS = Object.keys;
+const R824_ARRAY_IS_ARRAY = Array.isArray;
+const R824_NUMBER_IS_FINITE = Number.isFinite;
+const R824_NUMBER_IS_INTEGER = Number.isInteger;
+const R824_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const R824_SET_HAS = Set.prototype.has;
+const R824_SET_ADD = Set.prototype.add;
+const R824_REFLECT_APPLY = Reflect.apply;
+
+function r824CapturedApply(fn, receiver, args) {
+  return R824_REFLECT_APPLY(fn, receiver, args);
+}
+
+function r824CapturedOwnDataValue(record, field) {
+  const descriptor = r824CapturedApply(
+    R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, R824_GLOBAL_OBJECT, [record, field]
+  );
+  if (!descriptor || !r824CapturedApply(
+    R824_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
+  )) return undefined;
+  return descriptor.value;
+}
+
+function assertR824PetDefenseIntrinsicsIntact() {
+  const intact = Object === R824_GLOBAL_OBJECT
+    && Set === R824_GLOBAL_SET
+    && Number === R824_GLOBAL_NUMBER
+    && Array === R824_GLOBAL_ARRAY
+    && Reflect === R824_GLOBAL_REFLECT
+    && TypeError === R824_GLOBAL_TYPE_ERROR
+    && R824_GLOBAL_OBJECT.prototype === R824_OBJECT_PROTOTYPE
+    && R824_GLOBAL_SET.prototype === R824_SET_PROTOTYPE
+    && r824CapturedOwnDataValue(R824_GLOBAL_OBJECT, 'getOwnPropertyDescriptor')
+      === R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
+    && r824CapturedOwnDataValue(R824_GLOBAL_OBJECT, 'getPrototypeOf')
+      === R824_OBJECT_GET_PROTOTYPE_OF
+    && r824CapturedOwnDataValue(R824_GLOBAL_OBJECT, 'hasOwn')
+      === R824_OBJECT_HAS_OWN
+    && r824CapturedOwnDataValue(R824_GLOBAL_OBJECT, 'keys')
+      === R824_OBJECT_KEYS
+    && r824CapturedOwnDataValue(R824_OBJECT_PROTOTYPE, 'hasOwnProperty')
+      === R824_OBJECT_HAS_OWN_PROPERTY
+    && r824CapturedOwnDataValue(R824_GLOBAL_SET.prototype, 'has') === R824_SET_HAS
+    && r824CapturedOwnDataValue(R824_GLOBAL_SET.prototype, 'add') === R824_SET_ADD
+    && r824CapturedOwnDataValue(R824_GLOBAL_NUMBER, 'isFinite') === R824_NUMBER_IS_FINITE
+    && r824CapturedOwnDataValue(R824_GLOBAL_NUMBER, 'isInteger') === R824_NUMBER_IS_INTEGER
+    && r824CapturedOwnDataValue(R824_GLOBAL_NUMBER, 'isSafeInteger') === R824_NUMBER_IS_SAFE_INTEGER
+    && r824CapturedOwnDataValue(R824_GLOBAL_ARRAY, 'isArray') === R824_ARRAY_IS_ARRAY
+    && r824CapturedOwnDataValue(R824_GLOBAL_REFLECT, 'apply') === R824_REFLECT_APPLY;
+  if (!intact) {
+    const error = new R824_GLOBAL_TYPE_ERROR(
+      'petDefenseRaw validation intrinsics changed during caller-owned reflection'
+    );
+    error.code = 'STRATEGY_R824_VALIDATION_INTRINSICS_CHANGED';
+    throw error;
+  }
+}
+
+function r824PetDefenseOwnDescriptor(record) {
+  let descriptor;
+  try {
+    descriptor = r824CapturedApply(
+      R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, R824_GLOBAL_OBJECT,
+      [record, 'petDefenseRaw']
+    );
+  } catch (_reflectionError) {
+    assertR824PetDefenseIntrinsicsIntact();
+    throw new R824_GLOBAL_TYPE_ERROR('petDefenseRaw descriptor is unreadable');
+  }
+  // getOwnPropertyDescriptor may execute a Proxy trap that mutates globals.
+  assertR824PetDefenseIntrinsicsIntact();
+  return descriptor;
+}
+
+function r824PetDefenseGetPrototype(record) {
+  let prototype;
+  try {
+    prototype = r824CapturedApply(
+      R824_OBJECT_GET_PROTOTYPE_OF, R824_GLOBAL_OBJECT, [record]
+    );
+  } catch (_reflectionError) {
+    assertR824PetDefenseIntrinsicsIntact();
+    throw new R824_GLOBAL_TYPE_ERROR('petDefenseRaw prototype is unreadable');
+  }
+  assertR824PetDefenseIntrinsicsIntact();
+  return prototype;
+}
+
+function r824PetDefenseSetHas(set, value) {
+  return r824CapturedApply(R824_SET_HAS, set, [value]);
+}
+
+function r824PetDefenseSetAdd(set, value) {
+  r824CapturedApply(R824_SET_ADD, set, [value]);
+}
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -1192,47 +1303,53 @@ function validateFrostfireSourceFieldState(unit, index) {
 }
 
 function validateOptionalPetDefenseRaw(unit, index) {
+  assertR824PetDefenseIntrinsicsIntact();
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, 'petDefenseRaw');
+    descriptor = r824PetDefenseOwnDescriptor(unit);
   } catch (_reflectionError) {
-    throw new TypeError(`combatants[${index}].petDefenseRaw descriptor is unreadable`);
+    throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw descriptor is unreadable`);
   }
   if (descriptor) {
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
-      throw new TypeError(`combatants[${index}].petDefenseRaw must be an own enumerable data property when supplied`);
+    if (!r824CapturedApply(R824_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])
+        || descriptor.enumerable !== true) {
+      throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw must be an own enumerable data property when supplied`);
     }
-    if (typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)
-        || descriptor.value < 0) {
-      throw new TypeError(`combatants[${index}].petDefenseRaw must be a finite nonnegative number when supplied`);
+    const value = descriptor.value;
+    if (typeof value !== 'number'
+        || !r824CapturedApply(R824_NUMBER_IS_FINITE, R824_GLOBAL_NUMBER, [value])
+        || value < 0) {
+      throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw must be a finite nonnegative number when supplied`);
     }
     return;
   }
 
   // Absence remains distinct from explicit zero. An inherited descriptor is
   // not source-owned state and must not silently satisfy the optional channel.
-  let prototype;
-  try {
-    prototype = Object.getPrototypeOf(unit);
-  } catch (_reflectionError) {
-    throw new TypeError(`combatants[${index}].petDefenseRaw prototype is unreadable`);
-  }
-  const seen = new Set([unit]);
+  let prototype = r824PetDefenseGetPrototype(unit);
+  const seen = new R824_GLOBAL_SET();
+  r824PetDefenseSetAdd(seen, unit);
   for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= 64 || seen.has(prototype)) {
-      throw new TypeError(`combatants[${index}].petDefenseRaw prototype chain is invalid`);
+    if (depth >= 64 || r824PetDefenseSetHas(seen, prototype)) {
+      throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw prototype chain is invalid`);
     }
-    seen.add(prototype);
+    r824PetDefenseSetAdd(seen, prototype);
     let inherited;
     try {
-      inherited = Object.getOwnPropertyDescriptor(prototype, 'petDefenseRaw');
-      prototype = Object.getPrototypeOf(prototype);
+      inherited = r824CapturedApply(
+        R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, R824_GLOBAL_OBJECT,
+        [prototype, 'petDefenseRaw']
+      );
     } catch (_reflectionError) {
-      throw new TypeError(`combatants[${index}].petDefenseRaw prototype is unreadable`);
+      assertR824PetDefenseIntrinsicsIntact();
+      throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw inherited descriptor is unreadable`);
     }
+    // Prototype descriptors and getPrototypeOf can both invoke Proxy traps.
+    assertR824PetDefenseIntrinsicsIntact();
     if (inherited) {
-      throw new TypeError(`combatants[${index}].petDefenseRaw must not be inherited`);
+      throw new R824_GLOBAL_TYPE_ERROR(`combatants[${index}].petDefenseRaw must not be inherited`);
     }
+    prototype = r824PetDefenseGetPrototype(prototype);
   }
 }
 
