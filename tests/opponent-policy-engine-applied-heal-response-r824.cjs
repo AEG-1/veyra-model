@@ -292,7 +292,7 @@ for (const scenario of [
   const policy = descriptor.createPolicy();
   const before = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
-    error?.code === 'R391_HEAL_OBSERVATION_INVALID',
+    error?.code === 'R391_SELECTOR_INPUT_INVALID',
   'an inherited Miracle Thread value must remain unknown rather than be treated as absent zero');
   assert.deepEqual(policy.snapshotState(), before,
     'an inherited status field cannot advance the R391 rotation policy');
