@@ -1494,13 +1494,15 @@ function readDeterministicTokenLedgerDescriptor(unit, field, { required = false 
   // disposition here: a missing descriptor is only a genuinely absent cap
   // when the snapshot did not record an accessor/reflection failure.
   const snapshotFailure = readMaterialSnapshotFieldFailure(unit, field);
-  if (snapshotFailure && snapshotFailure !== 'missing') {
+  if (snapshotFailure !== null) {
     const error = new TypeError('actor token ledger ' + field + ' failed its own-data snapshot');
     error.code = 'STRATEGY_TOKEN_LEDGER_STATE_INVALID';
     error.field = field;
     error.reason = snapshotFailure === 'reflection_failure'
       ? 'reflection_failed'
-      : snapshotFailure;
+      : snapshotFailure === 'missing'
+        ? 'descriptor_disappeared_during_snapshot'
+        : snapshotFailure;
     throw error;
   }
 
