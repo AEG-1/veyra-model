@@ -1741,6 +1741,113 @@ tauntCaster.sourceFieldStates = {
   tauntSource: 'absent'
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+
+// R246 can project a passive/status Taunt effect without an identifiable
+// skill. The effect label alone must never fabricate ordinary one-action Taunt
+// when skill identity is absent, null, malformed, accessor-backed or unrelated.
+function assertUnidentifiedTauntSkillRemainsUnmodeled(label, mutateObservation) {
+  const observation = { ...tauntObservation };
+  mutateObservation(observation);
+  const result = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    eventEvidence: {
+      ...tauntEvidence,
+      effectObservations: [observation]
+    }
+  });
+  assert.ok(result, label + ' remains retained as unmodeled event evidence');
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    label + ' cannot contribute a Taunt lifecycle hypothesis group');
+  assert.equal(result.coverage.generatedScenarioCount, 1,
+    label + ' contributes no Taunt state patch');
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt'
+      && row.sourceActorId === 'rogue-1'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'taunt_skill_identity_unestablished'
+      && row.eventLogIds.includes(47)
+      && row.evidenceRefs.includes('live-response:7001:log:47')),
+  label + ' retains the original actor/target/log evidence reference');
+  const caster = result.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  const recipient = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(caster, field), false,
+      label + ' does not fabricate caster-owned state: ' + field);
+    assert.equal(Object.hasOwn(recipient, field), false,
+      label + ' does not transfer state to the logged target: ' + field);
+  }
+}
+
+assertUnidentifiedTauntSkillRemainsUnmodeled('missing skill', observation => {
+  delete observation.skill;
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('null skill', observation => {
+  observation.skill = null;
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('non-record skill', observation => {
+  observation.skill = 'Taunt';
+});
+assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observation => {
+  observation.skill = { id: 'curse', name: 'Curse', cost: 0 };
+});
+{
+  let nameGetterCalls = 0;
+  const malformedSkill = {};
+  Object.defineProperty(malformedSkill, 'name', {
+    enumerable: true,
+    get() {
+      nameGetterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  assertUnidentifiedTauntSkillRemainsUnmodeled('accessor-backed skill name', observation => {
+    observation.skill = malformedSkill;
+  });
+  assert.equal(nameGetterCalls, 0,
+    'an accessor-backed nested skill name remains unmodeled without invoking the getter');
+}
+const projectedTauntObservation = { ...tauntObservation };
+delete projectedTauntObservation.skill;
+projectedTauntObservation.tauntSkill = 'Taunt';
+const projectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [projectedTauntObservation] }
+});
+assert.equal(projectedTauntResult.coverage.hypothesisGroupCount, 1,
+  'the minimized R246/R250 Taunt discriminator preserves the identified skill family');
+assert.equal(projectedTauntResult.coverage.generatedScenarioCount, 3);
+assert.deepEqual(projectedTauntResult.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    casterTuple: [0, false, null]
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-fresh-latch',
+    casterTuple: [1, true, 'Taunt']
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt-after-first-owner-end',
+    casterTuple: [1, false, 'Taunt']
+  }
+], 'the minimized R246/R250 Taunt discriminator retains inactive and active lifecycle alternatives');
+
+const privateProjectedTaunt = { ...projectedTauntObservation, tauntSkill: 'PRIVATE_TAUNT_SKILL' };
+const privateProjectedTauntResult = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: { ...tauntEvidence, effectObservations: [privateProjectedTaunt] }
+});
+assert.equal(privateProjectedTauntResult.coverage.hypothesisGroupCount, 0,
+  'an unallowlisted private skill string cannot create Taunt lifecycle alternatives');
+assert.ok(privateProjectedTauntResult.coverage.unmodeledMechanics.some(row =>
+  row.disposition === 'taunt_skill_identity_unestablished'));
+
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
 });

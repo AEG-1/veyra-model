@@ -236,12 +236,21 @@ function projectDetailedLog(log, matchId) {
   }
 
   if (details && (base.kind === 'passive' || base.kind === 'status')) {
+    // The effect consumer may model only these exact public Taunt-producing
+    // skill identities. Carry a minimized allowlisted scalar from the same
+    // own-data skill snapshot above; never forward arbitrary/private skill
+    // labels or the raw nested skill record into the effect observation.
+    const observedEffect = formula.effect ?? formula.curse ?? null;
+    const tauntSkill = observedEffect === 'Taunt'
+      && (base.skill?.name === 'Taunt' || base.skill?.name === 'Rampage Howl')
+      ? base.skill.name : undefined;
     base.effectObservation = {
       observedAtLogId: logId,
       actor: base.actor,
       target: base.target,
-      effect: formula.effect ?? formula.curse ?? null,
+      effect: observedEffect,
       durationFullTurns: formula.duration_full_turns ?? formula.duration_turns ?? null,
+      ...(tauntSkill ? { tauntSkill } : {}),
       formula
     };
   } else {
