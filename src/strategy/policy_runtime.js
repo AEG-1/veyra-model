@@ -1929,12 +1929,11 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
 
 function sameFeatureNameSchema(actual, expected) {
   const arrayCheck = policyIsArray(actual);
-  if (arrayCheck.status !== 'data' || arrayCheck.value !== true) return false;
-  const copy = policySnapshotDenseArray(actual, expected.length);
-  if (copy.status !== 'data' || copy.value.length !== expected.length) return false;
+  if (arrayCheck.status !== 'data' || arrayCheck.value !== true
+      || actual.length !== expected.length) return false;
   const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
   for (let index = 0; index < expected.length; index += 1) {
-    const value = copy.value[index];
+    const value = actual[index];
     if (typeof value !== 'string' || runtimeSetHas(seen, value)) return false;
     runtimeSetAdd(seen, value);
   }
