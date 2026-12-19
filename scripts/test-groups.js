@@ -148,6 +148,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-r381-token-conservation-r824.cjs',
     'tests/opponent-policy-engine-poison-synergy-r824.cjs',
     'tests/opponent-policy-engine-shield-synergy-r824.cjs',
+    'tests/opponent-policy-engine-r395-compound-target-value-r824.cjs',
     'tests/opponent-policy-engine-sanctified-breach-response-r824.cjs',
     'tests/opponent-policy-engine-target-reselection-r824.cjs',
     'tests/opponent-policy-engine-taunt-response-r824.cjs',
