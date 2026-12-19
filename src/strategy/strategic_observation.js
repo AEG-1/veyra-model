@@ -5,6 +5,9 @@ const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } =
 const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 const GameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const CurrentViewerSkillDescriptorMetadataR422 = __require(
+  "src/actions/current_viewer_skill_descriptor_metadata.js"
+);
 
 const ACTOR_OBSERVATION_OBJECT = Object;
 const ACTOR_OBSERVATION_REFLECT = Reflect;
@@ -629,6 +632,7 @@ const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
 const ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE = new ACTOR_OBSERVATION_WEAK_MAP();
 // Exact R244 normalized-response/current-viewer capability remains private across row cloning.
 const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -1642,7 +1646,9 @@ function targetRef(targetId, refs) {
   return refs.get(String(targetId)) ?? null;
 }
 
-function projectLegalActions(actions, refs, actorSide = 'self') {
+function projectLegalActions(
+  actions, refs, actorSide = 'self', actorId = null, ownerProfileBinding = null
+) {
   if (!Array.isArray(actions)) throw new TypeError('legalActions must be an array');
   return actions.map((action, index) => {
     const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
@@ -1719,6 +1725,20 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const error = new TypeError('Aegis protection recipient metadata is only valid on Aegis Intervention candidates');
       error.code = 'STRATEGIC_OBSERVATION_AEGIS_SKILL_MISMATCH';
       throw error;
+    }
+    // Readiness is carried only in a private WeakMap. The descriptor itself
+    // is never copied into the actor-observable candidate passed to a model.
+    const actionActorId = actorObservationOwnDataValue(action, 'actorId');
+    if (ownerProfileBinding && actionActorId != null
+        && String(actionActorId) === String(actorId) && typeof skillName === 'string') {
+      const readiness = CurrentViewerSkillDescriptorMetadataR422.readBoundCurrentViewerSkillReadiness(
+        action, ownerProfileBinding, ownerProfileBinding.actorId, skillName
+      );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET,
+        ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION,
+        [projected, readiness]
+      );
     }
     return projected;
   });
@@ -1863,6 +1883,9 @@ function projectVeyraDecisionObservation({
   const refs = makeUnitRefs(roster);
   const actorIndex = roster.findIndex(unit => String(unit.id) === String(actorId));
   const actor = roster[actorIndex];
+  const ownerProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [actor]
+  ) || null;
   return {
     schema: 'veyra_decision_observation_v1',
     perspective: {
@@ -1878,10 +1901,19 @@ function projectVeyraDecisionObservation({
       }
     })(),
     actorKnownSkills: projectActorKnownSkills(actorKnownSkills),
-    legalActions: projectLegalActions(legalActions, refs, String(actor.side)),
+    legalActions: projectLegalActions(
+      legalActions, refs, String(actor.side), actorId, ownerProfileBinding
+    ),
     publicHistory: publicHistory.map(event => projectPublicEvent(event, refs)).filter(Boolean),
     turn: projectTurnObservation({ ...(isRecord(turnObservation) ? turnObservation : {}), schedulerState }, refs)
   };
+}
+
+function readCurrentViewerSkillReadiness(action) {
+  if (!action || typeof action !== 'object') return null;
+  return ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R422_READINESS_BY_ACTION, [action]
+  ) || null;
 }
 
 function deepFreezeSelectorInput(value) {
@@ -1934,6 +1966,9 @@ function cloneActorObservableLegalAction(action) {
   // changed globals before the captured clone intrinsic is used.
   actorObservationAssertIntrinsicsIntact();
   const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
+  CurrentViewerSkillDescriptorMetadataR422.copyCurrentViewerSkillReadinessCapability(
+    action, safe
+  );
   if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
     safe.resourceTransition = transitionInfo.value;
   }
@@ -2295,6 +2330,7 @@ module.exports = {
   R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS,
   PUBLIC_EVENT_FIELDS,
   getActorObservableR244ProfileBinding,
+  readCurrentViewerSkillReadiness,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
