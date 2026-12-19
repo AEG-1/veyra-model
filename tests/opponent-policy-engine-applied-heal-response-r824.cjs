@@ -330,4 +330,88 @@ for (const scenario of [
     'rejecting an R391-only restored profile must leave the legacy policy state unchanged');
 }
 
+// R391 must detach the selector input before either the base R376 selector
+// or its own recipient resolver can touch caller-owned candidate/observation
+// objects. A Proxy trap that mutates a candidate and poisons the global
+// descriptor reader must be rejected using module-captured intrinsics.
+{
+  const policy = GameAI.createGameAiBehaviorPolicy({
+    id: 'r391-selector-input-integrity',
+    version: 'r391-applied-heal-value-v1',
+    seed: 39193,
+    configuration: { appliedHealTargetPreference: true },
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  const makeInput = candidate => ({
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        {
+          ref: 'self:1',
+          side: 'self',
+          public: { class: 'Assassin', alive: true, hp: 100, maxHP: 100 }
+        },
+        {
+          ref: 'opponent:1',
+          side: 'opponent',
+          public: { alive: true, hp: 100, maxHP: 100 }
+        }
+      ]
+    },
+    candidates: [candidate],
+    ply: 4
+  });
+
+  const backingCandidate = {
+    handle: 'candidate:0',
+    skill: 'Slash',
+    kind: 'atk',
+    target: 'opponent:1'
+  };
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalDefineProperty = Object.defineProperty;
+  const originalDescriptor = originalGetOwnPropertyDescriptor(
+    Object, 'getOwnPropertyDescriptor'
+  );
+  let mutationExecuted = false;
+  let poisonCalls = 0;
+  let failure = null;
+  const hostileCandidate = new Proxy(backingCandidate, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = originalGetOwnPropertyDescriptor(target, key);
+      if (key === 'handle' && !mutationExecuted) {
+        mutationExecuted = true;
+        target.handle = 'candidate:forged';
+        originalDefineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalDescriptor,
+          value(current, propertyKey) {
+            poisonCalls += 1;
+            return originalGetOwnPropertyDescriptor(current, propertyKey);
+          }
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = makeInput(hostileCandidate);
+  const before = policy.snapshotState();
+  try {
+    policy.selectAction(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    originalDefineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
+  }
+  assert.equal(mutationExecuted, true,
+    'the candidate descriptor trap must mutate its backing handle and poison reflection');
+  assert.equal(failure?.code, 'R391_SELECTOR_INPUT_INVALID',
+    'R391 must reject a selector input whose caller-owned descriptor snapshot changed');
+  assert.equal(poisonCalls, 0,
+    'the R391 selector must never dispatch through the poisoned global descriptor reader');
+  assert.equal(Object.getOwnPropertyDescriptor, originalDescriptor.value,
+    'the test must restore the exact original reflection method');
+  assert.deepEqual(policy.snapshotState(), before,
+    'an invalid pre-selector snapshot must not advance rotation or target policy state');
+}
+
 console.log('R824 R391 applied-Heal response passed: shared Engine scoring, robust unknown-state enumeration, exact own-data modifier binding, fail-closed evidence handling, and policy-state rollback.');
