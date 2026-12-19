@@ -1319,6 +1319,10 @@ function snapshotAttackCombatantFields(unit, fields) {
         }
         throw validationError;
       }
+      // Aegis validation traverses caller-owned row descriptors. Recheck the
+      // captured realm immediately after that callback boundary, before any
+      // detached-row projection or later combatant fields can hide the source.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
       assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       const detachedLedgerOwner = ENGINE_OBJECT_CREATE(null);
