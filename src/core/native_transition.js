@@ -253,7 +253,8 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
       && (typeof unit.critMultiplier !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.critMultiplier))) {
     throw nativeErrorWithOwnData(
       'STRATEGY_CRIT_MULTIPLIER_MISSING',
-      `${label} has a positive crit chance but no explicit critMultiplier`
+      `${label} has a positive crit chance but no explicit critMultiplier`,
+      { unitId: unit.id }
     );
   }
   if (role !== 'attacker' && unit.retaliationCritChance != null && Number(unit.retaliationCritChance) > 0
