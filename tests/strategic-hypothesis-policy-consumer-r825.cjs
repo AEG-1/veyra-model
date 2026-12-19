@@ -3623,6 +3623,39 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'the declared-gain world uses the exact candidate amount and caps it at the observed Native maximum');
   assert.equal(survivingDeclaredGain.overflow, 3);
 
+  // A scenario token policy belongs to the single root candidate it describes.
+  // The same actor may choose the same skill again in a later reply; that
+  // continuation must use its own canonical transition, not inherit the root's
+  // after-action phase or refund/free-proc alternative.
+  {
+    const continuationResolverBalances = [];
+    const continuationDecision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: {
+        Heal({ state, actor }) {
+          continuationResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0,
+      replyActorIds: [tokenActor.id],
+      legalActionsProvider() {
+        return [tokenAction];
+      },
+      hypothesisScenario: trustedTokenScenarios[1]
+    });
+    assert.deepEqual(continuationResolverBalances, [
+      tokenActor.tokens,
+      tokenActor.tokens - tokenSkill.cost * 2
+    ],
+    'the root uses its after-action hypothesis, but a repeated continuation action uses the canonical before-action debit');
+    assert.equal(continuationDecision.rankedActions[0].search.status, 'deterministic_reply_search');
+    assert.equal(continuationDecision.rankedActions[0].search.nodes, 1,
+      'the exact same candidate is evaluated once as a later reply under its own canonical transition');
+  }
+
   const unaffordableBaseline = structuredClone(tokenBaseline);
   unaffordableBaseline.find(unit => unit.id === tokenActor.id).tokens = tokenSkill.cost - 1;
   let unaffordableResolverCalls = 0;
