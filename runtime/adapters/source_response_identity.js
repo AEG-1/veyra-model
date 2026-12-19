@@ -9,14 +9,6 @@ const normalizedStates = new WeakMap();
 // the exact snapshot registered by the trusted transport before invoking a
 // page callback is authoritative for the Native Engine roster.
 const preCallbackNormalizedStates = new WeakMap();
-// Reverse membership lets Native consumers verify the exact registered
-// snapshot after cloneDecisionContext removes the mutable raw payload from
-// later provider callbacks.
-const preCallbackNormalizedStateSet = new WeakSet();
-const SOURCE_RESPONSE_REFLECT_APPLY = Reflect.apply;
-const SOURCE_RESPONSE_WEAK_SET_ADD = WeakSet.prototype.add;
-const SOURCE_RESPONSE_WEAK_SET_HAS = WeakSet.prototype.has;
-
 function requireObject(value, label) {
   if (value === null || typeof value !== 'object') {
     throw new TypeError(label + ' must be an object');
@@ -62,22 +54,9 @@ function registerPreCallbackNormalizedR244State(normalizedState, sourcePayload) 
   requireObject(sourcePayload, 'source response');
   if (!areSameSourceResponse(normalizedState, sourcePayload)) return false;
   const registered = preCallbackNormalizedStates.get(sourcePayload);
-  if (registered !== undefined) {
-    if (registered !== normalizedState) return false;
-  } else {
-    preCallbackNormalizedStates.set(sourcePayload, normalizedState);
-  }
-  SOURCE_RESPONSE_REFLECT_APPLY(
-    SOURCE_RESPONSE_WEAK_SET_ADD, preCallbackNormalizedStateSet, [normalizedState]
-  );
+  if (registered !== undefined) return registered === normalizedState;
+  preCallbackNormalizedStates.set(sourcePayload, normalizedState);
   return true;
-}
-
-function isRegisteredPreCallbackNormalizedR244Snapshot(normalizedState) {
-  if (normalizedState === null || typeof normalizedState !== 'object') return false;
-  return SOURCE_RESPONSE_REFLECT_APPLY(
-    SOURCE_RESPONSE_WEAK_SET_HAS, preCallbackNormalizedStateSet, [normalizedState]
-  );
 }
 
 function isRegisteredPreCallbackNormalizedR244State(normalizedState, sourcePayload) {
@@ -91,6 +70,5 @@ module.exports = Object.freeze({
   getNormalizedR244SourceResponseIdentity,
   areSameSourceResponse,
   registerPreCallbackNormalizedR244State,
-  isRegisteredPreCallbackNormalizedR244State,
-  isRegisteredPreCallbackNormalizedR244Snapshot
+  isRegisteredPreCallbackNormalizedR244State
 });

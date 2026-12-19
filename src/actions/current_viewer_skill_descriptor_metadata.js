@@ -1,9 +1,5 @@
 
   const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
-  const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
-  const CURRENT_VIEWER_SKILL_READINESS_CAPABILITY = new WeakMap();
-  const R420_WEAK_MAP_GET = WeakMap.prototype.get;
-  const R420_WEAK_MAP_SET = WeakMap.prototype.set;
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
   const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
@@ -13,7 +9,6 @@
   const R420_REFLECT_APPLY = Reflect.apply;
   const R420_REFLECT_OWN_KEYS = Reflect.ownKeys;
   const R420_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-  const R420_SET_SIZE_GET = R420_GET_OWN_PROPERTY_DESCRIPTOR(R420_SET.prototype, 'size').get;
   const R420_GET_PROTOTYPE_OF = Object.getPrototypeOf;
   const R420_SET_HAS = R420_SET.prototype.has;
   const R420_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
@@ -22,11 +17,7 @@
   const R420_NUMBER = Number;
   const R420_NUMBER_IS_FINITE = Number.isFinite;
   const R420_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
-  const R420_ARRAY_IS_ARRAY = Array.isArray;
   const R420_STRING = String;
-  const R420_READINESS_FIELDS = Object.freeze([
-    'cooldownRemaining', 'chargesRemaining', 'available'
-  ]);
   const R420_STRING_TRIM = String.prototype.trim;
 
   function own(value, key) {
@@ -311,7 +302,7 @@
     }
     seen.add(value);
     let result;
-    if (R420_ARRAY_IS_ARRAY(value)) {
+    if (Array.isArray(value)) {
       result = [];
       const lengthField = `${field}.length`;
       const lengthDescriptor = ownArrayPropertyDescriptor(value, 'length', lengthField);
@@ -395,7 +386,7 @@
   // response graph. Callers must not substitute caller-built Proxy/custom-prototype
   // graphs; JavaScript has no reliable general Proxy detector at this boundary.
   function normalizeDescriptorMetadata(raw, index = 0) {
-    if (!raw || typeof raw !== 'object' || R420_ARRAY_IS_ARRAY(raw)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw error('R420_SKILL_DESCRIPTOR_INVALID', `me.skills[${index}] must be an object`);
     }
     const numeric = (name, keys, opts) => {
@@ -447,7 +438,7 @@
       // later rawDescriptor snapshot could reject them.
       const modesPath = `me.skills[${index}].${allowedModes.key}`;
       const observedModes = jsonValue(allowedModes.value, modesPath);
-      if (!R420_ARRAY_IS_ARRAY(observedModes)) {
+      if (!Array.isArray(observedModes)) {
         throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID', `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
       }
       const seenModes = new R420_SET();
@@ -621,35 +612,19 @@
       pageUserId: positiveIdentity(pageUserId, 'pageUserId'),
       pageUserIdType: positiveIdentity(pageUserIdType, 'pageUserIdType')
     };
-    if (binding.viewerSide !== 'ally' && binding.viewerSide !== 'enemy') {
-      throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
-    }
-    if (!R420_ARRAY_IS_ARRAY(skills) || skills.length === 0) {
-      throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
-    }
-    const ids = new R420_SET();
-    const names = new R420_SET();
-    const rows = [];
-    for (let index = 0; index < skills.length; index += 1) {
-      const skill = skills[index];
-      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) {
-        throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
-      }
+    if (!['ally', 'enemy'].includes(binding.viewerSide)) throw error('R420_DESCRIPTOR_BINDING_SIDE_INVALID', 'viewerSide must be ally or enemy');
+    if (!Array.isArray(skills) || skills.length === 0) throw error('R420_DESCRIPTOR_BINDING_SKILLS_MISSING', 'current-viewer skills must be a nonempty array');
+    const ids = new Set();
+    const names = new Set();
+    const rows = skills.map((skill, index) => {
+      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) throw error('R420_DESCRIPTOR_BINDING_SKILL_INVALID', `skills[${index}] must be an object`);
       const id = requiredOwnSkillIdentity(skill, 'id', index);
       const name = requiredOwnSkillIdentity(skill, 'name', index);
-      if (R420_REFLECT_APPLY(R420_SET_HAS, ids, [id])
-          || R420_REFLECT_APPLY(R420_SET_HAS, names, [name])) {
-        throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE',
-          `current-viewer skill id/name is duplicated: ${id}/${name}`);
-      }
-      R420_REFLECT_APPLY(R420_SET_ADD, ids, [id]);
-      R420_REFLECT_APPLY(R420_SET_ADD, names, [name]);
+      if (ids.has(id) || names.has(name)) throw error('R420_DESCRIPTOR_BINDING_SKILL_DUPLICATE', `current-viewer skill id/name is duplicated: ${id}/${name}`);
+      ids.add(id); names.add(name);
       const metadata = skill.descriptorMetadata || normalizeDescriptorMetadata(skill, index);
-      if (metadata.schema !== METADATA_SCHEMA) {
-        throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
-          `skills[${index}] has an unexpected descriptor metadata schema`);
-      }
-      rows[index] = {
+      if (metadata.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `skills[${index}] has an unexpected descriptor metadata schema`);
+      return {
         id, name,
         targetType: skill.targetType == null ? null : R420_STRING(skill.targetType),
         tokenCost: skill.tokenCost == null ? null : optionalNumber(skill.tokenCost, `skills[${index}].tokenCost`, { min: 0 }),
@@ -657,7 +632,7 @@
         requiresFullResource: skill.requiresFullResource === true,
         descriptorMetadata: jsonValue(metadata, `skills[${index}].descriptorMetadata`)
       };
-    }
+    });
     return {
       schema: SCHEMA,
       source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
@@ -678,8 +653,8 @@
   function resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
     const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
     if (descriptorBinding == null) return null;
-    if (!descriptorBinding || typeof descriptorBinding !== 'object' || R420_ARRAY_IS_ARRAY(descriptorBinding)
-        || descriptorBinding.schema !== SCHEMA || !descriptorBinding.identity || !R420_ARRAY_IS_ARRAY(descriptorBinding.skills)) {
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !descriptorBinding.identity || !Array.isArray(descriptorBinding.skills)) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID', 'current-viewer skill descriptor binding has an invalid schema');
     }
     const identity = descriptorBinding.identity;
@@ -708,13 +683,7 @@
       ['pageUserId', R420_STRING(context.gameClientPageUserId ?? ''), identity.pageUserId],
       ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
-    for (let index = 0; index < checks.length; index += 1) {
-      const check = checks[index];
-      const field = check[0];
-      const actual = check[1];
-      const expected = check[2];
-      if (actual !== expected) mismatch(field, expected, actual);
-    }
+    for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
 
     let inventoryRows;
     if (normalizedState) {
@@ -723,7 +692,7 @@
       if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
           || !inventoryObservation || !Object.isFrozen(inventoryObservation)
           || !Object.isFrozen(inventoryObservation.skills)
-          || !R420_ARRAY_IS_ARRAY(inventoryObservation.skills)) {
+          || !Array.isArray(inventoryObservation.skills)) {
         throw error('R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
           'descriptor binding requires the normalizer-issued R244 current-viewer and skill-inventory capabilities');
       }
@@ -749,11 +718,7 @@
         ['inventory.actorSide', inventoryObservation.actorSide, identity.viewerSide],
         ['inventory.pageUserId', R420_STRING(inventoryObservation.pageUserId), identity.viewerUserId]
       ];
-      for (let index = 0; index < snapshotChecks.length; index += 1) {
-        const check = snapshotChecks[index];
-        const field = check[0];
-        const actual = check[1];
-        const expected = check[2];
+      for (const [field, actual, expected] of snapshotChecks) {
         if (actual !== expected) mismatch(field, expected, actual);
       }
       if (normalizedState.decision?.canSubmitServerRequest !== true
@@ -765,18 +730,13 @@
       }
       const expectedSourceFieldState = inventoryObservation.skills.length === 0
         ? 'empty_array' : 'nonempty_array';
-      let invalidInventorySkillRow = false;
-      for (let index = 0; index < inventoryObservation.skills.length; index += 1) {
-        const row = inventoryObservation.skills[index];
-        if (!row || !Object.isFrozen(row)) invalidInventorySkillRow = true;
-      }
       if (inventoryObservation.schemaVersion !== '1.0.0'
           || inventoryObservation.source !== 'r244_normalized_me_skills'
           || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
           || inventoryObservation.sourcePath !== 'me.skills'
           || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
           || inventoryObservation.sourceFieldState !== expectedSourceFieldState
-          || invalidInventorySkillRow) {
+          || inventoryObservation.skills.some(row => !row || !Object.isFrozen(row))) {
         throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
           'normalizer-issued R244 skill inventory has an invalid same-response source schema');
       }
@@ -805,33 +765,22 @@
         throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
           'descriptor binding is not from the strictly bound live current account actor turn');
       }
-      if (!R420_ARRAY_IS_ARRAY(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
+      if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
       inventoryRows = state.me.skills;
     }
 
-    const requestedSkillName = R420_STRING(skillName);
-    const matches = [];
-    for (let index = 0; index < descriptorBinding.skills.length; index += 1) {
-      const candidate = descriptorBinding.skills[index];
-      if (candidate && candidate.name === requestedSkillName) {
-        matches[matches.length] = candidate;
-      }
-    }
+    const matches = descriptorBinding.skills.filter(row => row && row.name === R420_STRING(skillName));
     if (matches.length !== 1) throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE', `expected exactly one current-viewer descriptor for ${skillName}; found ${matches.length}`);
     const row = matches[0];
     if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
-    const requestedSkillIdentity = positiveIdentity(skillName, 'skillName');
-    const rawMatches = [];
-    for (let index = 0; index < inventoryRows.length; index += 1) {
-      const skill = inventoryRows[index];
-      if (!skill || typeof skill !== 'object' || R420_ARRAY_IS_ARRAY(skill)) continue;
+    const requestedSkillName = positiveIdentity(skillName, 'skillName');
+    const rawMatches = inventoryRows.map((skill, index) => {
+      if (!skill || typeof skill !== 'object' || Array.isArray(skill)) return null;
       const observedName = readOwnSkillIdentity(skill, 'name', index);
-      if (!observedName.present) continue;
-      const observedSkillName = positiveIdentity(observedName.value, observedName.field);
-      if (observedSkillName === requestedSkillIdentity) {
-        rawMatches[rawMatches.length] = { skill, index, name: observedSkillName };
-      }
-    }
+      return observedName.present
+        ? { skill, index, name: positiveIdentity(observedName.value, observedName.field) }
+        : null;
+    }).filter(entry => entry && entry.name === requestedSkillName);
     if (rawMatches.length !== 1) mismatch('state.skillDescriptorCount', 1, rawMatches.length);
     const rawEntry = rawMatches[0];
     const rawId = readOwnSkillIdentity(rawEntry.skill, 'id', rawEntry.index);
@@ -846,255 +795,13 @@
     if (JSON.stringify(currentMetadata) !== JSON.stringify(row.descriptorMetadata)) {
       mismatch('state.skillDescriptorMetadata', JSON.stringify(row.descriptorMetadata), JSON.stringify(currentMetadata));
     }
-    const resolvedBinding = {
+    return {
       schema: SCHEMA,
       source: descriptorBinding.source,
       identity: jsonValue(identity, 'descriptorBinding.identity'),
       descriptor: jsonValue(row, `descriptorBinding.skills.${skillName}`),
       limitations: descriptorBinding.limitations.slice()
     };
-    // Bind the resolved descriptor to the exact response object identity.
-    // Visible match/turn/log/actor watermarks are not sufficient: separate
-    // polls may legitimately reuse all of them while readiness has changed.
-    if (normalizedState) {
-      const sourceResponseIdentity =
-        SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalizedState);
-      // SourceResponseIdentity is cached per raw payload object, so it alone
-      // cannot distinguish an immutable transport snapshot from a later
-      // re-normalization after caller mutation. Live readiness is issued only
-      // from the exact first snapshot registered by the trusted transport.
-      // NativeActionCatalog intentionally removes the mutable raw response
-      // graph from later callback contexts while retaining this exact normalized
-      // snapshot. Prefer the pair check when the payload is present; otherwise
-      // verify opaque membership in the transport-registered snapshot set.
-      const isTransportRegisteredSnapshot = state === undefined
-        ? SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244Snapshot(normalizedState)
-        : state !== null && typeof state === 'object'
-          && SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
-            normalizedState, state
-          );
-      if (sourceResponseIdentity && typeof sourceResponseIdentity === 'object'
-          && isTransportRegisteredSnapshot) {
-        const metadata = currentMetadata;
-        const readinessStatesDescriptor =
-          R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'readinessSourceStates');
-        if (!readinessStatesDescriptor || !own(readinessStatesDescriptor, 'value')
-            || !readinessStatesDescriptor.value
-            || typeof readinessStatesDescriptor.value !== 'object'
-            || R420_ARRAY_IS_ARRAY(readinessStatesDescriptor.value)) {
-          throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
-            'readiness source-state snapshot is missing from the resolved descriptor');
-        }
-        const readiness = {};
-        for (let fieldIndex = 0; fieldIndex < R420_READINESS_FIELDS.length; fieldIndex += 1) {
-          const field = R420_READINESS_FIELDS[fieldIndex];
-          const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, field);
-          const stateDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
-            readinessStatesDescriptor.value, field
-          );
-          if (!valueDescriptor || !own(valueDescriptor, 'value')
-              || !stateDescriptor || !own(stateDescriptor, 'value')
-              || typeof stateDescriptor.value !== 'string') {
-            throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA',
-              `readiness field ${field} is not a complete own-data snapshot`);
-          }
-          readiness[field] = Object.freeze({
-            value: valueDescriptor.value,
-            sourceState: stateDescriptor.value
-          });
-        }
-        const capability = Object.freeze({
-          sourceResponseIdentity,
-          matchId: identity.matchId,
-          lastLogId: identity.lastLogId,
-          turnNo: identity.turnNo,
-          actorBattleKey: identity.actorBattleKey,
-          viewerUserId: identity.viewerUserId,
-          viewerSide: identity.viewerSide,
-          pageUserId: identity.pageUserId,
-          pageUserIdType: identity.pageUserIdType,
-          actorId: R420_STRING(context.gameClientActorId ?? actorId ?? ''),
-          skillName: requestedSkillName,
-          readiness: Object.freeze(readiness),
-          descriptorMetadata: metadata
-        });
-        R420_REFLECT_APPLY(
-          R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY,
-          [resolvedBinding, capability]
-        );
-      }
-    }
-    return resolvedBinding;
-  }
-
-  function copyCurrentViewerSkillReadinessCapability(source, target) {
-    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') return false;
-    const capability = R420_REFLECT_APPLY(
-      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
-    );
-    if (!capability) return false;
-    R420_REFLECT_APPLY(
-      R420_WEAK_MAP_SET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [target, capability]
-    );
-    return true;
-  }
-
-  function readinessRawWireValue(metadata, field) {
-    const firstAlias = field === 'cooldownRemaining' ? 'cooldown_remaining'
-      : field === 'chargesRemaining' ? 'charges_remaining' : 'available';
-    const secondAlias = field === 'cooldownRemaining' ? 'cooldownRemaining'
-      : field === 'chargesRemaining' ? 'chargesRemaining' : null;
-    const aliasCount = secondAlias === null ? 1 : 2;
-    const rawDescriptorField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'rawDescriptor');
-    const sourceFieldsField = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'sourceFieldsPresent');
-    if (!rawDescriptorField || !own(rawDescriptorField, 'value')
-        || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
-        || !sourceFieldsField || !own(sourceFieldsField, 'value')
-        || !R420_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
-      return { status: 'uninspectable', value: undefined };
-    }
-    const sourceFields = sourceFieldsField.value;
-    const lengthDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceFields, 'length');
-    if (!lengthDescriptor || !own(lengthDescriptor, 'value')
-        || !R420_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
-        || lengthDescriptor.value > 128) {
-      return { status: 'uninspectable', value: undefined };
-    }
-    let selectedAlias = null;
-    let matches = 0;
-    for (let index = 0; index < lengthDescriptor.value; index += 1) {
-      const fieldDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
-        sourceFields, R420_STRING(index)
-      );
-      if (!fieldDescriptor || !own(fieldDescriptor, 'value')
-          || typeof fieldDescriptor.value !== 'string') {
-        return { status: 'uninspectable', value: undefined };
-      }
-      if (fieldDescriptor.value === firstAlias) {
-        matches += 1;
-        selectedAlias = firstAlias;
-      }
-      if (aliasCount === 2 && fieldDescriptor.value === secondAlias) {
-        matches += 1;
-        selectedAlias = secondAlias;
-      }
-    }
-    if (matches !== 1) return { status: 'uninspectable', value: undefined };
-    const rawField = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptorField.value, selectedAlias);
-    if (!rawField || !own(rawField, 'value') || rawField.enumerable !== true) {
-      return { status: 'uninspectable', value: undefined };
-    }
-    return { status: 'data', value: rawField.value };
-  }
-
-  function readinessCategory(sourceState, value, field, rawWire) {
-    if (sourceState === 'absent') return { category: 'missing', value: 0 };
-    if (sourceState === 'inherited') return { category: 'inherited', value: 0 };
-    if (sourceState === 'multiple_aliases') return { category: 'multiple_aliases', value: 0 };
-    if (sourceState === 'non_enumerable') return { category: 'non_enumerable', value: 0 };
-    if (sourceState === 'null') {
-      return rawWire.status === 'data' && rawWire.value === null && value === null
-        ? { category: 'null', value: 0 } : { category: 'malformed', value: 0 };
-    }
-    if (sourceState === 'accessor') return { category: 'accessor', value: 0 };
-    if (sourceState === 'reflection_error' || sourceState === 'not_reported') {
-      return { category: 'uninspectable', value: 0 };
-    }
-    if (field === 'available') {
-      const expected = sourceState === 'boolean_true'
-        || sourceState === 'number_positive' || sourceState === 'numeric_string_positive';
-      const rawTypeMatches = rawWire.status === 'data' && (
-        sourceState === 'boolean_true' || sourceState === 'boolean_false'
-          ? typeof rawWire.value === 'boolean' && rawWire.value === expected
-          : sourceState === 'number_zero' ? rawWire.value === 0
-            : sourceState === 'number_positive' ? rawWire.value === 1
-              : sourceState === 'numeric_string_zero' ? rawWire.value === '0'
-                : sourceState === 'numeric_string_positive' ? rawWire.value === '1' : false
-      );
-      return typeof value === 'boolean' && value === expected && rawTypeMatches
-        ? { category: value ? 'true' : 'false', value: 0 }
-        : { category: 'malformed', value: 0 };
-    }
-    if (sourceState === 'number_zero' || sourceState === 'number_positive'
-        || sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
-      const numericStringState = sourceState === 'numeric_string_zero'
-        || sourceState === 'numeric_string_positive';
-      const rawWireTypeMatches = rawWire.status === 'data'
-        && (numericStringState ? typeof rawWire.value === 'string'
-          : typeof rawWire.value === 'number');
-      let rawNumeric = rawWireTypeMatches ? rawWire.value : NaN;
-      if (rawWireTypeMatches && typeof rawNumeric === 'string') {
-        try {
-          rawNumeric = R420_NUMBER(rawNumeric);
-        } catch {
-          rawNumeric = NaN;
-        }
-      }
-      const expectedZero = sourceState === 'number_zero' || sourceState === 'numeric_string_zero';
-      const valid = rawWireTypeMatches
-        && typeof value === 'number' && R420_NUMBER_IS_FINITE(value)
-        && value >= 0
-        && typeof rawNumeric === 'number' && R420_NUMBER_IS_FINITE(rawNumeric)
-        && rawNumeric === value && (expectedZero ? value === 0 : value > 0);
-      return valid
-        ? { category: numericStringState ? 'numeric_string' : 'known', value }
-        : { category: 'malformed', value: 0 };
-    }
-    return { category: 'malformed', value: 0 };
-  }
-
-  function readBoundCurrentViewerSkillReadiness(
-    source, ownerProfileBinding, actorId, skillName
-  ) {
-    const uninspectable = {
-      bindingStatus: 'uninspectable',
-      cooldownRemaining: { category: 'uninspectable', value: 0 },
-      chargesRemaining: { category: 'uninspectable', value: 0 },
-      available: { category: 'uninspectable', value: 0 }
-    };
-    if (!source || typeof source !== 'object') return uninspectable;
-    const capability = R420_REFLECT_APPLY(
-      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
-    );
-    if (!capability) return uninspectable;
-    if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
-        || !ownerProfileBinding.sourceResponseIdentity
-        || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
-        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
-        || capability.lastLogId !== ownerProfileBinding.lastLogId
-        || capability.turnNo !== ownerProfileBinding.turnNo
-        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
-        || capability.viewerUserId !== ownerProfileBinding.viewerUserId
-        || capability.viewerSide !== ownerProfileBinding.actorSide
-        || capability.pageUserId !== ownerProfileBinding.pageUserId
-        || capability.pageUserIdType !== ownerProfileBinding.pageUserIdType
-        || capability.actorId !== R420_STRING(actorId)
-        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)) {
-      return {
-        bindingStatus: 'stale',
-        cooldownRemaining: { category: 'uninspectable', value: 0 },
-        chargesRemaining: { category: 'uninspectable', value: 0 },
-        available: { category: 'uninspectable', value: 0 }
-      };
-    }
-    if (capability.skillName !== R420_STRING(skillName)) {
-      return {
-        bindingStatus: 'skill_mismatch',
-        cooldownRemaining: { category: 'uninspectable', value: 0 },
-        chargesRemaining: { category: 'uninspectable', value: 0 },
-        available: { category: 'uninspectable', value: 0 }
-      };
-    }
-    const readiness = {};
-    for (let fieldIndex = 0; fieldIndex < R420_READINESS_FIELDS.length; fieldIndex += 1) {
-      const field = R420_READINESS_FIELDS[fieldIndex];
-      const fieldValue = capability.readiness[field];
-      const rawWire = readinessRawWireValue(capability.descriptorMetadata, field);
-      readiness[field] = readinessCategory(
-        fieldValue.sourceState, fieldValue.value, field, rawWire
-      );
-    }
-    return { bindingStatus: 'bound', ...readiness };
   }
 
   // Reconcile the complete post-adapter inventory with the exact descriptor
@@ -1103,72 +810,46 @@
   function assertCurrentViewerSkillInventoryBinding(context, actorId, inventorySkillNames) {
     const descriptorBinding = context?.currentViewerSkillDescriptorBinding;
     if (descriptorBinding == null) return null;
-    if (!descriptorBinding || typeof descriptorBinding !== 'object' || R420_ARRAY_IS_ARRAY(descriptorBinding)
-        || descriptorBinding.schema !== SCHEMA || !R420_ARRAY_IS_ARRAY(descriptorBinding.skills)) {
+    if (!descriptorBinding || typeof descriptorBinding !== 'object' || Array.isArray(descriptorBinding)
+        || descriptorBinding.schema !== SCHEMA || !Array.isArray(descriptorBinding.skills)) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
         'current-viewer skill inventory binding has an invalid schema');
     }
-    if (!R420_ARRAY_IS_ARRAY(inventorySkillNames)) {
+    if (!Array.isArray(inventorySkillNames)) {
       mismatch('inventory.skillNames', descriptorBinding.skills.length, null);
     }
-    const expectedNames = [];
-    for (let index = 0; index < descriptorBinding.skills.length; index += 1) {
-      const row = descriptorBinding.skills[index];
+    const expectedNames = descriptorBinding.skills.map((row, index) => {
       if (!row || typeof row.name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, row.name, [])) {
         throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
           `descriptorBinding.skills[${index}].name must be a nonempty string`);
       }
-      expectedNames[index] = row.name;
-    }
-    const expectedSet = new R420_SET();
-    for (let index = 0; index < expectedNames.length; index += 1) {
-      R420_REFLECT_APPLY(R420_SET_ADD, expectedSet, [expectedNames[index]]);
-    }
-    let invalidInventorySkillName = false;
-    for (let index = 0; index < inventorySkillNames.length; index += 1) {
-      const name = inventorySkillNames[index];
-      if (typeof name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, name, [])) {
-        invalidInventorySkillName = true;
-      }
-    }
-    if (R420_REFLECT_APPLY(R420_SET_SIZE_GET, expectedSet, []) !== expectedNames.length
-        || invalidInventorySkillName) {
+      return row.name;
+    });
+    const expectedSet = new Set(expectedNames);
+    if (expectedSet.size !== expectedNames.length
+        || inventorySkillNames.some(name => typeof name !== 'string' || !R420_REFLECT_APPLY(R420_STRING_TRIM, name, []))) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
         'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
     }
-    const actualSet = new R420_SET();
-    for (let index = 0; index < inventorySkillNames.length; index += 1) {
-      R420_REFLECT_APPLY(R420_SET_ADD, actualSet, [inventorySkillNames[index]]);
-    }
+    const actualSet = new Set(inventorySkillNames);
     // Keep the established per-skill error for a callback that substitutes a
     // different skill. The new inventory-level error below is reserved for a
     // previously-bound skill silently disappearing from the later inventory.
-    let unknownInventorySkillName = false;
-    for (let index = 0; index < inventorySkillNames.length; index += 1) {
-      if (!R420_REFLECT_APPLY(R420_SET_HAS, expectedSet, [inventorySkillNames[index]])) {
-        unknownInventorySkillName = true;
-      }
-    }
-    if (unknownInventorySkillName) {
+    if (inventorySkillNames.some(name => !expectedSet.has(name))) {
       throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
         'runtime inventory contains a skill without exactly one matching pre-callback descriptor');
     }
-    if (R420_REFLECT_APPLY(R420_SET_SIZE_GET, actualSet, []) !== inventorySkillNames.length
+    if (actualSet.size !== inventorySkillNames.length
         || expectedNames.length !== inventorySkillNames.length
-        || (() => {
-          for (let index = 0; index < expectedNames.length; index += 1) {
-            if (!R420_REFLECT_APPLY(R420_SET_HAS, actualSet, [expectedNames[index]])) return true;
-          }
-          return false;
-        })()) {
+        || expectedNames.some(name => !actualSet.has(name))) {
       mismatch('inventory.skillNames', expectedNames.length, inventorySkillNames.length);
     }
 
     // Validate every captured row, including entries outside the canonical
     // class kit. This catches changed IDs/metadata that an action-loop-only
     // descriptor check would never visit.
-    for (let index = 0; index < expectedNames.length; index += 1) {
-      resolveCurrentViewerSkillDescriptorBinding(context, actorId, expectedNames[index]);
+    for (const skillName of expectedNames) {
+      resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName);
     }
     return true;
   }
@@ -1179,7 +860,5 @@
     normalizeDescriptorMetadata,
     createCurrentViewerSkillDescriptorBinding,
     resolveCurrentViewerSkillDescriptorBinding,
-    assertCurrentViewerSkillInventoryBinding,
-    copyCurrentViewerSkillReadinessCapability,
-    readBoundCurrentViewerSkillReadiness
+    assertCurrentViewerSkillInventoryBinding
   };
