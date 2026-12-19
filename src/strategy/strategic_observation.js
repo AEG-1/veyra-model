@@ -706,9 +706,11 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   );
   const profileDescriptor = descriptors.currentCombatProfile;
   if (profileDescriptor && actorObservationHasOwn(profileDescriptor, 'value')) {
-    const profileBinding = GameClientState.readNativeR244CurrentViewerProfileBinding(
-      unit, profileDescriptor.value
+    const inheritedProfileBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [unit]
     );
+    const profileBinding = inheritedProfileBinding
+      || GameClientState.readNativeR244CurrentViewerProfileBinding(unit, profileDescriptor.value);
     if (profileBinding) {
       ACTOR_OBSERVATION_REFLECT_APPLY(
         ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
@@ -863,6 +865,21 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   }
 
   const safeSource = ACTOR_OBSERVATION_OBJECT_CREATE(prototype);
+  const sourceProfileDescriptor = snapshot.descriptors.currentCombatProfile;
+  if (sourceProfileDescriptor && actorObservationHasOwn(sourceProfileDescriptor, 'value')) {
+    // Preserve the adapter-minted R244 capability across this first safe
+    // projection. snapshotActorObservableRosterUnit performs the next clone
+    // and validates the detached profile values against this opaque token.
+    const sourceProfileBinding = GameClientState.readNativeR244CurrentViewerProfileBinding(
+      unit, sourceProfileDescriptor.value
+    );
+    if (sourceProfileBinding) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
+        [safeSource, sourceProfileBinding]
+      );
+    }
+  }
   const preservedSourceSide = ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
   );
@@ -1441,8 +1458,106 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     }
     // This sidecar exists only on the active actor's own observation row.
     output.actorPrivateProfile = projectActorPrivateCombatProfile(unit);
+    const currentCombatProfile = actorObservationReadOwnDataField(unit, 'currentCombatProfile');
+    const responseBinding = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [unit]
+    );
+    const sourceRosterSide = ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [unit]
+    );
+    // The adapter validates the original profile object before this
+    // snapshot. The actor-observable row intentionally contains a detached
+    // own-data clone, which projectActorPrivateCombatProfile revalidates
+    // field-by-field against that opaque response capability. Do not compare
+    // the cloned profile reference to the adapter's pre-clone object.
+    // Carry canonical source side privately; the public row is redacted.
+    if (output.actorPrivateProfile.provenance === 'r244_same_response_declared'
+        && currentCombatProfile.status === 'data'
+        && responseBinding && responseBinding.sourceResponseIdentity
+        && responseBinding.actorSide === sourceRosterSide) {
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET,
+        ACTOR_OBSERVABLE_R244_PROFILE_BINDING,
+        [output, responseBinding]
+      );
+      ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_SET,
+        ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE,
+        [output, sourceRosterSide]
+      );
+    }
   }
   return output;
+}
+
+function getActorObservableR244ProfileBinding(observation) {
+  const perspectiveField = actorObservationReadOwnDataField(observation, 'perspective');
+  const actorRefField = perspectiveField.status === 'data'
+    ? actorObservationReadOwnDataField(perspectiveField.value, 'actorRef')
+    : { status: perspectiveField.status, value: undefined };
+  const sideField = perspectiveField.status === 'data'
+    ? actorObservationReadOwnDataField(perspectiveField.value, 'side')
+    : { status: perspectiveField.status, value: undefined };
+  const unitsField = actorObservationReadOwnDataField(observation, 'units');
+  if (actorRefField.status !== 'data' || typeof actorRefField.value !== 'string'
+      || sideField.status !== 'data' || sideField.value !== 'self'
+      || unitsField.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(unitsField.value)) return null;
+  const lengthField = actorObservationReadOwnDataField(unitsField.value, 'length');
+  if (lengthField.status !== 'data' || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(lengthField.value)
+      || lengthField.value < 1 || lengthField.value > ACTOR_OBSERVATION_MAX_ROSTER_ROWS) return null;
+  let actorRow = null;
+  let matches = 0;
+  for (let index = 0; index < lengthField.value; index += 1) {
+    const rowField = actorObservationReadOwnDataField(unitsField.value, String(index));
+    if (rowField.status !== 'data' || !rowField.value || typeof rowField.value !== 'object') return null;
+    const refField = actorObservationReadOwnDataField(rowField.value, 'ref');
+    if (refField.status === 'data' && refField.value === actorRefField.value) {
+      actorRow = rowField.value;
+      matches += 1;
+    }
+  }
+  if (matches !== 1) return null;
+  const side = actorObservationReadOwnDataField(actorRow, 'side');
+  const profileField = actorObservationReadOwnDataField(actorRow, 'actorPrivateProfile');
+  const profileSchema = profileField.status === 'data'
+    ? actorObservationReadOwnDataField(profileField.value, 'schema')
+    : { status: profileField.status, value: undefined };
+  const profileProvenance = profileField.status === 'data'
+    ? actorObservationReadOwnDataField(profileField.value, 'provenance')
+    : { status: profileField.status, value: undefined };
+  const sourceRosterSide = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_SOURCE_ROSTER_SIDE, [actorRow]
+  );
+  if (side.status !== 'data' || side.value !== 'self'
+      || (sourceRosterSide !== 'ally' && sourceRosterSide !== 'enemy')
+      || profileSchema.status !== 'data'
+      || profileSchema.value !== R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA
+      || profileProvenance.status !== 'data'
+      || profileProvenance.value !== 'r244_same_response_declared') return null;
+  const binding = ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_BINDING, [actorRow]
+  );
+  if (!binding || !binding.sourceResponseIdentity
+      || typeof binding.sourceResponseIdentity !== 'object'
+      || binding.actorSide !== sourceRosterSide
+      || (typeof binding.matchId !== 'string' && typeof binding.matchId !== 'number')
+      || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(binding.turnNo) || binding.turnNo < 0
+      || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(binding.lastLogId) || binding.lastLogId < 0
+      || typeof binding.actorUnitKey !== 'string' || binding.actorUnitKey.length === 0
+      || typeof binding.viewerUserId !== 'string' || binding.viewerUserId.length === 0
+      || typeof binding.pageUserId !== 'string' || binding.pageUserId.length === 0
+      || typeof binding.pageUserIdType !== 'string' || binding.pageUserIdType.length === 0) return null;
+  return Object.freeze({
+    source: 'r244_same_response_current_viewer_actor_profile',
+    matchId: binding.matchId,
+    turnNo: binding.turnNo,
+    lastLogId: binding.lastLogId,
+    actorUnitKey: binding.actorUnitKey,
+    actorSide: binding.actorSide,
+    viewerUserId: binding.viewerUserId,
+    pageUserId: binding.pageUserId,
+    pageUserIdType: binding.pageUserIdType
+  });
 }
 
 function projectActorKnownSkills(skills) {
@@ -2179,6 +2294,7 @@ module.exports = {
   R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
   R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS,
   PUBLIC_EVENT_FIELDS,
+  getActorObservableR244ProfileBinding,
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
