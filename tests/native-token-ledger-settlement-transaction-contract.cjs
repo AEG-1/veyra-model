@@ -870,7 +870,7 @@ function noMutationResolver({ state }) {
       getOwnPropertyDescriptor(target, field) {
         if (field === 'gain') {
           gainDescriptorReads += 1;
-          if (gainDescriptorReads === 1) {
+          if (gainDescriptorReads === 2) {
             const currentCost = Reflect.getOwnPropertyDescriptor(target, 'cost');
             Reflect.defineProperty(target, 'cost', { ...currentCost, value: 6 });
           }
@@ -884,11 +884,11 @@ function noMutationResolver({ state }) {
       action: crossFieldAction,
       transition: prepared
     }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-      && error.field === 'tokenTransition.cost'
-      && error.reason === 'prepared_transition_mismatch',
-    'the source/prepared transition comparison rejects cost drift before later confirmation');
-    assert.equal(gainDescriptorReads >= 1, true,
-      'the cost mutation must occur in the validator source-read-set traversal');
+      && error.field === 'action.tokenTransition.cost'
+      && error.reason === 'source_changed_during_snapshot',
+    'the final source-ledger confirmation rejects a cross-field cost mutation');
+    assert.equal(gainDescriptorReads >= 2, true,
+      'the second gain descriptor inspection must occur during final read-set confirmation');
     assert.equal(rawLedger.cost, 6,
       'the adversarial callback must publish the changed own-data cost');
     // Native also validates its original source record before resolver dispatch.
