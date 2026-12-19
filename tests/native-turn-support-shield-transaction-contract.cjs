@@ -734,13 +734,20 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'later DoT processing does not run after a prepared Meteor liveness mismatch');
 }
 
-// A Proxy-backed queue may remove its only row when Effects first reads its
-// length after Native preflight. The prepared row must remain an unresolved receipt.
+// Simulate a queue row being removed at the Native -> Effects resolver
+// seam without placing a Proxy inside the participant graph (the support
+// transaction intentionally requires plain-data participants). The real
+// Effects resolver receives the original prepared set and must retain the
+// disappeared row as an explicit unresolved receipt.
 {
+  const applier = makeActor('r572-meteor-row-removed-applier', 'Saint');
   const actor = makeActor('r572-meteor-row-removed-owner', 'Warrior');
   actor.attackCore = 1000;
   actor.attackEquipment = 200;
   actor.petAttackContribution = 0;
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const barrierLayer = actor.divineBarrierLayer;
+  const aggregateShieldBefore = actor.shield;
   const target = effects.makeCombatant({
     id: 'r572-meteor-row-removed-target', side: 'enemy', class: 'Warrior',
     hp: 1000, maxHP: 1000, shield: 0,
@@ -749,34 +756,45 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   effects.meteorCast(actor, target, false);
   const targetHpBefore = target.hp;
   const queue = actor.meteorQueue;
-  let lengthReads = 0;
+  const originalResolver = effects.resolveMeteorAtTurnStart;
+  let resolverCalled = false;
   let queueRemoved = false;
-  actor.meteorQueue = new Proxy(queue, {
-    get(inner, key, receiver) {
-      if (key === 'length') {
-        lengthReads += 1;
-        // Native length, Array#forEach length and the pending-phase check run
-        // before the support transaction. The fourth read belongs to Effects.
-        if (lengthReads === 4 && !queueRemoved) {
-          queueRemoved = true;
-          inner.length = 0;
-        }
-      }
-      return Reflect.get(inner, key, receiver);
-    }
-  });
-  const result = prepare(actor, [actor, target]);
-  assert.equal(queueRemoved, true, 'the queue row is removed between Native preflight and Effects resolution');
+  let preparedSetSeen = false;
+  let result;
+  effects.resolveMeteorAtTurnStart = function removePreparedRowAtResolverBoundary(owner, roster, preparedSet) {
+    resolverCalled = true;
+    preparedSetSeen = Array.isArray(preparedSet) && preparedSet.length === 1;
+    assert.strictEqual(owner.meteorQueue, queue,
+      'Native must hand the exact preflighted queue object to Effects');
+    owner.meteorQueue.length = 0;
+    queueRemoved = true;
+    return originalResolver.call(this, owner, roster, preparedSet);
+  };
+  try {
+    result = prepare(actor, [applier, actor, target]);
+  } finally {
+    effects.resolveMeteorAtTurnStart = originalResolver;
+  }
+  assert.equal(resolverCalled, true);
+  assert.equal(preparedSetSeen, true,
+    'the Effects resolver receives the exact one-row Native-prepared snapshot');
+  assert.equal(queueRemoved, true,
+    'the prepared queue row is removed at the resolver seam after Native preflight and support commit');
   assert.equal(result.status, 'unresolved');
   assert.equal(result.actionReady, false);
   assert.equal(result.skipReason, 'meteor_target_liveness_unresolved');
   assert.equal(result.ownerTurnFinalized, false);
   assert.equal(result.events.some(event => event.status === 'unresolved_target_liveness'
-    && event.reason === 'queue_changed_after_native_preflight'
+    && event.reason === 'prepared_read_set_mismatch'
     && event.targetId === target.id), true,
   'the missing prepared row remains visible as an unresolved receipt');
-  assert.equal(target.hp, targetHpBefore, 'a removed prepared row cannot resolve damage from a stale snapshot');
+  assert.equal(target.hp, targetHpBefore,
+    'a removed prepared row cannot resolve damage from a stale snapshot');
   assert.equal(actor.meteorQueue.length, 0);
+  assert.equal(barrierLayer.recipientOwnerTurnsRemaining, 1,
+    'the supported teammate Divine Barrier clock can commit before the later resolver-boundary mutation');
+  assert.equal(actor.shield, aggregateShieldBefore,
+    'the recipient clock-only step does not change aggregate shield');
   assert.equal(actor.dotOwnerStartTicksApplied, false,
     'the unresolved Meteor receipt blocks the subsequent owner-start DOT phase');
 }
