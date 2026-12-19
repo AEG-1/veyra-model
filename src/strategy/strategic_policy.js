@@ -1540,7 +1540,9 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || (tokenTransitionPolicy.hypothesisOnlyCandidate !== undefined
           && tokenTransitionPolicy.hypothesisOnlyCandidate !== true)
         || (tokenTransitionPolicy.hypothesisOnlyCandidate === true
-          && (typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
+          && (!['token_affordability_blocked', 'token_lifecycle_unresolved']
+            .includes(tokenTransitionPolicy.hypothesisOnlyCandidateKind)
+            || typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
             || !materialStringTrim(tokenTransitionPolicy.nativeDecisionKey)
             || tokenTransitionPolicy.nativeDecisionKey.length > 1024)))) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
@@ -1566,14 +1568,20 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   // candidate. Multi-ply continuation actions—including other token-bearing
   // skills used by the same actor—retain the canonical Native settlement.
   let actionNativeDecisionKey = null;
+  let actionHypothesisOnlyCandidateKind = null;
   if (tokenTransitionPolicy?.hypothesisOnlyCandidate === true) {
     const legalityEvidence = inspectMaterialOwnField(action, 'legalityEvidence');
     const runtimeDecisionBinding = legalityEvidence.state === 'value'
       ? inspectMaterialOwnField(legalityEvidence.value, 'runtimeDecisionBinding') : { state: 'missing' };
     const decisionKey = runtimeDecisionBinding.state === 'value'
       ? inspectMaterialOwnField(runtimeDecisionBinding.value, 'decisionKey') : { state: 'missing' };
+    const hypothesisKind = legalityEvidence.state === 'value'
+      ? inspectMaterialOwnField(legalityEvidence.value, 'hypothesisOnlyTokenCandidateKind') : { state: 'missing' };
     if (decisionKey.state === 'value' && typeof decisionKey.value === 'string') {
       actionNativeDecisionKey = decisionKey.value;
+    }
+    if (hypothesisKind.state === 'value' && typeof hypothesisKind.value === 'string') {
+      actionHypothesisOnlyCandidateKind = hypothesisKind.value;
     }
   }
   const tokenPolicyMatchesCandidate = tokenTransitionPolicy != null
@@ -1581,9 +1589,11 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     && canonicalCost === tokenTransitionPolicy.canonicalCost
     && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity
     && (tokenTransitionPolicy.hypothesisOnlyCandidate !== true
-      || actionNativeDecisionKey === tokenTransitionPolicy.nativeDecisionKey);
+      || (actionNativeDecisionKey === tokenTransitionPolicy.nativeDecisionKey
+        && actionHypothesisOnlyCandidateKind === tokenTransitionPolicy.hypothesisOnlyCandidateKind));
   const hypothesisOnlyFreeProc = tokenPolicyMatchesCandidate
     && tokenTransitionPolicy.hypothesisOnlyCandidate === true
+    && tokenTransitionPolicy.hypothesisOnlyCandidateKind === 'token_affordability_blocked'
     && tokenTransitionPolicy.costMode === 'free_proc'
     && tokenTransitionPolicy.costPhase === 'before_action'
     && tokenTransitionPolicy.gainMode === 'none'
@@ -1624,6 +1634,27 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || !['none', 'declared_gain', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
         || typeof tokenTransitionPolicy.gainOnlyIfActorAlive !== 'boolean') {
       throw new TypeError('trusted token transition hypothesis policy is malformed');
+    }
+    if (tokenTransitionPolicy.hypothesisOnlyCandidate === true) {
+      const kind = tokenTransitionPolicy.hypothesisOnlyCandidateKind;
+      const blockedCandidatePolicy = kind === 'token_affordability_blocked'
+        && tokenTransitionPolicy.costMode === 'free_proc'
+        && tokenTransitionPolicy.costPhase === 'before_action'
+        && tokenTransitionPolicy.gainMode === 'none'
+        && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+        && actorTokens < canonicalCost;
+      const lifecycleCandidatePolicy = kind === 'token_lifecycle_unresolved'
+        && actorTokens >= canonicalCost
+        && tokenTransitionPolicy.gainMode !== 'declared_gain'
+        && (tokenTransitionPolicy.costMode !== 'free_proc'
+          || (tokenTransitionPolicy.costPhase === 'before_action'
+            && tokenTransitionPolicy.gainMode === 'none'
+            && tokenTransitionPolicy.gainOnlyIfActorAlive === true))
+        && (tokenTransitionPolicy.gainMode !== 'refund_cost'
+          || tokenTransitionPolicy.costMode === 'canonical');
+      if (!blockedCandidatePolicy && !lifecycleCandidatePolicy) {
+        throw new TypeError('hypothesis-only token transition policy does not match its Native candidate kind');
+      }
     }
     effectiveCost = tokenTransitionPolicy.costMode === 'free_proc' ? 0 : detachedTransition.cost;
     effectiveCostPhase = tokenTransitionPolicy.costPhase;
