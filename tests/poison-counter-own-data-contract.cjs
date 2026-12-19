@@ -304,6 +304,58 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.reviveShieldAmount, 0);
 }
 
+// A later DoT write callback may not replace the already-snapshotted Oath
+// cooldown and let the finalizer decrement a different value. The owner-turn
+// prelude and Party AP plan must roll back together when this cross-field
+// mutation is observed at the last pre-write boundary.
+{
+  const target = makeTarget('owner-turn-cooldown-cross-field-mutation', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-cooldown-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let cooldownMutated = false;
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'poisonTurns' && !cooldownMutated) {
+        cooldownMutated = true;
+        const descriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...descriptor, value: 99
+        });
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(cooldownMutated, true,
+    'the Poison writer must exercise a callback after the initial cooldown snapshot');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the callback-mutated cooldown must be restored to its original descriptor value');
+  assert.equal(target.poisonTurns, 1,
+    'the DoT duration must roll back when the cooldown read-set changes');
+  assert.equal(target.poisoned, true,
+    'the legacy Poison projection must roll back with its duration');
+  assert.equal(target.dotOwnerStartTicksApplied, true,
+    'the one-shot owner-start marker must roll back with the DoT pair');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'Party AP must not commit after the owner-turn read-set changes');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-cooldown-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
