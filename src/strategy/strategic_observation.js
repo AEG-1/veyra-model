@@ -632,6 +632,7 @@ const ACTOR_OBSERVABLE_R244_PROFILE_BINDING = new ACTOR_OBSERVATION_WEAK_MAP();
 // Sanitized internal-stage diagnostics for the private R244 capability transfer.
 // This WeakMap is not serialized into the observation and exposes no IDs/token.
 const ACTOR_OBSERVABLE_R244_PROFILE_BINDING_TRACE = new ACTOR_OBSERVATION_WEAK_MAP();
+const ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
@@ -721,6 +722,7 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
       projectedUnitCapabilityPresent: false,
       actorRowProfilePresent: false,
       actorProfileProvenance: 'missing',
+      actorProfileValidationFailure: null,
       actorSourceSideMatchesBinding: false,
       actorRowCapabilityPresent: false
     };
@@ -1136,8 +1138,16 @@ function actorObservationCombatProfileStateCategory(state) {
 }
 
 function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceStates, profileRead) {
+  const reject = reason => {
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET,
+      ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE,
+      [unit, reason]
+    );
+    return null;
+  };
   if (profileRead.status !== 'data' || !profileRead.value || typeof profileRead.value !== 'object'
-      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(profileRead.value)) return null;
+      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(profileRead.value)) return reject('profile_shape');
   const profile = profileRead.value;
   const read = field => actorObservationReadOwnDataField(profile, field);
   const schema = read('schema');
@@ -1194,19 +1204,19 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
       || responseBinding.position !== position.value
       || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)
       || sourceStatesRead.status !== 'data' || !sourceStates || typeof sourceStates !== 'object'
-      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStates)) return null;
+      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(sourceStates)) return reject('profile_identity_binding');
   const length = actorObservationReadOwnDataField(fieldsRead.value, 'length');
-  if (length.status !== 'data' || length.value !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return null;
+  if (length.status !== 'data' || length.value !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return reject('profile_channel_count');
   const responseChannelSnapshots = responseBinding.profileChannelSnapshots;
   if (!ACTOR_OBSERVATION_ARRAY_IS_ARRAY(responseChannelSnapshots)
-      || responseChannelSnapshots.length !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return null;
+      || responseChannelSnapshots.length !== R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length) return reject('response_channel_count');
   const fieldProofs = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   const seen = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   let allNumericKnown = true;
   for (let index = 0; index < R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS.length; index += 1) {
     const slot = actorObservationReadOwnDataField(fieldsRead.value, String(index));
     if (slot.status !== 'data' || !slot.value || typeof slot.value !== 'object'
-        || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(slot.value)) return null;
+        || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(slot.value)) return reject('channel_row_shape');
     const spec = R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS[index];
     const engineField = actorObservationReadOwnDataField(slot.value, 'engineField');
     const sourceField = actorObservationReadOwnDataField(slot.value, 'sourceField');
@@ -1217,9 +1227,9 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
         || sourcePath.status !== 'data'
         || sourcePath.value !== 'teams.' + actorSide.value + '.players_by_num.' + position.value + '.' + spec.sourceField
         || state.status !== 'data' || typeof state.value !== 'string'
-        || actorObservationHasOwn(seen, spec.sourceField)) return null;
+        || actorObservationHasOwn(seen, spec.sourceField)) return reject('channel_field_identity');
     const capturedState = actorObservationReadOwnDataField(sourceStates, spec.sourceField);
-    if (capturedState.status !== 'data' || capturedState.value !== state.value) return null;
+    if (capturedState.status !== 'data' || capturedState.value !== state.value) return reject('channel_source_knownness');
     const responseChannel = responseChannelSnapshots[index];
     const boundEngineField = actorObservationReadOwnDataField(responseChannel, 'engineField');
     const boundSourceField = actorObservationReadOwnDataField(responseChannel, 'sourceField');
@@ -1228,15 +1238,15 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
     if (!responseChannel || boundEngineField.status !== 'data'
         || boundEngineField.value !== spec.engineField
         || boundSourceField.status !== 'data' || boundSourceField.value !== spec.sourceField
-        || boundState.status !== 'data' || boundState.value !== state.value) return null;
+        || boundState.status !== 'data' || boundState.value !== state.value) return reject('channel_response_binding');
     const unitValue = actorObservationReadOwnDataField(unit, spec.engineField);
     if (state.value === 'number_zero' || state.value === 'number_positive') {
       if (boundValue.status !== 'data' || typeof boundValue.value !== 'number'
           || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(boundValue.value) || boundValue.value < 0
           || unitValue.status !== 'data' || unitValue.value !== boundValue.value
-          || (state.value === 'number_zero' ? boundValue.value !== 0 : boundValue.value <= 0)) return null;
+          || (state.value === 'number_zero' ? boundValue.value !== 0 : boundValue.value <= 0)) return reject('channel_value_mismatch');
     } else if (boundValue.status !== 'missing') {
-      return null;
+      return reject('channel_unknown_value_shape');
     }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, spec.engineField, {
       configurable: false, enumerable: true, writable: false,
@@ -1251,7 +1261,7 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
     if (state.value !== 'number_zero' && state.value !== 'number_positive') allNumericKnown = false;
   }
   if (status.value !== (allNumericKnown ? 'complete' : 'incomplete')
-      || completeFlag.value !== allNumericKnown) return null;
+      || completeFlag.value !== allNumericKnown) return reject('profile_known_count');
   const maxHpScaleSnapshot = responseBinding.maxHpScaleSnapshot;
   const scaleSourceField = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'sourceField');
   const scaleSourcePath = actorObservationReadOwnDataField(maxHpScaleSnapshot, 'sourcePath');
@@ -1263,25 +1273,25 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
   if (scaleSourceField.status !== 'data' || scaleSourceField.value !== 'hp_max'
       || scaleSourcePath.status !== 'data' || scaleSourcePath.value !== expectedScalePath
       || scaleState.status !== 'data' || typeof scaleState.value !== 'string'
-      || capturedScaleState.status !== 'data' || capturedScaleState.value !== scaleState.value) return null;
+      || capturedScaleState.status !== 'data' || capturedScaleState.value !== scaleState.value) return reject('maxhp_scale_binding');
   let maxHpScaleProof;
   if (scaleState.value === 'number_positive') {
     // This value belongs to the adapter-minted source hp_max snapshot. It is
     // deliberately independent from the Native/Engine row's public maxHP.
     if (scaleValue.status !== 'data' || typeof scaleValue.value !== 'number'
-        || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0) return null;
+        || !ACTOR_OBSERVATION_NUMBER_IS_FINITE(scaleValue.value) || scaleValue.value <= 0) return reject('maxhp_scale_value');
     maxHpScaleProof = Object.freeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'known', provenance: 'r244_same_response_declared', value: scaleValue.value
     });
   } else if (scaleState.value === 'number_zero') {
-    if (scaleValue.status !== 'data' || scaleValue.value !== 0) return null;
+    if (scaleValue.status !== 'data' || scaleValue.value !== 0) return reject('maxhp_scale_zero');
     maxHpScaleProof = Object.freeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'malformed', provenance: 'r244_same_response_declared'
     });
   } else {
-    if (scaleValue.status !== 'missing') return null;
+    if (scaleValue.status !== 'missing') return reject('maxhp_scale_unknown_value');
     maxHpScaleProof = Object.freeze({
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: actorObservationCombatProfileStateCategory(scaleState.value),
@@ -1501,6 +1511,9 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     if (bindingTrace) {
       bindingTrace.actorRowProfilePresent = currentCombatProfile.status === 'data';
       bindingTrace.actorProfileProvenance = output.actorPrivateProfile.provenance;
+      bindingTrace.actorProfileValidationFailure = ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_GET, ACTOR_OBSERVABLE_R244_PROFILE_VALIDATION_FAILURE, [unit]
+      ) || null;
       bindingTrace.actorSourceSideMatchesBinding = Boolean(responseBinding
         && responseBinding.actorSide === sourceRosterSide);
     }
@@ -1570,6 +1583,8 @@ function getActorObservableR244ProfileBindingTransferDiagnostics(observation) {
     actorRowProfilePresent: trace.actorRowProfilePresent === true,
     actorProfileProvenance: typeof trace.actorProfileProvenance === 'string'
       ? trace.actorProfileProvenance : 'uninspectable',
+    actorProfileValidationFailure: typeof trace.actorProfileValidationFailure === 'string'
+      ? trace.actorProfileValidationFailure : null,
     actorSourceSideMatchesBinding: trace.actorSourceSideMatchesBinding === true,
     actorRowCapabilityPresent: trace.actorRowCapabilityPresent === true
   }) : null;
