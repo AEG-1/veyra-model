@@ -1053,6 +1053,9 @@ for (const [field, value] of [
     writable: false,
     configurable: false
   });
+  // makeCombatant() always owns an empty default ledger. Remove that shadowing
+  // own property so the inherited-ledger validator path is actually exercised.
+  delete attacker.aegisProtections;
   Object.setPrototypeOf(attacker, inheritedPrototype);
   const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
   assert.throws(() => api.engine.resolveAttack({
