@@ -1352,11 +1352,11 @@ function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
       || runtimeBinding.providerId !== 'veyra-r244-current-viewer-me-skills-v1'
       || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
       || !currentViewerIdentity || typeof currentViewerIdentity !== 'object') {
-    const error = new Error('current-viewer token settlement requires paired decision binding and descriptor identity');
-    error.code = 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH';
-    error.field = 'decisionSourceBinding';
-    error.reason = 'partial_current_viewer_binding';
-    throw error;
+    throw nativeErrorWithOwnData(
+      'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'current-viewer token settlement requires paired decision binding and descriptor identity',
+      { field: 'decisionSourceBinding', reason: 'partial_current_viewer_binding' }
+    );
   }
   const readiness = evidence.tokenCost?.readiness;
   return {
@@ -1538,12 +1538,12 @@ const NATIVE_TOKEN_RESOURCE_LEDGER_FIELDS = Object.freeze([
 ]);
 
 function nativeLedgerStateFailure(field, reason, cause = null) {
-  const error = new TypeError('Native token/resource ledger fields must be own data properties');
-  error.code = 'STRATEGY_NATIVE_LEDGER_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
-  throw error;
+  throw nativeErrorWithOwnData(
+    'STRATEGY_NATIVE_LEDGER_STATE_INVALID',
+    'Native token/resource ledger fields must be own data properties',
+    { field, reason, ...(cause ? { cause } : {}) },
+    NATIVE_SNAPSHOT_TYPE_ERROR
+  );
 }
 
 // Validate the detached row values consumed by token and Advanced Resource readers.
