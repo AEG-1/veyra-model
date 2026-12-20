@@ -18,6 +18,11 @@ const NativeActionCatalog = global.__require('src/actions/native_action_catalog.
 // 64-cell comparison and 256-cell capacity stress remain available through
 // the explicit --extended-scale-benchmark command.
 const RUN_R824_EXTENDED_SCALE_BENCHMARK = process.argv.includes('--extended-scale-benchmark');
+assert.equal(
+  require('../package.json').scripts['benchmark:r824-consumer-scale'],
+  'npm run build:refresh && node tests/strategic-mechanics-r824-continuation-consumer.cjs --extended-scale-benchmark',
+  'the complete R824 consumer capacity benchmark must remain explicitly runnable'
+);
 
 const actorId = 'ally-paladin-1';
 const rootSkill = 'Slash';
