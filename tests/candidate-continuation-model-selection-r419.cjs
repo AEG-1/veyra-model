@@ -873,6 +873,34 @@ assert.ok(mutatedMatrixCellPayload.reasonCodes.includes(
 ), 'a non-identity diagnostics-cell mutation must not reuse the original producer envelope');
 assert.equal(mutatedMatrixCellPayload.forecasts.length, 0);
 
+const originalKnownnessSha256 =
+  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].knownnessSha256;
+assert.match(originalKnownnessSha256, /^[a-f0-9]{64}$/i,
+  'the synthetic R824 source-world fixture provides a schema-valid knownness digest');
+const schemaValidChangedCellInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    knownnessSha256: originalKnownnessSha256 === 'f'.repeat(64)
+      ? 'e'.repeat(64) : 'f'.repeat(64)
+  })
+);
+const schemaValidChangedCell =
+  schemaValidChangedCellInput.worldPolicyEvaluations[0].matrix.cells[0];
+assert.equal(schemaValidChangedCell.status, 'complete');
+assert.equal(schemaValidChangedCell.candidateOutcomes,
+  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].candidateOutcomes,
+  'the schema-valid cell mutation preserves status and its exact candidate rows');
+const schemaValidChangedCellResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: schemaValidChangedCellInput,
+    modelBundles: []
+  });
+assert.ok(schemaValidChangedCellResult.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH'
+), 'a valid-digest knownness mutation is rejected against the original receipt/envelope');
+assert.equal(schemaValidChangedCellResult.forecasts.length, 0);
+
+
 const mutatedCandidateOutcomePayloadInput = replaceMatrixFixtureCell(
   syntheticMatrixInput, 0, cell => ({
     ...cell,
