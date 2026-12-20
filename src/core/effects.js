@@ -13,6 +13,7 @@ const EFFECTS_WEAKMAP_CONSTRUCTOR = WeakMap;
 const EFFECTS_WEAKMAP_GET = WeakMap.prototype.get;
 const EFFECTS_WEAKMAP_SET = WeakMap.prototype.set;
 const EFFECTS_WEAKMAP_DELETE = WeakMap.prototype.delete;
+const FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES = new EFFECTS_WEAKMAP_CONSTRUCTOR();
 const EFFECTS_REFLECT_APPLY = Reflect.apply;
 const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
@@ -2736,6 +2737,74 @@ function applyAegisProtection(recipient, protector, options = {}) {
   };
 }
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
+function inspectEngineOwnedEmptyAegisNoopParticipant(participant) {
+  // Only the exact Engine-branded identity can be considered. A Proxy wrapper,
+  // replacement array, inherited field, or accessor remains on the ordinary
+  // strict Aegis participant/ledger path.
+  if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)) return false;
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant);
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (prototype !== EFFECTS_OBJECT_PROTOTYPE && prototype !== null) return false;
+
+  const readOwnData = key => {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, key);
+    } catch (_reflectionError) {
+      return null;
+    }
+    return descriptor && effectsHasOwnProperty(descriptor, 'value') ? descriptor : null;
+  };
+  const id = readOwnData('id');
+  const side = readOwnData('side');
+  const hp = readOwnData('hp');
+  const alive = readOwnData('alive');
+  // slotVacant is optional, but only a genuinely absent descriptor or
+  // an own-data false value is safe for this no-op. Keep accessor/reflection
+  // failure distinct from absence so it falls through to strict rejection.
+  let vacant;
+  try {
+    vacant = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'slotVacant');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (vacant && (!effectsHasOwnProperty(vacant, 'value') || vacant.value === true)) return false;
+  const ledgerDescriptor = readOwnData('aegisProtections');
+  if (!id || !side || !hp || !alive || !ledgerDescriptor
+      || (typeof id.value !== 'string'
+        && !(typeof id.value === 'number' && EFFECTS_NUMBER_IS_FINITE(id.value)))
+      || (typeof side.value !== 'string'
+        && !(typeof side.value === 'number' && EFFECTS_NUMBER_IS_FINITE(side.value)))
+      || typeof hp.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(hp.value) || hp.value < 0
+      || typeof alive.value !== 'boolean') return false;
+
+  const ledger = ledgerDescriptor.value;
+  if (!EFFECTS_ARRAY_IS_ARRAY(ledger)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledger)) return false;
+  let lengthDescriptor;
+  let keys;
+  try {
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ledger, 'length');
+    keys = EFFECTS_REFLECT_OWN_KEYS(ledger);
+  } catch (_reflectionError) {
+    return false;
+  }
+  // Engine-created ledgers are frozen and privately branded. Requiring the
+  // exact empty-array descriptor surface prevents an altered/replaced value
+  // from being treated as a safe no-op.
+  return !!lengthDescriptor && effectsHasOwnProperty(lengthDescriptor, 'value')
+    && lengthDescriptor.value === 0
+    && lengthDescriptor.writable === false
+    && lengthDescriptor.enumerable === false
+    && lengthDescriptor.configurable === false
+    && keys.length === 1 && keys[0] === 'length';
+}
+
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
@@ -2759,8 +2828,14 @@ function advanceAegisProtectionAction(units, protectorId) {
   // arbitrary code from descriptor traps during a multi-recipient preflight.
   // The no-Aegis detached-preview path is handled by advanceApplierAction()
   // without invoking this function.
+  const emptyNoopParticipants = [];
   for (let index = 0; index < unitList.length; index += 1) {
-    assertEngineOwnedAegisParticipant(unitList[index], 'Aegis expiry participant ' + index);
+    const participant = unitList[index];
+    if (inspectEngineOwnedEmptyAegisNoopParticipant(participant)) {
+      effectsAppendArrayValue(emptyNoopParticipants, participant);
+      continue;
+    }
+    assertEngineOwnedAegisParticipant(participant, 'Aegis expiry participant ' + index);
   }
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
@@ -2768,6 +2843,21 @@ function advanceAegisProtectionAction(units, protectorId) {
   for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
     const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
+    let isEmptyNoopParticipant = false;
+    for (let emptyIndex = 0; emptyIndex < emptyNoopParticipants.length; emptyIndex += 1) {
+      if (emptyNoopParticipants[emptyIndex] === recipient) {
+        isEmptyNoopParticipant = true;
+        break;
+      }
+    }
+    if (isEmptyNoopParticipant) {
+      if (!inspectEngineOwnedEmptyAegisNoopParticipant(recipient)) {
+        const error = new TypeError('Engine-owned empty Aegis ledger changed during expiry preflight');
+        error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+        throw error;
+      }
+      continue;
+    }
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
     // but untrusted nested Proxy is rejected before its array traps can run.
@@ -5861,8 +5951,10 @@ function tickBurnWhenDueWithSnapshot(unit, {
   const turnsRemainingAtTick = burnStatus.turns;
   // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
   // trap cannot change Burn damage after the descriptor read-set was checked.
-  const resolvedDamageAmount = damageAmount === undefined
-    ? jsRound(unit.maxHP * 0.01) : damageAmount;
+  if (damageAmount === undefined) {
+    burnStatusFailure('missing_read_set', 'maxHP');
+  }
+  const resolvedDamageAmount = damageAmount;
   const e = applyDamage(unit, resolvedDamageAmount, { source: 'burn', tag: 'burn_tick' });
   // R338: this duration remains active through the upcoming action.
   const outgoingPenaltyActive = burnStatus.outgoingDamagePenaltyActive;
@@ -5875,6 +5967,46 @@ function tickBurnWhenDueWithSnapshot(unit, {
     outgoingDamagePenaltyActive: outgoingPenaltyActive };
 }
 
+// The standalone Burn helper has no outer owner-start read set to bind
+// damage to. Capture maxHP as own data before its rollback snapshot, then
+// revalidate the exact descriptor after every callback-capable snapshot/tick
+// boundary. The computed scalar is passed into the private helper so no
+// caller-owned maxHP getter can change the damage after preflight.
+function snapshotStandaloneBurnDamageAmount(unit) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP');
+  } catch (_reflectionError) {
+    burnStatusFailure('reflection_failure', 'maxHP');
+  }
+  if (!descriptor) burnStatusFailure('missing_own_data', 'maxHP');
+  if (!burnStatusHasOwn(descriptor, 'value')) {
+    burnStatusFailure('accessor', 'maxHP');
+  }
+  const maxHP = descriptor.value;
+  if (typeof maxHP !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP) || maxHP <= 0) {
+    burnStatusFailure('invalid_value', 'maxHP');
+  }
+  return { descriptor, damageAmount: jsRound(maxHP * 0.01) };
+}
+
+function assertStandaloneBurnDamageAmountUnchanged(unit, snapshot) {
+  let actual;
+  try {
+    actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'maxHP') || null;
+  } catch (_reflectionError) {
+    dotOwnerStartStateFailure('maxHP', 'reflection_failure');
+  }
+  if (!sameDotOwnerStartDescriptor(actual, snapshot.descriptor)) {
+    dotOwnerStartStateFailure(
+      'maxHP',
+      'read_set_changed_after_preflight',
+      'Standalone Burn maxHP changed while binding to its transaction snapshot',
+      actual
+    );
+  }
+}
+
 // The private snapshot path is used only by the owner-start transaction.
 // External Effects callers cannot forge a validated Burn duration/penalty
 // tuple; the public helper always inspects the actual target descriptors.
@@ -5885,6 +6017,7 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const aliveSnapshot = readOwnerStartAliveOwnData(unit, (field, reason) =>
     burnStatusFailure(reason, field));
   if (!aliveSnapshot || statusSnapshot.turns <= 0) return null;
+  const damageSnapshot = snapshotStandaloneBurnDamageAmount(unit);
 
   // The standalone helper has the same damage-before-final-action-latch order
   // as the private owner-start path, but it is not called inside that outer
@@ -5893,20 +6026,107 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
     const snapshotAlive = bindOwnerStartAliveToTransaction(unit, ownerStartSnapshot);
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
     if (!snapshotAlive || statusSnapshot.turns <= 0) return null;
-    return tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction, statusSnapshot, aliveSnapshot: snapshotAlive, hasAliveSnapshot: true
+    const event = tickBurnWhenDueWithSnapshot(unit, {
+      outgoingPenaltyForAction,
+      statusSnapshot,
+      damageAmount: damageSnapshot.damageAmount,
+      aliveSnapshot: snapshotAlive,
+      hasAliveSnapshot: true
     });
+    // Shield/HP and Burn-latch Proxy callbacks occur during the tick. A newer
+    // maxHP descriptor invalidates the old scalar and causes the surrounding
+    // transaction to restore only the tick's HP/shield writes.
+    assertStandaloneBurnDamageAmountUnchanged(unit, damageSnapshot);
+    return event;
   } catch (burnError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, burnError);
     throw burnError;
   }
 }
 
+function captureFinalWishMaxHPSnapshot(target) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor) finalWishMaxHPFailure('missing_own_data');
+  if (!burnStatusHasOwn(descriptor, 'value')) finalWishMaxHPFailure('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(value) || value <= 0) {
+    finalWishMaxHPFailure('invalid_value');
+  }
+  const capability = EFFECTS_OBJECT_FREEZE(EFFECTS_OBJECT_CREATE(null));
+  effectsWeakMapSet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability, {
+    target,
+    value,
+    writable: descriptor.writable === true,
+    enumerable: descriptor.enumerable === true,
+    configurable: descriptor.configurable === true
+  });
+  return capability;
+}
+
+function consumeFinalWishMaxHPSnapshot(target, capability) {
+  const captured = effectsWeakMapGet(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  if (!captured || captured.target !== target) {
+    finalWishMaxHPFailure('snapshot_capability_invalid');
+  }
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor || !burnStatusHasOwn(descriptor, 'value')
+      || descriptor.value !== captured.value
+      || (descriptor.writable === true) !== captured.writable
+      || (descriptor.enumerable === true) !== captured.enumerable
+      || (descriptor.configurable === true) !== captured.configurable) {
+    effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+    finalWishMaxHPFailure('source_changed');
+  }
+  effectsWeakMapDelete(FINAL_WISH_MAX_HP_SNAPSHOT_CAPABILITIES, capability);
+  return captured.value;
+}
+
+function finalWishMaxHPFailure(reason) {
+  const error = new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR(
+    'Final Wish requires a finite positive own-data maxHP snapshot');
+  error.code = 'STRATEGY_FINAL_WISH_STATE_INVALID';
+  error.field = 'maxHP';
+  error.reason = reason;
+  throw error;
+}
+
+function snapshotFinalWishMaxHP(target) {
+  let descriptor;
+  try {
+    descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, 'maxHP');
+  } catch (_reflectionError) {
+    finalWishMaxHPFailure('reflection_failure');
+  }
+  if (!descriptor) finalWishMaxHPFailure('missing_own_data');
+  if (!burnStatusHasOwn(descriptor, 'value')) finalWishMaxHPFailure('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !BURN_STATUS_NUMBER_IS_FINITE(value) || value <= 0) {
+    finalWishMaxHPFailure('invalid_value');
+  }
+  return value;
+}
+
 function finalWishBurst(target, { evaded = false } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
   if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
-  return { triggered: true, ...applyDamage(target, target.maxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
+  // The public Effects API always derives damage from the target's own-data
+  // maxHP. Engine callers use a separate opaque, target-bound capability when
+  // they must carry a pre-hit snapshot across preview and commit.
+  const resolvedMaxHP = snapshotFinalWishMaxHP(target);
+  return { triggered: true, ...applyDamage(target, resolvedMaxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
 }
 
 // Meteor stores its chosen target and resolves its base from the caster's current
@@ -13321,25 +13541,20 @@ function advanceApplierAction(units, applierId, {
   // no-op write or mutate a sibling after that sibling's local check.
   commitTimedModifierPlans(plans);
 
-  // Only the Aegis-aware preview graph is privately branded. Ordinary
-  // detached previews with no Engine-owned Aegis participants keep the
-  // legacy no-Aegis path without having to masquerade as trusted participants.
-  // Once any branded participant is present, advanceAegisProtectionAction()
-  // requires the complete roster to be branded before touching a ledger.
+  // Keep the established owner-action Aegis lifecycle invocation. The
+  // transaction itself recognizes only privately branded empty ledgers as
+  // no-op participants; all nonempty/untrusted ledgers retain full validation.
   const aegisOwnedParticipants = [];
   if (advanceAegis) {
     for (let index = 0; index < unitList.length; index += 1) {
       const unit = unitList[index];
-      if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
+      if (unit && typeof unit === 'object'
+          && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
         effectsAppendArrayValue(aegisOwnedParticipants, unit);
       }
     }
   }
   if (aegisOwnedParticipants.length) {
-    // Only Engine-owned participants can carry a valid Aegis ledger: grant
-    // creation rejects caller-owned identities. Keep ordinary non-Aegis
-    // roster objects out of the Aegis transaction rather than requiring every
-    // unrelated teammate/enemy to share the private Aegis capability.
     const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
     for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
       const link = aegisExpired[aegisIndex];
@@ -14709,7 +14924,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
-  finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
+  finalWishBurst, captureFinalWishMaxHPSnapshot, consumeFinalWishMaxHPSnapshot, meteorCast, resolveMeteorAtTurnStart,
   snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData,
   snapshotMeteorQueueRowOwnData, confirmMeteorQueueRowOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
