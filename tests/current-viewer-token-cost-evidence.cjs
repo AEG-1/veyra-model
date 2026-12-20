@@ -2352,6 +2352,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   });
   const zeroCostProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
   const zeroCostContext = {
+    ...zeroCostBridge.context,
     rootConstruction: {
       matchId: zeroCostNormalized.match.matchId,
       lastLogId: zeroCostNormalized.stream.lastLogId,
