@@ -3125,7 +3125,7 @@ const tokenTransitionHypothesisGroups = [];
           for (let fieldIndex = 0; fieldIndex < fields.value.length; fieldIndex += 1) {
             const field = readOwnDataValue(fields.value[fieldIndex], 'name');
             const valueState = readOwnDataValue(fields.value[fieldIndex], 'valueState');
-            if (!field.valid || !allowedLifecycleFields.includes(field.value)
+            if (!field.valid || !liveMechanicsArrayIncludes(allowedLifecycleFields, field.value)
                 || !valueState.valid || typeof valueState.value !== 'string'
                 || field.value !== candidateIssuerBinding.lifecycleFieldNames[fieldIndex]) {
               throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis candidate field names do not match the Native issuer observation');
@@ -3135,7 +3135,11 @@ const tokenTransitionHypothesisGroups = [];
               throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis observation must not contain raw descriptor values');
             }
           }
-          lifecycleFieldNames = candidateIssuerBinding.lifecycleFieldNames.slice();
+          lifecycleFieldNames = [];
+          for (let fieldIndex = 0; fieldIndex < candidateIssuerBinding.lifecycleFieldNames.length; fieldIndex += 1) {
+            liveMechanicsArrayAppend(lifecycleFieldNames,
+              candidateIssuerBinding.lifecycleFieldNames[fieldIndex]);
+          }
         }
       } else if (actorTokens.value < cost.value) {
         throw new LIVE_MECHANICS_TYPE_ERROR('ordinary Native token candidate is no longer affordable at the current actor cursor');
