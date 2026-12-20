@@ -3609,6 +3609,19 @@ try {
         });
       }
     }
+    if (readinessOverrides && readinessOverrides.teamRoster === true) {
+      for (const side of ['ally', 'enemy']) {
+        const rows = payload.teams[side].players_by_num;
+        const template = rows['1'];
+        for (let slot = 2; slot <= 5; slot += 1) {
+          const row = JSON.parse(JSON.stringify(template));
+          row.key = side + ':' + slot;
+          row.user_id = side + '-user-' + slot;
+          row.username = side + ' ' + slot;
+          rows[String(slot)] = row;
+        }
+      }
+    }
     // Mirror the production transport's trusted pre-callback snapshot
     // sequence. This exact normalized object is the only same-response state
     // allowed to mint R420 readiness after Native/page callbacks begin.
@@ -4373,6 +4386,55 @@ try {
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+
+  function buildBoundAllowedModesFeatures(readinessOptions) {
+    const observation = makeSourceBoundR244TrainingObservation(200, null, undefined, readinessOptions);
+    const candidate = makeR420ReadinessCandidate(observation, r244AttackCandidate);
+    return PolicyRuntime.buildOwnerPrivateActionValueFeatures(observation, candidate);
+  }
+  const emptySoloAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: [] }
+  });
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty solo list is unknown about mode compatibility, not a nonmatching list');
+
+  const emptyTeamAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: [] },
+    teamRoster: true
+  });
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty team list is unknown about mode compatibility, not a nonmatching list');
+
+  const knownNonmatchingAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: ['solo'] },
+    teamRoster: true
+  });
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesIncludesSolo, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'a bound known nonempty list that excludes team still produces the mismatch feature');
+
+  const knownMatchingAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: ['team'] },
+    teamRoster: true
+  });
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 1);
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'a bound known nonempty list continues to produce its positive match feature');
 
   const r244SameResponseChangedObservation = makeSourceBoundR244TrainingObservation(400);
   const r244SameResponseChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
