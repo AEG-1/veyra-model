@@ -567,7 +567,7 @@ const r824MatrixOpponentPolicies = [
   })
 ];
 assert.notEqual(r824MatrixOpponentPolicies[0].configSha256, r824MatrixOpponentPolicies[1].configSha256);
-const r824MatrixSyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
+const r824MatrixSyntheticEnvelope = R824Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds: r824MatrixScenarios.map((scenario, index) => ({
     worldId: 'r419-matrix-world-' + String(index),
     scenario,
@@ -589,6 +589,19 @@ const r824MatrixSyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 4
 });
+const r824MatrixSyntheticResult = r824MatrixSyntheticEnvelope.output;
+assert.equal(
+  R824Ensemble.validateCandidateSetBindingEnvelope({
+    schema: R824Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    output: r824MatrixSyntheticResult,
+    receipt: r824MatrixSyntheticEnvelope.receipt
+  }, {
+    verifiedRootLegalActions: r824MatrixRootActions,
+    decisionPointIdentity: r824MatrixDecisionPoint
+  }),
+  r824MatrixSyntheticEnvelope.receipt.candidateSetBinding,
+  'the exact producer-issued R824 envelope validates against its original evaluation before compact projection'
+);
 assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true,
   'R824 matrix grid must be complete: ' + JSON.stringify({
     coverage: r824MatrixSyntheticResult.evaluation.coverage,
@@ -618,23 +631,6 @@ function makeCandidateContinuationMatrixFixture() {
   const evaluation = r824MatrixSyntheticResult.evaluation;
   const decisionPoint = evaluation.decisionPoint;
   const candidateCount = decisionPoint.candidateCount;
-  const orderedCandidateExecutionIdentitySha256s = r824MatrixRootActions.map(action =>
-    R173Runner.hashJson({
-      schema: 'veyra.r824.root_candidate_execution_identity.v1',
-      executionKey: R173Runner.counterfactualActionExecutionKey(action)
-    })
-  );
-  const candidateSetBindingPayload = {
-    schema: R824Ensemble.ROOT_CANDIDATE_SET_BINDING_SCHEMA,
-    decisionPointSha256: R173Runner.hashJson(decisionPoint),
-    candidateSetSha256: decisionPoint.candidateSetSha256,
-    candidateCount,
-    orderedCandidateExecutionIdentitySha256s
-  };
-  const candidateSetBinding = {
-    ...candidateSetBindingPayload,
-    bindingSha256: R173Runner.hashJson(candidateSetBindingPayload)
-  };
   const matrixCells = evaluation.worldCells.map(cell => ({
     worldId: cell.worldId,
     worldStateSha256: cell.worldStateSha256,
@@ -652,35 +648,7 @@ function makeCandidateContinuationMatrixFixture() {
       continuationReceipt: row.continuationReceipt ?? null
     }))
   }));
-  const bindingCells = evaluation.worldCells.map(cell => ({
-    worldId: cell.worldId,
-    opponentPolicyIdentity: cell.opponentPolicyIdentity,
-    cellSha256: R173Runner.hashJson(cell),
-    candidateSetBindingSha256: candidateSetBinding.bindingSha256,
-    candidateRows: cell.candidateOutcomes.map((row, candidateIndex) => ({
-      candidateIndex,
-      candidateHandle: row.candidateHandle,
-      candidateExecutionIdentitySha256:
-        orderedCandidateExecutionIdentitySha256s[candidateIndex],
-      candidateOutcomeSha256: R173Runner.hashJson(row)
-    }))
-  }));
-  const envelopePayload = {
-    schema: R824Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
-    evaluationSchema: evaluation.schema,
-    decisionPointSha256: R173Runner.hashJson(decisionPoint),
-    worldInventorySha256: R173Runner.hashJson(evaluation.worldInventory),
-    evaluationCoverageSha256: R173Runner.hashJson({
-      coverage: evaluation.coverage,
-      continuationReceiptCoverage: evaluation.continuationReceiptCoverage
-    }),
-    candidateSetBinding,
-    cells: bindingCells
-  };
-  const candidateSetBindingReceipt = {
-    ...envelopePayload,
-    envelopeSha256: R173Runner.hashJson(envelopePayload)
-  };
+  const candidateSetBindingReceipt = r824MatrixSyntheticEnvelope.receipt;
   const rankedCandidates = r824MatrixRootActions.map((action, index) => ({
     candidateHandle: 'union-candidate:' + String(index),
     executionKey: LiveHypothesis.candidateExecutionIdentity(action)
