@@ -165,11 +165,11 @@ const boundB = makeBoundModel(opponentB.id, '7');
 const boundV2 = makeBoundModel(opponentA.id, '6', true);
 const boundV2B = makeBoundModel(opponentB.id, '7', true);
 
-assert.equal(boundA.model.version, 8, 'R419 v1 accepts provider-only cluster-weighted WPR v8 models');
-assert.equal(inference.validateWprModel(boundA.model).modelVersion, 8);
-assert.equal(boundV2.model.version, 8, 'R419 v2 accepts full-identity-bound cluster-weighted WPR v8 models');
-assert.equal(inference.validateWprModel(boundV2.model).modelVersion, 8);
-assert.equal(inference.validateWprModel(boundV2B.model).modelVersion, 8);
+assert.equal(boundA.model.version, 6, 'R419 v1 must retain the existing WPR v6 model');
+assert.equal(inference.validateWprModel(boundA.model).modelVersion, 6);
+assert.equal(boundV2.model.version, 7, 'R419 v2 must train the full-identity-bound WPR v7 model');
+assert.equal(inference.validateWprModel(boundV2.model).modelVersion, 7);
+assert.equal(inference.validateWprModel(boundV2B.model).modelVersion, 7);
 assert.equal(boundV2.domain.schema, 'veyra.wpr.population_domain.r419.v2');
 assert.equal(boundV2.boundModel.schema, 'veyra.wpr.population_bound_model.r419.v2');
 assert.equal(boundV2.boundModel.simulatorIdentitySha256, digest(simulatorIdentity));
@@ -208,7 +208,7 @@ const v2Evaluation = Learning.evaluateWpr({
 });
 assert.equal(v2Evaluation.simulatorVersion, simulatorIdentity.version);
 assert.equal(v2Evaluation.count, evaluationRowsV2.filter(row => row.outcome !== 'draw').length,
-  'identity-bound WPR v8 evaluation must consume independent-root rollouts carrying the same full simulator identity');
+  'WPR v7 evaluation must consume independent-root rollouts carrying the same full simulator identity');
 const mismatchedEvaluationRowsV2 = structuredClone(evaluationRowsV2);
 mismatchedEvaluationRowsV2[0].simulatorIdentity = {
   ...simulatorIdentity,
@@ -220,7 +220,7 @@ assert.throws(() => Learning.evaluateWpr({
   model: boundV2.model,
   rollouts: mismatchedEvaluationRowsV2
 }), error => error.code === 'SELFPLAY_SIMULATOR_IDENTITY_MISMATCH',
-'identity-bound WPR v8 evaluation must reject an independently valid but different simulator implementation');
+'WPR v7 evaluation must reject an independently valid but different simulator implementation');
 
 assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.modelSha256);
 assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
@@ -745,36 +745,36 @@ assert.equal(projectedMatrix.worldInventory.generatedWorldCount, 2);
 assert.equal(projectedMatrix.beliefProviderIdentity.id, beliefProviderIdentity.id);
 assert.equal(projectedMatrix.probabilityRange.min, matrix.probabilityRange.min);
 assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
-assert.equal(projectedMatrix.simulatorTrainingBinding.modelVersion, 8);
+assert.equal(projectedMatrix.simulatorTrainingBinding.modelVersion, 6);
 assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
 assert.deepEqual(projectedMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
   ['version'],
-  'provider-only v8 reports only the simulator version actually bound to the training artifact');
+  'v6 reports only the simulator version actually bound to the training artifact');
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
 
-// Provider-only v8 binds only simulatorVersion. A same-version runtime may
-// have a different source/config identity; report that the exact training
-// source identity is not bound.
+// Legacy v6 binds only simulatorVersion. A same-version runtime may have a
+// different source/config identity; v6 must remain usable while clearly
+// reporting that the exact training source identity is not bound.
 const legacyRuntimeSimulatorIdentity = {
   ...simulatorIdentity,
   id: 'r558-synthetic-legacy-runtime',
   configSha256: 'a'.repeat(64),
   sourceSha256: 'b'.repeat(64)
 };
-const providerV8RuntimeMatrix = inference.evaluateWprBeliefProjection({
+const legacyV6RuntimeMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
     {
-      id: 'projected-v8-provider-runtime-a',
+      id: 'projected-v6-legacy-runtime-a',
       boundModel: boundA.boundModel,
       featureProvider,
       featureProviderIdentity: providerIdentity,
       featureProviderIdentitySha256: providerIdentitySha256
     },
     {
-      id: 'projected-v8-provider-runtime-b',
+      id: 'projected-v6-legacy-runtime-b',
       boundModel: boundB.boundModel,
       featureProvider,
       featureProviderIdentity: providerIdentity,
@@ -783,17 +783,17 @@ const providerV8RuntimeMatrix = inference.evaluateWprBeliefProjection({
   ],
   simulatorIdentity: legacyRuntimeSimulatorIdentity
 });
-assert.equal(providerV8RuntimeMatrix.completedCellCount, 4);
-assert.deepEqual(providerV8RuntimeMatrix.simulatorIdentity, legacyRuntimeSimulatorIdentity);
-assert.equal(providerV8RuntimeMatrix.simulatorTrainingBinding.modelVersion, 8);
-assert.equal(providerV8RuntimeMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
-assert.deepEqual(providerV8RuntimeMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
+assert.equal(legacyV6RuntimeMatrix.completedCellCount, 4);
+assert.deepEqual(legacyV6RuntimeMatrix.simulatorIdentity, legacyRuntimeSimulatorIdentity);
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.modelVersion, 6);
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
+assert.deepEqual(legacyV6RuntimeMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
   ['version'],
-  'same-version provider-only v8 runtimes may differ in source/config without a false training-binding claim');
-assert.equal(providerV8RuntimeMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
+  'same-version legacy v6 runtimes may differ in source/config without a false training-binding claim');
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 
-// Identity-bound v8 must carry the full simulator binding through the
-// multi-policy belief adapter, not merely through each evaluator's cell check.
+// R419 v7 must carry the full simulator binding through the multi-policy
+// belief adapter, not merely through each evaluator's eventual cell check.
 let v7ProviderCalls = 0;
 const v7FeatureProvider = (observation, context) => {
   v7ProviderCalls += 1;
@@ -822,7 +822,7 @@ const v7ProjectionSession = inference.createWprBeliefProjectionEvaluator({
 const v7ProjectionMatrix = v7ProjectionSession.evaluate(beliefProjection);
 assert.equal(v7ProjectionMatrix.expectedCellCount, 4);
 assert.equal(v7ProjectionMatrix.completedCellCount, 4);
-assert.equal(v7ProjectionMatrix.simulatorTrainingBinding.modelVersion, 8);
+assert.equal(v7ProjectionMatrix.simulatorTrainingBinding.modelVersion, 7);
 assert.equal(v7ProjectionMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorIdentity');
 assert.deepEqual(v7ProjectionMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
   ['id', 'version', 'configSha256', 'sourceSha256']);
@@ -831,7 +831,7 @@ assert.equal(v7ProjectionMatrix.simulatorTrainingBinding.simulatorIdentitySha256
 assert.equal(v7ProjectionMatrix.qualification,
   'not_qualified_without_independent_wpr_match_quality_validation');
 assert.equal(v7ProviderCalls, worlds.length,
-  'the exact shared feature provider runs once per world after all v8 simulator identities validate');
+  'the exact shared feature provider runs once per world after all v7 simulator identities validate');
 
 // A same-version runtime with a different source digest must be rejected by
 // adapter preparation before any caller-supplied feature-provider callback.
@@ -843,17 +843,17 @@ assert.throws(() => inference.createWprBeliefProjectionEvaluator({
   modelBundles: v7ModelBundles,
   simulatorIdentity: wrongSourceSimulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
-'identity-bound v8 belief adapter must reject a same-version but different simulator source before provider execution');
+'v7 belief adapter must reject a same-version but different simulator source before provider execution');
 assert.equal(v7ProviderCalls, worlds.length,
   'rejected v7 simulator identity must not invoke the feature provider');
 
-// A matrix may not mix provider-only and identity-bound v8 models; otherwise
-// the aggregate binding strength would be ambiguous.
+// A matrix may not mix version-only v6 models with full-identity v7 models;
+// otherwise the aggregate binding strength would be ambiguous.
 assert.throws(() => inference.createWprBeliefProjectionEvaluator({
   modelBundles: [
     v7ModelBundles[0],
     {
-      id: 'projected-v8-provider-opponent-b',
+      id: 'projected-v6-opponent-b',
       boundModel: boundB.boundModel,
       featureProvider: v7FeatureProvider,
       featureProviderIdentity: providerIdentity,
