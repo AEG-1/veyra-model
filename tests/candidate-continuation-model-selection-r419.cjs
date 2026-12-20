@@ -819,7 +819,9 @@ const changedCellPayloadResult =
     modelBundles: []
   });
 assert.ok(changedCellPayloadResult.reasonCodes.includes('R824_CANDIDATE_SET_BINDING_MISMATCH')
-  || changedCellPayloadResult.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'));
+  || changedCellPayloadResult.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH')
+  || changedCellPayloadResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'),
+'a stale world digest is rejected by the reconstructed signed cell, or the maintained R824 issuer binding');
 assert.equal(changedCellPayloadResult.forecasts.length, 0,
   'a changed cell payload cannot reuse the original producer binding envelope');
 
