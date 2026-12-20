@@ -2370,7 +2370,7 @@ function validateTokenLifecycleObservation(
   const normalizedObservation = readOwnDataTargetRecord(
     observation, 'tokenLifecycleObservation', 'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
   const observationKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(normalizedObservation));
-  const expectedKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_ARRAY_SLICE(TOKEN_LIFECYCLE_EXPECTED_OBSERVATION_KEYS));
+  const expectedKeys = tokenBoundaryArraySort(tokenBoundaryArraySlice(TOKEN_LIFECYCLE_EXPECTED_OBSERVATION_KEYS));
   if (observationKeys.length !== expectedKeys.length
       || tokenBoundaryArrayJoin(observationKeys, '|') !== tokenBoundaryArrayJoin(expectedKeys, '|')
       || normalizedObservation.schema !== TOKEN_LIFECYCLE_OBSERVATION_SCHEMA
