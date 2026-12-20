@@ -3,6 +3,10 @@
 
 const WPR_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
+const WPR_TRAINING_WEIGHTING_SCHEMA = 'veyra.engine_selfplay_wpr_training_weighting.r369.v1';
+const WPR_TRAINING_WEIGHTING_METHOD = 'equal_total_weight_per_initial_state_cluster';
+const WPR_TRAINING_WEIGHTING_CLUSTER_KEY = 'initialStateCluster';
+const WPR_TRAINING_WEIGHT_FORMULA = '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)';
 
 const ACTION_VALUE_RANKING_OBJECTIVE = 'within_state_pairwise_logistic';
 const DEFAULT_ACTION_RANKING_TRAINER_OPTIONS = Object.freeze({
@@ -1390,12 +1394,27 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingDecisiveInitialStateClusterCount = trainingDecisiveInitialStateClusters.length;
   const trainingDrawOnlyInitialStateClusterCount = trainingInitialStateClusters.length - trainingDecisiveInitialStateClusterCount;
   const trainingDecisiveInitialStateClustersSha256 = digest(trainingDecisiveInitialStateClusters);
+  // Each independent root cluster gets equal total influence. Draw-only
+  // clusters are retained in provenance/outcome counts but do not dilute the
+  // weights of clusters with decisive terminal outcomes.
+  const decisiveRowCountsByCluster = new Map();
+  for (const row of rows) {
+    decisiveRowCountsByCluster.set(row.initialStateCluster,
+      (decisiveRowCountsByCluster.get(row.initialStateCluster) || 0) + 1);
+  }
   const X=rows.map(r=>[1,...finiteVector(r.features,featureNames,'rollout.features')]);
+  const sampleWeights = rows.map(row => 1 / (
+    trainingDecisiveInitialStateClusterCount * decisiveRowCountsByCluster.get(row.initialStateCluster)
+  ));
   const y=rows.map(r=>r.outcome==='ally'?1:0), w=Array(X[0].length).fill(0);
   for(let epoch=0;epoch<epochs;epoch++){
     const grad=Array(w.length).fill(0);
-    for(let i=0;i<X.length;i++){const p=sigmoid(w.reduce((s,v,j)=>s+v*X[i][j],0));for(let j=0;j<w.length;j++)grad[j]+=(p-y[i])*X[i][j];}
-    for(let j=0;j<w.length;j++)w[j]-=learningRate*(grad[j]/X.length+(j?lambda*w[j]:0));
+    for(let i=0;i<X.length;i++){
+      const p=sigmoid(w.reduce((sum,value,j)=>sum+value*X[i][j],0));
+      const error=(p-y[i])*sampleWeights[i];
+      for(let j=0;j<w.length;j++)grad[j]+=error*X[i][j];
+    }
+    for(let j=0;j<w.length;j++)w[j]-=learningRate*(grad[j]+(j?lambda*w[j]:0));
   }
   const trainingRowsSha256=digest(rollouts);
   const modelCore={policyId,policyVersion,policyConfigSha256,simulatorVersion,
@@ -1521,8 +1540,8 @@ function getWprCalibrationDependencyImplementationIdentity() {
   const functions = {
     fail, digest, stableValue, stable, finiteVector,
     validateWprTrainerOptions, validateRolloutFeatureProviderIdentity,
-    validateRolloutSimulatorIdentity, validateRollout,
-    validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
+    validateRolloutSimulatorIdentity,
+    validateRollout, validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
   };
   const implementation = Object.fromEntries(Object.entries(functions).map(([name, fn]) => [
     name, Function.prototype.toString.call(fn)
@@ -1533,6 +1552,10 @@ function getWprCalibrationDependencyImplementationIdentity() {
     constants: {
       wprOutcomeTarget: WPR_OUTCOME_TARGET,
       wprDrawTreatment: WPR_DRAW_TREATMENT,
+      wprTrainingWeightingSchema: WPR_TRAINING_WEIGHTING_SCHEMA,
+      wprTrainingWeightingMethod: WPR_TRAINING_WEIGHTING_METHOD,
+      wprTrainingWeightingClusterKey: WPR_TRAINING_WEIGHTING_CLUSTER_KEY,
+      wprTrainingWeightFormula: WPR_TRAINING_WEIGHT_FORMULA,
       featureProviderIdentitySchema: R273_WPR_FEATURE_PROVIDER_IDENTITY_SCHEMA
     }
   };
