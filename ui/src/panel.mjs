@@ -1621,7 +1621,6 @@ export function mountVeyraStatusPanel({
         }
         lines.push('These unweighted mode interpretations do not change Native legal actions, assign probabilities, establish server legality, or authorize action submission.');
       }
-    }
 
     if (multiWorld && typeof multiWorld === 'object') {
       const stateWorldCount = boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 1, 256);
