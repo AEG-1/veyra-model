@@ -34,7 +34,6 @@ const exactHeadValidationWorkflows = [
   '.github/workflows/engine-validation.yml',
   '.github/workflows/repository-consumer-audit.yml',
   '.github/workflows/shadow-userscript-artifact.yml',
-  '.github/workflows/plan07-r489-candidate-coverage-draft.yml'
 ];
 for (const relativePath of exactHeadValidationWorkflows) {
   const workflow = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8');
