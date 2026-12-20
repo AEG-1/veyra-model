@@ -824,7 +824,7 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
 // The external Proxy mutation is preserved, but the mixed snapshot rejects
 // before provider results can commit HP, Recovery chains or the owner-start phase.
 for (const scenario of [
-  { field: 'chaosMarks', initial: 8, replacement: 0 },
+  { field: 'chaosMarks', initial: 9, replacement: 0 },
   { field: 'chaosRecoveryTurns', initial: 0, replacement: 1 }
 ]) {
   const owner = combatant('chaos-owner-readset-' + scenario.field, 'ally', {
@@ -909,7 +909,13 @@ for (const scenario of [
     'an uncommitted Chaos phase must not add or consume Recovery chains');
   assert.equal(owner.dotOwnerStartTicksApplied, false,
     'a rejected mixed Chaos snapshot must not consume the owner-start phase marker');
-  assert.ok(chaosProviderCalls <= 1);
+  if (scenario.field === 'chaosMarks') {
+    assert.equal(chaosProviderCalls, 1,
+      'the captured >=9 Chaos Marks snapshot must enter the Eruption provider path before final read-set rejection');
+  } else {
+    assert.equal(chaosProviderCalls, 0,
+      'the Recovery-only drift case must not fabricate a Chaos Eruption phase');
+  }
   assert.ok(recoveryProviderCalls <= 1);
 }
 
