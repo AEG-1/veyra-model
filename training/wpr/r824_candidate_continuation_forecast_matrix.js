@@ -515,7 +515,8 @@ function buildForecastMatrix({ result, modelBundles = [] } = {}) {
       requiredPolicyCount: requiredPolicies.length,
       missingPolicyCount: bundleResult.missing.length,
       missingPolicies: bundleResult.missing,
-      candidateCount: unionRows.length
+      candidateCount: unionRows.length,
+      withheldForecastCount: expectedForecastCount
     });
   }
   const sourceEligibleRows = allRows.filter(row =>
