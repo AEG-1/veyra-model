@@ -1546,7 +1546,7 @@ function createNativeTurnLifecycle({
       fail('NATIVE_TURN_ACTOR_STATE_INVALID',
         `actor ${actorId} requires consistent explicit alive/HP/maxHP state`, { actorId: String(actorId) });
     }
-    const counters = Object.create(null);
+    const counters = nativeCreateObject(null);
     const effectStatusReadSet = [];
     const effectCounterFields = [
       'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'

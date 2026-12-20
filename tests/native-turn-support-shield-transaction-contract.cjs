@@ -1819,6 +1819,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const originalPush = Array.prototype.push;
   const originalFilter = Array.prototype.filter;
   const originalDefineProperty = Object.defineProperty;
+  const originalArrayIsArray = Array.isArray;
+  const originalNumberIsSafeInteger = Number.isSafeInteger;
+  const frostfireRows = actor.frostfireEffects;
   const originalIndexFive = Object.getOwnPropertyDescriptor(Array.prototype, '5');
   const originalArrayLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   const originalRemainingDamage = Object.getOwnPropertyDescriptor(Object.prototype, 'remainingDamage');
@@ -1838,6 +1841,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
         poisoned = true;
         Array.prototype.push = function () { return this.length; };
         Array.prototype.filter = function () { return []; };
+        Array.isArray = value => value === frostfireRows ? false : originalArrayIsArray(value);
+        Number.isSafeInteger = value => value === 100 || value === 2
+          ? false : originalNumberIsSafeInteger(value);
         originalDefineProperty(Array.prototype, '5', {
           configurable: true,
           set(_value) { inheritedIndexSetterCalls += 1; }
@@ -1865,6 +1871,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   } finally {
     Array.prototype.push = originalPush;
     Array.prototype.filter = originalFilter;
+    Array.isArray = originalArrayIsArray;
+    Number.isSafeInteger = originalNumberIsSafeInteger;
     if (originalIndexFive) originalDefineProperty(Array.prototype, '5', originalIndexFive);
     else delete Array.prototype[5];
     originalDefineProperty(Array.prototype, 'length', originalArrayLength);
@@ -1874,7 +1882,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     else delete Object.prototype.turnsRemaining;
   }
 
-  assert.equal(poisoned, true, 'the descriptor callback must poison Array methods and install inherited setters');
+  assert.equal(poisoned, true, 'the descriptor callback must poison Array/Number predicates and Array methods');
   assert.equal(inheritedIndexSetterCalls, 0,
     'read-set appends must define own array indexes without invoking Array.prototype setters');
   assert.equal(remainingDamageSetterCalls, 0,
