@@ -3264,7 +3264,9 @@ const tokenTransitionHypothesisGroups = [];
               gainOnlyIfActorAlive: alternative.policy.gainOnlyIfActorAlive,
               ...(candidate.hypothesisOnly ? {
                 hypothesisOnlyCandidate: true,
-                nativeDecisionKey: candidate.nativeDecisionKey
+                nativeDecisionKey: candidate.nativeDecisionKey,
+                candidateKind: candidate.candidateKind,
+                lifecycleFieldNames: candidate.lifecycleFieldNames
               } : {})
             }
           }
