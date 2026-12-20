@@ -438,17 +438,8 @@ function validateModelBundles(modelBundles, expectedPolicyKeys) {
         'model bundles disagree on continuation policy, simulator, rollout, utility or feature-provider lineage');
     }
     commonLineage = lineageKey;
-    ContinuationModel.validateCandidateContinuationWprModel(model);
-    ContinuationModel.validateCandidateContinuationWprCalibration(calibration, model);
-    const evaluator = ContinuationModel.createCandidateContinuationWprEvaluator({
-      model,
-      calibration,
-      featureProvider: registered.provider,
-      featureProviderIdentity,
-      featureProviderIdentitySha256
-    });
-    bundleByPolicy.set(key, { model, calibration, evaluator, policy });
-    prepared.push({ policyKey: key, policy, evaluator });
+    bundleByPolicy.set(key, { model, calibration, policy });
+    prepared.push({ key, model, calibration, policy });
   }
   const expected = new Set(expectedPolicyKeys);
   if (bundleByPolicy.size !== expected.size
@@ -460,6 +451,18 @@ function validateModelBundles(modelBundles, expectedPolicyKeys) {
   if (prepared.length === 0) {
     fail('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_SET_MISMATCH',
       'at least one calibrated R419 opponent-policy bundle is required');
+  }
+  for (const bundle of prepared) {
+    ContinuationModel.validateCandidateContinuationWprModel(bundle.model);
+    ContinuationModel.validateCandidateContinuationWprCalibration(bundle.calibration, bundle.model);
+    const evaluator = ContinuationModel.createCandidateContinuationWprEvaluator({
+      model: bundle.model,
+      calibration: bundle.calibration,
+      featureProvider: registered.provider,
+      featureProviderIdentity,
+      featureProviderIdentitySha256
+    });
+    bundleByPolicy.set(bundle.key, { ...bundle, evaluator });
   }
   return bundleByPolicy;
 }
