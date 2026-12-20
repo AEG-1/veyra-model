@@ -6,15 +6,14 @@ const { TEST_GROUPS, TEST_GROUP_ORDER } = require('./test-groups.js');
 
 const ROOT = path.resolve(__dirname, '..');
 
-// These four independent, CPU-heavy simulator fixtures dominate the
-// training-evaluation wall time. Run all other tests first (including the
+// These three independent, CPU-heavy model rollout fixtures dominate the
+// model-regression wall time. Run all other tests first (including the
 // focused R824 mark-lifecycle guard), then schedule only these fixtures with
 // two workers. No test is omitted and every test remains a separate process.
 const PARALLEL_TESTS = Object.freeze([
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-full-dimension-scale-r824.cjs',
-  'tests/opponent-policy-engine-multiturn-r824.cjs',
-  'tests/plan07-stage-d-one-cell-integration.cjs'
+  'tests/opponent-policy-engine-multiturn-r824.cjs'
 ]);
 const PARALLEL_TEST_CONCURRENCY = 2;
 
