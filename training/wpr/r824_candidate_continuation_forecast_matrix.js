@@ -347,7 +347,11 @@ function normalizeModelBundles(value, requiredPolicies) {
   for (let index = 0; index < bundles.length; index += 1) {
     const label = 'modelBundles[' + index + ']';
     const bundle = bundles[index];
-    if (!isPlainRecord(bundle)) fail('WPR_R824_FORECAST_MODEL_BUNDLE_INVALID', label + ' must be an ordinary record');
+    if (!isPlainRecord(bundle)
+        || Object.keys(bundle).sort().join('|') !== 'calibration|model') {
+      fail('WPR_R824_FORECAST_MODEL_BUNDLE_INVALID',
+        label + ' must contain exactly model and calibration own-data fields');
+    }
     const model = ownData(bundle, 'model', label).value;
     const calibration = ownData(bundle, 'calibration', label).value;
     if (!isPlainRecord(model)) fail('WPR_R824_FORECAST_MODEL_BUNDLE_INVALID', label + '.model must be an ordinary record');
@@ -528,8 +532,10 @@ function buildForecastMatrix({ result, modelBundles = [] } = {}) {
   for (const row of allRows) {
     if (row.validationStatus !== 'validated' || row.syntheticOnly !== false
         || row.unionCandidateHandle === null) {
-      const reason = row.syntheticOnly === true ? 'synthetic_receipt_ineligible'
-        : row.reason || 'receipt_or_candidate_binding_incomplete';
+      const reason = row.validationStatus !== 'validated'
+        ? row.reason || 'receipt_or_candidate_binding_incomplete'
+        : row.syntheticOnly === true ? 'synthetic_receipt_ineligible'
+          : row.reason || 'receipt_or_candidate_binding_incomplete';
       withheldRows.push({
         mechanicsScenarioId: row.scenarioId,
         worldId: row.worldId,
