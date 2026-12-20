@@ -16,7 +16,6 @@ const engineInputs = [
   'src/core/turn_scheduler.js',
   'runtime/adapters/game_client_action_transport.js',
   'research/capture/capture_adapter.js',
-  'training/pipeline/selfplay.js',
   'data/skill_book.json',
   'data/skill_riders.json',
   'ui/src/panel.mjs',
@@ -50,6 +49,8 @@ const modelInputs = [
   'scripts/run_stage_d_calibration_r557_v4.js',
   'scripts/candidate_coverage_bridge.js',
   'training/pipeline/engine_selfplay_learning.js',
+  'training/pipeline/engine_learning_pipeline.js',
+  'training/pipeline/selfplay.js',
   'training/wpr/candidate_continuation_wpr_model.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/evaluation/strategic_multiworld_quality.js',
@@ -62,12 +63,64 @@ const modelInputs = [
   'data/nonultimate_advanced_resource_readiness_rules_research190.json',
   'tests/model-inference-equivalence.cjs',
   'tests/plan07-simulator-root-provenance-r557.cjs',
-  'tests/opponent-policy-ensemble-r824.cjs'
+  'tests/opponent-policy-ensemble-r824.cjs',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+  'tests/opponent-policy-engine-multiturn-r824.cjs'
 ];
 for (const filePath of modelInputs) {
   assert.equal(isModelEvaluationInputPath(filePath), true,
     filePath + ' must trigger model evaluation');
 }
+
+
+// Only files actually run by training-evaluation bypass the broad tests/
+// Engine source-root rule. Same-prefix mechanics tests remain in the Engine lane.
+const dedicatedModelOnlyInputs = [
+  'training/pipeline/engine_learning_pipeline.js',
+  'training/pipeline/selfplay.js',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+  'tests/opponent-policy-engine-multiturn-r824.cjs'
+];
+for (const filePath of dedicatedModelOnlyInputs) {
+  assert.equal(isModelEvaluationInputPath(filePath), true,
+    filePath + ' must be classified for model evaluation');
+  assert.equal(isModularEngineInputPath(filePath), false,
+    filePath + ' is fully covered by the dedicated model-evaluation lane');
+  assert.ok(require('../scripts/test-groups.js').TEST_GROUPS['training-evaluation'].includes(filePath)
+      || filePath.startsWith('training/'),
+    filePath + ' must be model-owned source or an actual training-evaluation test');
+}
+
+const mechanicsPrefixCollisions = [
+  'tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs',
+  'tests/strategic-counterfactual-runner-exploit-trait-contract.cjs'
+];
+for (const filePath of mechanicsPrefixCollisions) {
+  assert.equal(isModelEvaluationInputPath(filePath), true,
+    filePath + ' may also be reported as a model-relevant path');
+  assert.equal(isModularEngineInputPath(filePath), true,
+    filePath + ' is a mechanics-group test and must retain Engine validation');
+  assert.ok(require('../scripts/test-groups.js').TEST_GROUPS.mechanics.includes(filePath),
+    filePath + ' must remain in the mechanics group');
+}
+
+assert.equal(isModularEngineInputPath('training/unclassified/module.js'), true,
+  'unclassified training sources remain on the conservative Engine path');
+assert.equal(isDedicatedModelEvaluationInputPath('tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs'), false,
+  'prefix-matched mechanics tests are not dedicated model-evaluation tests');
+assert.deepEqual(classifyChangedPaths([
+  'training/pipeline/engine_learning_pipeline.js',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs'
+]), {
+  modularChanged: false,
+  trainingChanged: true
+});
+assert.deepEqual(classifyChangedPaths([
+  'tests/opponent-policy-engine-r392-final-sentence-debuff-r824.cjs'
+]), {
+  modularChanged: true,
+  trainingChanged: true
+});
 
 const documentationAndNonModelInputs = [
   'PLAN.md',
@@ -96,7 +149,7 @@ assert.deepEqual(classifyChangedPaths(['PLAN.md', 'AGENTS.md', 'training/README.
   trainingChanged: false
 });
 assert.deepEqual(classifyChangedPaths(['training/pipeline/selfplay.js']), {
-  modularChanged: true,
+  modularChanged: false,
   trainingChanged: true
 });
 assert.deepEqual(classifyChangedPaths(['src/core/engine.js']), {
