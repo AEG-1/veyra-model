@@ -3,7 +3,7 @@
 
 const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, resolveCrit, clashScore, barFactor, jsRound } = __require("src/core/combat_math.js");
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
-const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, cloneCombatantsPreservingExistingOwnership, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
+const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, cloneCombatantsPreservingExistingOwnership, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, captureFinalWishMaxHPSnapshot, consumeFinalWishMaxHPSnapshot, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
   applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, validateCompleteShieldLedgerState, inspectShieldLedger, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
@@ -24,9 +24,11 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ENGINE_OBJECT_CONSTRUCTOR = Object;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const ENGINE_OBJECT_PROTOTYPE = Object.prototype;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
@@ -36,12 +38,27 @@ const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
 const ENGINE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
+const ENGINE_ARRAY_CONSTRUCTOR = Array;
+const ENGINE_STRING_CONSTRUCTOR = String;
+const ENGINE_MAP_CONSTRUCTOR = Map;
+const ENGINE_MAP_HAS = Map.prototype.has;
+const ENGINE_MAP_GET = Map.prototype.get;
+const ENGINE_MAP_SET = Map.prototype.set;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
 }
 function engineSetAdd(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_ADD, set, [value]);
+}
+function engineMapHas(map, key) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_HAS, map, [key]);
+}
+function engineMapGet(map, key) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_GET, map, [key]);
+}
+function engineMapSet(map, key, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_MAP_SET, map, [key, value]);
 }
 function engineSetFromArray(values) {
   const result = new ENGINE_SET_CONSTRUCTOR();
@@ -55,19 +72,54 @@ function engineSetFromArray(values) {
 // transaction. Capture-backed Aegis cases split this burst independently of
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
-function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverkillPolicy = null } = {}) {
-  if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
-    return finalWishBurst(target, { evaded });
+function finalWishBurstWithCapturedMaxHP(target, {
+  evaded = false, poisonedAtPreflight = false, maxHPValue
+} = {}) {
+  if (evaded) return { triggered: false, reason: 'attack_evaded' };
+  if (poisonedAtPreflight !== true) {
+    return { triggered: false, reason: 'target_not_poisoned' };
+  }
+  if (typeof maxHPValue !== 'number'
+      || !ENGINE_NUMBER_IS_FINITE(maxHPValue) || maxHPValue <= 0) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+  }
+  const incomingDamage = maxHPValue * 0.02;
+  if (!ENGINE_NUMBER_IS_FINITE(incomingDamage) || incomingDamage < 0) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+  }
+  return {
+    triggered: true,
+    ...applyDamage(target, incomingDamage, {
+      ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
+    })
+  };
+}
+
+function finalWishBurstWithAegis(target, protector, {
+  evaded = false, aegisOverkillPolicy = null, poisonedAtPreflight = false, maxHPValue
+} = {}) {
+  if (evaded || !target || target.alive !== true || poisonedAtPreflight !== true) {
+    return finalWishBurstWithCapturedMaxHP(target, {
+      evaded, poisonedAtPreflight, maxHPValue
+    });
   }
   // A protector defeated by the primary exchange is dormant for subsequent
   // interception; preserve Final Wish's normal recipient-only behavior.
   if (!protector || protector.alive !== true) {
-    return { ...finalWishBurst(target, { evaded }),
-      aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
+    return { ...finalWishBurstWithCapturedMaxHP(target, {
+      evaded, poisonedAtPreflight, maxHPValue
+    }), aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
   }
-  const incomingDamage = Number(target.maxHP) * 0.02;
-  if (!Number.isFinite(incomingDamage) || incomingDamage < 0
-      || !Number.isFinite(Number(target.hp)) || !Number.isFinite(Number(protector.hp))
+  if (maxHPValue === undefined) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'missing_preflight_snapshot');
+  }
+  if (typeof maxHPValue !== 'number'
+      || !ENGINE_NUMBER_IS_FINITE(maxHPValue) || maxHPValue <= 0) {
+    combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+  }
+  const incomingDamage = maxHPValue * 0.02;
+  if (!ENGINE_NUMBER_IS_FINITE(incomingDamage) || incomingDamage < 0
+      || !ENGINE_NUMBER_IS_FINITE(Number(target.hp)) || !ENGINE_NUMBER_IS_FINITE(Number(protector.hp))
       || target.hp < 0 || protector.hp < 0) {
     const error = new Error('Final Wish Aegis burst requires finite target HP and max-HP inputs');
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_STATE_INVALID';
@@ -1392,67 +1444,153 @@ function mutableAttackContinuationProjection(snapshot) {
 function cloneCombatantSnapshot(value) {
   const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
   if (ownedSnapshot !== null) return ownedSnapshot;
-  const safeCopies = new Map();
-  const safeRecord = unit => {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
-    if (safeCopies.has(unit)) return safeCopies.get(unit);
-    let stunDescriptor;
+
+  // If the ownership-preserving snapshot rejected a caller accessor, build a
+  // complete descriptor-only detached graph. A shallow copy is insufficient:
+  // structuredClone() would still perform ordinary [[Get]] on nested proxies
+  // such as sourceFieldStates. Only a root combatant accessor is omitted here;
+  // nested accessors and accessor-backed array slots remain fail-closed.
+  const copies = new ENGINE_MAP_CONSTRUCTOR();
+  let visitedNodes = 0;
+  const fail = (field, reason, message) => {
+    const error = new ENGINE_TYPE_ERROR(
+      message || 'Combatant snapshot contains unsupported own-data state'
+    );
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = field || 'stunTurns';
+    error.reason = reason || 'reflection_failure';
+    throw error;
+  };
+  const ownDescriptor = (target, key, field) => {
     try {
-      stunDescriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+      return ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
     } catch (_reflectionError) {
-      const error = new TypeError('Stun status requires an inspectable own data counter');
-      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-      error.field = 'stunTurns';
-      error.reason = 'reflection_failure';
-      throw error;
+      fail(field, 'reflection_failure');
     }
-    if (!stunDescriptor || Object.prototype.hasOwnProperty.call(stunDescriptor, 'value')) {
-      safeCopies.set(unit, unit);
-      return unit;
+  };
+  const hasValue = descriptor => descriptor != null
+    && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+
+  function cloneDataGraph(source, field, depth, allowRootAccessorOmission) {
+    if (source === null || typeof source === 'undefined'
+        || typeof source === 'string' || typeof source === 'number'
+        || typeof source === 'boolean' || typeof source === 'bigint') return source;
+    if (typeof source !== 'object') fail(field, 'unsupported_value_type');
+
+    if (engineMapHas(copies, source)) return engineMapGet(copies, source);
+    visitedNodes += 1;
+    if (visitedNodes > 8192 || depth > 32) fail(field, 'snapshot_graph_limit');
+
+    let array;
+    let prototype;
+    try {
+      array = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [source]);
+      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, null, [source]);
+    } catch (_reflectionError) {
+      fail(field, 'reflection_failure');
     }
-    const safe = {};
-    safeCopies.set(unit, safe);
-    const ownKeys = Reflect.ownKeys(unit);
-    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
-      const key = ownKeys[keyIndex];
-      let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, key);
-      } catch (_reflectionError) {
-        const error = new TypeError('Stun status snapshot contains an uninspectable field');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
+
+    if (array) {
+      const lengthDescriptor = ownDescriptor(source, 'length', field + '.length');
+      if (!hasValue(lengthDescriptor)
+          || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 8192) {
+        fail(field + '.length', 'invalid_value');
       }
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
-      Object.defineProperty(safe, key, {
-        value: descriptor.value,
-        enumerable: descriptor.enumerable,
+      const output = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+      engineMapSet(copies, source, output);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const slot = ownDescriptor(source, ENGINE_STRING_CONSTRUCTOR(index),
+          field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
+        if (!slot) continue;
+        if (!hasValue(slot)) {
+          fail(field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
+        }
+        ENGINE_OBJECT_DEFINE_PROPERTY(output, ENGINE_STRING_CONSTRUCTOR(index), {
+          value: cloneDataGraph(slot.value, field + '[' + ENGINE_STRING_CONSTRUCTOR(index) + ']',
+            depth + 1, false),
+          enumerable: slot.enumerable,
+          writable: true,
+          configurable: true
+        });
+      }
+      return output;
+    }
+
+    // structuredClone normalizes ordinary/custom records to plain records.
+    // Restrict this fallback to ordinary or null-prototype records so class
+    // instances with hidden internal slots are never silently reinterpreted.
+    if (prototype !== ENGINE_OBJECT_PROTOTYPE && prototype !== null) {
+      fail(field, 'unsupported_record_prototype');
+    }
+    let keys;
+    try {
+      keys = ENGINE_REFLECT_APPLY(ENGINE_REFLECT_OWN_KEYS, null, [source]);
+    } catch (_reflectionError) {
+      fail(field, 'own_keys_reflection_failure');
+    }
+    if (keys.length > 4096) fail(field, 'too_many_members');
+    const output = ENGINE_OBJECT_CREATE(prototype === null ? null : ENGINE_OBJECT_PROTOTYPE);
+    engineMapSet(copies, source, output);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (typeof key !== 'string') continue;
+      const descriptor = ownDescriptor(source, key, field + '.' + key);
+      if (!descriptor) fail(field + '.' + key, 'descriptor_missing');
+      if (descriptor.enumerable !== true) continue;
+      if (!hasValue(descriptor)) {
+        if (allowRootAccessorOmission) continue;
+        fail(field + '.' + key, 'own_accessor');
+      }
+      ENGINE_OBJECT_DEFINE_PROPERTY(output, key, {
+        value: cloneDataGraph(descriptor.value, field + '.' + key, depth + 1, false),
+        enumerable: true,
         writable: true,
         configurable: true
       });
     }
-    return safe;
-  };
-  let sanitized;
-  try {
-    sanitized = Array.isArray(value) ? value.map(safeRecord) : safeRecord(value);
-  } catch (snapshotError) {
-    if (snapshotError?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') throw snapshotError;
-    const error = new TypeError('Stun status snapshot contains an uninspectable combatant graph');
-    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-    error.field = 'stunTurns';
-    error.reason = 'reflection_failure';
-    throw error;
+    return output;
   }
+
   try {
-    return structuredClone(sanitized);
-  } catch (_cloneError) {
-    const error = new TypeError('Stun status snapshot contains an uncloneable combatant graph');
+    let sanitized;
+    const isRoster = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [value]);
+    if (isRoster) {
+      const lengthDescriptor = ownDescriptor(value, 'length', 'combatants.length');
+      if (!hasValue(lengthDescriptor)
+          || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 8192) {
+        fail('combatants.length', 'invalid_value');
+      }
+      sanitized = new ENGINE_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+      engineMapSet(copies, value, sanitized);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const slot = ownDescriptor(value, ENGINE_STRING_CONSTRUCTOR(index),
+          'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']');
+        if (!slot) continue;
+        if (!hasValue(slot)) fail('combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 'own_accessor');
+        ENGINE_OBJECT_DEFINE_PROPERTY(sanitized, ENGINE_STRING_CONSTRUCTOR(index), {
+          value: cloneDataGraph(slot.value, 'combatants[' + ENGINE_STRING_CONSTRUCTOR(index) + ']', 0, true),
+          enumerable: slot.enumerable,
+          writable: true,
+          configurable: true
+        });
+      }
+    } else {
+      sanitized = cloneDataGraph(value, 'combatant', 0, true);
+    }
+    return sanitized;
+  } catch (snapshotError) {
+    if (snapshotError && snapshotError.code === 'STRATEGY_STUN_STATUS_STATE_INVALID') {
+      throw snapshotError;
+    }
+    const error = new ENGINE_TYPE_ERROR(
+      'Combatant snapshot contains an uninspectable combatant graph'
+    );
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
     error.reason = 'reflection_failure';
+    error.cause = snapshotError;
     throw error;
   }
 }
@@ -1655,6 +1793,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const skillOverrides = snapshotSkillOverrides(skill);
   const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
+  // Final Wish consumes the recipient's maxHP after the primary hit. Bind it
+  // before combatant cloning or preview so neither phase reopens a caller
+  // getter or observes a different value after the live HP write.
+  let finalWishPoisonedAtPreflight = null;
+  let finalWishMaxHPValue;
+  let finalWishMaxHPSnapshot = null;
+  if (riders.postHit === 'final_wish_burst') {
+    // Final Wish has always been a conditional post-hit Poison burst. Capture
+    // the own-data Poison decision once and preserve the clean-target no-op:
+    // maxHP is neither required nor inspected unless the burst is eligible.
+    finalWishPoisonedAtPreflight = isPoisonActive(defender);
+  }
 
   // Snapshot event-time resource operands once so preview and the late live
   // commit cannot observe different caller-owned values.
@@ -2265,7 +2415,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // example, 2356.9 -> 2357 -> 1166, not 2356.9 -> 1165).
   const rawRetalBase = jsRound(unroundedRetalBase);
   if (sk.kind !== 'atk') throw new TypeError(`resolveAttack cannot resolve ${sk.kind} skill ${sk.name}`);
-  const poisonedTarget = isPoisonActive(defender);
+  const poisonedTarget = finalWishPoisonedAtPreflight === null
+    ? isPoisonActive(defender) : finalWishPoisonedAtPreflight;
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
     + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
@@ -2369,6 +2520,20 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
+  // An evaded Final Wish has no post-hit burst and must preserve that no-op
+  // even when a poisoned recipient has no own maxHP field. Once the resolved
+  // evasion outcome is known, bind the own-data maxHP capability only for a
+  // non-evaded, pre-hit Poison-active recipient, still before preview/commit.
+  if (riders.postHit === 'final_wish_burst'
+      && evaded === false && finalWishPoisonedAtPreflight === true) {
+    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
+    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
+    if (typeof finalWishMaxHPValue !== 'number'
+        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
+      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+    }
+    finalWishMaxHPSnapshot = captureFinalWishMaxHPSnapshot(defender);
+  }
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
@@ -2869,9 +3034,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (riders.postHit === 'final_wish_burst') {
     if (incomingAegis && previewProtector) {
-      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded, aegisOverkillPolicy });
+      finalWishBurstWithAegis(previewDefender, previewProtector, {
+        evaded, aegisOverkillPolicy,
+        poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      });
     } else {
-      finalWishBurst(previewDefender, { evaded });
+      finalWishBurstWithCapturedMaxHP(previewDefender, {
+        evaded, poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      });
     }
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate
@@ -3097,6 +3269,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     });
   }
 
+  if (finalWishMaxHPSnapshot !== null) {
+    const consumedFinalWishMaxHP = consumeFinalWishMaxHPSnapshot(
+      defender, finalWishMaxHPSnapshot
+    );
+    if (consumedFinalWishMaxHP !== finalWishMaxHPValue) {
+      combatDamageStatInputFailure('defender', 'maxHP', 'source_changed');
+    }
+    finalWishMaxHPSnapshot = null;
+  }
+
   if (riders.hpCostRate && attackerRead.maxHP > 0) {
     const before = Number(attackerRead.hp || 0); const after = Math.max(1, before - attackerRead.maxHP * riders.hpCostRate);
     attacker.hp = after; attacker.alive = after > 0; ragnarokHpCost = before - after;
@@ -3317,8 +3499,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Deterministic post-hit skill effects. Each uses its own named ledger entry.
   if (riders.postHit === 'final_wish_burst') {
     riderEvents.push(incomingAegis
-      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded, aegisOverkillPolicy })
-      : finalWishBurst(defender, { evaded }));
+      ? finalWishBurstWithAegis(defender, incomingAegis.protector, {
+        evaded, aegisOverkillPolicy,
+        poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      })
+      : finalWishBurstWithCapturedMaxHP(defender, {
+        evaded, poisonedAtPreflight: finalWishPoisonedAtPreflight,
+        maxHPValue: finalWishMaxHPValue
+      }));
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate && !evaded && targetEvent.dealt > 0 && attacker.alive) {
     const shieldRate = riders.shieldRate + (riders.fullBarShieldBonus && fullResource ? riders.fullBarShieldBonus : 0);
@@ -3672,6 +3861,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     },
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
+      postHit: riders.postHit ?? null,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
     uncertainty: [
       ...[crit, retaliationCrit, evade, ...procs]
