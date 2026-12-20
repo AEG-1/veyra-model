@@ -89,6 +89,41 @@ function createRollouts(prefix, clusterCount, simulatorIdentity = null, drawOnly
   return rows;
 }
 
+
+function legacyModelWithVersion(source, version) {
+  const model = structuredClone(source);
+  delete model.trainingWeighting;
+  model.version = version;
+  const identityBound = version === 7;
+  const core = {
+    policyId: model.policyId,
+    policyVersion: model.policyVersion,
+    policyConfigSha256: model.policyConfigSha256,
+    simulatorVersion: model.simulatorVersion,
+    rolloutFeatureProviderIdentity: model.rolloutFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: model.rolloutFeatureProviderIdentitySha256,
+    featureNames: model.featureNames,
+    coefficients: model.coefficients,
+    outcomeTarget: model.outcomeTarget,
+    drawTreatment: model.drawTreatment,
+    trainingOutcomeCounts: model.trainingOutcomeCounts,
+    trainingDecisiveInitialStateClusterCount: model.trainingDecisiveInitialStateClusterCount,
+    trainingDecisiveInitialStateClustersSha256: model.trainingDecisiveInitialStateClustersSha256,
+    trainingDrawOnlyInitialStateClusterCount: model.trainingDrawOnlyInitialStateClusterCount,
+    trainingRowsSha256: model.trainingRowsSha256,
+    trainingInitialStateClusters: model.trainingInitialStateClusters,
+    trainingInitialStateHashes: model.trainingInitialStateHashes,
+    ...(model.trainingRootIdentities ? { trainingRootIdentities: model.trainingRootIdentities } : {}),
+    ...(model.trainerOptions ? { trainerOptions: model.trainerOptions } : {}),
+    ...(identityBound ? {
+      simulatorIdentity: model.simulatorIdentity,
+      simulatorIdentitySha256: model.simulatorIdentitySha256
+    } : {})
+  };
+  model.modelSha256 = Learning.digest(core);
+  return model;
+}
+
 function train(rollouts) {
   return Learning.trainWpr({
     rollouts,
@@ -103,10 +138,10 @@ function train(rollouts) {
 const trainingRows = createRollouts('wpr-training', 12, null, true);
 const model = train(trainingRows);
 
-assert.equal(model.version, 6,
-  'cluster balancing preserves the feature-provider-bound R419 v1 model interface');
-assert.equal(Inference.validateWprModel(model).modelVersion, 6,
-  'the maintained runtime inference consumer accepts the updated fitted model');
+assert.equal(model.version, 8,
+  'cluster-weighted provider-only models use the new v8 artifact contract');
+assert.equal(Inference.validateWprModel(model).modelVersion, 8,
+  'the maintained runtime inference consumer accepts the v8 weighted artifact');
 const weightingIdentity = Learning.getWprCalibrationDependencyImplementationIdentity();
 assert.equal(weightingIdentity.constants.wprTrainingWeightingSchema,
   'veyra.engine_selfplay_wpr_training_weighting.r369.v1');
@@ -122,6 +157,28 @@ assert.equal(model.trainingDrawOnlyInitialStateClusterCount, 1);
 assert.equal(model.trainingOutcomeCounts.drawRollouts, 16,
   'draws from every cluster remain counted but are excluded from the decisive binary fit');
 assert.equal(model.trainingOutcomeCounts.decisiveRollouts, 44);
+
+const expectedClusterRowCounts = [...new Map(trainingRows
+  .filter(row => row.outcome !== 'draw')
+  .reduce((entries, row) => {
+    entries.set(row.initialStateCluster, (entries.get(row.initialStateCluster) || 0) + 1);
+    return entries;
+  }, new Map())).entries()]
+  .sort((left, right) => left[0].localeCompare(right[0]))
+  .map(([cluster, decisiveRowCount]) => ({ cluster, decisiveRowCount }));
+assert.deepEqual(model.trainingWeighting, {
+  schema: 'veyra.engine_selfplay_wpr_training_weighting.r369.v1',
+  method: 'equal_total_weight_per_initial_state_cluster',
+  clusterKey: 'initialStateCluster',
+  formula: '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)',
+  decisiveClusterCount: 11,
+  decisiveRowCount: 44,
+  decisiveClusterRowCounts: expectedClusterRowCounts,
+  decisiveClusterRowCountsSha256: Learning.digest(expectedClusterRowCounts)
+});
+assert.equal(model.trainingWeighting.decisiveClusterRowCountsSha256,
+  Learning.digest(model.trainingWeighting.decisiveClusterRowCounts));
+assert.equal(model.trainingWeighting.decisiveRowCount, model.trainingOutcomeCounts.decisiveRollouts);
 assert.equal(Learning.validateWprModel(model), true);
 
 const overSampledRows = trainingRows.flatMap(row =>
@@ -130,8 +187,8 @@ const overSampledRows = trainingRows.flatMap(row =>
     : [row]);
 const overSampledModel = train(overSampledRows);
 
-assert.equal(overSampledModel.version, 6);
-assert.equal(Inference.validateWprModel(overSampledModel).modelVersion, 6);
+assert.equal(overSampledModel.version, 8);
+assert.equal(Inference.validateWprModel(overSampledModel).modelVersion, 8);
 assert.equal(overSampledModel.trainingDecisiveInitialStateClusterCount, 11);
 assert.equal(overSampledModel.trainingDrawOnlyInitialStateClusterCount, 1);
 assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 24,
@@ -169,14 +226,53 @@ assert.ok(Number.isFinite(evaluation.logLoss));
 assert.ok(Number.isFinite(evaluation.brier));
 
 const identityBoundModel = train(createRollouts('wpr-identity-training', 6, SIMULATOR_IDENTITY));
-assert.equal(identityBoundModel.version, 7,
-  'cluster balancing preserves the full-simulator-identity R419 v2 model interface');
-assert.equal(Inference.validateWprModel(identityBoundModel).modelVersion, 7);
+assert.equal(identityBoundModel.version, 8,
+  'v8 also supports the full-simulator-identity-bound artifact form');
+assert.equal(Inference.validateWprModel(identityBoundModel).modelVersion, 8);
 assert.equal(identityBoundModel.simulatorIdentitySha256, SIMULATOR_IDENTITY_SHA256);
+
+const identityBoundRows = createRollouts('wpr-identity-evaluation', 3, SIMULATOR_IDENTITY);
 const identityBoundEvaluation = Learning.evaluateWpr({
   model: identityBoundModel,
-  rollouts: createRollouts('wpr-identity-evaluation', 3, SIMULATOR_IDENTITY)
+  rollouts: identityBoundRows
 });
 assert.equal(identityBoundEvaluation.initialStateClusterCount, 3);
+
+
+const legacyV6 = legacyModelWithVersion(model, 6);
+assert.equal(Learning.validateWprModel(legacyV6), true,
+  'legacy provider-only v6 model digests retain their original validation shape');
+assert.equal(Inference.validateWprModel(legacyV6).modelVersion, 6);
+assert.equal(Learning.evaluateWpr({ model: legacyV6, rollouts: evaluationRows }).count,
+  evaluationRows.filter(row => row.outcome !== 'draw').length);
+const legacyV7 = legacyModelWithVersion(identityBoundModel, 7);
+assert.equal(Learning.validateWprModel(legacyV7), true,
+  'legacy full-identity v7 model digests retain their original validation shape');
+assert.equal(Inference.validateWprModel(legacyV7).modelVersion, 7);
+assert.equal(Learning.evaluateWpr({ model: legacyV7, rollouts: identityBoundRows }).count,
+  identityBoundRows.filter(row => row.outcome !== 'draw').length);
+
+assert.throws(() => Learning.evaluateWpr({
+  model, rollouts: identityBoundRows
+}), error => error?.code === 'SELFPLAY_SIMULATOR_IDENTITY_VERSION_MISMATCH',
+'provider-only v8 models cannot consume identity-bound rollouts');
+assert.throws(() => Learning.validateWprModel({
+  ...model, trainingWeighting: undefined
+}), error => error?.code === 'SELFPLAY_WPR_TRAINING_WEIGHTING_INVALID',
+'v8 models cannot omit their weighting descriptor');
+const tamperedWeightCounts = structuredClone(model);
+tamperedWeightCounts.trainingWeighting.decisiveClusterRowCounts[0].decisiveRowCount += 1;
+assert.throws(() => Learning.validateWprModel(tamperedWeightCounts),
+  error => error?.code === 'SELFPLAY_WPR_TRAINING_WEIGHTING_DIGEST_MISMATCH'
+    || error?.code === 'SELFPLAY_WPR_TRAINING_WEIGHTING_INVALID');
+assert.throws(() => Inference.validateWprModel(tamperedWeightCounts),
+  error => error?.code === 'WPR_RUNTIME_TRAINING_WEIGHTING_DIGEST_MISMATCH'
+    || error?.code === 'WPR_RUNTIME_TRAINING_WEIGHTING_INVALID');
+const tamperedWeightDigest = structuredClone(model);
+tamperedWeightDigest.trainingWeighting.decisiveClusterRowCountsSha256 = 'f'.repeat(64);
+assert.throws(() => Learning.validateWprModel(tamperedWeightDigest),
+  error => error?.code === 'SELFPLAY_WPR_TRAINING_WEIGHTING_DIGEST_MISMATCH');
+assert.throws(() => Inference.validateWprModel(tamperedWeightDigest),
+  error => error?.code === 'WPR_RUNTIME_TRAINING_WEIGHTING_DIGEST_MISMATCH');
 
 console.log('R369 WPR cluster weighting passed: equal root influence, draws excluded, model identity bound, cross-fit calibration compatible, and simulator identity preserved');
