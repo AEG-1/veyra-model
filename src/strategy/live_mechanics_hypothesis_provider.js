@@ -781,6 +781,8 @@ function buildLiveMechanicsHypothesisSet({
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new LIVE_MECHANICS_MAP();
   let judgmentSealAttackCandidateCount = 0;
+  const elementalDominionAttackCandidateEvents = [];
+  let elementalDominionAttackCandidateCount = 0;
   const judgmentSealStatusObservationPairs = liveMechanicsArrayFlatMap(eventEvidence.effectObservations || [], row => {
     const source = readOwnDataValue(row, 'source');
     const kind = readOwnDataValue(row, 'kind');
@@ -1321,7 +1323,7 @@ const aegisObservedLogIds = [];
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
-      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
     ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
       && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -1410,6 +1412,7 @@ const aegisObservedLogIds = [];
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
+        || row.effect === 'Elemental Dominion'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -1460,6 +1463,27 @@ const aegisObservedLogIds = [];
         'The same-response status row has multiple populated duration aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose a duration.',
         true
       )) return null;
+      continue;
+    }
+    if (row.effect === 'Elemental Dominion') {
+      if (effectSource?.status !== 'single_field'
+          || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string') return null;
+      const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
+      const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
+      const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic(
+        'Elemental Dominion',
+        recipientId,
+        row.logId,
+        'A same-response Elemental Dominion status observation binds the caster and recipient, but its event duration is not the remaining applier-owned action clock and does not prove that both Engine riders are currently active. Preserve the event as unmodeled coverage; do not reconstruct or refresh the paired effects from the status label alone.',
+        sourceActorId,
+        'paired_rider_state_and_applier_clock_unresolved'
+      );
       continue;
     }
     if (row.effect === 'Judgment Seal') {
@@ -2381,6 +2405,19 @@ const aegisObservedLogIds = [];
     }
   }
 
+  function unitLifeIsKnownAlive(unit) {
+    const alive = ownEnumerableDataValue(unit, 'alive');
+    const hp = ownEnumerableDataValue(unit, 'hp');
+    if (!alive || alive.value !== true || !hp
+        || typeof hp.value !== 'number' || !LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) || hp.value <= 0) {
+      return false;
+    }
+    const stateMap = inspectPlainSourceStateMap(unit);
+    return stateMap !== null
+      && hasExactSourceStateTag(stateMap, 'alive', 'boolean_true')
+      && hasExactSourceStateTag(stateMap, 'hp', 'number_positive');
+  }
+
   function casterLifeIsKnown(sourceActor) {
     const viewer = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(actorId));
     if (!viewer || !sourceActor || viewer.side === sourceActor.side) return false;
@@ -2482,6 +2519,159 @@ const aegisObservedLogIds = [];
   // Candidate Taunt events are partitioned by their actual Engine caster.
   // R246 filters attack/effect projections separately. Keep order in each
   // stream and merge candidates by source log ID, not response-array position.
+  // Elemental Dominion is a paired target-side Engine rider. R529 proves
+  // both exact modifiers and their two-action applier clock, but an R246 attack
+  // row does not prove the cast connected: evasion suppresses both riders.
+  // Materialize only unweighted inactive/paired-active sensitivities when the
+  // same-response candidate is unique/final and the target effects projection
+  // is explicitly missing. A source-present effects ledger is never replaced.
+  const elementalDominionAttackRows = eventEvidence.attackObservations || [];
+  let lastElementalDominionAttackLogId = null;
+  for (let rowIndex = 0; rowIndex < elementalDominionAttackRows.length; rowIndex += 1) {
+    const row = elementalDominionAttackRows[rowIndex];
+    const skillNameField = readObservedSkillName(row);
+    if (!skillNameField.valid) return null;
+    if (!skillNameField.present || skillNameField.value !== 'Elemental Dominion') continue;
+
+    const logIdField = readOwnDataValue(row, 'logId');
+    const matchIdField = readOwnDataValue(row, 'matchId');
+    const sourceField = readOwnDataValue(row, 'source');
+    const observationKindField = readOwnDataValue(row, 'observationKind');
+    const temporalScopeField = readOwnDataValue(row, 'temporalScope');
+    const formulaFields = readOwnDataValue(row, 'formulaFieldsPresent');
+    const sourceLog = logIdField.valid && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logIdField.value)
+      ? liveMechanicsMapGet(sourceLogById, logIdField.value) : null;
+    const actorKey = readObservationUnitKey(row.actor);
+    const recipientKey = readObservationUnitKey(row.target);
+    const actorSide = readOwnDataValue(row.actor, 'side');
+    const recipientSide = readOwnDataValue(row.target, 'side');
+    const sourceActorId = actorKey ? liveMechanicsMapGet(nativeByBattleKey, actorKey) : null;
+    const recipientId = recipientKey ? liveMechanicsMapGet(nativeByBattleKey, recipientKey) : null;
+    const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+    const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+    const sourceActorSide = sourceActor ? readOwnDataValue(sourceActor, 'side') : { valid: false };
+    const recipientRowSide = recipient ? readOwnDataValue(recipient, 'side') : { valid: false };
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || !sourceField.valid || sourceField.value !== 'pvp_battle_state.php'
+        || !observationKindField.valid || observationKindField.value !== 'attack_exchange_formula_snapshot'
+        || !temporalScopeField.valid || temporalScopeField.value !== 'this_exchange_only'
+        || !matchIdField.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(matchIdField.value)
+        || matchIdField.value !== LIVE_MECHANICS_NUMBER(matchId)
+        || !logIdField.valid || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logIdField.value)
+        || logIdField.value <= eventEvidence.cursor.sinceLogId
+        || logIdField.value > eventEvidence.cursor.lastLogId
+        || !formulaFields.valid || !LIVE_MECHANICS_ARRAY_IS_ARRAY(formulaFields.value)
+        || !sourceActor || !recipient
+        || !sourceActorSide.valid || !recipientRowSide.valid
+        || !actorSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], actorSide.value)
+        || !recipientSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], recipientSide.value)
+        || actorSide.value !== sourceActorSide.value
+        || recipientSide.value !== recipientRowSide.value
+        || sourceActorSide.value === recipientRowSide.value) return null;
+    if (lastElementalDominionAttackLogId !== null && logIdField.value <= lastElementalDominionAttackLogId) return null;
+    lastElementalDominionAttackLogId = logIdField.value;
+    elementalDominionAttackCandidateCount += 1;
+
+    const actorClass = readProjectedCombatClass(sourceActor);
+    const advancedResourceName = readOwnDataValue(sourceActor, 'advancedResourceName');
+    const sourceClassIsSupported = actorClass === 'Grand Mage'
+      && advancedResourceName.valid && advancedResourceName.value === 'Arcane Charge';
+    const applierAlive = unitLifeIsKnownAlive(sourceActor);
+    const recipientAlive = unitLifeIsKnownAlive(recipient);
+    const effectsState = inspectJudgmentSealEffectProjection(recipient);
+    const evidenceRef = liveRef(matchId, logIdField.value);
+    recordUnmodeledMechanic(
+      'Elemental Dominion',
+      recipientId,
+      logIdField.value,
+      'The final same-response Elemental Dominion attack/skill row identifies a Grand Mage/recipient candidate but does not prove a connected, non-evaded cast. R529 verifies that connected casts apply both the 0.85 outgoing_damage and 1.20 source_damage_taken riders, each with a two-applier-action clock; evaded casts apply neither. The current client effects projection is missing, so the paired active state is retained only as an unweighted simulator sensitivity. Application success and intervening applier-action/death cleanup remain unresolved.',
+      sourceActorId,
+      'application_and_paired_applier_owned_clock_unresolved'
+    );
+    liveMechanicsArrayAppend(elementalDominionAttackCandidateEvents, {
+      sourceActorId,
+      recipientId,
+      logId: logIdField.value,
+      evidenceRef,
+      isFinalResponseEvent: logIdField.value === eventEvidence.cursor.lastLogId,
+      sourceClassIsSupported,
+      applierAlive,
+      recipientAlive,
+      effectsProjectionMissing: effectsState.valid && effectsState.sourceMissing
+    });
+  }
+
+  const elementalDominionHypothesisGroups = [];
+  for (let eventIndex = 0; eventIndex < elementalDominionAttackCandidateEvents.length; eventIndex += 1) {
+    const event = elementalDominionAttackCandidateEvents[eventIndex];
+    const hasCompetingStatusIdentity = liveMechanicsArraySome(judgmentSealStatusObservationPairs, pair => {
+      const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(
+        ['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'], pair.effectName
+      ) && pair.effectSourceStatus === 'single_field'
+        && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
+        && pair.effectSourceFieldState === 'nonempty_string';
+      if (isClassifiedOtherMechanic) return false;
+      return pair.targetId == null || pair.targetId === event.recipientId;
+    });
+    if (elementalDominionAttackCandidateCount !== 1
+        || !event.isFinalResponseEvent
+        || !event.sourceClassIsSupported
+        || !event.applierAlive || !event.recipientAlive
+        || !event.effectsProjectionMissing
+        || hasCompetingStatusIdentity) continue;
+
+    const evidenceRefs = [event.evidenceRef];
+    liveMechanicsArrayAppend(elementalDominionHypothesisGroups, {
+      id: 'elemental-dominion-recipient-' + event.recipientId + '-' + event.logId,
+      rationale: 'The final same-response Elemental Dominion attack row identifies one Grand Mage/recipient pair. The row does not distinguish a connected cast from an evaded cast. The maintained Engine applies a paired 0.85 outgoing_damage and 1.20 source_damage_taken rider, each for two applier actions, only on a living target after a non-evaded cast. Compare no active riders with the exact paired Engine records as unweighted simulator alternatives; neither option is a claim of observed application, hit outcome or calibrated probability.',
+      evidenceRefs,
+      options: [
+        {
+          id: 'no-active-paired-riders-at-current-cursor',
+          assumption: 'Simulator alternative: the Elemental Dominion attack was evaded, did not apply its target riders, or has no active paired riders at this decision cursor.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: event.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: []
+          }]
+        },
+        {
+          id: 'active-paired-riders-two-applier-actions',
+          assumption: 'Simulator alternative: Elemental Dominion connected and both target-side Engine riders remain active for the next two actions taken by the Grand Mage applier; the recipient action does not consume either clock.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: event.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: [
+              {
+                key: 'outgoing_damage',
+                multiplier: 0.85,
+                turns: 2,
+                source: 'Elemental Dominion',
+                applierId: event.sourceActorId
+              },
+              {
+                key: 'source_damage_taken',
+                multiplier: 1.20,
+                turns: 2,
+                source: 'Elemental Dominion',
+                applierId: event.sourceActorId
+              }
+            ]
+          }]
+        }
+      ]
+    });
+  }
+
   const tauntEventsByCaster = [];
   function insertTauntEventByLogId(events, event) {
     const ordered = [];
@@ -3222,7 +3412,8 @@ const tokenTransitionHypothesisGroups = [];
 
 const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisRosterLedgerHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
-    eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups,
+    eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups,
+    elementalDominionHypothesisGroups, tauntHypothesisGroups,
     tokenTransitionHypothesisGroups
   ];
   const hypothesisGroups = [];

@@ -10672,6 +10672,7 @@ async function main() {
     });
     let capturedSealEventEvidence = null;
     let capturedSealHypothesisSet = null;
+    let capturedSealHypothesisFailure = null;
     let hypothesisCalls = 0;
     let submitCalls = 0;
     const result = await actionTransport.runGameClientEngineTurn({
@@ -10690,11 +10691,22 @@ async function main() {
       hypothesisAnalysisProvider(options) {
         hypothesisCalls += 1;
         capturedSealEventEvidence = options.eventEvidence;
-        capturedSealHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-          ...options,
-          decisionModule: LiveHypothesisDecision
-        });
-        return capturedSealHypothesisSet;
+        try {
+          capturedSealHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+            ...options,
+            decisionModule: LiveHypothesisDecision
+          });
+          return capturedSealHypothesisSet;
+        } catch (error) {
+          capturedSealHypothesisFailure = {
+            name: error?.name,
+            message: error?.message,
+            code: error?.code,
+            field: error?.field,
+            stack: typeof error?.stack === 'string' ? error.stack.slice(0, 4000) : null
+          };
+          throw error;
+        }
       },
       hypothesisChooseMove({ legalActions }) {
         return {
@@ -10714,6 +10726,11 @@ async function main() {
     });
     assert.equal(result.status, 'shadow_only');
     assert.equal(hypothesisCalls, 1);
+    assert.ok(capturedSealHypothesisSet,
+      'Judgment Seal provider must produce a hypothesis set; failure='
+        + JSON.stringify(capturedSealHypothesisFailure)
+        + '; analysis='
+        + JSON.stringify(result.decision?.liveHypothesisAnalysis ?? result.decision ?? null));
     const statusEvent = capturedSealEventEvidence?.effectObservations?.find(row => row.logId === 13);
     assert.ok(statusEvent,
       'the R246 Judgment Seal status event must survive the R245 sanitized projection');
