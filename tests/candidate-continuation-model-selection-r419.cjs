@@ -873,6 +873,26 @@ assert.ok(mutatedMatrixCellPayload.reasonCodes.includes(
 ), 'a non-identity diagnostics-cell mutation must not reuse the original producer envelope');
 assert.equal(mutatedMatrixCellPayload.forecasts.length, 0);
 
+// A schema-valid change to a cell identity field, with a complete status and
+// unchanged candidate rows, must be rejected by the signed producer-cell hash
+// comparison itself (not by the earlier invalid-status or row-shape checks).
+const changedKnownnessCellInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    knownnessSha256: 'b'.repeat(64)
+  })
+);
+const changedKnownnessCellResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: changedKnownnessCellInput,
+    modelBundles: []
+  });
+assert.ok(changedKnownnessCellResult.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'
+), 'a valid-digest cell identity mutation must fail the original signed producer-cell digest');
+assert.equal(changedKnownnessCellResult.forecasts.length, 0);
+
+
 const originalKnownnessSha256 =
   syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].knownnessSha256;
 assert.match(originalKnownnessSha256, /^[a-f0-9]{64}$/i,

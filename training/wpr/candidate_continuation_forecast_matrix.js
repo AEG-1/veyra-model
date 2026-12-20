@@ -278,13 +278,10 @@ function reconstructProducerCellFromMatrixProjection(matrixCell, candidateCount,
     );
     const horizonPlies = ownData(rollout, 'horizonPlies', rowLabel + '.receipt.rolloutConfiguration');
 
-    if (receiptWorldId !== worldId
-        || receiptWorldStateSha256 !== worldStateSha256
-        || receiptKnownnessSha256 !== knownnessSha256
-        || !sameHash(receiptPolicy, opponent)
+    if (!sameHash(receiptPolicy, opponent)
         || !Number.isSafeInteger(horizonPlies) || horizonPlies < 1) {
       fail('WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH',
-        rowLabel + ' receipt provenance differs from the containing R824 diagnostics cell');
+        rowLabel + ' receipt policy or rollout provenance is invalid');
     }
 
     const cellIdentity = {
@@ -340,10 +337,14 @@ function reconstructProducerCellFromMatrixProjection(matrixCell, candidateCount,
     });
   }
 
+  // Bind the caller-visible cell identity into the producer-cell digest
+  // reconstruction. Receipt/world equality is checked immediately after this
+  // envelope-payload comparison, so a schema-valid altered identity cannot be
+  // rejected early by a different guard and leave cellSha256 untested.
   const producerCell = {
-    worldId: sourceCellIdentity.worldId,
-    worldStateSha256: sourceCellIdentity.worldStateSha256,
-    knownnessSha256: sourceCellIdentity.knownnessSha256,
+    worldId,
+    worldStateSha256,
+    knownnessSha256,
     evidenceClass: sourceCellIdentity.evidenceClass,
     evidenceRef: sourceCellIdentity.evidenceRef,
     evidenceSha256: sourceCellIdentity.evidenceSha256,
