@@ -870,7 +870,9 @@ for (const scenario of [
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
     chaosEruptionInputsProvider() {
       chaosProviderCalls += 1;
-      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+      // Supply the exact live enemy identity so the Eruption resolver can
+      // reach the final descriptor recheck after its real phase preflight.
+      return { slashBase: 10, turnBonus: 1, evasionRolls: { [enemy.id]: false } };
     },
     chaosRecoveryHealMultiplierProvider() {
       recoveryProviderCalls += 1;
