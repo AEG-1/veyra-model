@@ -2260,30 +2260,24 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(lifecycleHypothesisSet.coverage.hypothesisGroupCount, 1);
   assert.equal(lifecycleHypothesisSet.coverage.generatedScenarioCount, 2);
   assert.equal(lifecycleHypothesisSet.coverage.probabilitiesAssigned, false);
-  const lifecyclePolicies = lifecycleHypothesisSet.scenarios.map(scenario =>
-    LiveHypothesisDecision.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario)
-  );
-  const lifecycleProcPolicy = lifecyclePolicies.find(policy => policy?.costMode === 'free_proc');
-  assert.ok(lifecycleProcPolicy);
-  assert.equal(lifecycleProcPolicy.hypothesisOnlyCandidate, true);
-  assert.equal(lifecycleProcPolicy.nativeDecisionKey, lifecycleMetadata.decisionKey);
-  assert.equal(lifecycleProcPolicy.actorId, lifecycleBridge.actorId);
-  assert.equal(lifecycleProcPolicy.canonicalCost, 10);
-  assert.equal(lifecycleProcPolicy.costPhase, 'before_action');
-  assert.equal(lifecycleProcPolicy.gainMode, 'none');
-  assert.equal(lifecyclePolicies.filter(policy => policy?.hypothesisOnlyCandidate === true).length, 1);
-
+  // Trusted token policy is resolved only from the scenario object created by
+  // LiveHypothesisDecision during the maintained Strategy consumer path. The
+  // mechanics provider's raw scenarios are inputs, not scorer-issued authority.
+  const lifecyclePolicies = [];
   const lifecycleResolverBalances = [];
   const lifecycleConsumerResult = StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
     hypothesisSet: lifecycleHypothesisSet,
     actorId: lifecycleBridge.actorId,
     legalActions: [],
-    candidateSetProvider({ scenario, baselineLegalActions }) {
+    candidateSetProvider({ scenario, baselineLegalActions, tokenTransitionPolicy }) {
+      if (tokenTransitionPolicy != null) lifecyclePolicies.push(tokenTransitionPolicy);
       const trace = scenario.hypothesisTrace.find(row =>
         row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
       if (trace) {
         assert.equal(trace.engineAssumptions.tokenTransitionPolicy.candidateKind, 'token_lifecycle_unresolved');
         assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy.lifecycleFieldNames, ['free_token_proc']);
+        assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy, tokenTransitionPolicy,
+          'the trusted callback policy is the policy carried by this scorer-issued scenario trace');
       }
       assert.equal(baselineLegalActions.length, 0,
         'hypothesis-only lifecycle candidates are not ordinary source-legal actions');
@@ -2298,6 +2292,17 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       }
     }
   });
+  const lifecycleProcPolicy = lifecyclePolicies.find(policy => policy?.costMode === 'free_proc');
+  assert.ok(lifecycleProcPolicy);
+  assert.equal(lifecycleProcPolicy.hypothesisOnlyCandidate, true);
+  assert.equal(lifecycleProcPolicy.nativeDecisionKey, lifecycleMetadata.decisionKey);
+  assert.equal(lifecycleProcPolicy.actorId, lifecycleBridge.actorId);
+  assert.equal(lifecycleProcPolicy.canonicalCost, 10);
+  assert.equal(lifecycleProcPolicy.candidateKind, 'token_lifecycle_unresolved');
+  assert.deepEqual(lifecycleProcPolicy.lifecycleFieldNames, ['free_token_proc']);
+  assert.equal(lifecycleProcPolicy.costPhase, 'before_action');
+  assert.equal(lifecycleProcPolicy.gainMode, 'none');
+  assert.equal(lifecyclePolicies.filter(policy => policy?.hypothesisOnlyCandidate === true).length, 1);
   assert.equal(lifecycleConsumerResult.worldPolicyEvaluations.length, 2);
   assert.deepEqual(lifecycleConsumerResult.worldPolicyEvaluations.map(row => row.status), ['scored', 'scored']);
   assert.deepEqual(lifecycleResolverBalances.slice().sort((a, b) => a - b), [30, 40],
