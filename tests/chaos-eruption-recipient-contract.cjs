@@ -818,4 +818,76 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
     'failed ' + field + ' preflight cannot materialize Recovery chains');
 }
 
+// Chaos Marks and Recovery duration participate in the same owner-start phase
+// decision as Poison/Bleed/Burn/Stun. A later callback-capable own-descriptor
+// check cannot change either scalar after Native has captured the phase inputs.
+// The external Proxy mutation is preserved, but the mixed snapshot rejects
+// before provider results can commit HP, Recovery chains or the owner-start phase.
+for (const scenario of [
+  { field: 'chaosMarks', initial: 9, replacement: 0 },
+  { field: 'chaosRecoveryTurns', initial: 0, replacement: 1 }
+]) {
+  const owner = combatant('chaos-owner-readset-' + scenario.field, 'ally', {
+    chaosMarks: scenario.field === 'chaosMarks' ? scenario.initial : 0,
+    chaosRecoveryTurns: scenario.field === 'chaosRecoveryTurns' ? scenario.initial : 0,
+    chaosRecoveryRate: 0.1
+  });
+  const enemy = combatant('chaos-enemy-readset-' + scenario.field, 'enemy');
+  const ownerHpBefore = owner.hp;
+  const enemyHpBefore = enemy.hp;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(owner, scenario.field);
+  const originalRecoveryTurns = owner.chaosRecoveryTurns;
+  const originalChaosMarks = owner.chaosMarks;
+  let changed = false;
+  let chaosProviderCalls = 0;
+  let recoveryProviderCalls = 0;
+  const proxiedOwner = new Proxy(owner, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'witchHuntEnabled' && !changed) {
+        changed = true;
+        Object.defineProperty(target, scenario.field, {
+          ...originalDescriptor,
+          value: scenario.replacement
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      chaosProviderCalls += 1;
+      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      recoveryProviderCalls += 1;
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  assert.throws(() => lifecycle.prepareActorTurn([proxiedOwner, enemy], owner.id), error => {
+    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+    assert.equal(error.field, scenario.field);
+    assert.equal(error.reason, 'read_set_changed');
+    return true;
+  }, scenario.field + ' drift after the source snapshot must reject before owner-start commit');
+  assert.equal(changed, true,
+    'the later Witch Hunt descriptor callback must mutate the captured Chaos scalar');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, scenario.field), {
+    ...originalDescriptor,
+    value: scenario.replacement
+  }, 'the callback-owned mutation remains visible and is not overwritten by Engine rollback');
+  assert.equal(owner.hp, ownerHpBefore, 'mixed Chaos state must not tick or heal the owner');
+  assert.equal(enemy.hp, enemyHpBefore, 'mixed Chaos state must not damage an enemy');
+  assert.equal(owner.chaosRecoveryTurns,
+    scenario.field === 'chaosRecoveryTurns' ? scenario.replacement : originalRecoveryTurns);
+  assert.equal(owner.chaosMarks,
+    scenario.field === 'chaosMarks' ? scenario.replacement : originalChaosMarks);
+  assert.deepEqual(owner.chaosRecoveryChains, [],
+    'an uncommitted Chaos phase must not add or consume Recovery chains');
+  assert.equal(owner.dotOwnerStartTicksApplied, false,
+    'a rejected mixed Chaos snapshot must not consume the owner-start phase marker');
+  assert.ok(chaosProviderCalls <= 1);
+  assert.ok(recoveryProviderCalls <= 1);
+}
+
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
