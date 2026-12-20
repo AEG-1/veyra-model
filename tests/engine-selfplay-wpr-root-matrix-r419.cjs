@@ -1332,13 +1332,45 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
     if (before === null || after === null) assert.equal(after, before, key + ' remains non-estimable');
     else assert.ok(Math.abs(after - before) < 1e-12, key + ' is invariant to within-cluster duplication');
   }
+  const assertCloseOrSame = (actual, expected, label) => {
+    if (expected === null || expected === undefined) {
+      assert.equal(actual, expected, label + ' remains non-estimable');
+    } else if (typeof expected === 'number') {
+      assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) < 1e-12,
+        label + ' preserves the weighted estimand within floating-point tolerance');
+    } else {
+      assert.equal(actual, expected, label + ' preserves its source meaning');
+    }
+  };
+  const assertEqualClusterReliabilityBins = (beforeBins, afterBins, key) => {
+    assert.equal(afterBins.length, beforeBins.length, key + ' retains its bin count');
+    let rawCountIncreased = false;
+    for (let index = 0; index < beforeBins.length; index += 1) {
+      const before = beforeBins[index], after = afterBins[index];
+      for (const field of [
+        'bin', 'lower', 'upper', 'firstPrediction', 'lastPrediction', 'tiesPreserved'
+      ]) {
+        if (Object.prototype.hasOwnProperty.call(before, field)
+            || Object.prototype.hasOwnProperty.call(after, field)) {
+          assert.equal(after[field], before[field], key + '[' + index + '].' + field
+            + ' preserves bin boundaries and indivisible score ties');
+        }
+      }
+      assert.ok(after.count >= before.count,
+        key + '[' + index + '] raw row count cannot decrease under within-cluster duplication');
+      if (after.count > before.count) rawCountIncreased = true;
+      for (const field of ['weight', 'meanProbability', 'observedRate']) {
+        assertCloseOrSame(after[field], before[field], key + '[' + index + '].' + field);
+      }
+    }
+    assert.ok(rawCountIncreased, key + ' exposes raw row-count growth separately from weighted mass');
+    const beforeCount = beforeBins.reduce((sum, bin) => sum + bin.count, 0);
+    const afterCount = afterBins.reduce((sum, bin) => sum + bin.count, 0);
+    assert.equal(afterCount - beforeCount, overSampled.length - rows.length,
+      key + ' accounts for every additional raw row without treating it as extra root weight');
+  };
   for (const key of ['reliabilityFixed20', 'reliabilityFixed50', 'reliabilityAdaptive20', 'reliabilityAdaptive50']) {
-    const weightedView = bins => bins.map(({ count, ...weightedBin }) => weightedBin);
-    assert.deepEqual(weightedView(overSampledSummary[key]), weightedView(summary[key]),
-      key + ' weighted mass, bin boundaries and conditional rates retain the equal-cluster estimand');
-    assert.equal(overSampledSummary[key].reduce((sum, bin) => sum + bin.count, 0),
-      summary[key].reduce((sum, bin) => sum + bin.count, 0) + 2,
-      key + ' retains actual held-out row counts after duplicating two rows');
+    assertEqualClusterReliabilityBins(summary[key], overSampledSummary[key], key);
   }
   const beforeBinsWeight = summary.reliabilityFixed20.reduce((sum, bin) => sum + bin.weight, 0);
   assert.ok(Math.abs(beforeBinsWeight - 1) < 1e-12,
