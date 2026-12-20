@@ -2228,7 +2228,9 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(lifecycleIssuerBinding.candidateKind, 'token_lifecycle_unresolved');
   assert.deepEqual(lifecycleIssuerBinding.lifecycleFieldNames, ['free_token_proc']);
   const lifecycleDisposition = lifecycleMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
-  assert.equal(lifecycleDisposition.status, 'hypothesis_only_token_lifecycle_candidates');
+  assert.equal(lifecycleDisposition.status, 'excluded');
+  assert.equal(lifecycleDisposition.reasonCode, 'token_lifecycle_unresolved');
+  assert.equal(lifecycleDisposition.hypothesisOnlyDisposition, 'token_lifecycle_unresolved');
   assert.equal(lifecycleDisposition.legalActionCount, 0);
 
   const lifecycleHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
