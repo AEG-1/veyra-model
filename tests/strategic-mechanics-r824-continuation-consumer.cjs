@@ -1404,16 +1404,23 @@ function createLowTargetOpponentSelector() {
 // per-scenario assumptions, not the arbitrary IDs assigned to training roots.
 // The per-scenario provenance and branch IDs must still retain those IDs.
 {
-  const actorAndOneOpponent = baseScenario.initialState.filter(unit =>
-    String(unit.id) === actorId || String(unit.id) === 'enemy-paladin-1');
-  const initiativeOrder = [actorId, 'enemy-paladin-1'];
+  const baseRosterSideCounts = baseScenario.initialState.reduce((counts, unit) => {
+    counts[unit.side] = (counts[unit.side] || 0) + 1;
+    return counts;
+  }, {});
+  assert.equal(baseScenario.initialState.length, 10,
+    'the identity comparison must preserve the source-complete 5v5 roster required by Native');
+  assert.equal(baseRosterSideCounts.ally, 5);
+  assert.equal(baseRosterSideCounts.enemy, 5);
   const buildIdentityScenarios = (prefix, policies) => policies.map((policy, index) => {
     const scenario = structuredClone(baseScenario);
     scenario.scenarioId = prefix + '-root-' + index;
     scenario.sourceMatchId = prefix + '-match-' + index;
     scenario.randomSeed = 82470 + index;
-    scenario.initialState = structuredClone(actorAndOneOpponent);
-    scenario.initiativeOrder = initiativeOrder.slice();
+    // Keep the maintained full roster and exact initiative order. A 1v1
+    // truncation makes source-scoped Native candidate inputs unknown and
+    // leaves the actor-observable R376 selector with no legal candidate set.
+    scenario.initiativeOrder = baseScenario.initiativeOrder.slice();
     scenario.manaShieldResidualExpiryPolicy = policy;
     return scenario;
   });
