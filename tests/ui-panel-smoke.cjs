@@ -474,6 +474,12 @@ assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),
 }
 
 const readablePreview = decisionPreviewText.textContent;
+assert.ok(readablePreview.includes(
+  'Latest Shadow error: GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET.'
+), 'the readable preview exposes only a fixed symbolic host error code');
+assert.ok(readablePreview.includes(
+  'State refresh: 3 reconnect attempt(s) recorded; next state read retry in 30000 ms.'
+), 'the preview explains the bounded reconnect count and scheduled retry delay');
 for (const expected of [
   'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips; 0 unassigned events.',
   'Observed turn classifications: 1 timeout-associated AI action.',
@@ -1482,18 +1488,22 @@ let recoveryShadowStartCalls = 0;
 let recoveryRefresh = null;
 const privateStatusFailure = 'PRIVATE_ACCOUNT_TOKEN_FROM_STATUS';
 const privatePolicyFailure = 'PRIVATE_POLICY_TOKEN_FROM_POLICY';
+let recoveryStatusSnapshot = {
+  status: 'shadow_running',
+  shadowAvailable: true,
+  shadowRunning: true,
+  productionSubmissionEnabled: false,
+  modelAccepted: false,
+  killSwitchEngaged: true,
+  requestSent: false,
+  stateReadReconnectAttempts: 2,
+  stateReadNextRetryDelayMs: 12000,
+  lastError: { code: privateStatusFailure, message: privateStatusFailure }
+};
 const recoveryClient = {
   getStatus() {
     if (statusUnavailable) throw new Error(privateStatusFailure);
-    return {
-      status: 'shadow_running',
-      shadowAvailable: true,
-      shadowRunning: true,
-      productionSubmissionEnabled: false,
-      modelAccepted: false,
-      killSwitchEngaged: true,
-      requestSent: false
-    };
+    return recoveryStatusSnapshot;
   },
   getCompactPolicyInfo() {
     throw new Error(privatePolicyFailure);
@@ -1502,7 +1512,7 @@ const recoveryClient = {
   startShadow() { recoveryShadowStartCalls++; return true; },
   stop() { recoveryStopCalls++; return true; },
   tickNow() { recoveryTickCalls++; }
-};
+}
 const recoveryPanel = context.mountVeyraStatusPanel({
   root: recoveryRoot,
   client: recoveryClient,
@@ -1548,7 +1558,32 @@ assert.match(recoveryStatus.textContent, /"status": "shadow_running"/,
   'the panel recovers automatically when the status accessor becomes available again');
 assert.equal(recoveryStatus.textContent.includes(privatePolicyFailure), false,
   'informational policy lookup failures are isolated from the rendered status');
+assert.match(decisionPreviewText.textContent,
+  /Latest Shadow error: details withheld from the preview\./,
+  'unrecognized page/client error codes are withheld from readable diagnostics');
+assert.match(decisionPreviewText.textContent,
+  /State refresh: 2 reconnect attempt\(s\) recorded; next state read retry in 12000 ms\./,
+  'the preview distinguishes a live reconnect schedule from a stopped session');
+assert.equal(recoveryStatus.textContent.includes(privateStatusFailure), false,
+  'arbitrary status error text never enters the diagnostic JSON');
+assert.equal(JSON.parse(recoveryStatus.textContent).lastError, null,
+  'only a recognized symbolic host error code reaches diagnostic JSON');
 assert.equal(recoveryButtons.Stop.disabled, false);
+recoveryStatusSnapshot = {
+  ...recoveryStatusSnapshot,
+  status: 'shadow_stopped_error',
+  shadowRunning: false,
+  stateReadReconnectAttempts: 2,
+  stateReadNextRetryDelayMs: null,
+  lastError: { code: 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT' }
+};
+recoveryRefresh();
+assert.match(decisionPreviewText.textContent,
+  /State refresh: 2 reconnect attempt\(s\) were recorded before the Shadow session stopped\. Select Start shadow to retry\./,
+  'a stopped Shadow session is not presented as having a scheduled retry');
+assert.match(decisionPreviewText.textContent,
+  /Latest Shadow error: GAME_CLIENT_ACTION_REQUEST_TIMEOUT\./,
+  'a recognized transport timeout remains available as a bounded diagnostic');
 assert.equal(recoveryPanel.destroy(), true);
 assert.equal(recoveryPanel.destroy(), false);
 
