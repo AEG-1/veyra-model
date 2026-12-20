@@ -2677,6 +2677,99 @@ for (const [field, inheritedValue] of [
   assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
 }
 
+// A same-response Native row is detached into the Engine-owned Effects
+// boundary only after its exact source values and knownness are captured. This
+// allows the maintained damage transition to consume an active Revive layer
+// without weakening the active-state ownership check for ordinary caller rows.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.shield = 20;
+  enemyRow.reviveShieldAmount = 20;
+  enemyRow.reviveShieldTurns = 2;
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, 20);
+  assert.equal(nativeEnemy.reviveShieldTurns, 2);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_positive');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+
+  const absorbed = effects.applyDamage(nativeEnemy, 10, {
+    source: 'r244-native-revive-shield-boundary',
+    tag: 'shield_test'
+  });
+  assert.equal(absorbed.blocked, 10,
+    'the detached Native snapshot is an Engine-owned combatant for Revive absorption');
+  assert.equal(absorbed.dealt, 0);
+  assert.equal(nativeEnemy.hp, 90);
+  assert.equal(nativeEnemy.shield, 10);
+  assert.equal(nativeEnemy.reviveShieldAmount, 10);
+  assert.equal(nativeEnemy.reviveShieldTurns, 2,
+    'damage depletion does not consume the recipient-owned full-turn clock');
+
+  assert.equal(enemyRow.hp, 90);
+  assert.equal(enemyRow.shield, 20,
+    'Engine damage simulation cannot mutate the page-owned source row');
+  assert.equal(enemyRow.reviveShieldAmount, 20);
+  assert.equal(enemyRow.reviveShieldTurns, 2);
+
+  const advancedEffects = effects.advanceApplierAction(
+    engineInput.roster, engineInput.actorId
+  );
+  assert.ok(Array.isArray(advancedEffects),
+    'generic Engine-owned Native rows without an Aegis ledger do not enter the Aegis expiry transaction');
+
+  
+  // Exercise the full model-facing deterministic attack path as well as the
+  // direct owner-action boundary above. Both Native participants deliberately
+  // lack a source Aegis ledger; a Revive-safe/general ownership marker must not
+  // enroll either row in the Aegis-only preview transaction.
+  const forecastPayload = battlePayload();
+  const knownMechanicState = {
+    poisonTurns: 0,
+    poisoned: false,
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  };
+  const forecastActorRow = forecastPayload.teams.ally.players_by_num['1'];
+  const forecastTargetRow = forecastPayload.teams.enemy.players_by_num['1'];
+  Object.assign(forecastActorRow, knownMechanicState, { shield: 0 });
+  Object.assign(forecastTargetRow, knownMechanicState, { shield: 0 });
+  addCombatProfile(forecastActorRow);
+  addCombatProfile(forecastTargetRow);
+  const forecastBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: forecastPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const forecastActor = forecastBridge.roster.find(unit => unit.id === forecastBridge.actorId);
+  const forecastTarget = forecastBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(Object.hasOwn(forecastActor, 'aegisProtections'), false);
+  assert.equal(Object.hasOwn(forecastTarget, 'aegisProtections'), false);
+  const nativeNoAegisSlashDecision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: forecastBridge.roster },
+    actorId: forecastBridge.actorId,
+    legalActions: [{
+      actorId: forecastBridge.actorId,
+      targetId: forecastTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(nativeNoAegisSlashDecision.rankedActions.length, 1);
+  assert.equal(nativeNoAegisSlashDecision.rankedActions[0].rankingEligible, true,
+    'the real deterministic Native Slash forecast completes without Aegis participation');
+  assert.notEqual(nativeNoAegisSlashDecision.rankedActions[0].deterministic.status,
+    'outcome_unresolved');
+  assert.notEqual(nativeNoAegisSlashDecision.chosenAction, null);
+}
+
 // An exhaustive empty same-side defeated-target partition is complete even
 // when no prior Revive shield amount/clock values exist: there is no candidate
 // whose regrant state must be resolved. Living recipients remain excluded.
@@ -3202,9 +3295,11 @@ function addCombatProfile(row, values = {}) {
   assert.equal(inheritedDecision.rankedActions[0].deterministic.reasonCode,
     'current_viewer_combat_stat_channels_unknown');
   assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
-    'attacker.sourceFieldStates'));
+    'attacker.sourceFieldStates'),
+  'a custom-prototype actor source ledger is rejected as a whole before inherited tags can become known');
   assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
-    'defender.sourceFieldStates'));
+    'defender.sourceFieldStates'),
+  'a custom-prototype defender source ledger is rejected as a whole before inherited tags can become known');
 
   const partialPayload = battlePayload();
   addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
