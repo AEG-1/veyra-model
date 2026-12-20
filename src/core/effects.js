@@ -575,6 +575,30 @@ function cloneNativeSnapshotCombatants(value) {
 // Preserve the private ownership marker only for exact source identities that
 // already belong to this Engine module. A Proxy wrapper or caller-created
 // record never inherits that trust merely because it is included in a roster.
+// The private combatant identity is transferable only after the nested
+// R244 source-knownness ledger is still a plain/null-prototype record. Flattening
+// a custom prototype here would erase inherited source tags before the policy's
+// stricter sourceFieldStates validator can classify them and abstain.
+function engineOwnedSourceFieldStatesPrototypeIsStandard(participant) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (!descriptor) return true;
+  if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) return false;
+  const value = descriptor.value;
+  if (value === null || typeof value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(value)) return true;
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    return false;
+  }
+  return prototype === null || prototype === EFFECTS_OBJECT_PROTOTYPE;
+}
+
 function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   let isArray;
   try {
@@ -631,6 +655,12 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
     if (!participant || typeof participant !== 'object' || participantIsArray) return null;
     const engineOwned = effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, participant)
       || effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    if (engineOwned && !engineOwnedSourceFieldStatesPrototypeIsStandard(participant)) {
+      // Return to StrategicPolicy's own-data snapshot path. It records
+      // sourceFieldStates invalid_prototype on the detached row and withholds
+      // affected candidates instead of accepting a flattened ledger.
+      return null;
+    }
     const aegisOwned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
     effectsWriteArrayIndex(ownership, index, engineOwned);
     effectsWriteArrayIndex(aegisOwnership, index, aegisOwned);
