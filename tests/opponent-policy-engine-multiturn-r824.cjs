@@ -5084,7 +5084,7 @@ console.log(
     'R501 must issue the complete one/two-recipient Aegis sibling set for the exact selected enemy target');
   assert.ok(aegisActionsR396.every(action => action.tokenTransition?.cost === 6),
     'the synthetic Native receipt binds every sibling to the same canonical Aegis token cost');
-  const observationR396 = StrategicObservation.buildActorObservableSelectorInput({
+  const observationR396 = StrategicObservationR396.buildActorObservableSelectorInput({
     roster: rawRosterR396,
     actorId: PROTECTOR_R396,
     legalActions: aegisActionsR396,
@@ -5092,6 +5092,7 @@ console.log(
     ply: 4
   });
   const R396Policy = global.__require('training/opponents/aegis_intervention_response_policy_r396.js');
+  const StrategicObservationR396 = global.__require('src/strategy/strategic_observation.js');
   const r376ControlDescriptorR396 = Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-r396-matched-r376-aegis-control',
     version: 'r376-r396-aegis-matched-control-v1',
@@ -5177,17 +5178,17 @@ console.log(
   // existing R376 selection is retained and the caller getter is never run.
   const unknownRosterR396 = rawRosterR396.map(unit => structuredClone(unit));
   const unknownRecipientR396 = unknownRosterR396.find(unit => unit.id === 'ally-3');
-  delete unknownRecipientR396.hp;
-  let hpGetterCallsR396 = 0;
-  Object.defineProperty(unknownRecipientR396, 'hp', {
+  delete unknownRecipientR396.maxHP;
+  let maxHpGetterCallsR396 = 0;
+  Object.defineProperty(unknownRecipientR396, 'maxHP', {
     enumerable: true,
     configurable: true,
     get() {
-      hpGetterCallsR396 += 1;
-      return 10;
+      maxHpGetterCallsR396 += 1;
+      return 100;
     }
   });
-  const unknownInputR396 = StrategicObservation.buildActorObservableSelectorInput({
+  const unknownInputR396 = StrategicObservationR396.buildActorObservableSelectorInput({
     roster: unknownRosterR396,
     actorId: PROTECTOR_R396,
     legalActions: aegisActionsR396,
@@ -5200,8 +5201,8 @@ console.log(
   const unknownPolicyR396 = r396Descriptor.createPolicy();
   assert.equal(unknownPolicyR396.selectAction(unknownInputR396), unknownControlR396,
     'R396 must preserve the matched R376 baseline when a recipient health input is unknown');
-  assert.equal(hpGetterCallsR396, 0,
-    'R396 and the actor-observable projection must not invoke recipient HP accessors');
+  assert.equal(maxHpGetterCallsR396, 0,
+    'R396 and the actor-observable projection must not invoke recipient maxHP accessors');
 }
 
 console.log(
