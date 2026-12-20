@@ -2268,7 +2268,9 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   const lifecycleConsumerResult = StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
     hypothesisSet: lifecycleHypothesisSet,
     actorId: lifecycleBridge.actorId,
-    legalActions: [],
+    // Preserve the empty array's Native-issued non-enumerable decision sidecar;
+    // a fresh [] would discard the exact same-response issuer binding.
+    legalActions: lifecycleLegal,
     candidateSetProvider({ scenario, baselineLegalActions, tokenTransitionPolicy }) {
       if (tokenTransitionPolicy != null) lifecyclePolicies.push(tokenTransitionPolicy);
       const trace = scenario.hypothesisTrace.find(row =>
