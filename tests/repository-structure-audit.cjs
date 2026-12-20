@@ -25,7 +25,7 @@ assert.ok(operatingPlan.includes('**Product order: mechanics → model → produ
 assert.ok(operatingPlan.includes('## 1. Mechanics'));
 assert.ok(operatingPlan.includes('## 2. Model'));
 assert.ok(operatingPlan.includes('## 3. Product'));
-assert.ok(operatingPlan.includes('A preregistration-only receipt, source hash, workflow pass or synthetic smoke result is not a model result.'));
+assert.ok(operatingPlan.includes('Do not run a preregistration-only job on ordinary mechanics, documentation or runtime changes.'));
 assert.ok(operatingPlan.includes('The normal pull-request lane must not wait for a full training/evaluation suite.'));
 assert.ok(operatingPlan.includes('A live write requires independently verified owner identity'));
 assert.ok(!operatingPlan.includes('LOCKED EXECUTION BASELINE'));
