@@ -1192,7 +1192,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
   }
   if (validatedReceipts.length !== expectedForecastCount) {
     return withheldResult(['r824_forecast_row_count_mismatch'],
-      expectedForecastCount, candidateRows, authenticatedReceiptCount);
+      expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
   if (validatedReceipts.some(row => !row.sourceEvidenceEligible)) {
     reasons.push('synthetic_or_unbound_source_world_evidence');
@@ -1208,7 +1208,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
   if (reasons.length) {
-    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount);
+    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
 
   const forecasts = [];

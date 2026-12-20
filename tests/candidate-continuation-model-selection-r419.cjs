@@ -640,6 +640,7 @@ function makeCandidateContinuationMatrixFixture() {
     worldStateSha256: cell.worldStateSha256,
     knownnessSha256: cell.knownnessSha256,
     opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    status: 'complete',
     candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
       candidateIndex,
       candidateHandle: row.candidateHandle,
@@ -730,6 +731,9 @@ function replaceMatrixFixtureCell(result, cellIndex, transform) {
   };
 }
 const syntheticMatrixInput = makeCandidateContinuationMatrixFixture();
+assert.ok(syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells.every(cell =>
+  cell.status === 'complete'
+), 'the fixture must match the maintained complete diagnostics-cell projection');
 const syntheticMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
   r824Result: syntheticMatrixInput,
   modelBundles: []
