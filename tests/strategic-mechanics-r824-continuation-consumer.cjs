@@ -1400,6 +1400,109 @@ function createLowTargetOpponentSelector() {
   return selector;
 }
 
+ 
+// The action-comparison runner's actorObservablePolicy seam is different from
+// the opponent selector seam: it passes the sanitized actor observation
+// directly and expects a structural candidate handle. Keep this adapter
+// separate so the test exercises the maintained interface.
+function createLowTargetActorObservablePolicy() {
+  const policy = lowTargetPolicy.createPolicy();
+  const selector = input => policy.selectAction(input);
+  selector.snapshotState = () => policy.snapshotState();
+  selector.restoreState = state => policy.restoreState(state);
+  return selector;
+}
+
+// Continuation configuration identity must describe the algorithm and ordered
+// per-scenario assumptions, not the arbitrary IDs assigned to training roots.
+// The per-scenario provenance and branch IDs must still retain those IDs.
+{
+  const baseRosterSideCounts = baseScenario.initialState.reduce((counts, unit) => {
+    counts[unit.side] = (counts[unit.side] || 0) + 1;
+    return counts;
+  }, {});
+  assert.equal(baseScenario.initialState.length, 10,
+    'the identity comparison must preserve the source-complete 5v5 roster required by Native');
+  assert.equal(baseRosterSideCounts.ally, 5);
+  assert.equal(baseRosterSideCounts.enemy, 5);
+  const buildIdentityScenarios = (prefix, policies) => policies.map((policy, index) => {
+    const scenario = structuredClone(baseScenario);
+    scenario.scenarioId = prefix + '-root-' + index;
+    scenario.sourceMatchId = prefix + '-match-' + index;
+    scenario.randomSeed = 82470 + index;
+    // Keep the maintained full roster and exact initiative order. A 1v1
+    // truncation makes source-scoped Native candidate inputs unknown and
+    // leaves the actor-observable R376 selector with no legal candidate set.
+    scenario.initiativeOrder = baseScenario.initiativeOrder.slice();
+    scenario.manaShieldResidualExpiryPolicy = policy;
+    return scenario;
+  });
+  const runIdentityComparison = scenarios => Runner.runCounterfactualActionComparison({
+    scenarios,
+    legalActionsProvider: standardProvider,
+    opponentPolicy: createLowTargetOpponentSelector(),
+    opponentPolicyId: lowTargetPolicy.id,
+    opponentPolicyVersion: lowTargetPolicy.version,
+    opponentPolicyConfigHash: DIGEST('f'),
+    legalActionProviderId: 'r824-continuation-identity-legal-actions',
+    legalActionProviderConfigHash: DIGEST('e'),
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: createLowTargetActorObservablePolicy(),
+    actorObservablePolicyId: lowTargetPolicy.id,
+    actorObservablePolicyVersion: lowTargetPolicy.version,
+    actorObservablePolicyConfigHash: DIGEST('d'),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 32,
+    maxCandidates: 8,
+    maxTotalBranches: 10,
+    weights: {}
+  });
+  const firstIdentityScenarios = buildIdentityScenarios(
+    'r824-continuation-config-root-a', [null, 'discard_residual']);
+  const renamedIdentityScenarios = buildIdentityScenarios(
+    'r824-continuation-config-root-b', [null, 'discard_residual']);
+  const firstIdentityComparison = runIdentityComparison(firstIdentityScenarios);
+  const renamedIdentityComparison = runIdentityComparison(renamedIdentityScenarios);
+  assert.equal(
+    firstIdentityComparison.metadata.continuationPolicy.configSha256,
+    renamedIdentityComparison.metadata.continuationPolicy.configSha256,
+    'equivalent ordered continuation assumptions share a config hash across different training-root IDs'
+  );
+  assert.deepEqual(
+    firstIdentityComparison.metadata.scenarioProvenance.map(row => [
+      row.scenarioId, row.sourceMatchId, row.manaShieldResidualExpiryPolicy
+    ]),
+    firstIdentityScenarios.map(scenario => [
+      scenario.scenarioId, scenario.sourceMatchId, scenario.manaShieldResidualExpiryPolicy
+    ]),
+    'removing scenario IDs from the algorithm hash must not remove their exact per-scenario provenance'
+  );
+  assert.deepEqual(
+    renamedIdentityComparison.metadata.scenarioProvenance.map(row => [
+      row.scenarioId, row.sourceMatchId, row.manaShieldResidualExpiryPolicy
+    ]),
+    renamedIdentityScenarios.map(scenario => [
+      scenario.scenarioId, scenario.sourceMatchId, scenario.manaShieldResidualExpiryPolicy
+    ]),
+    'renamed roots remain individually attributable after continuation config hashing'
+  );
+  assert.ok(firstIdentityComparison.rows.every(row =>
+    firstIdentityScenarios.some(scenario =>
+      scenario.scenarioId === row.scenarioId
+      && row.branchId.startsWith(scenario.scenarioId + ':forced-root:'))),
+  'each result row retains its own root ID in the branch identity');
+  const changedPolicyComparison = runIdentityComparison(buildIdentityScenarios(
+    'r824-continuation-config-root-c', [null, 'retain_as_generic_shield']));
+  assert.notEqual(
+    firstIdentityComparison.metadata.continuationPolicy.configSha256,
+    changedPolicyComparison.metadata.continuationPolicy.configSha256,
+    'changing an ordered per-scenario lifecycle assumption still changes continuation config identity'
+  );
+}
+
 // Retain the paired source scenarios for the following independent config-hash test.
 let manaResidualPairedScenariosForConfigTest = null;
 
