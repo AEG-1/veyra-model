@@ -19,6 +19,8 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   numberIsFinite: Number.isFinite,
   numberConstructor: Number,
   objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  objectHasOwn: Object.hasOwn,
+  objectFreeze: Object.freeze,
   objectGetPrototypeOf: Object.getPrototypeOf,
   objectDefineProperty: Object.defineProperty,
   reflectOwnKeys: Reflect.ownKeys,
@@ -1523,12 +1525,14 @@ function ownDataValue(object, field) {
   if (object == null || (typeof object !== 'object' && typeof object !== 'function')) return undefined;
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(object, field);
+    descriptor = POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor, Object, [object, field]);
   } catch (_reflectionError) {
     return undefined;
   }
-  return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
-    ? descriptor.value : undefined;
+  return descriptor && POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value'])
+      ? descriptor.value : undefined;
 }
 
 function unresolvedActionOutcomeBlockers(actions) {
@@ -1620,9 +1624,10 @@ function incompleteEngineStateDecision(input, error) {
       decisionScore: null,
       decisionBasis: rowBasis
     };
-    Object.defineProperty(row, '_sourceCandidateIndex', {
-      value: index, enumerable: false, configurable: false, writable: false
-    });
+    POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectDefineProperty, Object, [row, '_sourceCandidateIndex', {
+        value: index, enumerable: false, configurable: false, writable: false
+      }]);
     return row;
   });
   return {
@@ -1732,11 +1737,13 @@ function withPolicySelector(options = {}) {
     throw new TypeError('runtime factory options must be an object');
   }
   const configured = { ...options };
-  if (Object.hasOwn(configured, 'hypothesisChooseMove')
+  if (POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectHasOwn, Object, [configured, 'hypothesisChooseMove'])
       && typeof configured.hypothesisChooseMove !== 'function') {
     throw new TypeError('hypothesisChooseMove must be a function when supplied');
   }
-  if (Object.hasOwn(configured, 'hypothesisScoreBasis')
+  if (POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectHasOwn, Object, [configured, 'hypothesisScoreBasis'])
       && (typeof configured.hypothesisScoreBasis !== 'string' || !runtimeStringTrim(configured.hypothesisScoreBasis))) {
     throw new TypeError('hypothesisScoreBasis must be a nonempty string when supplied');
   }
@@ -1750,9 +1757,11 @@ function withPolicySelector(options = {}) {
   return configured;
 }
 function getCompactPolicyInfo() {
-  return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.objectFreeze, Object, [{
+    id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
     featureCount: model.featureNames.length, featureNames: runtimeArraySlice(model.featureNames), status: 'frozen_synthetic_research_policy',
-    sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
+    sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false
+  }]);
 }
 module.exports = Object.freeze({
   MODEL_ID,

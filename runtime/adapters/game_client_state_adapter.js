@@ -32,6 +32,7 @@ function clientStateObjectFromEntries(entries) {
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+const NativeEngineEffects = __require("src/core/effects.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -2252,7 +2253,43 @@ function buildGameClientNativeEngineInput({
         : (unit.role == null ? null : String(unit.role));
       if (className != null) nativeUnit.class = className;
 
-      roster.push(nativeUnit);
+      // The R244 normalizer has already captured this row's exact own-data
+      // values and sourceFieldStates. Detach that bounded Native snapshot once
+      // and establish Effects ownership on the Engine copy; active Revive
+      // shield damage deliberately rejects ordinary caller-owned rows.
+      const profileBinding = R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.get(nativeUnit) || null;
+      if (profileBinding) {
+        const sourceProfileDescriptor = Object.getOwnPropertyDescriptor(
+          nativeUnit, 'currentCombatProfile'
+        );
+        if (!sourceProfileDescriptor
+            || !Object.prototype.hasOwnProperty.call(sourceProfileDescriptor, 'value')
+            || sourceProfileDescriptor.value !== profileBinding.profile) {
+          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PROFILE_BINDING_INVALID',
+            'the current-viewer profile capability must bind the exact source row profile');
+        }
+      }
+      const engineOwnedNativeUnit = NativeEngineEffects.cloneNativeSnapshotCombatants(nativeUnit);
+      if (profileBinding) {
+        const clonedProfileDescriptor = Object.getOwnPropertyDescriptor(
+          engineOwnedNativeUnit, 'currentCombatProfile'
+        );
+        if (!clonedProfileDescriptor
+            || !Object.prototype.hasOwnProperty.call(clonedProfileDescriptor, 'value')
+            || !clonedProfileDescriptor.value
+            || typeof clonedProfileDescriptor.value !== 'object') {
+          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PROFILE_BINDING_INVALID',
+            'the Engine-owned row must retain its detached current-viewer profile');
+        }
+        // The profile capability is module-private WeakMap state, not part of
+        // structured source data. Rebind that same-response capability to the
+        // cloned profile object without carrying the old object pointer.
+        R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(engineOwnedNativeUnit, Object.freeze({
+          ...profileBinding,
+          profile: clonedProfileDescriptor.value
+        }));
+      }
+      roster.push(engineOwnedNativeUnit);
       nativeIdToBattleKey[nativeId] = battleKey;
       nativeIdByBattleKey.set(battleKey, nativeId);
     }
@@ -2291,6 +2328,19 @@ function buildGameClientNativeEngineInput({
   }
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
+  // Carry the adapter-derived match mode on the same opaque actor/profile
+  // capability. Descriptor consumers must not accept a free-form page mode or
+  // a detached roster hint: this value is minted only after the complete
+  // normalized roster shape and the current-viewer actor binding both pass.
+  const actorProfileBinding = R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.get(actorUnit);
+  if (actorProfileBinding
+      && actorProfileBinding.profile === actorUnit.currentCombatProfile
+      && actorProfileBinding.sourceResponseIdentity) {
+    R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(actorUnit, Object.freeze({
+      ...actorProfileBinding,
+      mode
+    }));
+  }
   const context = mode ? { mode } : {};
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
