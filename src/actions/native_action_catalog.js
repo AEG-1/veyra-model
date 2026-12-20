@@ -2399,6 +2399,27 @@ function validateTokenLifecycleObservation(
   const rawDescriptor = rawDescriptorField.value;
   const sourceFields = sourceFieldsField.value;
   const sourceFieldSet = tokenBoundarySetFromArray(sourceFields);
+
+  // Live descriptor observations cannot override a static catalog/rider rule.
+  // Keep the independent Native boundary stricter than provider-side metadata.
+  const catalogRidersField = tokenLifecycleOwnData(skill, 'riders');
+  if (!catalogRidersField.valid) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
+      'catalog lifecycle declarations must be inspectable own-data');
+  }
+  const catalogRiders = catalogRidersField.present ? catalogRidersField.value : null;
+  for (let index = 0; index < TOKEN_LIFECYCLE_ALL_FIELDS.length; index += 1) {
+    const field = TOKEN_LIFECYCLE_ALL_FIELDS[index];
+    const staticSkillField = tokenLifecycleOwnData(skill, field);
+    const staticRiderField = catalogRiders && typeof catalogRiders === 'object'
+      ? tokenLifecycleOwnData(catalogRiders, field) : { present: false, valid: true };
+    if (!staticSkillField.valid || !staticRiderField.valid
+        || staticSkillField.present || staticRiderField.present) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_STATIC_RULE_CONFLICT',
+        'same-response free-proc observations cannot override catalog-authored lifecycle rules');
+    }
+  }
+
   const observedNames = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
   const normalizedFields = [];
 
