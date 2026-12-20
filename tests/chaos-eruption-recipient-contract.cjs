@@ -868,7 +868,16 @@ for (const scenario of [
   });
 
   assert.throws(() => lifecycle.prepareActorTurn([proxiedOwner, enemy], owner.id), error => {
-    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+    const diagnostic = error && typeof error === 'object' ? {
+      name: error.name,
+      message: error.message,
+      ownFields: Object.getOwnPropertyNames(error),
+      code: error.code,
+      field: error.field,
+      reason: error.reason
+    } : { thrownType: typeof error, thrownValue: String(error) };
+    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID',
+      'unexpected error at Chaos read-set canary: ' + JSON.stringify(diagnostic));
     assert.equal(error.field, scenario.field);
     assert.equal(error.reason, 'read_set_changed');
     return true;
