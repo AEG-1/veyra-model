@@ -1400,6 +1400,19 @@ function createLowTargetOpponentSelector() {
   return selector;
 }
 
+ 
+// The action-comparison runner's actorObservablePolicy seam is different from
+// the opponent selector seam: it passes the sanitized actor observation
+// directly and expects a structural candidate handle. Keep this adapter
+// separate so the test exercises the maintained interface.
+function createLowTargetActorObservablePolicy() {
+  const policy = lowTargetPolicy.createPolicy();
+  const selector = input => policy.selectAction(input);
+  selector.snapshotState = () => policy.snapshotState();
+  selector.restoreState = state => policy.restoreState(state);
+  return selector;
+}
+
 // Continuation configuration identity must describe the algorithm and ordered
 // per-scenario assumptions, not the arbitrary IDs assigned to training roots.
 // The per-scenario provenance and branch IDs must still retain those IDs.
@@ -1435,7 +1448,7 @@ function createLowTargetOpponentSelector() {
     legalActionProviderConfigHash: DIGEST('e'),
     continuationPolicy: 'actor_observable_policy',
     informationMode: 'full_information_diagnostic',
-    actorObservablePolicy: createLowTargetOpponentSelector(),
+    actorObservablePolicy: createLowTargetActorObservablePolicy(),
     actorObservablePolicyId: lowTargetPolicy.id,
     actorObservablePolicyVersion: lowTargetPolicy.version,
     actorObservablePolicyConfigHash: DIGEST('d'),
