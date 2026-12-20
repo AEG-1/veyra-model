@@ -2335,15 +2335,36 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   zeroCostEnemy.advanced_resource = 0;
   zeroCostEnemy.advanced_resource_max = 100;
   zeroCostEnemy.advanced_resource_name = 'Rage';
-  for (const unit of [
-    zeroCostPayload.teams.ally.players_by_num['1'],
-    zeroCostEnemy
-  ]) {
-    unit.chaosMarks = 0;
-    unit.stunTurns = 0;
-    unit.burnTurns = 0;
-    unit.burnDamagePenaltyActive = false;
-    unit.burnActionPending = false;
+  // R182's exact Slash resource-readiness pair is five-versus-five scoped.
+  // Construct every participant from these same-response row shapes so R244
+  // derives mode:'team' from the roster itself; do not use UI mode diagnostics.
+  for (let slot = 2; slot <= 5; slot += 1) {
+    const ally = JSON.parse(JSON.stringify(zeroCostPayload.teams.ally.players_by_num['1']));
+    ally.key = 'ally:' + slot;
+    ally.user_id = 'ally-user-' + slot;
+    ally.username = 'Ally ' + slot;
+    zeroCostPayload.teams.ally.players_by_num[String(slot)] = ally;
+    const enemy = JSON.parse(JSON.stringify(zeroCostEnemy));
+    enemy.key = 'enemy:' + slot;
+    enemy.user_id = 'enemy-user-' + slot;
+    enemy.username = 'Enemy ' + slot;
+    zeroCostPayload.teams.enemy.players_by_num[String(slot)] = enemy;
+  }
+  for (const side of ['ally', 'enemy']) {
+    const rows = Object.values(zeroCostPayload.teams[side].players_by_num);
+    for (const unit of rows) {
+      unit.tokens = unit.tokens ?? 20;
+      unit.tokens_max = unit.tokens_max ?? 40;
+      unit.advanced_resource = 0;
+      unit.advanced_resource_max = 100;
+      unit.advanced_resource_name = 'Rage';
+      unit.shield = unit.shield ?? 0;
+      unit.chaosMarks = 0;
+      unit.stunTurns = 0;
+      unit.burnTurns = 0;
+      unit.burnDamagePenaltyActive = false;
+      unit.burnActionPending = false;
+    }
   }
   const zeroCostNormalized = gameClientState.normalizeGameClientBattleState(zeroCostPayload, {
     pageUserId: 'u-1', myBattleSide: 'ally'
@@ -2351,6 +2372,8 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   const zeroCostBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: zeroCostPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
+  assert.equal(zeroCostBridge.context.mode, 'team',
+    'R244 must derive the 5v5 resource scope from the complete same-response roster');
   const zeroCostDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
     matchId: zeroCostNormalized.match.matchId,
     lastLogId: zeroCostNormalized.stream.lastLogId,
