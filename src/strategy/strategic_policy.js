@@ -1548,6 +1548,29 @@ const MATERIAL_TOKEN_LIFECYCLE_FIELDS = Object.freeze([
   'freeTokenChanceMode', 'free_token_chance_mode'
 ]);
 
+function isValidMaterialTokenTransitionPolicy(policy) {
+  if (!policy || typeof policy !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(policy)) return false;
+  if (typeof policy.actorId !== 'string' || !materialStringTrim(policy.actorId)
+      || typeof policy.candidateExecutionIdentity !== 'string'
+      || !materialStringTrim(policy.candidateExecutionIdentity)
+      || policy.candidateExecutionIdentity.length > 4096
+      || !MATERIAL_STATE_INTRINSICS.isSafeInteger(policy.canonicalCost)
+      || policy.canonicalCost < 0) return false;
+  if (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true) return false;
+  if (policy.hypothesisOnlyCandidate === true
+      && (typeof policy.nativeDecisionKey !== 'string'
+        || !materialStringTrim(policy.nativeDecisionKey)
+        || policy.nativeDecisionKey.length > 1024)) return false;
+  if (materialHasOwn(policy, 'candidateKind')
+      && policy.candidateKind !== 'token_affordability_blocked'
+      && policy.candidateKind !== 'token_lifecycle_unresolved') return false;
+  const hasLifecycleFieldNames = materialHasOwn(policy, 'lifecycleFieldNames');
+  if (hasLifecycleFieldNames && !hasValidUniqueMaterialTokenLifecycleFields(policy.lifecycleFieldNames)) return false;
+  if (policy.candidateKind === 'token_lifecycle_unresolved'
+      && (!hasLifecycleFieldNames || policy.lifecycleFieldNames.length < 1)) return false;
+  return true;
+}
+
 function hasValidUniqueMaterialTokenLifecycleFields(value) {
   if (!MATERIAL_STATE_INTRINSICS.isArray(value) || value.length > 6) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -1627,29 +1650,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   // every later settlement read uses the detached frozen record rather than
   // touching the caller-owned transition a second time.
   if (tokenTransitionPolicy != null
-      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
-        || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
-        || typeof tokenTransitionPolicy.actorId !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.actorId)
-        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
-        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
-        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
-        || tokenTransitionPolicy.canonicalCost < 0
-        || (tokenTransitionPolicy.hypothesisOnlyCandidate !== undefined
-          && tokenTransitionPolicy.hypothesisOnlyCandidate !== true)
-        || (tokenTransitionPolicy.hypothesisOnlyCandidate === true
-          && (typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
-            || !materialStringTrim(tokenTransitionPolicy.nativeDecisionKey)
-            || tokenTransitionPolicy.nativeDecisionKey.length > 1024))
-        || (materialHasOwn(tokenTransitionPolicy, 'candidateKind')
-          && tokenTransitionPolicy.candidateKind !== 'token_affordability_blocked'
-          && tokenTransitionPolicy.candidateKind !== 'token_lifecycle_unresolved')
-        || (materialHasOwn(tokenTransitionPolicy, 'lifecycleFieldNames')
-          && !hasValidUniqueMaterialTokenLifecycleFields(tokenTransitionPolicy.lifecycleFieldNames))
-        || (tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
-          && (!materialHasOwn(tokenTransitionPolicy, 'lifecycleFieldNames')
-            || tokenTransitionPolicy.lifecycleFieldNames.length < 1))) {
+      && !isValidMaterialTokenTransitionPolicy(tokenTransitionPolicy)) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
   const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
