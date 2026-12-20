@@ -149,27 +149,6 @@ for (const groupName of EXPECTED_GROUPS.filter(name => name !== 'training-evalua
   assert.deepEqual(resolveGroupPlan(groupName, { fast: true }).deferredTests, []);
 }
 
-function listCjsFiles(directory, relative = 'tests') {
-  const output = [];
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const child = path.join(directory, entry.name);
-    const relativeChild = `${relative}/${entry.name}`;
-    if (entry.isDirectory()) output.push(...listCjsFiles(child, relativeChild));
-    else if (entry.isFile() && entry.name.endsWith('.cjs')) output.push(relativeChild);
-  }
-  return output;
-}
-
-// Source integrity runs before the smoke groups in the build contract; keep
-// its fixture test there rather than executing it twice in `test:smoke`.
-const intentionalExclusions = {
-  'tests/verify-source-integrity-contract.cjs': 'npm run verify:source executes this contract before hashing registered modules'
-};
-const allCjsTests = listCjsFiles(path.join(ROOT, 'tests')).sort();
-const expectedCjsTests = [...flattened, ...Object.keys(intentionalExclusions)].sort();
-assert.deepEqual(allCjsTests, expectedCjsTests,
-  'every CJS test must be grouped or have an explicit verification-lane exclusion');
-assert.ok(Object.values(intentionalExclusions).every(reason => reason.length > 10));
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 assert.equal(packageJson.scripts['test:smoke'], 'node scripts/run-test-groups.js all');

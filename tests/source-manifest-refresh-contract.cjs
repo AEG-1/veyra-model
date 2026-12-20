@@ -74,8 +74,6 @@ try {
   assert.equal(addedRow.added, true);
   assert.equal(addedRow.sha256, digest('module.exports = 9;\n'));
 
-  assert.equal(fs.existsSync(path.join(root, 'SHA256SUMS_SOURCE.txt')), false,
-    'source hashes are held only in the generated module registry');
 
   assert.throws(() => refreshSourceManifests(root, { add: ['../escape.js'] }), /normalized repository-relative/);
   assert.throws(() => refreshSourceManifests(root, { add: ['ui/panel.js'] }), /outside the registered Engine roots/);

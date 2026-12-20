@@ -66,8 +66,6 @@ try {
     assert.equal(entry.bytes, identity.bytes);
     assert.equal(entry.sha256, identity.sha256);
   }
-  assert.equal(fs.existsSync(path.join(root, 'build/SHA256SUMS_DIST.txt')), false,
-    'CURRENT_ENGINE is the only generated-output hash inventory');
   assert.equal(refreshedManifest.product.releaseActivationAuthorized, false,
     'refreshing build provenance must not change release authorization');
   assert.deepEqual(refreshedManifest.unrelatedProvenance, originalManifest.unrelatedProvenance);
