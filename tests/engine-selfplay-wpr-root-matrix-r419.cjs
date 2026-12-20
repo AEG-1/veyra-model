@@ -1249,12 +1249,66 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
     '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
   assert.equal(summary.clusterCount, 2);
   assert.equal(summary.count, 12);
+  assert.equal(summary.decisiveClusterCount, 2);
+  assert.equal(summary.decisiveRowCount, 12);
   assert.equal(summary.positiveCount, 6);
   assert.equal(summary.negativeCount, 6);
+  assert.equal(summary.decisivePositiveRowCount, 6);
+  assert.equal(summary.decisiveNegativeRowCount, 6);
   assert.ok(Math.abs(summary.totalWeight - 1) < 1e-12);
   assert.ok(Math.abs(summary.positiveWeight - 0.5) < 1e-12);
   assert.ok(Math.abs(summary.negativeWeight - 0.5) < 1e-12);
   assert.ok(Math.abs(summary.prevalence - 0.5) < 1e-12);
+
+  // Independently compute the weighted reference from the declared row
+  // weights. AUC uses weighted positive-negative pairs (ties score 0.5);
+  // average precision uses weighted threshold groups in descending score.
+  const perClusterRows = new Map();
+  for (const row of rows) {
+    perClusterRows.set(row.cluster, (perClusterRows.get(row.cluster) || 0) + 1);
+  }
+  const referenceRows = rows.map(row => ({
+    ...row, weight: 1 / (perClusterRows.size * perClusterRows.get(row.cluster))
+  }));
+  const referencePositiveWeight = referenceRows.reduce((sum, row) => sum + row.weight * row.y, 0);
+  const referenceNegativeWeight = referenceRows.reduce((sum, row) => sum + row.weight * (1 - row.y), 0);
+  const referenceLogLoss = referenceRows.reduce((sum, row) =>
+    sum - row.weight * (row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p)), 0);
+  const referenceAccuracy = referenceRows.reduce((sum, row) =>
+    sum + row.weight * (((row.p >= 0.5) ? 1 : 0) === row.y ? 1 : 0), 0);
+  let referenceAucWins = 0;
+  for (const positive of referenceRows.filter(row => row.y === 1)) {
+    for (const negative of referenceRows.filter(row => row.y === 0)) {
+      referenceAucWins += positive.weight * negative.weight
+        * (positive.p > negative.p ? 1 : positive.p === negative.p ? 0.5 : 0);
+    }
+  }
+  const referenceScoreGroups = new Map();
+  for (const row of referenceRows) {
+    if (!referenceScoreGroups.has(row.p)) referenceScoreGroups.set(row.p, { positive: 0, negative: 0 });
+    const group = referenceScoreGroups.get(row.p);
+    group.positive += row.weight * row.y;
+    group.negative += row.weight * (1 - row.y);
+  }
+  let referenceTruePositive = 0, referenceFalsePositive = 0, referenceAveragePrecision = 0;
+  for (const [, group] of [...referenceScoreGroups.entries()].sort((a, b) => b[0] - a[0])) {
+    referenceTruePositive += group.positive;
+    referenceFalsePositive += group.negative;
+    if (group.positive > 0) {
+      referenceAveragePrecision += group.positive / referencePositiveWeight
+        * referenceTruePositive / (referenceTruePositive + referenceFalsePositive);
+    }
+  }
+  assert.ok(Math.abs(summary.logLoss - referenceLogLoss) < 1e-12,
+    'weighted log loss matches the direct per-row-weight reference');
+  assert.ok(Math.abs(summary.accuracy - referenceAccuracy) < 1e-12,
+    'weighted accuracy matches the direct per-row-weight reference');
+  assert.ok(Math.abs(summary.rocAuc - referenceAucWins
+    / (referencePositiveWeight * referenceNegativeWeight)) < 1e-12,
+  'weighted ROC AUC matches direct positive-negative pair weighting');
+  assert.ok(Math.abs(summary.averagePrecision - referenceAveragePrecision) < 1e-12,
+    'weighted average precision matches the direct score-group reference');
+
   const expectedClusterABrier = (0.04 + 0.36 + 0.04 + 0.36) / 4;
   const expectedClusterBBrier = (0.36 + 0.09 + 0.16 + 0.49 + 0.36 + 0.04 + 0.64 + 0.25) / 8;
   const expectedEqualClusterBrier = (expectedClusterABrier + expectedClusterBBrier) / 2;
@@ -1271,7 +1325,8 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
     'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
     'brier', 'brierBaseline', 'brierSkillScore', 'accuracy', 'rocAuc',
     'averagePrecision', 'averagePrecisionSkill', 'eceFixed20', 'eceFixed50',
-    'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50'
+    'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50',
+    'calibrationIntercept', 'calibrationSlope'
   ]) {
     const before = summary[key], after = overSampledSummary[key];
     if (before === null || after === null) assert.equal(after, before, key + ' remains non-estimable');
@@ -1296,6 +1351,8 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
   assert.equal(bootstrapA.weighting, 'equal_total_weight_per_sampled_cluster_occurrence');
   assert.equal(bootstrapA.requestedReplicates, 60);
   assert.equal(bootstrapA.validReplicates, 60);
+  assert.ok(bootstrapA.intervals.prevalence,
+    'the explicitly reported equal-root prevalence has a bootstrap interval');
   assert.equal(bootstrapA.independentRootClusterCount, 2);
   assert.equal(bootstrapA.status, 'low_cluster_count',
     'two independent roots provide descriptive uncertainty, not a high-cluster availability claim');
@@ -1305,6 +1362,8 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
   );
   assert.equal(singleCluster.status, 'insufficient_independent_clusters');
   assert.equal(singleCluster.validReplicates, 0);
+  assert.equal(singleCluster.intervals.prevalence, null,
+    'prevalence uncertainty remains unavailable with one independent cluster');
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
