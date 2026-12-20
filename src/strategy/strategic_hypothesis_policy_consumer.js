@@ -276,6 +276,33 @@ function conditionalCandidateIdentityFromOwnData(action, label) {
   return LiveHypothesis.candidateExecutionIdentity(safeAction);
 }
 
+function matchesNativeHypothesisOnlyTokenBinding(candidate, tokenTransitionPolicy) {
+  if (!NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    candidate, tokenTransitionPolicy.actorId, undefined, undefined,
+    tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey,
+    tokenTransitionPolicy.candidateKind)) return false;
+
+  if (tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved') {
+    const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(candidate);
+    const policyFields = tokenTransitionPolicy.lifecycleFieldNames;
+    const issuedFields = issuerBinding && issuerBinding.lifecycleFieldNames;
+    if (!SAFE_ARRAY_IS_ARRAY(policyFields) || !SAFE_ARRAY_IS_ARRAY(issuedFields)
+        || policyFields.length < 1 || policyFields.length > 6
+        || issuedFields.length !== policyFields.length) return false;
+    for (let index = 0; index < policyFields.length; index += 1) {
+      if (issuedFields[index] !== policyFields[index]) return false;
+    }
+  } else if (tokenTransitionPolicy.candidateKind === 'token_affordability_blocked') {
+    const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(candidate);
+    const issuedFields = issuerBinding && issuerBinding.lifecycleFieldNames;
+    if (issuedFields !== undefined
+        && (!SAFE_ARRAY_IS_ARRAY(issuedFields) || issuedFields.length !== 0)) return false;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 function validateConditionalNativeCandidateProviderResult(providerResult, issuedCandidate, tokenTransitionPolicy) {
   let result;
   try {
@@ -330,9 +357,7 @@ function validateConditionalNativeCandidateProviderResult(providerResult, issued
   }
   if (exactIssuedCandidateCount !== 1
       || !SAFE_OBJECT_IS_FROZEN(issuedCandidate)
-      || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
-        issuedCandidate, tokenTransitionPolicy.actorId, undefined, undefined,
-        tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey)
+      || !matchesNativeHypothesisOnlyTokenBinding(issuedCandidate, tokenTransitionPolicy)
       || conditionalCandidateIdentityFromOwnData(
         issuedCandidate, 'Native-issued conditional candidate'
       ) !== expectedIdentity) {
@@ -639,9 +664,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
           'conditional token hypothesis and Native candidate set must come from the exact same decision');
       }
       candidateMatches = safeArrayFilter(hypothesisOnlyTokenCandidates, candidate =>
-        NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
-          candidate, tokenTransitionPolicy.actorId, undefined, undefined,
-          tokenTransitionPolicy.canonicalCost, tokenTransitionPolicy.nativeDecisionKey)
+        matchesNativeHypothesisOnlyTokenBinding(candidate, tokenTransitionPolicy)
         && LiveHypothesis.candidateExecutionIdentity(candidate)
           === tokenTransitionPolicy.candidateExecutionIdentity);
       if (candidateMatches.length !== 1) {
