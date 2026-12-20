@@ -574,6 +574,128 @@ for (const expected of [
   assert.ok(readablePreview.includes('Candidate 5: rank 2–4; score -0.17 to 0.33; availability 2/3 modeled worlds; ranges cover present worlds only.'),
     'the fifth summary remains visible at the end of the five-row display bound');
 
+// The R1387 mode overlay is an adjacent product consumer of the exact
+// source-bound allowed_modes projection. Render both a known nonempty
+// interpretation and an incomplete one without promoting either to legality.
+{
+  const readiness = status.lastResult.currentViewerReadinessRankings;
+  const originalModeSensitivity = readiness.currentViewerModeSensitivity;
+  readiness.currentViewerModeSensitivity = {
+    schema: 'veyra.strategic_current_viewer_mode_hypothesis_rankings.r1.v1',
+    status: 'complete',
+    source: 'same-response pvp_battle_state.php me.skills.allowed_modes',
+    authority: 'observational_only_not_legality',
+    interpretation: 'counterfactual_candidate_suppression_only',
+    currentMode: 'solo',
+    observationCoverage: {
+      totalCandidateCount: 2,
+      boundCandidateCount: 2,
+      knownCandidateCount: 2,
+      unknownCandidateHandles: [],
+      unboundCandidateHandles: [],
+      unscoredCandidateHandles: []
+    },
+    modeHypotheses: [
+      {
+        id: 'descriptor_ignored',
+        status: 'unique_best_under_interpretation',
+        candidateCount: 2,
+        candidateRankings: [
+          { candidateHandle: 'opaque-mode-candidate-one', candidateIndex: 0, rank: 1, worstCaseScore: 0.75 },
+          { candidateHandle: 'opaque-mode-candidate-two', candidateIndex: 1, rank: 2, worstCaseScore: 0.25 }
+        ]
+      },
+      {
+        id: 'known_allowed_modes_exclude_other_mode',
+        status: 'unique_best_under_observed_mode_interpretation',
+        candidateCount: 1,
+        candidateRankings: [
+          { candidateHandle: 'opaque-mode-candidate-two', candidateIndex: 1, rank: 1, worstCaseScore: 0.25 }
+        ],
+        blockedCandidateHandles: ['opaque-mode-candidate-one'],
+        unknownCandidateHandles: [],
+        unboundCandidateHandles: [],
+        unscoredCandidateHandles: []
+      }
+    ],
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  };
+  panel.refresh();
+  const modePreview = decisionPreviewText.textContent;
+  for (const expected of [
+    'Current-viewer mode sensitivity (same-response me.skills.allowed_modes; observational only, not legality):',
+    'Current mode: solo (derived from the complete same-response roster shape).',
+    'Mode evidence coverage: 2/2 candidates bound; 2 known; 0 unknown; 0 unbound; 0 unscored.',
+    '  descriptor ignored: 2 eligible; unique best under this interpretation.',
+    '    Candidate 1: mode rank 1; worst-case policy score 0.75.',
+    '  known nonempty allowed_modes interpretation: 1 eligible; unique best under observed mode interpretation.',
+    '    1 candidate(s) excluded only in this observational interpretation.',
+    '    Candidate 2: mode rank 1; worst-case policy score 0.25.',
+    'These unweighted mode interpretations do not change Native legal actions, assign probabilities, establish server legality, or authorize action submission.'
+  ]) {
+    assert.ok(modePreview.includes(expected),
+      'the mode preview should explain: ' + expected + '\\nActual preview:\\n' + modePreview);
+  }
+  assert.equal(modePreview.includes('opaque-mode-candidate'), false,
+    'opaque candidate handles are never displayed by the mode projection');
+
+  readiness.currentViewerModeSensitivity = {
+    schema: 'veyra.strategic_current_viewer_mode_hypothesis_rankings.r1.v1',
+    status: 'withheld_incomplete_allowed_modes_evidence',
+    source: 'same-response pvp_battle_state.php me.skills.allowed_modes',
+    authority: 'observational_only_not_legality',
+    interpretation: 'counterfactual_candidate_suppression_only',
+    currentMode: 'team',
+    observationCoverage: {
+      totalCandidateCount: 2,
+      boundCandidateCount: 1,
+      knownCandidateCount: 1,
+      unknownCandidateHandles: ['opaque-unknown-mode-candidate'],
+      unboundCandidateHandles: [],
+      unscoredCandidateHandles: []
+    },
+    modeHypotheses: [
+      {
+        id: 'descriptor_ignored',
+        status: 'unique_best_under_interpretation',
+        candidateCount: 2,
+        candidateRankings: [
+          { candidateHandle: 'opaque-mode-candidate-one', candidateIndex: 0, rank: 1, worstCaseScore: 0.75 },
+          { candidateHandle: 'opaque-mode-candidate-two', candidateIndex: 1, rank: 2, worstCaseScore: 0.25 }
+        ]
+      },
+      {
+        id: 'known_allowed_modes_exclude_other_mode',
+        status: 'withheld_incomplete_allowed_modes_evidence',
+        candidateCount: 1,
+        candidateRankings: [],
+        blockedCandidateHandles: [],
+        unknownCandidateHandles: ['opaque-unknown-mode-candidate'],
+        unboundCandidateHandles: [],
+        unscoredCandidateHandles: []
+      }
+    ],
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  };
+  panel.refresh();
+  const incompleteModePreview = decisionPreviewText.textContent;
+  assert.ok(incompleteModePreview.includes(
+    'Mode evidence coverage: 1/2 candidates bound; 1 known; 1 unknown; 0 unbound; 0 unscored.'),
+  'unknown descriptor rows remain explicitly counted');
+  assert.ok(incompleteModePreview.includes(
+    'known nonempty allowed_modes interpretation: 1 eligible; withheld: allowed-modes evidence incomplete.'),
+  'incomplete mode evidence withholds only that interpretation');
+  assert.ok(incompleteModePreview.includes(
+    'descriptor ignored: 2 eligible; unique best under this interpretation.'),
+  'the descriptor-ignored baseline remains visible when mode evidence is unknown');
+  assert.equal(incompleteModePreview.includes('opaque-unknown-mode-candidate'), false,
+    'unknown candidate handles remain private in the UI');
+  readiness.currentViewerModeSensitivity = originalModeSensitivity;
+  panel.refresh();
+}
+
 // Mechanics attached to a candidate union may differ by hypothesis world.
 // Render every retained row and preserve the world-specific targets, costs,
 // readiness gates and evidence disposition.
