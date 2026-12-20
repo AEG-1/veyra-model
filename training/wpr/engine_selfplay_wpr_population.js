@@ -365,16 +365,15 @@
           || model.policyConfigSha256 !== domain.contract.policyConfigSha256 || model.simulatorVersion !== domain.contract.simulatorVersion) {
         fail('WPR model identity does not match the population contract', 'WPR_POLICY_DOMAIN_MISMATCH');
       }
-      if (domain.identityBound) {
-        if (model.version !== 7
-            || !EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
-            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256) {
-          fail('R419 v2 population requires a WPR v7 model bound to the exact four-field R173 simulator identity',
-            'WPR_SIMULATOR_IDENTITY_MISMATCH');
-        }
-      } else if (model.version !== 6) {
-        fail('R419 v1 population requires a version-only WPR v6 model; full-identity models require R419 v2',
+      if (!modelMatchesPopulationIdentityForm(model, domain)) {
+        fail('WPR model version and simulator identity form do not match the R419 population contract',
           'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH');
+      }
+      if (domain.identityBound
+          && (!EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
+            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256)) {
+        fail('R419 v2 population requires the exact four-field R173 simulator identity used for training',
+          'WPR_SIMULATOR_IDENTITY_MISMATCH');
       }
       validateRowsForDomain(trainingRollouts, domain, 'training');
       if (Learning.digest(trainingRollouts) !== model.trainingRowsSha256) {
