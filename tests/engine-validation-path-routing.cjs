@@ -16,7 +16,6 @@ const engineInputs = [
   'src/core/turn_scheduler.js',
   'runtime/adapters/game_client_action_transport.js',
   'research/capture/capture_adapter.js',
-  'training/pipeline/selfplay.js',
   'data/skill_book.json',
   'data/skill_riders.json',
   'ui/src/panel.mjs',
@@ -50,6 +49,7 @@ const modelInputs = [
   'scripts/run_stage_d_calibration_r557_v4.js',
   'scripts/candidate_coverage_bridge.js',
   'training/pipeline/engine_selfplay_learning.js',
+  'training/pipeline/engine_learning_pipeline.js',
   'training/wpr/candidate_continuation_wpr_model.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/evaluation/strategic_multiworld_quality.js',
@@ -62,12 +62,38 @@ const modelInputs = [
   'data/nonultimate_advanced_resource_readiness_rules_research190.json',
   'tests/model-inference-equivalence.cjs',
   'tests/plan07-simulator-root-provenance-r557.cjs',
-  'tests/opponent-policy-ensemble-r824.cjs'
+  'tests/opponent-policy-ensemble-r824.cjs',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs'
 ];
 for (const filePath of modelInputs) {
   assert.equal(isModelEvaluationInputPath(filePath), true,
     filePath + ' must trigger model evaluation');
 }
+
+// Recognized model-only inputs use the model lane, not the unrelated full
+// Engine validation path. Unknown training paths and Engine tests stay safe.
+const modelOnlyInputs = [
+  'training/pipeline/engine_learning_pipeline.js',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+  'tests/opponent-policy-engine-multiturn-r824.cjs'
+];
+for (const filePath of modelOnlyInputs) {
+  assert.equal(isModelEvaluationInputPath(filePath), true,
+    filePath + ' must remain covered by model evaluation');
+  assert.equal(isModularEngineInputPath(filePath), false,
+    filePath + ' must not trigger unrelated Engine validation');
+}
+assert.equal(isModularEngineInputPath('training/unclassified/module.js'), true,
+  'unclassified training code remains conservative');
+assert.equal(isModularEngineInputPath('tests/engine-combat-stat-own-data-contract.cjs'), true,
+  'Engine-specific regression tests still trigger Engine validation');
+assert.deepEqual(classifyChangedPaths([
+  'training/pipeline/engine_learning_pipeline.js',
+  'tests/engine-selfplay-wpr-root-matrix-r419.cjs'
+]), {
+  modularChanged: false,
+  trainingChanged: true
+});
 
 const documentationAndNonModelInputs = [
   'PLAN.md',
@@ -96,7 +122,7 @@ assert.deepEqual(classifyChangedPaths(['PLAN.md', 'AGENTS.md', 'training/README.
   trainingChanged: false
 });
 assert.deepEqual(classifyChangedPaths(['training/pipeline/selfplay.js']), {
-  modularChanged: true,
+  modularChanged: false,
   trainingChanged: true
 });
 assert.deepEqual(classifyChangedPaths(['src/core/engine.js']), {

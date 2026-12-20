@@ -40,6 +40,13 @@ function isModularEngineInputPath(value) {
   const filePath = normalizePath(value);
   if (!filePath) return false;
 
+  // Model-owned training inputs and model-evaluation tests already have a
+  // dedicated validation lane. They must not also trigger the full Engine
+  // build plus mechanics/action/browser/historical suites when Engine source
+  // is unchanged. Unknown training/tests paths remain conservative below.
+  if ((filePath.startsWith('training/') || filePath.startsWith('tests/'))
+      && isModelEvaluationInputPath(filePath)) return false;
+
   if (filePath === 'package.json'
       || filePath === 'package-lock.json'
       || filePath === 'work/CURRENT_ENGINE.json'
