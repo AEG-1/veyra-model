@@ -567,14 +567,32 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     'the shared R369 evaluator rejects a root-to-cluster mapping swapped between known clusters');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
+  const evaluationRowsWithDrawOnlyCluster = makeEvaluationRows(false);
+  evaluationRowsWithDrawOnlyCluster.push(
+    makeRollout('r419-metric-evaluation-draw-only-root', 'draw', 0)
+  );
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
     model,
     calibration: calibration.calibration,
-    rollouts: makeEvaluationRows(false)
+    rollouts: evaluationRowsWithDrawOnlyCluster
   });
   assert.notEqual(rawCalibratedEvaluation.rawMetrics, rawCalibratedEvaluation.calibratedMetrics,
     'R369 retains separate raw and calibrated metric objects');
   assert.equal(rawCalibratedEvaluation.rawMetrics.count, rawCalibratedEvaluation.calibratedMetrics.count);
+  for (const metricSet of [rawCalibratedEvaluation.rawMetrics, rawCalibratedEvaluation.calibratedMetrics]) {
+    const balanced = metricSet.clusterBalancedMetrics;
+    assert.equal(balanced.estimand, 'equal_total_weight_per_initial_state_cluster');
+    assert.equal(balanced.clusterCount, 8,
+      'draw-only evaluation roots do not enter binary cluster-balanced metrics');
+    assert.equal(balanced.count, 160);
+    assert.ok(Math.abs(balanced.totalWeight - 1) < 1e-12);
+    assert.equal(balanced.uncertainty.method,
+      'deterministic_equal_root_cluster_bootstrap_percentile_v1');
+    assert.equal(balanced.uncertainty.independentRootClusterCount, 8);
+  }
+  assert.equal(rawCalibratedEvaluation.initialStateClusterCount, 9,
+    'all-rollout cluster compatibility count retains the draw-only evaluation root');
+  assert.equal(rawCalibratedEvaluation.outcomeEligibleInitialStateClusterCount, 8);
   assert.equal(rawCalibratedEvaluation.raw.logLoss, rawCalibratedEvaluation.rawMetrics.logLoss);
   assert.equal(rawCalibratedEvaluation.logLoss, rawCalibratedEvaluation.calibratedMetrics.logLoss);
   assert.equal(rawCalibratedEvaluation.calibration.foldCount, calibration.calibration.foldCount,
@@ -1203,6 +1221,186 @@ test('R369 cross-fit rejects mixed feature-provider and policy identities', () =
     () => fitR369CrossFitFixture(policyFixture, { model: policyModel }),
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   );
+});
+
+
+test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplication', () => {
+  const rows = [
+    { cluster: 'metric-root-small', y: 1, p: 0.8 },
+    { cluster: 'metric-root-small', y: 1, p: 0.4 },
+    { cluster: 'metric-root-small', y: 0, p: 0.2 },
+    { cluster: 'metric-root-small', y: 0, p: 0.6 },
+    { cluster: 'metric-root-large', y: 1, p: 0.4 },
+    { cluster: 'metric-root-large', y: 1, p: 0.7 },
+    { cluster: 'metric-root-large', y: 1, p: 0.6 },
+    { cluster: 'metric-root-large', y: 1, p: 0.3 },
+    { cluster: 'metric-root-large', y: 0, p: 0.6 },
+    { cluster: 'metric-root-large', y: 0, p: 0.2 },
+    { cluster: 'metric-root-large', y: 0, p: 0.8 },
+    { cluster: 'metric-root-large', y: 0, p: 0.5 }
+  ];
+  const overSampled = rows.concat(rows.filter(row => row.cluster === 'metric-root-large')
+    .flatMap(row => Array.from({ length: 4 }, () => ({ ...row }))));
+
+  const summary = Pipeline.summarizeClusterBalancedWprPredictionRows(rows);
+  const overSampledSummary = Pipeline.summarizeClusterBalancedWprPredictionRows(overSampled);
+  assert.equal(summary.estimand, 'equal_total_weight_per_initial_state_cluster');
+  assert.equal(summary.weightingFormula,
+    '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
+  assert.equal(summary.clusterCount, 2);
+  assert.equal(summary.count, 12);
+  assert.equal(summary.decisiveClusterCount, 2);
+  assert.equal(summary.decisiveRowCount, 12);
+  assert.equal(summary.positiveCount, 6);
+  assert.equal(summary.negativeCount, 6);
+  assert.equal(summary.decisivePositiveRowCount, 6);
+  assert.equal(summary.decisiveNegativeRowCount, 6);
+  assert.ok(Math.abs(summary.totalWeight - 1) < 1e-12);
+  assert.ok(Math.abs(summary.positiveWeight - 0.5) < 1e-12);
+  assert.ok(Math.abs(summary.negativeWeight - 0.5) < 1e-12);
+  assert.ok(Math.abs(summary.prevalence - 0.5) < 1e-12);
+
+  // Independently compute the weighted reference from the declared row
+  // weights. AUC uses weighted positive-negative pairs (ties score 0.5);
+  // average precision uses weighted threshold groups in descending score.
+  const perClusterRows = new Map();
+  for (const row of rows) {
+    perClusterRows.set(row.cluster, (perClusterRows.get(row.cluster) || 0) + 1);
+  }
+  const referenceRows = rows.map(row => ({
+    ...row, weight: 1 / (perClusterRows.size * perClusterRows.get(row.cluster))
+  }));
+  const referencePositiveWeight = referenceRows.reduce((sum, row) => sum + row.weight * row.y, 0);
+  const referenceNegativeWeight = referenceRows.reduce((sum, row) => sum + row.weight * (1 - row.y), 0);
+  const referenceLogLoss = referenceRows.reduce((sum, row) =>
+    sum - row.weight * (row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p)), 0);
+  const referenceAccuracy = referenceRows.reduce((sum, row) =>
+    sum + row.weight * (((row.p >= 0.5) ? 1 : 0) === row.y ? 1 : 0), 0);
+  let referenceAucWins = 0;
+  for (const positive of referenceRows.filter(row => row.y === 1)) {
+    for (const negative of referenceRows.filter(row => row.y === 0)) {
+      referenceAucWins += positive.weight * negative.weight
+        * (positive.p > negative.p ? 1 : positive.p === negative.p ? 0.5 : 0);
+    }
+  }
+  const referenceScoreGroups = new Map();
+  for (const row of referenceRows) {
+    if (!referenceScoreGroups.has(row.p)) referenceScoreGroups.set(row.p, { positive: 0, negative: 0 });
+    const group = referenceScoreGroups.get(row.p);
+    group.positive += row.weight * row.y;
+    group.negative += row.weight * (1 - row.y);
+  }
+  let referenceTruePositive = 0, referenceFalsePositive = 0, referenceAveragePrecision = 0;
+  for (const [, group] of [...referenceScoreGroups.entries()].sort((a, b) => b[0] - a[0])) {
+    referenceTruePositive += group.positive;
+    referenceFalsePositive += group.negative;
+    if (group.positive > 0) {
+      referenceAveragePrecision += group.positive / referencePositiveWeight
+        * referenceTruePositive / (referenceTruePositive + referenceFalsePositive);
+    }
+  }
+  assert.ok(Math.abs(summary.logLoss - referenceLogLoss) < 1e-12,
+    'weighted log loss matches the direct per-row-weight reference');
+  assert.ok(Math.abs(summary.accuracy - referenceAccuracy) < 1e-12,
+    'weighted accuracy matches the direct per-row-weight reference');
+  assert.ok(Math.abs(summary.rocAuc - referenceAucWins
+    / (referencePositiveWeight * referenceNegativeWeight)) < 1e-12,
+  'weighted ROC AUC matches direct positive-negative pair weighting');
+  assert.ok(Math.abs(summary.averagePrecision - referenceAveragePrecision) < 1e-12,
+    'weighted average precision matches the direct score-group reference');
+
+  const expectedClusterABrier = (0.04 + 0.36 + 0.04 + 0.36) / 4;
+  const expectedClusterBBrier = (0.36 + 0.09 + 0.16 + 0.49 + 0.36 + 0.04 + 0.64 + 0.25) / 8;
+  const expectedEqualClusterBrier = (expectedClusterABrier + expectedClusterBBrier) / 2;
+  assert.ok(Math.abs(summary.brier - expectedEqualClusterBrier) < 1e-12,
+    'each cluster contributes half its own mean Brier score, irrespective of its row count');
+  assert.ok(summary.rocAuc > 0 && summary.rocAuc < 1);
+  assert.ok(summary.averagePrecision > 0 && summary.averagePrecision < 1);
+  assert.equal(summary.calibrationFitConverged, true,
+    'weighted calibration intercept/slope remain estimable when root clusters contain overlapping scores');
+  assert.ok(Number.isFinite(summary.calibrationIntercept));
+  assert.ok(Number.isFinite(summary.calibrationSlope));
+
+  for (const key of [
+    'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
+    'brier', 'brierBaseline', 'brierSkillScore', 'accuracy', 'rocAuc',
+    'averagePrecision', 'averagePrecisionSkill', 'eceFixed20', 'eceFixed50',
+    'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50',
+    'calibrationIntercept', 'calibrationSlope'
+  ]) {
+    const before = summary[key], after = overSampledSummary[key];
+    if (before === null || after === null) assert.equal(after, before, key + ' remains non-estimable');
+    else assert.ok(Math.abs(after - before) < 1e-12, key + ' is invariant to within-cluster duplication');
+  }
+  const assertCloseOrSame = (actual, expected, label) => {
+    if (expected === null || expected === undefined) {
+      assert.equal(actual, expected, label + ' remains non-estimable');
+    } else if (typeof expected === 'number') {
+      assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) < 1e-12,
+        label + ' preserves the weighted estimand within floating-point tolerance');
+    } else {
+      assert.equal(actual, expected, label + ' preserves its source meaning');
+    }
+  };
+  const assertEqualClusterReliabilityBins = (beforeBins, afterBins, key) => {
+    assert.equal(afterBins.length, beforeBins.length, key + ' retains its bin count');
+    let rawCountIncreased = false;
+    for (let index = 0; index < beforeBins.length; index += 1) {
+      const before = beforeBins[index], after = afterBins[index];
+      for (const field of [
+        'bin', 'lower', 'upper', 'firstPrediction', 'lastPrediction', 'tiesPreserved'
+      ]) {
+        if (Object.prototype.hasOwnProperty.call(before, field)
+            || Object.prototype.hasOwnProperty.call(after, field)) {
+          assert.equal(after[field], before[field], key + '[' + index + '].' + field
+            + ' preserves bin boundaries and indivisible score ties');
+        }
+      }
+      assert.ok(after.count >= before.count,
+        key + '[' + index + '] raw row count cannot decrease under within-cluster duplication');
+      if (after.count > before.count) rawCountIncreased = true;
+      for (const field of ['weight', 'meanProbability', 'observedRate']) {
+        assertCloseOrSame(after[field], before[field], key + '[' + index + '].' + field);
+      }
+    }
+    assert.ok(rawCountIncreased, key + ' exposes raw row-count growth separately from weighted mass');
+    const beforeCount = beforeBins.reduce((sum, bin) => sum + bin.count, 0);
+    const afterCount = afterBins.reduce((sum, bin) => sum + bin.count, 0);
+    assert.equal(afterCount - beforeCount, overSampled.length - rows.length,
+      key + ' accounts for every additional raw row without treating it as extra root weight');
+  };
+  for (const key of ['reliabilityFixed20', 'reliabilityFixed50', 'reliabilityAdaptive20', 'reliabilityAdaptive50']) {
+    assertEqualClusterReliabilityBins(summary[key], overSampledSummary[key], key);
+  }
+  const beforeBinsWeight = summary.reliabilityFixed20.reduce((sum, bin) => sum + bin.weight, 0);
+  assert.ok(Math.abs(beforeBinsWeight - 1) < 1e-12,
+    'weighted reliability bins account for the full equal-cluster sample mass');
+
+  const rowWeightedBrier = values => values.reduce((sum, row) => sum + (row.y - row.p) ** 2, 0) / values.length;
+  assert.notEqual(rowWeightedBrier(rows), rowWeightedBrier(overSampled),
+    'the legacy rollout-weighted estimand changes when one cluster is oversampled');
+
+  const bootstrapA = Pipeline.clusterBalancedBootstrapIntervalsWpr(rows, 60);
+  const bootstrapB = Pipeline.clusterBalancedBootstrapIntervalsWpr(rows, 60);
+  assert.deepEqual(bootstrapA, bootstrapB, 'cluster-balanced bootstrap is deterministic for exact source rows');
+  assert.equal(bootstrapA.method, 'deterministic_equal_root_cluster_bootstrap_percentile_v1');
+  assert.equal(bootstrapA.samplingUnit, 'initialStateCluster_occurrence');
+  assert.equal(bootstrapA.weighting, 'equal_total_weight_per_sampled_cluster_occurrence');
+  assert.equal(bootstrapA.requestedReplicates, 60);
+  assert.equal(bootstrapA.validReplicates, 60);
+  assert.ok(bootstrapA.intervals.prevalence,
+    'the explicitly reported equal-root prevalence has a bootstrap interval');
+  assert.equal(bootstrapA.independentRootClusterCount, 2);
+  assert.equal(bootstrapA.status, 'low_cluster_count',
+    'two independent roots provide descriptive uncertainty, not a high-cluster availability claim');
+
+  const singleCluster = Pipeline.clusterBalancedBootstrapIntervalsWpr(
+    rows.filter(row => row.cluster === 'metric-root-small'), 20
+  );
+  assert.equal(singleCluster.status, 'insufficient_independent_clusters');
+  assert.equal(singleCluster.validReplicates, 0);
+  assert.equal(singleCluster.intervals.prevalence, null,
+    'prevalence uncertainty remains unavailable with one independent cluster');
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
