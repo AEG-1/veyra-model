@@ -1323,7 +1323,7 @@ const aegisObservedLogIds = [];
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
-      'Poison', 'Bleed', 'Burn', 'Stun', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Death Mark', 'Taunt', 'Frostfire', 'Elemental Dominion'
     ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
       && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -1412,7 +1412,7 @@ const aegisObservedLogIds = [];
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
-        || row.effect === 'Elemental Dominion' || row.effect === 'Stun'
+        || row.effect === 'Elemental Dominion' || row.effect === 'Death Mark'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -1446,7 +1446,17 @@ const aegisObservedLogIds = [];
     // mechanic. Preserve it as an unclassified blocker for its known recipient;
     // an unmappable recipient invalidates the whole candidate set.
     if (effectSource?.status === 'ambiguous_multiple_fields') {
-      if (!recordIncompleteStatusObservation(
+      if (row.effect === 'Stun') {
+        const stunPair = liveMechanicsArrayFind(judgmentSealStatusObservationPairs,
+          pair => pair.logId === row.logId);
+        if (!stunPair || stunPair.targetId == null) return null;
+        liveMechanicsSetAdd(incompleteStatusRecipients, stunPair.targetId);
+        recordUnmodeledMechanic(
+          'Stun', stunPair.targetId, row.logId,
+          'The same-response Stun status row has multiple populated effect/curse/status aliases. Retain its mapped recipient as an incomplete Stun observation; do not choose an alias, assign a duration or create a counter patch.',
+          stunPair.actorId, 'stun_effect_classification_unresolved'
+        );
+      } else if (!recordIncompleteStatusObservation(
         row,
         'source_status_classification_ambiguous',
         'The same-response status row has multiple populated effect/curse/status aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose an alias or duration.',
@@ -1702,11 +1712,12 @@ const aegisObservedLogIds = [];
         if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
           return null;
         }
-        if (!recordIncompleteStatusObservation(
-          row,
-          'stun_application_duration_unresolved',
-          'A source-joined same-response Stun event binds its actor and recipient, but no single positive safe-integer application duration is established. Keep this recipient incomplete; R246 response order is not an authenticated owner-action clock, so no Stun counter or skipped turn is inferred.'
-        )) return null;
+        liveMechanicsSetAdd(incompleteStatusRecipients, recipientId);
+        recordUnmodeledMechanic(
+          'Stun', recipientId, row.logId,
+          'A source-joined same-response Stun event binds its actor and recipient, but no single positive safe-integer application duration is established. Keep this recipient incomplete; R246 response order is not an authenticated owner-action clock, so no Stun counter or skipped turn is inferred.',
+          actorId, 'stun_application_duration_unresolved'
+        );
         continue;
       }
       return null;
