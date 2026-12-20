@@ -2679,8 +2679,14 @@ assert.ok(Number.isFinite(pairedRepresentative.delta.wallClockSpeedupRatio));
 process.stdout.write('R824_INTEGRATED_PAIRED_SCALE '
   + JSON.stringify(pairedRepresentative) + '\n');
 
+assert.deepEqual(
+  representativeScale.report.candidateCountsByMechanicsWorld,
+  representativeBaseline.report.candidateCountsByMechanicsWorld,
+  'paired representative runs must retain identical per-world candidate counts'
+);
 const expectedRepresentativeReceipts = representativeCellCount
-  * expectedCandidateCounts.reduce((total, count) => total + count, 0);
+  * representativeScale.report.candidateCountsByMechanicsWorld
+    .reduce((total, count) => total + count, 0);
 assert.equal(representativeScale.report.dimensions.mechanicsWorldCount, 4);
 assert.equal(representativeScale.report.dimensions.completedCells, representativeGridCellCount);
 assert.equal(representativeScale.report.coverage.expectedContinuationReceiptCount,
