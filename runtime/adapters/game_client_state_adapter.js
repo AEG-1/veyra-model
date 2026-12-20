@@ -2291,6 +2291,19 @@ function buildGameClientNativeEngineInput({
   }
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
+  // Carry the adapter-derived match mode on the same opaque actor/profile
+  // capability. Descriptor consumers must not accept a free-form page mode or
+  // a detached roster hint: this value is minted only after the complete
+  // normalized roster shape and the current-viewer actor binding both pass.
+  const actorProfileBinding = R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.get(actorUnit);
+  if (actorProfileBinding
+      && actorProfileBinding.profile === actorUnit.currentCombatProfile
+      && actorProfileBinding.sourceResponseIdentity) {
+    R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS.set(actorUnit, Object.freeze({
+      ...actorProfileBinding,
+      mode
+    }));
+  }
   const context = mode ? { mode } : {};
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
