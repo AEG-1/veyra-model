@@ -197,7 +197,6 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
     fail('WPR_R824_FORECAST_MATRIX_INCOMPLETE', label + ' declared grid/receipt coverage is inconsistent');
   }
   const seenCellKeys = new Set();
-  const candidatesSeenByCell = [];
   const rows = [];
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
     const cellLabel = label + '.matrix.cells[' + cellIndex + ']';
@@ -227,8 +226,6 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
     if (outcomes.length !== decisionPoint.candidateCount) {
       fail('WPR_R824_FORECAST_MATRIX_INCOMPLETE', cellLabel + ' does not contain every exact root candidate row');
     }
-    const rowExecutionKeys = new Set();
-    const cellRows = [];
     for (let rowIndex = 0; rowIndex < outcomes.length; rowIndex += 1) {
       const outcomeLabel = cellLabel + '.candidateOutcomes[' + rowIndex + ']';
       const outcome = outcomes[rowIndex];
@@ -246,29 +243,33 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
         receipt, candidateHandle, decisionPoint, worldId, worldStateSha256,
         knownnessSha256, opponentPolicyIdentity, outcomeLabel
       });
-      const unionRow = unionByExecution.get(receiptBinding.executionKey);
-      if (!unionRow) {
-        fail('WPR_R824_FORECAST_CANDIDATE_UNJOINED',
-          outcomeLabel + ' original verified root action does not join the cross-world candidate union');
+      const unionRow = receiptBinding.executionKey
+        ? unionByExecution.get(receiptBinding.executionKey) : null;
+      let validationStatus = receiptBinding.status;
+      let reason = receiptBinding.reason || null;
+      if (validationStatus === 'validated' && !unionRow) {
+        validationStatus = 'withheld';
+        reason = 'candidate_not_in_cross_world_union';
       }
-      if (rowExecutionKeys.has(receiptBinding.executionKey)) {
-        fail('WPR_R824_FORECAST_MATRIX_DUPLICATE_CANDIDATE',
-          outcomeLabel + ' duplicates a candidate execution identity within its world/policy cell');
-      }
-      rowExecutionKeys.add(receiptBinding.executionKey);
-      cellRows.push({
-        scenarioId, worldIndex: index, cellIndex, candidateIndex, candidateHandle,
-        unionCandidateHandle: unionRow.candidateHandle,
-        executionKey: receiptBinding.executionKey,
-        worldId, worldStateSha256, knownnessSha256, opponentPolicyIdentity,
-        receipt, syntheticOnly: receiptBinding.syntheticOnly
+      rows.push({
+        scenarioId,
+        worldIndex: index,
+        cellIndex,
+        candidateIndex,
+        candidateHandle,
+        unionCandidateHandle: unionRow?.candidateHandle ?? null,
+        executionKey: receiptBinding.executionKey ?? null,
+        decisionPointIdentity: decisionPoint,
+        worldId,
+        worldStateSha256,
+        knownnessSha256,
+        opponentPolicyIdentity,
+        receipt,
+        validationStatus,
+        reason,
+        syntheticOnly: receiptBinding.syntheticOnly
       });
     }
-    candidatesSeenByCell.push(rowExecutionKeys);
-    rows.push({
-      scenarioId, worldIndex: index, cellIndex, worldId,
-      worldStateSha256, knownnessSha256, opponentPolicyIdentity, rows: cellRows
-    });
   }
   if (seenCellKeys.size !== expectedCellCount) {
     fail('WPR_R824_FORECAST_MATRIX_INCOMPLETE', label + ' does not contain a unique dense world/policy grid');
@@ -281,9 +282,50 @@ function validateReceiptForCell({
   knownnessSha256, opponentPolicyIdentity, outcomeLabel
 }) {
   if (!R824.isSimulatorCreatedContinuationReceipt(receipt)) {
-    return { status: 'withheld', reason: 'receipt_not_issued_by_r824' };
+    return { status: 'withheld', reason: 'receipt_not_issued_by_r824', executionKey: null, syntheticOnly: null };
   }
   let validated;
+  try {
+    validated = R824.validateSimulatorCreatedContinuationReceipt(receipt, {});
+  } catch (error) {
+    return { status: 'withheld', reason: safeErrorCode(error), executionKey: null, syntheticOnly: null };
+  }
+  let syntheticOnly;
+  try {
+    syntheticOnly = ownData(receipt, 'syntheticOnly', outcomeLabel + '.receipt').value;
+  } catch (_) {
+    return { status: 'withheld', reason: 'receipt_synthetic_disposition_invalid', executionKey: null, syntheticOnly: null };
+  }
+  if (syntheticOnly !== true && syntheticOnly !== false) {
+    return { status: 'withheld', reason: 'receipt_synthetic_disposition_invalid', executionKey: null, syntheticOnly: null };
+  }
+  const rootCandidate = ownData(receipt, 'rootCandidate', outcomeLabel + '.receipt').value;
+  if (!isPlainRecord(rootCandidate)) {
+    return { status: 'withheld', reason: 'receipt_root_candidate_invalid', executionKey: null, syntheticOnly };
+  }
+  const verifiedRootAction = ownData(rootCandidate, 'verifiedRootAction', outcomeLabel + '.receipt.rootCandidate').value;
+  if (!isPlainRecord(verifiedRootAction)) {
+    return { status: 'withheld', reason: 'receipt_verified_root_action_missing', executionKey: null, syntheticOnly };
+  }
+  let executionKey;
+  try {
+    executionKey = LiveHypothesis.candidateExecutionIdentity(verifiedRootAction);
+  } catch (_) {
+    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_invalid', executionKey: null, syntheticOnly };
+  }
+  const issuerExecutionKey = ownData(rootCandidate, 'executionKey', outcomeLabel + '.receipt.rootCandidate').value;
+  if (executionKey !== issuerExecutionKey
+      || ownData(rootCandidate, 'candidateHandle', outcomeLabel + '.receipt.rootCandidate').value !== candidateHandle) {
+    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_mismatch', executionKey, syntheticOnly };
+  }
+  const rootCandidateSetIdentity = ownData(receipt, 'rootCandidateSetIdentity', outcomeLabel + '.receipt').value;
+  if (!isPlainRecord(rootCandidateSetIdentity)
+      || ownData(rootCandidateSetIdentity, 'candidateSetSha256', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
+        !== decisionPoint.candidateSetSha256
+      || ownData(rootCandidateSetIdentity, 'candidateCount', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
+        !== decisionPoint.candidateCount) {
+    return { status: 'withheld', reason: 'receipt_root_candidate_set_mismatch', executionKey, syntheticOnly };
+  }
   try {
     validated = R824.validateSimulatorCreatedContinuationReceipt(receipt, {
       candidateHandle,
@@ -294,37 +336,10 @@ function validateReceiptForCell({
       opponentPolicyIdentity
     });
   } catch (error) {
-    return { status: 'withheld', reason: safeErrorCode(error) };
-  }
-  const syntheticOnly = ownData(receipt, 'syntheticOnly', outcomeLabel + '.receipt').value;
-  if (syntheticOnly !== true && syntheticOnly !== false) {
-    return { status: 'withheld', reason: 'receipt_synthetic_disposition_invalid' };
-  }
-  const rootCandidateSetIdentity = ownData(receipt, 'rootCandidateSetIdentity', outcomeLabel + '.receipt').value;
-  if (!isPlainRecord(rootCandidateSetIdentity)
-      || ownData(rootCandidateSetIdentity, 'candidateSetSha256', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
-        !== decisionPoint.candidateSetSha256
-      || ownData(rootCandidateSetIdentity, 'candidateCount', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
-        !== decisionPoint.candidateCount) {
-    return { status: 'withheld', reason: 'receipt_root_candidate_set_mismatch' };
-  }
-  const rootCandidate = ownData(receipt, 'rootCandidate', outcomeLabel + '.receipt').value;
-  if (!isPlainRecord(rootCandidate)) return { status: 'withheld', reason: 'receipt_root_candidate_invalid' };
-  const verifiedRootAction = ownData(rootCandidate, 'verifiedRootAction', outcomeLabel + '.receipt.rootCandidate').value;
-  if (!isPlainRecord(verifiedRootAction)) return { status: 'withheld', reason: 'receipt_verified_root_action_missing' };
-  let executionKey;
-  try {
-    executionKey = LiveHypothesis.candidateExecutionIdentity(verifiedRootAction);
-  } catch (_) {
-    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_invalid' };
-  }
-  const issuerExecutionKey = ownData(rootCandidate, 'executionKey', outcomeLabel + '.receipt.rootCandidate').value;
-  if (executionKey !== issuerExecutionKey) {
-    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_mismatch' };
+    return { status: 'withheld', reason: safeErrorCode(error), executionKey, syntheticOnly };
   }
   return { status: 'validated', receipt: validated, executionKey, syntheticOnly };
 }
-
 function normalizeModelBundles(value, requiredPolicies) {
   const bundles = denseArray(value, 'modelBundles', 256);
   const requiredKeys = new Set(requiredPolicies.map(identityKey));
@@ -411,6 +426,7 @@ function createEvaluators(modelBundles) {
 function createEmptyPolicyRanges(rows, requiredPolicies) {
   const byCandidate = new Map();
   for (const row of rows) {
+    if (!row.executionKey || !row.unionCandidateHandle) continue;
     if (!byCandidate.has(row.executionKey)) byCandidate.set(row.executionKey, {
       candidateHandle: row.unionCandidateHandle,
       executionKey: row.executionKey,
@@ -502,42 +518,32 @@ function buildForecastMatrix({ result, modelBundles = [] } = {}) {
       candidateCount: unionRows.length
     });
   }
-  const syntheticCount = allRows.filter(row => row.syntheticOnly).length;
-  const receiptInvalidCount = allRows.filter(row => row.syntheticOnly === null).length;
-  if (receiptInvalidCount > 0) {
-    return emptyResult('withheld_invalid_receipt_coverage', {
-      expectedCellCount, completedCellCount, expectedForecastCount,
-      requiredPolicyCount: requiredPolicies.length,
-      candidateCount: unionRows.length,
-      withheldForecastCount: expectedForecastCount
-    });
-  }
-  if (syntheticCount === expectedForecastCount) {
-    return emptyResult('withheld_synthetic_receipts', {
-      expectedCellCount, completedCellCount, expectedForecastCount,
-      requiredPolicyCount: requiredPolicies.length,
-      candidateCount: unionRows.length,
-      withheldForecastCount: expectedForecastCount
-    });
-  }
-  const evaluators = createEvaluators(bundleResult);
+  const sourceEligibleRows = allRows.filter(row =>
+    row.validationStatus === 'validated' && row.syntheticOnly === false && row.unionCandidateHandle !== null);
+  const evaluators = sourceEligibleRows.length > 0 ? createEvaluators(bundleResult) : new Map();
   const forecasts = [];
   const withheldRows = [];
   const candidateRanges = createEmptyPolicyRanges(allRows, requiredPolicies);
   for (const row of allRows) {
-    if (row.syntheticOnly) {
+    if (row.validationStatus !== 'validated' || row.syntheticOnly !== false
+        || row.unionCandidateHandle === null) {
+      const reason = row.syntheticOnly === true ? 'synthetic_receipt_ineligible'
+        : row.reason || 'receipt_or_candidate_binding_incomplete';
       withheldRows.push({
         mechanicsScenarioId: row.scenarioId,
         worldId: row.worldId,
         opponentPolicyIdentity: row.opponentPolicyIdentity,
         candidateHandle: row.unionCandidateHandle,
         executionKey: row.executionKey,
-        reason: 'synthetic_receipt_ineligible'
+        reason
       });
-      const candidate = candidateRanges.get(row.executionKey);
-      candidate.withheldCount += 1;
-      candidate.policyRanges.find(value =>
-        identityKey(value.opponentPolicyIdentity) === identityKey(row.opponentPolicyIdentity)).withheldCount += 1;
+      const candidate = row.executionKey ? candidateRanges.get(row.executionKey) : null;
+      if (candidate) {
+        candidate.withheldCount += 1;
+        const policyRange = candidate.policyRanges.find(value =>
+          identityKey(value.opponentPolicyIdentity) === identityKey(row.opponentPolicyIdentity));
+        policyRange.withheldCount += 1;
+      }
       continue;
     }
     const key = identityKey(row.opponentPolicyIdentity);
@@ -596,7 +602,9 @@ function buildForecastMatrix({ result, modelBundles = [] } = {}) {
   }));
   return {
     schema: RESULT_SCHEMA,
-    status: withheldRows.length === 0 ? 'complete_conditional_forecast_matrix' : 'partial_conditional_forecast_matrix',
+    status: forecasts.length === 0 ? 'withheld_no_source_eligible_forecasts'
+      : withheldRows.length === 0 ? 'complete_conditional_forecast_matrix'
+        : 'partial_conditional_forecast_matrix',
     actorId,
     coverage: {
       expectedCellCount,
