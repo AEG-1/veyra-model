@@ -391,6 +391,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResourceName: true, label: 'missing resource identity' },
     { resourceName: 'Oath', resource: '0', resourceMax: 100, label: 'coerced numeric-string resource' },
     { resourceName: 'Oath', resource: 0, resourceMax: 200, label: 'unsupported resource maximum' },
+    { resourceName: 'Oath', resource: '125', resourceMax: 100, label: 'numeric-string over-maximum current resource' },
+    { resourceName: 'Oath', resource: 125, resourceMax: '100', label: 'numeric-string resource maximum' },
     { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResource: true, label: 'missing current resource' },
     { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResourceMax: true, label: 'missing resource maximum' }
   ]) {
@@ -403,6 +405,18 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     assert.equal(unknown.status, 'unknown',
       testCase.label + ' must not admit Judgment Bash to the decision candidate set');
   }
+
+  const unrelatedZeroCost = assess('Slash', 0, {
+    preparePayload(payload) {
+      payload.me.advanced_resource = 125;
+      payload.me.advanced_resource_max = 100;
+      const actor = payload.teams.ally.players_by_num['1'];
+      actor.advanced_resource = 125;
+      actor.advanced_resource_max = 100;
+    }
+  });
+  assert.equal(unrelatedZeroCost.gates.resourceReadiness.status, 'not_applicable',
+    'an unrelated zero-cost skill retains its historical fast path instead of inheriting Judgment Bash Oath validation');
 
   const numericAliasConflict = assess('Slash', 5, {
     poisonArrayIterator: true,
