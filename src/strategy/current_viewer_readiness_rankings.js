@@ -425,8 +425,8 @@ function projectStrategicMovesAcrossCurrentViewerModeHypothesisRankings(
         unknownCandidateHandles: unknownHandlesForProfile,
         unboundCandidateHandles: unboundHandlesForProfile,
         unscoredCandidateHandles: unscoredHandlesForProfile,
-        bestCandidateHandle: !incomplete ? allowedModeRank.bestCandidateHandle : null,
-        bestWorstCaseScore: !incomplete ? allowedModeRank.bestWorstCaseScore : null
+        bestCandidateHandle: !modeEvidenceIncomplete ? allowedModeRank.bestCandidateHandle : null,
+        bestWorstCaseScore: !modeEvidenceIncomplete ? allowedModeRank.bestWorstCaseScore : null
       }
     ],
     probabilitiesAssigned: false,
