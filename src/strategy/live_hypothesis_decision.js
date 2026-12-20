@@ -731,7 +731,9 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             }
           }
           if (!exactNativeCandidateFound) {
-            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued candidate');
+            throw new TypeError(policy.candidateKind === 'token_lifecycle_unresolved'
+              ? 'hypothesis-only token policy must be bound to an exact Native-issued lifecycle candidate'
+              : 'hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
           }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
