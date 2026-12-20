@@ -865,31 +865,35 @@ assert.ok(mutatedMatrixCellPayload.reasonCodes.includes(
 ), 'a non-identity diagnostics-cell mutation must not reuse the original producer envelope');
 assert.equal(mutatedMatrixCellPayload.forecasts.length, 0);
 
-const originalKnownnessSha256 =
-  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].knownnessSha256;
-assert.match(originalKnownnessSha256, /^[a-f0-9]{64}$/i,
-  'the synthetic R824 source-world fixture provides a schema-valid knownness digest');
+// Synthetic R173 worlds legitimately carry unknown knownness (null).
+// Preserve that unknown value and mutate a different schema-valid cell identity;
+// the exact original issuer receipts must reject the re-bound world before R419.
+assert.equal(
+  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].knownnessSha256,
+  null,
+  'synthetic R173 fixtures preserve unavailable #823 knownness as null'
+);
 const schemaValidChangedCellInput = replaceMatrixFixtureCell(
   syntheticMatrixInput, 0, cell => ({
     ...cell,
-    knownnessSha256: originalKnownnessSha256 === 'f'.repeat(64)
-      ? 'e'.repeat(64) : 'f'.repeat(64)
+    worldId: cell.worldId + '-mutated'
   })
 );
 const schemaValidChangedCell =
   schemaValidChangedCellInput.worldPolicyEvaluations[0].matrix.cells[0];
 assert.equal(schemaValidChangedCell.status, 'complete');
+assert.equal(schemaValidChangedCell.knownnessSha256, null);
 assert.equal(schemaValidChangedCell.candidateOutcomes,
   syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].candidateOutcomes,
-  'the schema-valid cell mutation preserves status and its exact candidate rows');
+  'the schema-valid cell identity mutation preserves its status and exact candidate rows');
 const schemaValidChangedCellResult =
   CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
     r824Result: schemaValidChangedCellInput,
     modelBundles: []
   });
 assert.ok(schemaValidChangedCellResult.reasonCodes.includes(
-  'WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'
-), 'a valid-digest knownness mutation is rejected by the original signed producer-cell digest');
+  'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'
+), 'a schema-valid world identity mutation cannot reuse a receipt issued for the original world');
 assert.equal(schemaValidChangedCellResult.forecasts.length, 0);
 
 
