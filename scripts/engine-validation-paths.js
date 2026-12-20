@@ -15,12 +15,9 @@ const SOURCE_ROOT_EXTENSIONS = Object.freeze({
 });
 
 const STAGE_D_ENGINE_INPUT_PATHS = Object.freeze([
-  'PLAN.md',
-  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/candidate_coverage_bridge.js',
   'scripts/run_stage_d_training.js',
-  'dist/veyra-headless-runtime-r508.cjs',
-  '.github/workflows/plan07-stage-d-training.yml'
+  'dist/veyra-headless-runtime-r508.cjs'
 ]);
 
 const BUILD_TOOL_PATHS = Object.freeze([
