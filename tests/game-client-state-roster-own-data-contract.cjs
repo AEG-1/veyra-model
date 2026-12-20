@@ -3295,9 +3295,11 @@ function addCombatProfile(row, values = {}) {
   assert.equal(inheritedDecision.rankedActions[0].deterministic.reasonCode,
     'current_viewer_combat_stat_channels_unknown');
   assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
-    'attacker.sourceFieldStates'));
+    'attacker.attackCore'),
+  'the sanitized Native snapshot must not import the inherited attacker attack-knownness tag');
   assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
-    'defender.sourceFieldStates'));
+    'defender.defenseCore'),
+  'the sanitized Native snapshot must not import the inherited defender defense-knownness tag');
 
   const partialPayload = battlePayload();
   addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
