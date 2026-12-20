@@ -917,7 +917,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   const falseProcEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false, {
     tokenLifecycleHypothesisMode: true
   });
-  assert.equal(falseProcEnvelope.status, 'ready');
+  assert.equal(Object.prototype.hasOwnProperty.call(falseProcEnvelope, 'status'), false,
+    'successful action envelopes preserve the established status-free schema');
   assert.deepEqual(falseProcEnvelope.tokenTransition, {
     cost: 10, gain: 0, max: 40, costPhase: 'before_action',
     gainPhase: 'after_action', gainOnlyIfActorAlive: true
@@ -937,7 +938,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   const zeroChanceEnvelope = resolveEnvelope('Revive', 'Cleric', 'freeTokenChance', 0, {
     tokenLifecycleHypothesisMode: true
   });
-  assert.equal(zeroChanceEnvelope.status, 'ready');
+  assert.equal(Object.prototype.hasOwnProperty.call(zeroChanceEnvelope, 'status'), false,
+    'successful action envelopes preserve the established status-free schema');
   assert.equal(zeroChanceEnvelope.tokenLifecycleObservation.fields[0].valueState, 'number_zero');
   const disabledModeEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false);
   assert.equal(disabledModeEnvelope.status, 'unresolved',
