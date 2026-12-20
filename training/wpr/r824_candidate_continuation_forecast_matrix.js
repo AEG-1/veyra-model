@@ -226,6 +226,10 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
     if (outcomes.length !== decisionPoint.candidateCount) {
       fail('WPR_R824_FORECAST_MATRIX_INCOMPLETE', cellLabel + ' does not contain every exact root candidate row');
     }
+    const firstCellRowIndex = rows.length;
+    const verifiedRootActions = new Array(outcomes.length);
+    let cellRootCandidateSetIdentity = null;
+    let cellRootCandidateSetConsistent = true;
     for (let rowIndex = 0; rowIndex < outcomes.length; rowIndex += 1) {
       const outcomeLabel = cellLabel + '.candidateOutcomes[' + rowIndex + ']';
       const outcome = outcomes[rowIndex];
@@ -243,6 +247,16 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
         receipt, candidateHandle, decisionPoint, worldId, worldStateSha256,
         knownnessSha256, opponentPolicyIdentity, outcomeLabel
       });
+      if (receiptBinding.rootCandidateSetIdentity && receiptBinding.verifiedRootAction) {
+        if (cellRootCandidateSetIdentity === null) {
+          cellRootCandidateSetIdentity = receiptBinding.rootCandidateSetIdentity;
+        } else if (!same(cellRootCandidateSetIdentity, receiptBinding.rootCandidateSetIdentity)) {
+          cellRootCandidateSetConsistent = false;
+        }
+        verifiedRootActions[rowIndex] = receiptBinding.verifiedRootAction;
+      } else {
+        cellRootCandidateSetConsistent = false;
+      }
       const unionRow = receiptBinding.executionKey
         ? unionByExecution.get(receiptBinding.executionKey) : null;
       let validationStatus = receiptBinding.status;
@@ -269,6 +283,34 @@ function matrixForWorldEvaluation(worldEvaluation, index, actorId, unionByExecut
         reason,
         syntheticOnly: receiptBinding.syntheticOnly
       });
+    }
+    const candidateSetSha256 = cellRootCandidateSetIdentity
+      && ownData(cellRootCandidateSetIdentity, 'candidateSetSha256',
+        cellLabel + '.rootCandidateSetIdentity').value;
+    const candidateSetCount = cellRootCandidateSetIdentity
+      && ownData(cellRootCandidateSetIdentity, 'candidateCount',
+        cellLabel + '.rootCandidateSetIdentity').value;
+    const completeVerifiedActionSet = verifiedRootActions.length === outcomes.length
+      && verifiedRootActions.every(action => action && typeof action === 'object');
+    let verifiedActionSetSha256 = null;
+    try {
+      if (completeVerifiedActionSet) verifiedActionSetSha256 = Runner.hashJson(verifiedRootActions);
+    } catch (_) {
+      verifiedActionSetSha256 = null;
+    }
+    const exactCellCandidateSet = cellRootCandidateSetConsistent
+      && completeVerifiedActionSet
+      && candidateSetCount === outcomes.length
+      && candidateSetSha256 === decisionPoint.candidateSetSha256
+      && candidateSetSha256 === verifiedActionSetSha256;
+    if (!exactCellCandidateSet) {
+      for (let rowIndex = 0; rowIndex < outcomes.length; rowIndex += 1) {
+        const row = rows[firstCellRowIndex + rowIndex];
+        if (row.validationStatus === 'validated') {
+          row.validationStatus = 'withheld';
+          row.reason = 'receipt_cell_candidate_set_incomplete_or_mismatched';
+        }
+      }
     }
   }
   if (seenCellKeys.size !== expectedCellCount) {
@@ -307,24 +349,37 @@ function validateReceiptForCell({
   if (!isPlainRecord(verifiedRootAction)) {
     return { status: 'withheld', reason: 'receipt_verified_root_action_missing', executionKey: null, syntheticOnly };
   }
+  const rootCandidateSetIdentity = ownData(receipt, 'rootCandidateSetIdentity', outcomeLabel + '.receipt').value;
+  if (!isPlainRecord(rootCandidateSetIdentity)) {
+    return {
+      status: 'withheld', reason: 'receipt_root_candidate_set_identity_invalid',
+      executionKey: null, syntheticOnly
+    };
+  }
   let executionKey;
   try {
     executionKey = LiveHypothesis.candidateExecutionIdentity(verifiedRootAction);
   } catch (_) {
-    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_invalid', executionKey: null, syntheticOnly };
+    return {
+      status: 'withheld', reason: 'receipt_verified_root_action_identity_invalid',
+      executionKey: null, syntheticOnly, rootCandidateSetIdentity, verifiedRootAction
+    };
   }
+  const actionActorId = ownData(verifiedRootAction, 'actorId',
+    outcomeLabel + '.receipt.rootCandidate.verifiedRootAction').value;
   const issuerExecutionKey = ownData(rootCandidate, 'executionKey', outcomeLabel + '.receipt.rootCandidate').value;
+  if (actionActorId !== decisionPoint.actorId) {
+    return {
+      status: 'withheld', reason: 'receipt_verified_root_action_actor_mismatch',
+      executionKey, syntheticOnly, rootCandidateSetIdentity, verifiedRootAction
+    };
+  }
   if (executionKey !== issuerExecutionKey
       || ownData(rootCandidate, 'candidateHandle', outcomeLabel + '.receipt.rootCandidate').value !== candidateHandle) {
-    return { status: 'withheld', reason: 'receipt_verified_root_action_identity_mismatch', executionKey, syntheticOnly };
-  }
-  const rootCandidateSetIdentity = ownData(receipt, 'rootCandidateSetIdentity', outcomeLabel + '.receipt').value;
-  if (!isPlainRecord(rootCandidateSetIdentity)
-      || ownData(rootCandidateSetIdentity, 'candidateSetSha256', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
-        !== decisionPoint.candidateSetSha256
-      || ownData(rootCandidateSetIdentity, 'candidateCount', outcomeLabel + '.receipt.rootCandidateSetIdentity').value
-        !== decisionPoint.candidateCount) {
-    return { status: 'withheld', reason: 'receipt_root_candidate_set_mismatch', executionKey, syntheticOnly };
+    return {
+      status: 'withheld', reason: 'receipt_verified_root_action_identity_mismatch',
+      executionKey, syntheticOnly, rootCandidateSetIdentity, verifiedRootAction
+    };
   }
   try {
     validated = R824.validateSimulatorCreatedContinuationReceipt(receipt, {
@@ -336,9 +391,19 @@ function validateReceiptForCell({
       opponentPolicyIdentity
     });
   } catch (error) {
-    return { status: 'withheld', reason: safeErrorCode(error), executionKey, syntheticOnly };
+    return {
+      status: 'withheld',
+      reason: safeErrorCode(error),
+      executionKey,
+      syntheticOnly,
+      rootCandidateSetIdentity,
+      verifiedRootAction
+    };
   }
-  return { status: 'validated', receipt: validated, executionKey, syntheticOnly };
+  return {
+    status: 'validated', receipt: validated, executionKey, syntheticOnly,
+    rootCandidateSetIdentity, verifiedRootAction
+  };
 }
 function normalizeModelBundles(value, requiredPolicies) {
   const bundles = denseArray(value, 'modelBundles', 256);
