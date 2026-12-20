@@ -237,13 +237,25 @@ function readModeObservationForCandidate(candidate, legalActions, actorId, profi
       category: observed.category || 'uninspectable'
     };
   }
+  const includesCurrentMode = mode === 'solo'
+    ? observed.includesSolo === true
+    : observed.includesTeam === true;
+  // A valid list can contain labels outside the supported solo/team
+  // vocabulary. An explicit supported-mode match is still positive evidence,
+  // but absence of the current mode is not an exclusion when another unknown
+  // label is present; its semantics remain unmodeled.
+  if (!includesCurrentMode && observed.includesOther === true) {
+    return {
+      status: 'unknown',
+      reason: 'nonstandard_mode_label',
+      category: observed.category
+    };
+  }
   return {
     status: 'known',
     category: observed.category,
     valueCount: observed.valueCount,
-    includesCurrentMode: mode === 'solo'
-      ? observed.includesSolo === true
-      : observed.includesTeam === true
+    includesCurrentMode
   };
 }
 
