@@ -202,6 +202,61 @@ function selectAegisRecipientCandidate(input, baselineHandle) {
   return siblings[0].handle;
 }
 
+
+function selectR396Action(basePolicy, input) {
+  const baselineHandle = basePolicy.selectAction(input);
+  return selectAegisRecipientCandidate(input, baselineHandle);
+}
+
+function createR396Policy(basePolicy, identity) {
+  const policy = {
+    id: identity.id,
+    version: POLICY_VERSION,
+    configSha256: identity.configSha256,
+    selectAction(input) {
+      return selectR396Action(basePolicy, input);
+    },
+    describe() {
+      return Object.freeze({
+        schema: POLICY_SCHEMA,
+        policyFamily: 'r396_aegis_recipient_vulnerability_priority',
+        selectionRule: identity.identityPayload.selectionRule,
+        evidenceClass: 'simulator_assumption',
+        probabilitiesAssigned: false,
+        liveSubmissionAuthorized: false,
+        qualification: 'simulator_assumption_only_not_observed_opponent_strategy_or_action_authority'
+      });
+    }
+  };
+  if (typeof basePolicy.snapshotState === 'function'
+      && typeof basePolicy.restoreState === 'function') {
+    policy.snapshotState = () => basePolicy.snapshotState();
+    policy.restoreState = snapshot => basePolicy.restoreState(snapshot);
+  }
+  return Object.freeze(policy);
+}
+
+// Include every helper and policy-composition boundary that can change the
+// accepted observation or selected candidate. Returning this frozen payload
+// also lets the registered R824 test independently recompute configSha256.
+function r396PolicyImplementationIdentity() {
+  return Object.freeze({
+    maxObservationUnits: MAX_OBSERVATION_UNITS,
+    maxLegalCandidates: MAX_LEGAL_CANDIDATES,
+    fail: String(fail),
+    readOwnData: String(readOwnData),
+    denseOwnDataArray: String(denseOwnDataArray),
+    snapshotOptions: String(snapshotOptions),
+    observationRecipientHealth: String(observationRecipientHealth),
+    recipientFraction: String(recipientFraction),
+    compareRecipientCandidates: String(compareRecipientCandidates),
+    selectAegisRecipientCandidate: String(selectAegisRecipientCandidate),
+    selectR396Action: String(selectR396Action),
+    createR396Policy: String(createR396Policy),
+    descriptorFactory: String(createR396AegisRecipientVulnerabilityPolicyDescriptor)
+  });
+}
+
 function createR396AegisRecipientVulnerabilityPolicyDescriptor(options = {}) {
   const { id, seed } = snapshotOptions(options);
   const baseOptions = Object.freeze({
@@ -223,49 +278,28 @@ function createR396AegisRecipientVulnerabilityPolicyDescriptor(options = {}) {
     selectionRule: 'keep_r376_skill_and_enemy_target_choice_then_maximize_legal_aegis_recipient_count_and_minimize_sorted_current_hp_fractions',
     unknownStateRule: 'preserve_r376_baseline_choice_when_any_same_target_recipient_or_hp_tuple_is_unavailable'
   };
+  const frozenIdentityPayload = Object.freeze({ ...identityPayload });
+  const implementationIdentity = r396PolicyImplementationIdentity();
   const configSha256 = Runner.hashJson({
-    ...identityPayload,
-    implementation: {
-      observationRecipientHealth: String(observationRecipientHealth),
-      recipientFraction: String(recipientFraction),
-      compareRecipientCandidates: String(compareRecipientCandidates),
-      selectAegisRecipientCandidate: String(selectAegisRecipientCandidate)
-    }
+    ...frozenIdentityPayload,
+    implementation: implementationIdentity
   });
 
   function createPolicy() {
     const base = GameAI.createGameAiBehaviorPolicy(baseOptions);
-    const policy = {
+    return createR396Policy(base, {
       id,
-      version: POLICY_VERSION,
       configSha256,
-      selectAction(input) {
-        const baselineHandle = base.selectAction(input);
-        return selectAegisRecipientCandidate(input, baselineHandle);
-      },
-      describe() {
-        return Object.freeze({
-          schema: POLICY_SCHEMA,
-          policyFamily: 'r396_aegis_recipient_vulnerability_priority',
-          selectionRule: identityPayload.selectionRule,
-          evidenceClass: 'simulator_assumption',
-          probabilitiesAssigned: false,
-          liveSubmissionAuthorized: false,
-          qualification: 'simulator_assumption_only_not_observed_opponent_strategy_or_action_authority'
-        });
-      }
-    };
-    if (typeof base.snapshotState === 'function' && typeof base.restoreState === 'function') {
-      policy.snapshotState = () => base.snapshotState();
-      policy.restoreState = snapshot => base.restoreState(snapshot);
-    }
-    return Object.freeze(policy);
+      identityPayload: frozenIdentityPayload
+    });
   }
 
   return Object.freeze({
     id,
     version: POLICY_VERSION,
     configSha256,
+    identityPayload: frozenIdentityPayload,
+    implementationIdentity,
     createPolicy
   });
 }
