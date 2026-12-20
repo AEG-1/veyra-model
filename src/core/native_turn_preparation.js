@@ -10,7 +10,11 @@ const NATIVE_OBJECT_CONSTRUCTOR = Object;
 const NATIVE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const NATIVE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_OBJECT_IS = Object.is;
-const NATIVE_ARRAY_PUSH = Array.prototype.push;
+const NATIVE_OBJECT_CREATE = Object.create;
+const NATIVE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const NATIVE_ARRAY_IS_ARRAY = Array.isArray;
+const NATIVE_NUMBER_CONSTRUCTOR = Number;
+const NATIVE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 
 function nativeApply(fn, receiver, args) {
   return NATIVE_REFLECT_APPLY(fn, receiver, args);
@@ -30,8 +34,30 @@ function nativeObjectIs(left, right) {
   return nativeApply(NATIVE_OBJECT_IS, NATIVE_OBJECT_CONSTRUCTOR, [left, right]);
 }
 
-function nativeArrayPush(array, ...values) {
-  return nativeApply(NATIVE_ARRAY_PUSH, array, values);
+function nativeCreateObject(prototype) {
+  return nativeApply(NATIVE_OBJECT_CREATE, NATIVE_OBJECT_CONSTRUCTOR, [prototype]);
+}
+
+function nativeDefineProperty(target, field, descriptor) {
+  return nativeApply(
+    NATIVE_OBJECT_DEFINE_PROPERTY, NATIVE_OBJECT_CONSTRUCTOR, [target, field, descriptor]
+  );
+}
+
+function nativeArrayIsArray(value) {
+  return nativeApply(NATIVE_ARRAY_IS_ARRAY, NATIVE_OBJECT_CONSTRUCTOR, [value]);
+}
+
+function nativeNumberIsSafeInteger(value) {
+  return nativeApply(NATIVE_NUMBER_IS_SAFE_INTEGER, NATIVE_NUMBER_CONSTRUCTOR, [value]);
+}
+
+function nativeArrayAppendData(array, value) {
+  // Define the next own index directly. Array.prototype setters must never
+  // intercept the post-Proxy publication of a captured read-set row.
+  nativeDefineProperty(array, String(array.length), {
+    value, enumerable: true, configurable: true, writable: true
+  });
 }
 
 function fail(code, message, details = {}) {
@@ -85,7 +111,7 @@ function validateCounter(unit, key) {
       { field: key, reason: 'accessor' });
   }
   const value = descriptor.value;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !nativeNumberIsSafeInteger(value) || value < 0) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'invalid_value' });
@@ -1524,7 +1550,7 @@ function createNativeTurnLifecycle({
     const effectStatusReadSet = [];
     for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
       counters[key] = validateCounter(actor, key);
-      nativeArrayPush(effectStatusReadSet, {
+      nativeArrayAppendData(effectStatusReadSet, {
         target: actor, field: key, descriptor: counters[key].descriptor
       });
     }
@@ -1538,13 +1564,13 @@ function createNativeTurnLifecycle({
     }
     if (!frostfireDescriptor
         || !nativeHasOwnProperty(frostfireDescriptor, 'value')
-        || !Array.isArray(frostfireDescriptor.value)) {
+        || !nativeArrayIsArray(frostfireDescriptor.value)) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state must be an own array', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     const frostfire = frostfireDescriptor.value;
-    nativeArrayPush(effectStatusReadSet, {
+    nativeArrayAppendData(effectStatusReadSet, {
       target: actor, field: 'frostfireEffects', descriptor: frostfireDescriptor
     });
     let frostfireLengthDescriptor;
@@ -1557,13 +1583,13 @@ function createNativeTurnLifecycle({
     }
     if (!frostfireLengthDescriptor
         || !nativeHasOwnProperty(frostfireLengthDescriptor, 'value')
-        || !Number.isSafeInteger(frostfireLengthDescriptor.value)
+        || !nativeNumberIsSafeInteger(frostfireLengthDescriptor.value)
         || frostfireLengthDescriptor.value < 0) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
-    nativeArrayPush(effectStatusReadSet, {
+    nativeArrayAppendData(effectStatusReadSet, {
       target: frostfire, field: 'length', descriptor: frostfireLengthDescriptor
     });
     const frostfireCounters = [];
@@ -1582,10 +1608,10 @@ function createNativeTurnLifecycle({
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
-      nativeArrayPush(effectStatusReadSet, {
+      nativeArrayAppendData(effectStatusReadSet, {
         target: frostfire, field: String(index), descriptor: slot
       });
-      const counters = {};
+      const counters = nativeCreateObject(null);
       for (const field of ['remainingDamage', 'turnsRemaining']) {
         let descriptor;
         try {
@@ -1596,17 +1622,19 @@ function createNativeTurnLifecycle({
           });
         }
         if (!descriptor || !nativeHasOwnProperty(descriptor, 'value')
-            || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+            || !nativeNumberIsSafeInteger(descriptor.value) || descriptor.value < 0) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
-        nativeArrayPush(effectStatusReadSet, {
+        nativeArrayAppendData(effectStatusReadSet, {
           target: slot.value, field, descriptor
         });
-        counters[field] = descriptor.value;
+        nativeDefineProperty(counters, field, {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
       }
-      nativeArrayPush(frostfireCounters, counters);
+      nativeArrayAppendData(frostfireCounters, counters);
     }
     let pendingFrostfireCount = 0;
     let activeFrostfireCount = 0;
@@ -1624,7 +1652,7 @@ function createNativeTurnLifecycle({
         });
     }
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
-    nativeArrayPush(effectStatusReadSet, 
+    nativeArrayAppendData(effectStatusReadSet, 
       {
         target: actor, field: 'burnActionPending',
         descriptor: ownerShieldValidation.burnActionPendingDescriptor

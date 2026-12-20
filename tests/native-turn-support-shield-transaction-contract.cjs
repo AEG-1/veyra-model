@@ -1818,18 +1818,36 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   effects.addFrostfire(actor, 100, 2);
   const originalPush = Array.prototype.push;
   const originalFilter = Array.prototype.filter;
+  const originalIndexFive = Object.getOwnPropertyDescriptor(Array.prototype, '5');
+  const originalRemainingDamage = Object.getOwnPropertyDescriptor(Object.prototype, 'remainingDamage');
+  const originalTurnsRemaining = Object.getOwnPropertyDescriptor(Object.prototype, 'turnsRemaining');
   const shieldBefore = actor.shield;
   const layerBefore = structuredClone(actor.radiantGuardShieldLayer);
   const frostfireBefore = structuredClone(actor.frostfireEffects);
   const hpBefore = actor.hp;
   const markerBefore = actor.dotOwnerStartTicksApplied;
   let poisoned = false;
+  let inheritedIndexSetterCalls = 0;
+  let remainingDamageSetterCalls = 0;
+  let turnsRemainingSetterCalls = 0;
   const proxy = new Proxy(actor, {
     getOwnPropertyDescriptor(target, field) {
       if (field === 'burnTurns' && !poisoned) {
         poisoned = true;
         Array.prototype.push = function () { return this.length; };
         Array.prototype.filter = function () { return []; };
+        originalDefineProperty(Array.prototype, '5', {
+          configurable: true,
+          set(_value) { inheritedIndexSetterCalls += 1; }
+        });
+        originalDefineProperty(Object.prototype, 'remainingDamage', {
+          configurable: true,
+          set(_value) { remainingDamageSetterCalls += 1; }
+        });
+        originalDefineProperty(Object.prototype, 'turnsRemaining', {
+          configurable: true,
+          set(_value) { turnsRemainingSetterCalls += 1; }
+        });
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
     }
@@ -1845,9 +1863,21 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   } finally {
     Array.prototype.push = originalPush;
     Array.prototype.filter = originalFilter;
+    if (originalIndexFive) originalDefineProperty(Array.prototype, '5', originalIndexFive);
+    else delete Array.prototype[5];
+    if (originalRemainingDamage) originalDefineProperty(Object.prototype, 'remainingDamage', originalRemainingDamage);
+    else delete Object.prototype.remainingDamage;
+    if (originalTurnsRemaining) originalDefineProperty(Object.prototype, 'turnsRemaining', originalTurnsRemaining);
+    else delete Object.prototype.turnsRemaining;
   }
 
-  assert.equal(poisoned, true, 'the Frostfire callback must poison both Array methods');
+  assert.equal(poisoned, true, 'the descriptor callback must poison Array methods and install inherited setters');
+  assert.equal(inheritedIndexSetterCalls, 0,
+    'read-set appends must define own array indexes without invoking Array.prototype setters');
+  assert.equal(remainingDamageSetterCalls, 0,
+    'Frostfire row projection must not assign through Object.prototype.remainingDamage');
+  assert.equal(turnsRemainingSetterCalls, 0,
+    'Frostfire row projection must not assign through Object.prototype.turnsRemaining');
   assert.equal(actor.shield, shieldBefore,
     'poisoned Array methods must not hide Frostfire and expire Radiant Guard');
   assert.deepEqual(actor.radiantGuardShieldLayer, layerBefore);
