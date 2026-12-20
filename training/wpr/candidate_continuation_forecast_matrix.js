@@ -410,12 +410,28 @@ function expectedCandidateBindings(receipt, decisionPoint, cell, candidateIndex,
   }
   const sourceWorld = summarizeSourceWorld(cell);
   const sourceWorldIdentity = ownData(receipt, 'sourceWorldIdentity', label);
+  const cellBeliefProviderIdentity = ownData(cell, 'beliefProviderIdentity', 'R824.matrix.cell');
   if (!isRecord(sourceWorldIdentity)
       || ownData(sourceWorldIdentity, 'worldId', label + '.sourceWorldIdentity') !== sourceWorld.worldId
       || ownData(sourceWorldIdentity, 'worldStateSha256', label + '.sourceWorldIdentity') !== sourceWorld.worldStateSha256
-      || ownData(sourceWorldIdentity, 'knownnessSha256', label + '.sourceWorldIdentity') !== sourceWorld.knownnessSha256) {
+      || ownData(sourceWorldIdentity, 'knownnessSha256', label + '.sourceWorldIdentity') !== sourceWorld.knownnessSha256
+      || !sameHash(ownData(sourceWorldIdentity, 'beliefProviderIdentity', label + '.sourceWorldIdentity'),
+        cellBeliefProviderIdentity)) {
     fail('receipt source-world identity differs from its enclosing R824 matrix cell',
       'R419_CONTINUATION_MATRIX_SOURCE_WORLD_MISMATCH');
+  }
+  const simulatorIdentity = ownData(cell, 'simulatorIdentity', 'R824.matrix.cell');
+  const utilityEvaluatorIdentity = ownData(cell, 'utilityEvaluatorIdentity', 'R824.matrix.cell');
+  const rolloutConfiguration = ownData(receipt, 'rolloutConfiguration', label);
+  const cellHorizonPlies = boundedCount(ownData(cell, 'horizonPlies', 'R824.matrix.cell'),
+    'R824.matrix.cell.horizonPlies');
+  if (!isRecord(rolloutConfiguration)
+      || ownData(rolloutConfiguration, 'horizonPlies', label + '.rolloutConfiguration')
+        !== cellHorizonPlies
+      || !sameHash(ownData(receipt, 'simulatorIdentity', label), simulatorIdentity)
+      || !sameHash(ownData(receipt, 'utilityEvaluatorIdentity', label), utilityEvaluatorIdentity)) {
+    fail('receipt simulator, rollout horizon or utility identity differs from its enclosing R824 matrix cell',
+      'R419_CONTINUATION_MATRIX_SIMULATOR_OR_ROLLOUT_MISMATCH');
   }
   const policy = ownData(cell, 'opponentPolicyIdentity', 'R824.matrix.cell');
   if (!sameHash(ownData(receipt, 'opponentPolicyIdentity', label), policy)) {
@@ -439,6 +455,11 @@ function expectedCandidateBindings(receipt, decisionPoint, cell, candidateIndex,
     sourceWorldStateSha256: sourceWorld.worldStateSha256,
     knownnessSha256: sourceWorld.knownnessSha256,
     sourceWorldIdentity,
+    beliefProviderIdentity: cellBeliefProviderIdentity,
+    simulatorIdentity,
+    utilityEvaluatorIdentity,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
     rootDecisionPointIdentity: decisionPoint,
     rootDecisionPointSha256: R173.hashJson(decisionPoint),
     opponentPolicyIdentity: policy
