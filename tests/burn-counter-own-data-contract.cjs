@@ -1545,4 +1545,123 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnActionPending, false);
 }
 
+// Standalone Burn binds its 1%-maxHP damage to an own-data snapshot. A
+// caller Proxy's ordinary maxHP [[Get]] cannot substitute a different amount.
+{
+  const target = makeTarget('burn-direct-tick-maxhp-get-trap', {
+    hp: 1000, burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  let maxHPGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'maxHP') {
+        maxHPGetCalls += 1;
+        return 1;
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+
+  const event = effects.tickBurnWhenDue(proxy);
+  assert.equal(maxHPGetCalls, 0,
+    'standalone Burn damage must not use caller Proxy [[Get]] for maxHP');
+  assert.equal(event.dealt, 10,
+    'standalone Burn uses 1% of the captured own-data maxHP, not the Proxy get result');
+  assert.equal(target.hp, 990);
+}
+
+// An own maxHP accessor is rejected before the standalone tick can damage
+// HP or consume shield state.
+{
+  const target = makeTarget('burn-direct-tick-maxhp-accessor', {
+    hp: 1000, burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  let getterCalls = 0;
+  Object.defineProperty(target, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('standalone Burn must not execute maxHP accessors');
+    }
+  });
+
+  assert.throws(() => effects.tickBurnWhenDue(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'maxHP' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, false);
+}
+
+// A descriptor callback during the transaction snapshot can publish a newer
+// maxHP. The stale amount must be rejected before HP is changed, while the
+// callback's independent maxHP publication remains intact.
+{
+  const target = makeTarget('burn-direct-tick-maxhp-snapshot-drift', {
+    hp: 1000, burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  const originalMaxHP = Object.getOwnPropertyDescriptor(target, 'maxHP');
+  let changed = false;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'hp' && !changed) {
+        changed = true;
+        Object.defineProperty(inner, 'maxHP', { ...originalMaxHP, value: 2000 });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+
+  assert.throws(() => effects.tickBurnWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'maxHP'
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(changed, true,
+    'the independent maxHP publication occurs during transaction snapshot capture');
+  assert.equal(target.maxHP, 2000,
+    'rollback preserves a caller-published maxHP input that was not a transaction destination');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp,
+    'stale standalone Burn damage never reaches HP');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, false);
+}
+
+// If maxHP changes from the HP destination's write callback, the standalone
+// helper rolls back its own damage while preserving that newer input.
+{
+  const target = makeTarget('burn-direct-tick-maxhp-commit-drift', {
+    hp: 1000, burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  const originalMaxHP = Object.getOwnPropertyDescriptor(target, 'maxHP');
+  let changed = false;
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'hp' && !changed) {
+        changed = true;
+        Object.defineProperty(inner, 'maxHP', { ...originalMaxHP, value: 2000 });
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+
+  assert.throws(() => effects.tickBurnWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'maxHP'
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(changed, true,
+    'the independent maxHP publication occurs during damage commit');
+  assert.equal(target.maxHP, 2000,
+    'the newer maxHP input is not erased by damage rollback');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp,
+    'the HP write from the stale damage snapshot is rolled back');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, false);
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, snapshot-backed receipts, no getter execution and no partial mutation.');
