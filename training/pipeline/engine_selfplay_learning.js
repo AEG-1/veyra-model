@@ -5,6 +5,7 @@ const WPR_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
 const WPR_TRAINING_WEIGHTING_SCHEMA = 'veyra.engine_selfplay_wpr_training_weighting.r369.v1';
 const WPR_TRAINING_WEIGHTING_METHOD = 'equal_total_weight_per_initial_state_cluster';
+const WPR_TRAINING_WEIGHTING_CLUSTER_KEY = 'initialStateCluster';
 const WPR_TRAINING_WEIGHT_FORMULA = '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)';
 
 const ACTION_VALUE_RANKING_OBJECTIVE = 'within_state_pairwise_logistic';
@@ -1553,6 +1554,7 @@ function getWprCalibrationDependencyImplementationIdentity() {
       wprDrawTreatment: WPR_DRAW_TREATMENT,
       wprTrainingWeightingSchema: WPR_TRAINING_WEIGHTING_SCHEMA,
       wprTrainingWeightingMethod: WPR_TRAINING_WEIGHTING_METHOD,
+      wprTrainingWeightingClusterKey: WPR_TRAINING_WEIGHTING_CLUSTER_KEY,
       wprTrainingWeightFormula: WPR_TRAINING_WEIGHT_FORMULA,
       featureProviderIdentitySchema: R273_WPR_FEATURE_PROVIDER_IDENTITY_SCHEMA
     }
