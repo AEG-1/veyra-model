@@ -824,7 +824,7 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
 // The external Proxy mutation is preserved, but the mixed snapshot rejects
 // before provider results can commit HP, Recovery chains or the owner-start phase.
 for (const scenario of [
-  { field: 'chaosMarks', initial: 9, replacement: 0 },
+  { field: 'chaosMarks', initial: 8, replacement: 0 },
   { field: 'chaosRecoveryTurns', initial: 0, replacement: 1 }
 ]) {
   const owner = combatant('chaos-owner-readset-' + scenario.field, 'ally', {
