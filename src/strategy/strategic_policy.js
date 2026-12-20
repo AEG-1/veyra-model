@@ -1617,7 +1617,20 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || (tokenTransitionPolicy.hypothesisOnlyCandidate === true
           && (typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
             || !materialStringTrim(tokenTransitionPolicy.nativeDecisionKey)
-            || tokenTransitionPolicy.nativeDecisionKey.length > 1024)))) {
+            || tokenTransitionPolicy.nativeDecisionKey.length > 1024))
+        || (Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'candidateKind')
+          && !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(tokenTransitionPolicy.candidateKind))
+        || (Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'lifecycleFieldNames')
+          && (!Array.isArray(tokenTransitionPolicy.lifecycleFieldNames)
+            || tokenTransitionPolicy.lifecycleFieldNames.length > 6
+            || tokenTransitionPolicy.lifecycleFieldNames.some(field => ![
+              'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+              'freeTokenChanceMode', 'free_token_chance_mode'
+            ].includes(field))
+            || new Set(tokenTransitionPolicy.lifecycleFieldNames).size !== tokenTransitionPolicy.lifecycleFieldNames.length))
+        || (tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
+          && (!Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'lifecycleFieldNames')
+            || tokenTransitionPolicy.lifecycleFieldNames.length < 1)))) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
   const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
@@ -1657,13 +1670,23 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity
     && (tokenTransitionPolicy.hypothesisOnlyCandidate !== true
       || actionNativeDecisionKey === tokenTransitionPolicy.nativeDecisionKey);
-  const hypothesisOnlyFreeProc = tokenPolicyMatchesCandidate
+  const hypothesisOnlyBlockedFreeProc = tokenPolicyMatchesCandidate
     && tokenTransitionPolicy.hypothesisOnlyCandidate === true
     && tokenTransitionPolicy.costMode === 'free_proc'
     && tokenTransitionPolicy.costPhase === 'before_action'
     && tokenTransitionPolicy.gainMode === 'none'
     && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+    && tokenTransitionPolicy.candidateKind !== 'token_lifecycle_unresolved'
     && actorTokens < canonicalCost;
+  const hypothesisOnlyLifecycleFreeProc = tokenPolicyMatchesCandidate
+    && tokenTransitionPolicy.hypothesisOnlyCandidate === true
+    && tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
+    && tokenTransitionPolicy.costMode === 'free_proc'
+    && tokenTransitionPolicy.costPhase === 'before_action'
+    && tokenTransitionPolicy.gainMode === 'none'
+    && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+    && actorTokens >= canonicalCost;
+  const hypothesisOnlyFreeProc = hypothesisOnlyBlockedFreeProc || hypothesisOnlyLifecycleFreeProc;
   if (!preparedTransition.affordable && !hypothesisOnlyFreeProc) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
   }
@@ -1681,11 +1704,50 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       ? inspectMaterialOwnField(readiness.value, 'requiredTokens') : { state: 'missing' };
     const remainingAfterCost = readiness.state === 'value'
       ? inspectMaterialOwnField(readiness.value, 'remainingAfterCost') : { state: 'missing' };
-    if (status.state !== 'value' || status.value !== 'blocked'
+    if (status.state !== 'value'
         || currentTokens.state !== 'value' || currentTokens.value !== actorTokens
-        || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost
-        || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
-      throw new TypeError('hypothesis-only free-proc candidate must retain exact Native blocked-readiness evidence');
+        || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost) {
+      throw new TypeError('hypothesis-only free-proc candidate must retain exact Native readiness evidence');
+    }
+    if (hypothesisOnlyBlockedFreeProc) {
+      if (status.value !== 'blocked' || actorTokens >= canonicalCost
+          || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
+        throw new TypeError('affordability hypothesis candidate must retain exact Native blocked-readiness evidence');
+      }
+    } else {
+      if (status.value !== 'satisfied' || actorTokens < canonicalCost
+          || remainingAfterCost.state !== 'value'
+          || remainingAfterCost.value !== actorTokens - canonicalCost) {
+        throw new TypeError('lifecycle hypothesis candidate must retain exact Native satisfied-readiness evidence');
+      }
+      const observationField = inspectMaterialOwnField(legalityEvidence.value, 'tokenLifecycleObservation');
+      const observation = observationField.state === 'value' ? observationField.value : null;
+      const schema = observation ? inspectMaterialOwnField(observation, 'schema') : { state: 'missing' };
+      const observationStatus = observation ? inspectMaterialOwnField(observation, 'status') : { state: 'missing' };
+      const source = observation ? inspectMaterialOwnField(observation, 'source') : { state: 'missing' };
+      const authority = observation ? inspectMaterialOwnField(observation, 'authority') : { state: 'missing' };
+      const probabilities = observation ? inspectMaterialOwnField(observation, 'probabilitiesAssigned') : { state: 'missing' };
+      const fields = observation ? inspectMaterialOwnField(observation, 'fields') : { state: 'missing' };
+      if (schema.state !== 'value' || schema.value !== 'veyra.current_viewer_token_lifecycle_observation.v1'
+          || observationStatus.state !== 'value' || observationStatus.value !== 'observed_unmodeled'
+          || source.state !== 'value' || source.value !== 'same_response_me_skills'
+          || authority.state !== 'value' || authority.value !== 'field_presence_and_type_only_not_settlement_authority'
+          || probabilities.state !== 'value' || probabilities.value !== false
+          || fields.state !== 'value' || !MATERIAL_STATE_INTRINSICS.isArray(fields.value)
+          || fields.value.length !== tokenTransitionPolicy.lifecycleFieldNames.length
+          || getCurrentViewerTokenDescriptorForSettlement(action) == null) {
+        throw new TypeError('lifecycle free-proc candidate must retain exact same-response type-state provenance');
+      }
+      for (let index = 0; index < fields.value.length; index += 1) {
+        const field = inspectMaterialOwnField(fields.value[index], 'name');
+        const state = inspectMaterialOwnField(fields.value[index], 'valueState');
+        const rawValue = inspectMaterialOwnField(fields.value[index], 'value');
+        if (field.state !== 'value' || field.value !== tokenTransitionPolicy.lifecycleFieldNames[index]
+            || state.state !== 'value' || typeof state.value !== 'string'
+            || rawValue.state !== 'missing') {
+          throw new TypeError('lifecycle free-proc observation does not match its issuer-bound field inventory');
+        }
+      }
     }
   } else {
     NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
