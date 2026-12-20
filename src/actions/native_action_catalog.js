@@ -2306,7 +2306,167 @@ function validateResourceTransition(transition, skillName) {
   }
 }
 
-function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allowUnaffordable = false) {
+const TOKEN_LIFECYCLE_OBSERVATION_SCHEMA = 'veyra.current_viewer_token_lifecycle_observation.v1';
+const TOKEN_LIFECYCLE_FREE_PROC_FIELDS = TOKEN_BOUNDARY_OBJECT_FREEZE([
+  'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+  'freeTokenChanceMode', 'free_token_chance_mode'
+]);
+const TOKEN_LIFECYCLE_ALL_FIELDS = TOKEN_BOUNDARY_OBJECT_FREEZE([
+  'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+  'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
+  'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
+]);
+const TOKEN_LIFECYCLE_EXPECTED_OBSERVATION_KEYS = TOKEN_BOUNDARY_OBJECT_FREEZE([
+  'authority', 'fields', 'probabilitiesAssigned', 'schema', 'source', 'status'
+]);
+
+function tokenLifecycleOwnData(target, key) {
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) {
+    return { present: false, valid: false, value: undefined };
+  }
+  let descriptor;
+  try {
+    descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
+  } catch (_reflectionError) {
+    return { present: false, valid: false, value: undefined };
+  }
+  if (descriptor === undefined) return { present: false, valid: true, value: undefined };
+  if (!tokenBoundaryHasOwn(descriptor, 'value')) {
+    return { present: true, valid: false, value: undefined };
+  }
+  return { present: true, valid: true, value: descriptor.value };
+}
+
+function tokenLifecycleStateFromDescriptor(descriptor) {
+  if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')) return 'accessor';
+  if (descriptor.enumerable !== true) return 'non_enumerable';
+  const value = descriptor.value;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+  if (typeof value === 'number') {
+    if (!TOKEN_BOUNDARY_NUMBER_IS_FINITE(value)) return 'number_nonfinite';
+    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+  }
+  if (typeof value === 'string') return value.length === 0 ? 'string_empty' : 'string_nonempty';
+  if (TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value)) return 'array';
+  if (typeof value === 'object') return 'object';
+  return 'other';
+}
+
+function validateTokenLifecycleObservation(
+  observation, skill, currentViewerSkillDescriptor, allowLifecycleHypothesis = false
+) {
+  if (observation == null) return null;
+  if (allowLifecycleHypothesis !== true) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_UNAUTHORIZED',
+      'token lifecycle observation is accepted only inside the strict Native current-viewer hypothesis path');
+  }
+  if (!observation || typeof observation !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(observation)) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 'token lifecycle observation must be an own-data record');
+  }
+  const observationKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(observation));
+  const expectedKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_ARRAY_SLICE(TOKEN_LIFECYCLE_EXPECTED_OBSERVATION_KEYS));
+  if (observationKeys.length !== expectedKeys.length
+      || tokenBoundaryArrayJoin(observationKeys, '|') !== tokenBoundaryArrayJoin(expectedKeys, '|')
+      || observation.schema !== TOKEN_LIFECYCLE_OBSERVATION_SCHEMA
+      || observation.status !== 'observed_unmodeled'
+      || observation.source !== 'same_response_me_skills'
+      || observation.authority !== 'field_presence_and_type_only_not_settlement_authority'
+      || observation.probabilitiesAssigned !== false
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(observation.fields)
+      || observation.fields.length < 1
+      || observation.fields.length > TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+      'token lifecycle observation schema, authority or bounded field inventory is invalid');
+  }
+
+  const descriptorEnvelope = tokenLifecycleOwnData(currentViewerSkillDescriptor, 'descriptor');
+  const descriptorBody = descriptorEnvelope.valid && descriptorEnvelope.present
+    ? tokenLifecycleOwnData(descriptorEnvelope.value, 'descriptorMetadata') : { valid: false };
+  const metadata = descriptorBody.valid && descriptorBody.present ? descriptorBody.value : null;
+  const rawDescriptorField = tokenLifecycleOwnData(metadata, 'rawDescriptor');
+  const sourceFieldsField = tokenLifecycleOwnData(metadata, 'sourceFieldsPresent');
+  if (!metadata || !rawDescriptorField.valid || !rawDescriptorField.present
+      || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
+      || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rawDescriptorField.value)
+      || !sourceFieldsField.valid || !sourceFieldsField.present
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
+      'token lifecycle observation requires the exact R420 same-response raw descriptor and field-presence binding');
+  }
+  const rawDescriptor = rawDescriptorField.value;
+  const sourceFields = sourceFieldsField.value;
+  const sourceFieldSet = tokenBoundarySetFromArray(sourceFields);
+  const observedNames = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
+  const normalizedFields = [];
+
+  for (let index = 0; index < observation.fields.length; index += 1) {
+    const row = observation.fields[index];
+    if (!row || typeof row !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row)) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 'token lifecycle field entry must be an own-data record');
+    }
+    const rowKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(row));
+    if (rowKeys.length !== 2 || rowKeys[0] !== 'name' || rowKeys[1] !== 'valueState'
+        || typeof row.name !== 'string' || typeof row.valueState !== 'string'
+        || !tokenBoundarySetHas(tokenBoundarySetFromArray(TOKEN_LIFECYCLE_FREE_PROC_FIELDS), row.name)
+        || tokenBoundarySetHas(observedNames, row.name)
+        || !tokenBoundarySetHas(sourceFieldSet, row.name)) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+        'token lifecycle observation may contain only unique same-response free-proc field names and type states');
+    }
+    const rawField = tokenLifecycleOwnData(rawDescriptor, row.name);
+    if (!rawField.valid || !rawField.present) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
+        'observed free-proc field does not exist as an own same-response descriptor field');
+    }
+    let rawDescriptorFieldValue;
+    try {
+      rawDescriptorFieldValue = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptor, row.name);
+    } catch (_reflectionError) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
+        'free-proc field descriptor could not be verified against the same response');
+    }
+    if (!rawDescriptorFieldValue || tokenLifecycleStateFromDescriptor(rawDescriptorFieldValue) !== row.valueState) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_STATE_MISMATCH',
+        'token lifecycle type-state does not match the exact R420 same-response field descriptor');
+    }
+    tokenBoundarySetAdd(observedNames, row.name);
+    tokenBoundaryArrayPush(normalizedFields, { name: row.name, valueState: row.valueState });
+  }
+
+  // Every lifecycle field actually present in the raw descriptor must be in
+  // the supported free-proc family. Refund/gain/reward fields remain unknown,
+  // and therefore cannot be hidden behind a free-proc observation.
+  for (let index = 0; index < TOKEN_LIFECYCLE_ALL_FIELDS.length; index += 1) {
+    const field = TOKEN_LIFECYCLE_ALL_FIELDS[index];
+    const rawField = tokenLifecycleOwnData(rawDescriptor, field);
+    if (!rawField.valid) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
+        'token lifecycle source field presence could not be inspected');
+    }
+    if (!rawField.present) continue;
+    let supported = false;
+    for (let freeIndex = 0; freeIndex < TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length; freeIndex += 1) {
+      if (TOKEN_LIFECYCLE_FREE_PROC_FIELDS[freeIndex] === field) supported = true;
+    }
+    if (!supported || !tokenBoundarySetHas(observedNames, field)) {
+      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_UNSUPPORTED_FIELD',
+        'gain, refund and reward fields remain quarantined outside the free-proc hypothesis family');
+    }
+  }
+
+  return TOKEN_BOUNDARY_OBJECT_FREEZE({
+    schema: TOKEN_LIFECYCLE_OBSERVATION_SCHEMA,
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: TOKEN_BOUNDARY_OBJECT_FREEZE(normalizedFields)
+  });
+}
+
+function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allowUnaffordable = false, currentViewerSkillDescriptor = null, allowLifecycleHypothesis = false) {
   if (!envelope || typeof envelope !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
   }
@@ -2324,6 +2484,15 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allow
     fail('STRATEGY_RESOURCE_TRANSITION_UNDECLARED', `${skill.name} requires an explicit resourceTransition object or null`);
   }
   validateResourceTransition(envelope.resourceTransition, skill.name);
+  const tokenLifecycleObservationDescriptor = tokenLifecycleOwnData(envelope, 'tokenLifecycleObservation');
+  if (!tokenLifecycleObservationDescriptor.valid) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+      'tokenLifecycleObservation must be an inspectable own data property');
+  }
+  const tokenLifecycleObservation = tokenLifecycleObservationDescriptor.present
+    ? validateTokenLifecycleObservation(
+      tokenLifecycleObservationDescriptor.value, skill, currentViewerSkillDescriptor, allowLifecycleHypothesis
+    ) : null;
   // Snapshot the envelope slot as an own data descriptor before reading it.
   // A provider-supplied getter must not execute during candidate admission.
   let tokenTransitionDescriptor;
@@ -2522,7 +2691,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster, allow
       }
     }
   }
-  return { affordable: prepared.affordable, tokenTransition: ledger };
+  return { affordable: prepared.affordable, tokenTransition: ledger, tokenLifecycleObservation };
 }
 
 
