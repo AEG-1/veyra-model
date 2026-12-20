@@ -1735,14 +1735,19 @@ const aegisObservedLogIds = [];
       statusPatchEligible = !turns.present && !poisoned.present;
     } else if (row.effect === 'Stun') {
       const turns = inspectProjectedOwnField(recipient, 'stunTurns');
-      if (!turns.valid) return null;
-      if (turns.present
-          && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0)) return null;
+      const sourceState = readProjectedSourceFieldState(recipient, 'stunTurns');
+      if (!turns.valid
+          || !liveMechanicsArrayIncludes(['absent', 'number_zero', 'number_positive'], sourceState)
+          || (sourceState === 'absent' && turns.present)
+          || (sourceState !== 'absent' && !turns.present)
+          || (sourceState === 'number_zero' && turns.value !== 0)
+          || (sourceState === 'number_positive'
+            && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value <= 0))) return null;
       // R244 projects stunTurns with an explicit sourceFieldStates tag. A
       // source-present clock is already the decision baseline; only explicit
       // source absence can admit the paired simulator sensitivity.
       currentStatusStateKnown = turns.present;
-      statusPatchEligible = !turns.present;
+      statusPatchEligible = sourceState === 'absent' && !turns.present;
     } else if (row.effect === 'Bleed') {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
