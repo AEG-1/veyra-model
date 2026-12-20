@@ -5,6 +5,35 @@ const effects = __require("src/core/effects.js");
 const advancedResource = __require("src/core/advanced_resource.js");
 const { jsRound } = __require("src/core/combat_math.js");
 
+const NATIVE_REFLECT_APPLY = Reflect.apply;
+const NATIVE_OBJECT_CONSTRUCTOR = Object;
+const NATIVE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const NATIVE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const NATIVE_OBJECT_IS = Object.is;
+const NATIVE_ARRAY_PUSH = Array.prototype.push;
+
+function nativeApply(fn, receiver, args) {
+  return NATIVE_REFLECT_APPLY(fn, receiver, args);
+}
+
+function nativeGetOwnPropertyDescriptor(target, field) {
+  return nativeApply(
+    NATIVE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, NATIVE_OBJECT_CONSTRUCTOR, [target, field]
+  );
+}
+
+function nativeHasOwnProperty(target, field) {
+  return nativeApply(NATIVE_OBJECT_HAS_OWN_PROPERTY, target, [field]);
+}
+
+function nativeObjectIs(left, right) {
+  return nativeApply(NATIVE_OBJECT_IS, NATIVE_OBJECT_CONSTRUCTOR, [left, right]);
+}
+
+function nativeArrayPush(array, ...values) {
+  return nativeApply(NATIVE_ARRAY_PUSH, array, values);
+}
+
 function fail(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -39,7 +68,7 @@ function byId(roster, id) {
 function validateCounter(unit, key) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    descriptor = nativeGetOwnPropertyDescriptor(unit, key);
   } catch (_reflectionError) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
@@ -50,7 +79,7 @@ function validateCounter(unit, key) {
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'missing_own_data' });
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!nativeHasOwnProperty(descriptor, 'value')) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'accessor' });
@@ -137,9 +166,9 @@ function preflightOwnerShieldLedger(actor) {
 
 function sameNativeOwnDataDescriptor(actual, expected) {
   if (actual == null || expected == null) return actual == null && expected == null;
-  return Object.prototype.hasOwnProperty.call(actual, 'value')
-    && Object.prototype.hasOwnProperty.call(expected, 'value')
-    && Object.is(actual.value, expected.value)
+  return nativeHasOwnProperty(actual, 'value')
+    && nativeHasOwnProperty(expected, 'value')
+    && nativeObjectIs(actual.value, expected.value)
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
@@ -153,7 +182,7 @@ function confirmNativeEffectStatusReadSet(readSet, actorId) {
       const entry = readSet[index];
       let current;
       try {
-        current = Object.getOwnPropertyDescriptor(entry.target, entry.field);
+        current = nativeGetOwnPropertyDescriptor(entry.target, entry.field);
       } catch (_reflectionError) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID',
           'Native owner-start effect read set became uninspectable', {
@@ -173,14 +202,14 @@ function confirmNativeEffectStatusReadSet(readSet, actorId) {
 function readNativeOwnBooleanStatus(actor, key, actorId) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(actor, key);
+    descriptor = nativeGetOwnPropertyDescriptor(actor, key);
   } catch (_reflectionError) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       `${actorId}.${key} must be explicitly boolean`, {
         actorId: String(actorId), field: key, reason: 'reflection_failure'
       });
   }
-  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!descriptor || !nativeHasOwnProperty(descriptor, 'value')) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       `${actorId}.${key} must be explicitly boolean`, {
         actorId: String(actorId), field: key,
@@ -1495,93 +1524,99 @@ function createNativeTurnLifecycle({
     const effectStatusReadSet = [];
     for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
       counters[key] = validateCounter(actor, key);
-      effectStatusReadSet.push({
+      nativeArrayPush(effectStatusReadSet, {
         target: actor, field: key, descriptor: counters[key].descriptor
       });
     }
     let frostfireDescriptor;
     try {
-      frostfireDescriptor = Object.getOwnPropertyDescriptor(actor, 'frostfireEffects');
+      frostfireDescriptor = nativeGetOwnPropertyDescriptor(actor, 'frostfireEffects');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireDescriptor
-        || !Object.prototype.hasOwnProperty.call(frostfireDescriptor, 'value')
+        || !nativeHasOwnProperty(frostfireDescriptor, 'value')
         || !Array.isArray(frostfireDescriptor.value)) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state must be an own array', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     const frostfire = frostfireDescriptor.value;
-    effectStatusReadSet.push({
+    nativeArrayPush(effectStatusReadSet, {
       target: actor, field: 'frostfireEffects', descriptor: frostfireDescriptor
     });
     let frostfireLengthDescriptor;
     try {
-      frostfireLengthDescriptor = Object.getOwnPropertyDescriptor(frostfire, 'length');
+      frostfireLengthDescriptor = nativeGetOwnPropertyDescriptor(frostfire, 'length');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireLengthDescriptor
-        || !Object.prototype.hasOwnProperty.call(frostfireLengthDescriptor, 'value')
+        || !nativeHasOwnProperty(frostfireLengthDescriptor, 'value')
         || !Number.isSafeInteger(frostfireLengthDescriptor.value)
         || frostfireLengthDescriptor.value < 0) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
-    effectStatusReadSet.push({
+    nativeArrayPush(effectStatusReadSet, {
       target: frostfire, field: 'length', descriptor: frostfireLengthDescriptor
     });
     const frostfireCounters = [];
     for (let index = 0; index < frostfireLengthDescriptor.value; index += 1) {
       let slot;
       try {
-        slot = Object.getOwnPropertyDescriptor(frostfire, String(index));
+        slot = nativeGetOwnPropertyDescriptor(frostfire, String(index));
       } catch (_reflectionError) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
-      if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
+      if (!slot || !nativeHasOwnProperty(slot, 'value')
           || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
-      effectStatusReadSet.push({
+      nativeArrayPush(effectStatusReadSet, {
         target: frostfire, field: String(index), descriptor: slot
       });
       const counters = {};
       for (const field of ['remainingDamage', 'turnsRemaining']) {
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(slot.value, field);
+          descriptor = nativeGetOwnPropertyDescriptor(slot.value, field);
         } catch (_reflectionError) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        if (!descriptor || !nativeHasOwnProperty(descriptor, 'value')
             || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
-        effectStatusReadSet.push({
+        nativeArrayPush(effectStatusReadSet, {
           target: slot.value, field, descriptor
         });
         counters[field] = descriptor.value;
       }
-      frostfireCounters.push(counters);
+      nativeArrayPush(frostfireCounters, counters);
     }
-    const pendingFrostfireCount = frostfireCounters.filter(row => row.remainingDamage > 0).length;
-    const activeFrostfireCount = frostfireCounters.filter(row =>
-      row.turnsRemaining > 0 && row.remainingDamage > 0).length;
+    let pendingFrostfireCount = 0;
+    let activeFrostfireCount = 0;
+    for (let index = 0; index < frostfireCounters.length; index += 1) {
+      const row = frostfireCounters[index];
+      if (row.remainingDamage > 0) {
+        pendingFrostfireCount += 1;
+        if (row.turnsRemaining > 0) activeFrostfireCount += 1;
+      }
+    }
     if (activeFrostfireCount > 1) {
       fail('NATIVE_TURN_FROSTFIRE_STACK_STATE_UNSUPPORTED',
         'actor has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect', {
@@ -1589,7 +1624,7 @@ function createNativeTurnLifecycle({
         });
     }
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
-    effectStatusReadSet.push(
+    nativeArrayPush(effectStatusReadSet, 
       {
         target: actor, field: 'burnActionPending',
         descriptor: ownerShieldValidation.burnActionPendingDescriptor

@@ -1746,4 +1746,114 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'late read-set drift must reject before owner-start phase consumption');
 }
 
+
+// A Proxy descriptor trap during the confirmation sweep must not be able to
+// replace the reflection, comparison, has-own or apply intrinsics used by the
+// final owner-start state check. The same callback changes the captured Poison
+// value; the read-set check must reject before owner-start mutation.
+{
+  const actor = makeActor('r576-effect-status-intrinsic-poison', 'Warrior');
+  effects.addPoison(actor, 1);
+  const poisonBefore = Object.getOwnPropertyDescriptor(actor, 'poisonTurns');
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalIs = Object.is;
+  const originalHasOwn = Object.prototype.hasOwnProperty;
+  const originalApply = Reflect.apply;
+  const originalDefine = Object.defineProperty;
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let poisonDescriptorCalls = 0;
+  let poisoned = false;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'poisonTurns') {
+        poisonDescriptorCalls += 1;
+        if (poisonDescriptorCalls === 2) {
+          poisoned = true;
+          originalDefine(target, 'poisonTurns', {
+            ...poisonBefore, value: 0
+          });
+          Object.getOwnPropertyDescriptor = () => poisonBefore;
+          Object.is = () => true;
+          Object.prototype.hasOwnProperty = () => true;
+          Reflect.apply = () => true;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+      .prepareActorTurn([proxy], actor.id), error => {
+        assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+        assert.equal(error.field, 'poisonTurns');
+        assert.equal(error.reason, 'read_set_changed');
+        return true;
+      }, 'captured intrinsics must detect status drift after same-realm intrinsic poisoning');
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Object.is = originalIs;
+    Object.prototype.hasOwnProperty = originalHasOwn;
+    Reflect.apply = originalApply;
+  }
+
+  assert.equal(poisoned, true, 'the trap must poison intrinsics on first read-set confirmation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'poisonTurns'), {
+    ...poisonBefore, value: 0
+  }, 'the caller-owned status change remains visible');
+  assert.equal(actor.hp, hpBefore,
+    'intrinsic poisoning must not allow owner-start damage');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'intrinsic poisoning must not allow owner-start phase consumption');
+}
+
+// A later Frostfire row descriptor can poison Array.prototype.push/filter.
+// Native status capture and Frostfire classification must use captured/indexed
+// operations, otherwise the row disappears from the read set or phase gate.
+{
+  const actor = makeActor('r577-effect-status-array-method-poison', 'Paladin');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  effects.addFrostfire(actor, 100, 2);
+  const originalPush = Array.prototype.push;
+  const originalFilter = Array.prototype.filter;
+  const shieldBefore = actor.shield;
+  const layerBefore = structuredClone(actor.radiantGuardShieldLayer);
+  const frostfireBefore = structuredClone(actor.frostfireEffects);
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let poisoned = false;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'turnsRemaining' && !poisoned) {
+        poisoned = true;
+        Array.prototype.push = function () { return this.length; };
+        Array.prototype.filter = function () { return []; };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+      .prepareActorTurn([proxy], actor.id), error => {
+        assert.equal(error.code, 'NATIVE_TURN_RADIANT_GUARD_OWNER_START_PHASE_UNRESOLVED');
+        assert.ok(error.pendingPhases.includes('frostfire'));
+        return true;
+      }, 'captured Frostfire rows remain visible when callbacks poison Array methods');
+  } finally {
+    Array.prototype.push = originalPush;
+    Array.prototype.filter = originalFilter;
+  }
+
+  assert.equal(poisoned, true, 'the Frostfire callback must poison both Array methods');
+  assert.equal(actor.shield, shieldBefore,
+    'poisoned Array methods must not hide Frostfire and expire Radiant Guard');
+  assert.deepEqual(actor.radiantGuardShieldLayer, layerBefore);
+  assert.deepEqual(actor.frostfireEffects, frostfireBefore);
+  assert.equal(actor.hp, hpBefore, 'unsupported Frostfire overlap must not tick');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'unsupported Frostfire overlap must not consume the owner-start phase');
+}
+
 console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');
