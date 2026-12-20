@@ -519,7 +519,10 @@ function createSupportActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.['Sanctified Breach'] || null;
     const riderRow = canonical.riders || {};
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+      skillRow, riderRow, currentViewerSkillDescriptor, context
+    );
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context, tokenLifecycleObservation)) {
       return Shared.unresolved(binding, ['SanctifiedBreachTokenGainRule'],
         `${BREACH_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
     }
@@ -934,7 +937,10 @@ function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
   const riderRow = canonical.riders || {};
   const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+  const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+    skillRow, riderRow, currentViewerSkillDescriptor, context
+  );
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context, tokenLifecycleObservation)) {
     return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
       `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
   }
