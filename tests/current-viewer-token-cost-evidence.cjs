@@ -2162,6 +2162,113 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
+  // Same-response free-proc field state enters only the Native hypothesis pool.
+  const lifecyclePayload = structuredClone(payload);
+  lifecyclePayload.me.skills[0].free_token_proc = false;
+  const lifecycleNormalized = gameClientState.normalizeGameClientBattleState(lifecyclePayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const lifecycleBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: lifecyclePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const lifecycleDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: lifecycleNormalized.match.matchId,
+    lastLogId: lifecycleNormalized.stream.lastLogId,
+    turnNo: lifecycleNormalized.match.turnNo,
+    actorBattleKey: lifecycleNormalized.turn.key,
+    viewerUserId: lifecycleNormalized.me.userId,
+    viewerSide: lifecycleNormalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: lifecycleNormalized.decision.pageUserIdType,
+    skills: lifecyclePayload.me.skills.map((skill, index) => ({
+      id: skill.id, name: skill.name, targetType: skill.target,
+      tokenCost: null, resourceCost: null, requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
+  const lifecycleProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const lifecycleContext = {
+    ...context,
+    rootConstruction: {
+      matchId: lifecycleNormalized.match.matchId,
+      lastLogId: lifecycleNormalized.stream.lastLogId,
+      turnNo: lifecycleNormalized.match.turnNo,
+      actorBattleKey: lifecycleNormalized.turn.key,
+      viewerUserId: lifecycleNormalized.me.userId,
+      viewerSide: lifecycleNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: lifecycleDescriptorBinding,
+    gameClientState: lifecyclePayload,
+    gameClientNormalizedState: lifecycleNormalized,
+    gameClientNativeIdToBattleKey: lifecycleBridge.nativeIdToBattleKey,
+    gameClientActorBattleKey: lifecycleBridge.actorBattleKey,
+    gameClientActorId: lifecycleBridge.actorId
+  };
+  const lifecycleLegal = lifecycleProvider(lifecycleBridge.roster, lifecycleBridge.actorId, lifecycleContext);
+  assert.equal(lifecycleLegal.length, 0, 'lifecycle-uncertain candidate is not an ordinary legal action');
+  const lifecycleMetadata = lifecycleLegal._nativeDecisionMetadata;
+  assert.ok(lifecycleMetadata);
+  assert.equal(lifecycleMetadata.hypothesisOnlyTokenCandidates.length, 1);
+  const lifecycleCandidate = lifecycleMetadata.hypothesisOnlyTokenCandidates[0];
+  assert.equal(lifecycleCandidate.actorId, lifecycleBridge.actorId);
+  assert.equal(lifecycleCandidate.targetId, recipient.id);
+  assert.equal(lifecycleCandidate.skill.name, 'Revive');
+  assert.equal(lifecycleCandidate.legalityEvidence.hypothesisOnlyTokenCandidateKind, 'token_lifecycle_unresolved');
+  assert.deepEqual(lifecycleCandidate.legalityEvidence.tokenLifecycleObservation, {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: [{ name: 'free_token_proc', valueState: 'boolean_false' }]
+  });
+  assert.deepEqual(lifecycleCandidate.tokenTransition, candidate.tokenTransition,
+    'same-response type-state does not change canonical Native settlement');
+  const lifecycleIssuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(lifecycleCandidate);
+  assert.equal(lifecycleIssuerBinding.candidateKind, 'token_lifecycle_unresolved');
+  assert.deepEqual(lifecycleIssuerBinding.lifecycleFieldNames, ['free_token_proc']);
+  const lifecycleDisposition = lifecycleMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(lifecycleDisposition.status, 'hypothesis_only_token_lifecycle_candidates');
+  assert.equal(lifecycleDisposition.legalActionCount, 0);
+
+  const lifecycleHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+    matchId: lifecycleNormalized.match.matchId,
+    turnNo: lifecycleNormalized.match.turnNo,
+    actorId: lifecycleBridge.actorId,
+    currentRoster: lifecycleBridge.roster,
+    currentLegalActions: lifecycleLegal,
+    nativeIdToBattleKey: lifecycleBridge.nativeIdToBattleKey,
+    eventEvidence: {
+      matchId: lifecycleNormalized.match.matchId,
+      turnNo: lifecycleNormalized.match.turnNo,
+      cursor: {
+        status: 'contiguous_response_batch_only',
+        sinceLogId: 0,
+        lastLogId: lifecycleNormalized.stream.lastLogId
+      },
+      logRows: [], supportObservations: [], effectObservations: [], attackObservations: []
+    },
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.ok(lifecycleHypothesisSet,
+    'the maintained mechanics provider consumes the Native-issued lifecycle candidate');
+  assert.equal(lifecycleHypothesisSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(lifecycleHypothesisSet.coverage.generatedScenarioCount, 2);
+  assert.equal(lifecycleHypothesisSet.coverage.probabilitiesAssigned, false);
+  const lifecyclePolicies = lifecycleHypothesisSet.scenarios.map(scenario =>
+    LiveHypothesisDecision.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario)
+  );
+  const lifecycleProcPolicy = lifecyclePolicies.find(policy => policy?.costMode === 'free_proc');
+  assert.ok(lifecycleProcPolicy);
+  assert.equal(lifecycleProcPolicy.hypothesisOnlyCandidate, true);
+  assert.equal(lifecycleProcPolicy.nativeDecisionKey, lifecycleMetadata.decisionKey);
+  assert.equal(lifecycleProcPolicy.actorId, lifecycleBridge.actorId);
+  assert.equal(lifecycleProcPolicy.canonicalCost, 10);
+  assert.equal(lifecycleProcPolicy.costPhase, 'before_action');
+  assert.equal(lifecycleProcPolicy.gainMode, 'none');
+  assert.equal(lifecyclePolicies.filter(policy => policy?.hypothesisOnlyCandidate === true).length, 1);
+
+
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
       const variantPayload = structuredClone(payload);
       const variantRecipientRow = variantPayload.teams.ally.players_by_num['2'];
