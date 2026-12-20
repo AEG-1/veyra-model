@@ -24,7 +24,7 @@ assert.ok(operatingPlan.includes('## Model'));
 assert.ok(operatingPlan.includes('## Product'));
 assert.ok(operatingPlan.includes('Do not create a document, issue, checklist, manifest, status comment, handoff or branch-sync PR for routine progress.'));
 assert.ok(operatingPlan.includes('Full model evaluation is for a real candidate or material training-pipeline change'));
-assert.ok(operatingPlan.includes('A live write requires independent owner identity'));
+assert.ok(operatingPlan.includes('Keep live writes disabled unless authenticated owner'));
 assert.ok(!operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 
 const exactHeadValidationWorkflows = [
