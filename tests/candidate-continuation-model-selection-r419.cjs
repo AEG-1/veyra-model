@@ -1956,6 +1956,50 @@ assert.equal(syntheticForecastMatrix.modelBundleCoverage.complete, false);
 assert.equal(syntheticForecastMatrix.worldInventoryComplete, false,
   'a complete declared grid must not be represented as a complete source-world inventory');
 assert.equal(syntheticForecastMatrix.coverageScope, 'declared_r824_world_policy_grid');
+
+// Accessor-backed matrix and policy records are rejected before the getter can
+// run, even if the wrapper retains authentic R824 receipt references.
+let matrixGetterExecuted = false;
+const getterBackedMatrixResult = {
+  ...r824SyntheticMechanicsResult,
+  worldPolicyEvaluations: [{
+    ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0],
+    matrix: Object.defineProperty({
+      ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0].matrix
+    }, 'gridComplete', {
+      enumerable: true,
+      get() {
+        matrixGetterExecuted = true;
+        throw new Error('untrusted matrix getter executed');
+      }
+    })
+  }]
+};
+const getterBackedMatrixForecast =
+  ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+    r824Result: getterBackedMatrixResult,
+    modelBundles: []
+  });
+assert.equal(matrixGetterExecuted, false);
+assert.equal(getterBackedMatrixForecast.completedForecastCount, 0);
+assert.equal(getterBackedMatrixForecast.worldCoverage[0].status, 'withheld');
+
+let policyGetterExecuted = false;
+const getterBackedPolicyIdentity = Object.defineProperties({}, {
+  id: { enumerable: true, get() { policyGetterExecuted = true; throw new Error('policy getter executed'); } },
+  version: { enumerable: true, value: '1.0.0' },
+  configSha256: { enumerable: true, value: 'a'.repeat(64) }
+});
+assert.throws(() => ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: r824SyntheticMechanicsResult,
+  modelBundles: [{
+    opponentPolicyIdentity: getterBackedPolicyIdentity,
+    model: {},
+    calibration: {}
+  }]
+}), error => error.code === 'WPR_R824_CONTINUATION_FORECAST_INPUT_INVALID');
+assert.equal(policyGetterExecuted, false);
+
 assert.equal(syntheticForecastMatrix.modelBundleCoverage.missingOpponentPolicyIdentities.length,
   r824OpponentPolicies.length);
 if (r824SyntheticEvaluation.coverage.gridComplete === true

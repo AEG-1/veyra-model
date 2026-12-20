@@ -2020,13 +2020,16 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
   };
   const same = (left, right) => sha(left) === sha(right);
   const policyKey = (identity, label) => {
-    if (!isRecord(identity) || typeof identity.id !== 'string' || !identity.id.trim()
-        || typeof identity.version !== 'string' || !identity.version.trim()
-        || !/^[a-f0-9]{64}$/i.test(identity.configSha256 || '')) {
+    const id = ownValue(identity, 'id', label);
+    const version = ownValue(identity, 'version', label);
+    const configSha256 = ownValue(identity, 'configSha256', label);
+    if (typeof id !== 'string' || !id.trim()
+        || typeof version !== 'string' || !version.trim()
+        || typeof configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(configSha256)) {
       reject(label + ' must be an exact opponent-policy identity',
         'WPR_R824_CONTINUATION_FORECAST_MODEL_BUNDLE_INVALID');
     }
-    return JSON.stringify([identity.id, identity.version, identity.configSha256.toLowerCase()]);
+    return JSON.stringify([id, version, configSha256.toLowerCase()]);
   };
   const withheldRow = (context, reasonCode) => ({
     schema: R419_R824_FORECAST_ROW_SCHEMA,
@@ -2084,10 +2087,12 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     const bundle = bundleRows[index];
     const label = 'modelBundles[' + index + ']';
     exactKeys(bundle, ['opponentPolicyIdentity', 'model', 'calibration'], label);
-    const key = policyKey(ownValue(bundle, 'opponentPolicyIdentity', label),
-      label + '.opponentPolicyIdentity');
+    const opponentPolicyIdentity = ownValue(bundle, 'opponentPolicyIdentity', label);
+    const model = ownValue(bundle, 'model', label);
+    const calibration = ownValue(bundle, 'calibration', label);
+    const key = policyKey(opponentPolicyIdentity, label + '.opponentPolicyIdentity');
     if (bundlesByPolicy.has(key)) duplicateBundleKeys.add(key);
-    else bundlesByPolicy.set(key, bundle);
+    else bundlesByPolicy.set(key, { opponentPolicyIdentity, model, calibration });
   }
 
   const Runner = __require('src/strategy/strategic_counterfactual_runner.js');
@@ -2207,12 +2212,14 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         error.code = 'STRATEGIC_R824_MATRIX_OR_BINDING_RECEIPT_MISSING';
         throw error;
       }
-      if (decisionPointIdentity.actorId !== actorId) {
+      const decisionActorId = ownValue(decisionPointIdentity, 'actorId', label + '.decisionPointIdentity');
+      const candidateCount = ownValue(decisionPointIdentity, 'candidateCount',
+        label + '.decisionPointIdentity');
+      if (decisionActorId !== actorId) {
         const error = new TypeError('R824 decision point belongs to a different controlled actor');
         error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
         throw error;
       }
-      const candidateCount = decisionPointIdentity.candidateCount;
       const expectedCellCount = ownValue(matrix, 'expectedCellCount', label + '.matrix', true);
       const matrixCells = dense(ownValue(matrix, 'cells', label + '.matrix'), label + '.matrix.cells');
       entry.matrixCells = matrixCells;
@@ -2222,10 +2229,13 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         expectedForecastCount += entry.expectedForecastCount;
       } else expectedForecastCountKnown = false;
       for (const matrixCell of matrixCells) {
-        if (isRecord(matrixCell) && isRecord(matrixCell.opponentPolicyIdentity)) {
-          const key = policyKey(matrixCell.opponentPolicyIdentity,
-            label + '.matrixCell.opponentPolicyIdentity');
-          expectedPolicyIdentities.set(key, matrixCell.opponentPolicyIdentity);
+        if (isRecord(matrixCell)) {
+          const cellPolicyIdentity = ownValue(matrixCell, 'opponentPolicyIdentity',
+            label + '.matrixCell', true);
+          if (isRecord(cellPolicyIdentity)) {
+            const key = policyKey(cellPolicyIdentity, label + '.matrixCell.opponentPolicyIdentity');
+            expectedPolicyIdentities.set(key, cellPolicyIdentity);
+          }
         }
       }
 
@@ -2233,16 +2243,22 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       const receiptGridComplete = ownValue(matrix, 'receiptGridComplete', label + '.matrix') === true;
       const completedCellCount = ownValue(matrix, 'completedCellCount', label + '.matrix', true);
       const receiptCoverage = ownValue(matrix, 'continuationReceiptCoverage', label + '.matrix', true);
-      if (worldEvaluation.status !== 'complete' || !gridComplete || !receiptGridComplete
+      const worldStatus = ownValue(worldEvaluation, 'status', label);
+      const receiptCoverageComplete = ownValue(receiptCoverage, 'complete', label + '.receiptCoverage', true);
+      const expectedReceiptCount = ownValue(receiptCoverage, 'expectedReceiptCount', label + '.receiptCoverage', true);
+      const issuedReceiptCount = ownValue(receiptCoverage, 'issuedReceiptCount', label + '.receiptCoverage', true);
+      const unavailableReceiptCount = ownValue(receiptCoverage, 'unavailableReceiptCount', label + '.receiptCoverage', true);
+      const omittedCellReceiptCount = ownValue(receiptCoverage, 'omittedCellReceiptCount', label + '.receiptCoverage', true);
+      const notScheduledReceiptCount = ownValue(receiptCoverage, 'notScheduledReceiptCount', label + '.receiptCoverage', true);
+      if (worldStatus !== 'complete' || !gridComplete || !receiptGridComplete
           || !Number.isSafeInteger(expectedCellCount) || expectedCellCount < 1
           || !Number.isSafeInteger(candidateCount) || candidateCount < 1
           || completedCellCount !== expectedCellCount || matrixCells.length !== expectedCellCount
-          || !isRecord(receiptCoverage) || receiptCoverage.complete !== true
-          || receiptCoverage.expectedReceiptCount !== expectedCellCount * candidateCount
-          || receiptCoverage.issuedReceiptCount !== expectedCellCount * candidateCount
-          || receiptCoverage.unavailableReceiptCount !== 0
-          || receiptCoverage.omittedCellReceiptCount !== 0
-          || receiptCoverage.notScheduledReceiptCount !== 0) {
+          || !isRecord(receiptCoverage) || receiptCoverageComplete !== true
+          || expectedReceiptCount !== expectedCellCount * candidateCount
+          || issuedReceiptCount !== expectedCellCount * candidateCount
+          || unavailableReceiptCount !== 0 || omittedCellReceiptCount !== 0
+          || notScheduledReceiptCount !== 0) {
         const error = new TypeError('R824 diagnostics matrix or receipt coverage is incomplete');
         error.code = 'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE';
         throw error;
@@ -2254,43 +2270,55 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       const rootCell = matrixCells[0];
       if (!isRecord(rootCell)) reject(label + ' root matrix cell is malformed',
         'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE');
-      const rootRows = dense(rootCell.candidateOutcomes,
+      const rootRows = dense(ownValue(rootCell, 'candidateOutcomes', label + '.rootMatrixCell'),
         label + '.rootMatrixCell.candidateOutcomes');
       if (rootRows.length !== candidateCount) reject(label + ' root matrix candidate count is incomplete',
         'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE');
       const verifiedRootLegalActions = [];
       for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
         const row = rootRows[candidateIndex];
-        if (row?.candidateIndex !== candidateIndex
-            || row?.candidateHandle !== 'candidate:' + String(candidateIndex)
-            || row?.receiptAvailable !== true || row?.continuationReceiptStatus !== 'issued') {
+        const rowLabel = label + '.rootMatrixRow[' + candidateIndex + ']';
+        const rowCandidateIndex = ownValue(row, 'candidateIndex', rowLabel);
+        const rowCandidateHandle = ownValue(row, 'candidateHandle', rowLabel);
+        const receiptAvailable = ownValue(row, 'receiptAvailable', rowLabel);
+        const receiptStatus = ownValue(row, 'continuationReceiptStatus', rowLabel);
+        const receipt = ownValue(row, 'continuationReceipt', rowLabel);
+        if (rowCandidateIndex !== candidateIndex
+            || rowCandidateHandle !== 'candidate:' + String(candidateIndex)
+            || receiptAvailable !== true || receiptStatus !== 'issued') {
           reject(label + ' root matrix does not preserve ordered same-process candidate receipts',
             'STRATEGIC_R824_CONTINUATION_RECEIPT_COVERAGE_INCOMPLETE');
         }
-        const sourceCell = sourceCellFromReceipt(row.continuationReceipt, label + '.rootMatrixReceipt');
-        const authenticated = authenticateReceipt(row.continuationReceipt, row,
+        const sourceCell = sourceCellFromReceipt(receipt, label + '.rootMatrixReceipt');
+        const authenticated = authenticateReceipt(receipt, row,
           sourceCell, decisionPointIdentity, actorId);
         verifiedRootLegalActions.push(authenticated.verifiedAction);
       }
 
       for (let cellIndex = 0; cellIndex < matrixCells.length; cellIndex += 1) {
         const summaryCell = matrixCells[cellIndex];
-        if (!isRecord(summaryCell) || summaryCell.status !== 'complete') {
+        if (!isRecord(summaryCell)
+            || ownValue(summaryCell, 'status', label + '.matrixCell[' + cellIndex + ']') !== 'complete') {
           reject(label + ' contains an incomplete matrix cell',
             'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE');
         }
-        const summaryRows = dense(summaryCell.candidateOutcomes,
-          label + '.matrixCell[' + cellIndex + '].candidateOutcomes');
+        const summaryRows = dense(ownValue(summaryCell, 'candidateOutcomes',
+          label + '.matrixCell[' + cellIndex + ']'),
+        label + '.matrixCell[' + cellIndex + '].candidateOutcomes');
         if (summaryRows.length !== candidateCount) {
           reject(label + ' matrix cell candidate count differs from its decision point',
             'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE');
         }
         const sourceCell = sourceCellFromReceipt(summaryRows[0]?.continuationReceipt,
           label + '.matrixCellReceipt');
-        if (sourceCell.worldId !== summaryCell.worldId
-            || sourceCell.worldStateSha256 !== summaryCell.worldStateSha256
-            || sourceCell.knownnessSha256 !== summaryCell.knownnessSha256
-            || !same(sourceCell.opponentPolicyIdentity, summaryCell.opponentPolicyIdentity)) {
+        const summaryWorldId = ownValue(summaryCell, 'worldId', label + '.matrixCell');
+        const summaryWorldStateSha256 = ownValue(summaryCell, 'worldStateSha256', label + '.matrixCell');
+        const summaryKnownnessSha256 = ownValue(summaryCell, 'knownnessSha256', label + '.matrixCell');
+        const summaryPolicyIdentity = ownValue(summaryCell, 'opponentPolicyIdentity', label + '.matrixCell');
+        if (sourceCell.worldId !== summaryWorldId
+            || sourceCell.worldStateSha256 !== summaryWorldStateSha256
+            || sourceCell.knownnessSha256 !== summaryKnownnessSha256
+            || !same(sourceCell.opponentPolicyIdentity, summaryPolicyIdentity)) {
           const error = new TypeError('R824 receipt provenance differs from its public matrix cell');
           error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
           throw error;
@@ -2298,20 +2326,28 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         const candidateOutcomes = [];
         for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
           const row = summaryRows[candidateIndex];
-          if (row.candidateIndex !== candidateIndex
-              || row.candidateHandle !== 'candidate:' + String(candidateIndex)
-              || row.receiptAvailable !== true || row.continuationReceiptStatus !== 'issued'
-              || !Number.isSafeInteger(row.completedPlies) || !Number.isFinite(row.utility)) {
+          const rowLabel = label + '.matrixCell[' + cellIndex + '].candidateRow[' + candidateIndex + ']';
+          const rowCandidateIndex = ownValue(row, 'candidateIndex', rowLabel);
+          const rowCandidateHandle = ownValue(row, 'candidateHandle', rowLabel);
+          const rowReceiptAvailable = ownValue(row, 'receiptAvailable', rowLabel);
+          const rowReceiptStatus = ownValue(row, 'continuationReceiptStatus', rowLabel);
+          const rowReceipt = ownValue(row, 'continuationReceipt', rowLabel);
+          const rowCompletedPlies = ownValue(row, 'completedPlies', rowLabel);
+          const rowUtility = ownValue(row, 'utility', rowLabel);
+          if (rowCandidateIndex !== candidateIndex
+              || rowCandidateHandle !== 'candidate:' + String(candidateIndex)
+              || rowReceiptAvailable !== true || rowReceiptStatus !== 'issued'
+              || !Number.isSafeInteger(rowCompletedPlies) || !Number.isFinite(rowUtility)) {
             reject(label + ' compact matrix omits a complete issued candidate receipt row',
               'STRATEGIC_R824_MATRIX_COVERAGE_INCOMPLETE');
           }
-          const authenticated = authenticateReceipt(row.continuationReceipt, row,
+          const authenticated = authenticateReceipt(rowReceipt, row,
             sourceCell, decisionPointIdentity, actorId);
           candidateOutcomes.push({
-            candidateHandle: row.candidateHandle,
-            utility: row.utility,
+            candidateHandle: rowCandidateHandle,
+            utility: rowUtility,
             complete: true,
-            completedPlies: row.completedPlies,
+            completedPlies: rowCompletedPlies,
             terminal: true,
             finalStateSha256: authenticated.receipt.terminalStateSha256,
             trajectorySha256: authenticated.receipt.trajectorySha256,
@@ -2339,17 +2375,25 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       }
 
       const inventoryCoverage = ownValue(matrix, 'worldInventoryCoverage', label + '.matrix');
-      if (!isRecord(inventoryCoverage) || typeof inventoryCoverage.complete !== 'boolean') {
+      const inventoryComplete = ownValue(inventoryCoverage, 'complete',
+        label + '.matrix.worldInventoryCoverage');
+      const inventoryScope = ownValue(inventoryCoverage, 'scope',
+        label + '.matrix.worldInventoryCoverage', true);
+      if (!isRecord(inventoryCoverage) || typeof inventoryComplete !== 'boolean') {
         reject(label + ' has no explicit world-inventory completeness projection',
           'STRATEGIC_R824_WORLD_INVENTORY_INVALID');
       }
-      const worldInventory = inventoryCoverage.complete
+      const worldInventory = inventoryComplete
         ? {
           complete: true,
-          completenessEvidenceRef: inventoryCoverage.completenessEvidenceRef,
-          completenessEvidenceSha256: inventoryCoverage.completenessEvidenceSha256
+          completenessEvidenceRef: ownValue(inventoryCoverage, 'completenessEvidenceRef',
+            label + '.matrix.worldInventoryCoverage'),
+          completenessEvidenceSha256: ownValue(inventoryCoverage, 'completenessEvidenceSha256',
+            label + '.matrix.worldInventoryCoverage')
         }
         : { complete: false };
+      entry.worldInventoryComplete = inventoryComplete;
+      entry.worldInventoryScope = inventoryScope ?? null;
       const reconstructedEvaluation = {
         schema: R824.EVALUATION_SCHEMA,
         decisionPoint: decisionPointIdentity,
@@ -2438,7 +2482,8 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     const providerIdentitySha256 = sha(providerIdentity);
     for (const key of expectedPolicyKeys) {
       const bundle = bundlesByPolicy.get(key);
-      if (!same(bundle.opponentPolicyIdentity, bundle.model?.opponentPolicyIdentity)) {
+      const modelPolicyIdentity = ownValue(bundle.model, 'opponentPolicyIdentity', 'modelBundle.model');
+      if (!same(bundle.opponentPolicyIdentity, modelPolicyIdentity)) {
         reject('model bundle identity differs from its exact model opponent-policy identity',
           'WPR_R824_CONTINUATION_FORECAST_MODEL_BUNDLE_MISMATCH');
       }
@@ -2606,13 +2651,13 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     invalidReceiptCount,
     modelBundleCoverage,
     worldInventoryComplete: entries.length > 0 && entries.every(entry =>
-      entry.matrix?.worldInventoryCoverage?.complete === true),
+      entry.worldInventoryComplete === true),
     coverageScope: 'declared_r824_world_policy_grid',
     worldCoverage: entries.map(entry => ({
       mechanicsScenarioId: entry.mechanicsScenarioId,
       status: entry.gridComplete ? 'complete_declared_grid' : 'withheld',
-      worldInventoryComplete: entry.matrix?.worldInventoryCoverage?.complete === true,
-      worldInventoryScope: entry.matrix?.worldInventoryCoverage?.scope ?? null,
+      worldInventoryComplete: entry.worldInventoryComplete === true,
+      worldInventoryScope: entry.worldInventoryScope ?? null,
       validationErrorCode: entry.validationErrorCode,
       expectedCellCount: entry.matrix?.expectedCellCount ?? null,
       observedCellCount: entry.matrixCells.length,
