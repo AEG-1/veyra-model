@@ -2603,7 +2603,8 @@ function runIntegratedR824ScaleBenchmark({
 const representativeStateWorldCount = RUN_R824_EXTENDED_SCALE_BENCHMARK ? 4 : 2;
 const representativePolicyCount = RUN_R824_EXTENDED_SCALE_BENCHMARK ? 4 : 2;
 const representativeCellCount = representativeStateWorldCount * representativePolicyCount;
-const representativeLabel = 'representative-' + String(representativeCellCount);
+const representativeGridCellCount = scaleHypothesisSet.scenarios.length * representativeCellCount;
+const representativeLabel = 'representative-' + String(representativeGridCellCount);
 const representativeBaseline = runIntegratedR824ScaleBenchmark({
   label: representativeLabel + '-baseline',
   stateWorldCount: representativeStateWorldCount,
@@ -2634,7 +2635,7 @@ const pairedRepresentative = {
     mechanicsWorlds: scaleHypothesisSet.scenarios.length,
     actorStateWorldsPerMechanicsWorld: representativeStateWorldCount,
     opponentPoliciesPerMechanicsWorld: representativePolicyCount,
-    completedCells: scaleHypothesisSet.scenarios.length * representativeCellCount,
+    completedCells: representativeGridCellCount,
     horizonPlies: 32,
     matchingPolicyIdentitiesAndSeeds: true,
     semanticOutputsExactlyEqual: true,
@@ -2676,7 +2677,7 @@ process.stdout.write('R824_INTEGRATED_PAIRED_SCALE '
 const expectedRepresentativeReceipts = representativeCellCount
   * expectedCandidateCounts.reduce((total, count) => total + count, 0);
 assert.equal(representativeScale.report.dimensions.mechanicsWorldCount, 4);
-assert.equal(representativeScale.report.dimensions.completedCells, representativeCellCount);
+assert.equal(representativeScale.report.dimensions.completedCells, representativeGridCellCount);
 assert.equal(representativeScale.report.coverage.expectedContinuationReceiptCount,
   expectedRepresentativeReceipts);
 assert.equal(representativeScale.report.coverage.issuedContinuationReceiptCount,
