@@ -824,6 +824,11 @@ function evaluateR824CandidateContinuationForecastMatrix(input = {}) {
       mechanicsScenarioId: worldState.scenarioId,
       expectedCellCount: worldState.expectedCellCount,
       completedCellCount: worldCellRows.length,
+      worldInventoryCoverage: ownData(worldState.matrix, 'worldInventoryCoverage',
+        worldState.label + '.matrix'),
+      coverageScope: ownData(worldState.matrix, 'coverageScope', worldState.label + '.matrix'),
+      worldPolicyDiversity: ownData(worldState.matrix, 'worldPolicyDiversity',
+        worldState.label + '.matrix'),
       cells: worldCellRows
     });
   }
