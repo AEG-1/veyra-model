@@ -104,6 +104,7 @@ const NativeTransition = __require('src/core/native_transition.js');
 const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
 const LiveMechanicsHypothesisProvider = __require('src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
+const StrategicHypothesisPolicyConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
@@ -2269,6 +2270,36 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(lifecycleProcPolicy.costPhase, 'before_action');
   assert.equal(lifecycleProcPolicy.gainMode, 'none');
   assert.equal(lifecyclePolicies.filter(policy => policy?.hypothesisOnlyCandidate === true).length, 1);
+
+  const lifecycleResolverBalances = [];
+  const lifecycleConsumerResult = StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: lifecycleHypothesisSet,
+    actorId: lifecycleBridge.actorId,
+    legalActions: [],
+    candidateSetProvider({ scenario, baselineLegalActions }) {
+      const trace = scenario.hypothesisTrace.find(row =>
+        row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
+      if (trace) {
+        assert.equal(trace.engineAssumptions.tokenTransitionPolicy.candidateKind, 'token_lifecycle_unresolved');
+        assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy.lifecycleFieldNames, ['free_token_proc']);
+      }
+      assert.equal(baselineLegalActions.length, 0,
+        'hypothesis-only lifecycle candidates are not ordinary source-legal actions');
+      return { legalActions: [lifecycleCandidate], complete: true };
+    },
+    policyOptions: {
+      actionResolvers: {
+        Revive({ state, actor }) {
+          lifecycleResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      }
+    }
+  });
+  assert.equal(lifecycleConsumerResult.worldPolicyEvaluations.length, 2);
+  assert.deepEqual(lifecycleConsumerResult.worldPolicyEvaluations.map(row => row.status), ['scored', 'scored']);
+  assert.deepEqual(lifecycleResolverBalances.slice().sort((a, b) => a - b), [30, 40],
+    'the maintained StrategyPolicy/Engine resolver applies paid settlement in baseline and no-debit settlement only in the free-proc hypothesis world');
 
 
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
