@@ -194,8 +194,25 @@ for (const field of ['noBarBonus', 'pierce', 'fullBarMultiplier']) {
   });
   const exchange = makeExchange('Death Mark', proxy);
   expectInvalid(exchange, 'applyNextCasterActionMark');
-  assert.equal(descriptorCalls, 31);
-  assert.equal(hasCalls, 31);
+  assert.equal(descriptorCalls, 32, 'the preflight inspects all 32 supported rider fields');
+  assert.equal(hasCalls, 32, 'the preflight checks inherited presence for all 32 supported rider fields');
+}
+
+// Astral Cataclysm's specialized splash basis is a typed own-data field.
+// An accessor must be rejected without running it or mutating either actor.
+{
+  let getterCalls = 0;
+  const riders = { splashSkillDamageMultiplier: 12 };
+  Object.defineProperty(riders, 'splashIgnoresCritAndGlobal', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled Astral splash basis getter');
+    }
+  });
+  const exchange = makeExchange('Astral Cataclysm', riders);
+  expectInvalid(exchange, 'splashIgnoresCritAndGlobal');
+  assert.equal(getterCalls, 0, 'the splash-basis accessor must never execute');
 }
 
 // Fireball keeps its established source-specific rate diagnostic rather than
