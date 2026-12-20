@@ -515,7 +515,19 @@ function validateWitchHuntOwnerFlag(actor) {
   return descriptor.value;
 }
 
-function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined) {
+function validateOwnerStartLedgers(
+  actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined, ownerStartStatusSnapshot = null
+) {
+  if (!ownerStartStatusSnapshot
+      || !Number.isSafeInteger(ownerStartStatusSnapshot.chaosMarks)
+      || ownerStartStatusSnapshot.chaosMarks < 0
+      || !Number.isSafeInteger(ownerStartStatusSnapshot.chaosRecoveryTurns)
+      || ownerStartStatusSnapshot.chaosRecoveryTurns < 0) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native owner-start Chaos counters require the previously captured own-data snapshot', {
+        field: 'chaosMarks/chaosRecoveryTurns', reason: 'missing_snapshot'
+      });
+  }
   const pending = [];
 
   if (!Array.isArray(actor.meteorQueue)) {
@@ -552,18 +564,7 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
     meteorQueueRowSnapshots[index] = { meteor, rowSnapshot };
   }
 
-  if (!Number.isInteger(actor.chaosMarks) || actor.chaosMarks < 0) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosMarks must be an explicit nonnegative integer`, {
-      actorId: String(actor.id), field: 'chaosMarks', value: actor.chaosMarks
-    });
-  }
-  const hasChaosEruption = actor.chaosMarks >= 9;
-
-  if (!Number.isInteger(actor.chaosRecoveryTurns) || actor.chaosRecoveryTurns < 0) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryTurns must be an explicit nonnegative integer`, {
-      actorId: String(actor.id), field: 'chaosRecoveryTurns', value: actor.chaosRecoveryTurns
-    });
-  }
+  const hasChaosEruption = ownerStartStatusSnapshot.chaosMarks >= 9;
   if (!Array.isArray(actor.chaosRecoveryChains)) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryChains must be an explicit array`, {
       actorId: String(actor.id), field: 'chaosRecoveryChains'
@@ -595,11 +596,11 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
       }
     }
   }
-  if (actor.chaosRecoveryTurns !== activeChaosRecoveryTurns) {
+  if (ownerStartStatusSnapshot.chaosRecoveryTurns !== activeChaosRecoveryTurns) {
     fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
       `${actor.id}.chaosRecoveryTurns must equal the maximum active chain duration`, {
         actorId: String(actor.id), field: 'chaosRecoveryTurns',
-        value: actor.chaosRecoveryTurns, expected: activeChaosRecoveryTurns
+        value: ownerStartStatusSnapshot.chaosRecoveryTurns, expected: activeChaosRecoveryTurns
       });
   }
 
@@ -1549,7 +1550,10 @@ function createNativeTurnLifecycle({
     const counters = nativeCreateObject(null);
     const effectStatusReadSet = [];
     const effectCounterFields = [
-      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'
+      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+      // Chaos counters decide the same owner-start phase set and must use the
+      // same descriptor snapshot as the target-owned status overlap gates.
+      'chaosMarks', 'chaosRecoveryTurns'
     ];
     for (let fieldIndex = 0; fieldIndex < effectCounterFields.length; fieldIndex += 1) {
       const key = effectCounterFields[fieldIndex];
@@ -1679,6 +1683,8 @@ function createNativeTurnLifecycle({
       burnTurns: counters.burnTurns.value,
       burnActionPending: ownerShieldValidation.burnActionPending,
       burnDamagePenaltyActive: ownerShieldValidation.burnDamagePenaltyActive,
+      chaosMarks: counters.chaosMarks.value,
+      chaosRecoveryTurns: counters.chaosRecoveryTurns.value,
       pendingFrostfireCount,
       activeFrostfireCount,
       stunTurns: counters.stunTurns.value,
@@ -2316,8 +2322,8 @@ function createNativeTurnLifecycle({
         ...actorState.activeFrostfireCount > 0 ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
-        ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
-        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actorState.chaosMarks >= 9 ? ['chaos_eruption'] : []),
+        ...(actorState.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(actorState.ownerShieldSnapshot.reviveShieldAmount > 0 || actorState.ownerShieldSnapshot.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
@@ -2339,7 +2345,7 @@ function createNativeTurnLifecycle({
       const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actorState.burnTurns > 0
         || actorState.burnActionPending === true || sacredOathFrostfirePendingCount > 0
         || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueRows.length > 0
-        || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
+        || actorState.chaosMarks > 0 || actorState.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
       // separate Frostfire-only boundary tier; never combine these categories.
       const hasSupportedSacredOathDot = (sacredOathPoisonPending && !sacredOathBleedStatePresent)
@@ -2356,8 +2362,8 @@ function createNativeTurnLifecycle({
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
         ...(blackSkyRainQueueRows.length > 0 ? ['black_sky_rain'] : []),
-        ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
-        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actorState.chaosMarks > 0 ? ['chaos_eruption'] : []),
+        ...(actorState.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
@@ -2446,7 +2452,7 @@ function createNativeTurnLifecycle({
     // capture rain-vs-DOT ordering is mixed, and competing Meteor/Chaos phases
     // have no direct co-occurrence evidence, so those combinations fail closed.
     const ownerStartLedgerSnapshot = validateOwnerStartLedgers(
-      actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot
+      actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot, actorState
     );
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
