@@ -272,62 +272,14 @@ function validateWprTrainerOptions(value) {
   }
   return { epochs: value.epochs, learningRate: value.learningRate, lambda: value.lambda };
 }
-function validateWprTrainingWeightingDescriptor(model) {
-  const descriptor = model?.trainingWeighting;
-  const expectedKeys = [
-    'clusterKey', 'decisiveClusterCount', 'decisiveClusterRowCounts',
-    'decisiveClusterRowCountsSha256', 'decisiveRowCount', 'formula', 'method', 'schema'
-  ];
-  if (!isRecord(descriptor)
-      || Object.keys(descriptor).sort().join('|') !== expectedKeys.slice().sort().join('|')
-      || descriptor.schema !== 'veyra.engine_selfplay_wpr_training_weighting.r369.v1'
-      || descriptor.method !== 'equal_total_weight_per_initial_state_cluster'
-      || descriptor.clusterKey !== 'initialStateCluster'
-      || descriptor.formula !== '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)'
-      || !Number.isSafeInteger(descriptor.decisiveClusterCount)
-      || descriptor.decisiveClusterCount !== model.trainingDecisiveInitialStateClusterCount
-      || !Number.isSafeInteger(descriptor.decisiveRowCount)
-      || descriptor.decisiveRowCount !== model.trainingOutcomeCounts?.decisiveRollouts
-      || !Array.isArray(descriptor.decisiveClusterRowCounts)
-      || descriptor.decisiveClusterRowCounts.length !== descriptor.decisiveClusterCount
-      || !/^[a-f0-9]{64}$/i.test(descriptor.decisiveClusterRowCountsSha256 || '')) {
-    fail('WPR v8 training-weighting descriptor is missing or invalid',
-      'WPR_RUNTIME_TRAINING_WEIGHTING_INVALID');
-  }
-  const rows = descriptor.decisiveClusterRowCounts;
-  let totalRows = 0;
-  let priorCluster = null;
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    if (!isRecord(row)
-        || Object.keys(row).sort().join('|') !== 'cluster|decisiveRowCount'
-        || typeof row.cluster !== 'string' || !row.cluster.trim()
-        || !Number.isSafeInteger(row.decisiveRowCount) || row.decisiveRowCount < 1
-        || !model.trainingInitialStateClusters.includes(row.cluster)
-        || (priorCluster !== null && priorCluster.localeCompare(row.cluster) >= 0)) {
-      fail('WPR v8 decisive per-cluster row counts are not canonical',
-        'WPR_RUNTIME_TRAINING_WEIGHTING_INVALID');
-    }
-    priorCluster = row.cluster;
-    totalRows += row.decisiveRowCount;
-  }
-  if (totalRows !== descriptor.decisiveRowCount
-      || sha256Hex(rows) !== descriptor.decisiveClusterRowCountsSha256.toLowerCase()
-      || sha256Hex(rows.map(row => row.cluster)) !== model.trainingDecisiveInitialStateClustersSha256.toLowerCase()) {
-    fail('WPR v8 decisive per-cluster row-count totals/digest do not match training provenance',
-      'WPR_RUNTIME_TRAINING_WEIGHTING_DIGEST_MISMATCH');
-  }
-  return descriptor;
-}
-
 function validateWprModel(model) {
-  if (!isRecord(model) || model.kind !== 'engine_self_play_wpr' || ![6, 7, 8].includes(model.version)) {
-    fail('unsupported WPR model; legacy versions 6/7 and cluster-weighted version 8 are supported',
+  if (!isRecord(model) || model.kind !== 'engine_self_play_wpr' || ![6, 7].includes(model.version)) {
+    fail('unsupported WPR model; feature-provider-bound version 6 or simulator-identity-bound version 7 is required',
       'WPR_RUNTIME_MODEL_VERSION_UNSUPPORTED');
   }
+  const identityBound = model.version === 7;
   const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity')
     || Object.prototype.hasOwnProperty.call(model, 'simulatorIdentitySha256');
-  const identityBound = model.version === 7 || (model.version === 8 && hasSimulatorIdentity);
   let simulatorIdentity = null;
   let simulatorIdentitySha256 = null;
   if (identityBound) {
@@ -339,7 +291,7 @@ function validateWprModel(model) {
         'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
     }
   } else if (hasSimulatorIdentity) {
-    fail('provider-only WPR v6/v8 cannot carry full simulator identity without the identity-bound form',
+    fail('WPR v6 cannot carry full simulator identity; use version 7',
       'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
   if (model.outcomeTarget !== WPR_MODEL_OUTCOME_TARGET || model.drawTreatment !== WPR_MODEL_DRAW_TREATMENT) {
@@ -393,8 +345,6 @@ function validateWprModel(model) {
     && same(sortedUnique(rootIdentities.map(row => row.cluster)), clusters.slice().sort())
   );
   if (!rootIdentitiesValid) fail('WPR model root-to-cluster mapping is invalid', 'WPR_RUNTIME_MODEL_ROOT_IDENTITY_INVALID');
-  const trainingWeighting = model.version === 8
-    ? validateWprTrainingWeightingDescriptor(model) : null;
   if (!Array.isArray(model.featureNames) || !model.featureNames.length
       || model.featureNames.some(name => typeof name !== 'string' || !name.trim())
       || new Set(model.featureNames).size !== model.featureNames.length
@@ -427,7 +377,6 @@ function validateWprModel(model) {
     trainingInitialStateHashes: hashes,
     ...(rootIdentities ? { trainingRootIdentities: rootIdentities } : {}),
     ...(trainerOptions ? { trainerOptions } : {}),
-    ...(model.version === 8 ? { version: 8, trainingWeighting } : {}),
     ...(identityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {})
   };
   if (sha(model.modelSha256, 'model.modelSha256') !== sha256Hex(core)) {
@@ -446,10 +395,6 @@ function validateWprModel(model) {
     trainingInitialStateClusters: Object.freeze(clusters.slice().sort()),
     trainingInitialStateHashes: Object.freeze(hashes.map(value => value.toLowerCase()).sort()),
     trainingRootIdentities: rootIdentities ? Object.freeze(rootIdentities.map(row => Object.freeze({ ...row }))) : null,
-    trainingWeighting: trainingWeighting ? Object.freeze({
-      ...trainingWeighting,
-      decisiveClusterRowCounts: Object.freeze(trainingWeighting.decisiveClusterRowCounts.map(row => Object.freeze({ ...row })))
-    }) : null,
     trainerOptions: trainerOptions ? Object.freeze({ ...trainerOptions }) : null,
     featureProviderIdentity: provider.identity,
     featureProviderIdentitySha256: provider.identitySha256
@@ -1133,10 +1078,10 @@ function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentit
  * feature provider; this adapter only validates source/world/cutoff identity
  * and schedules one prediction for every supplied world x opponent-policy.
  *
- * R419 v6 binds only simulatorVersion; v7 and identity-bound v8 bind the
- * complete simulator descriptor. Provider-only v8 remains version-only but
- * additionally binds the cluster-weighting objective in its model digest.
- * All bundles in one matrix must share both model version and identity-bound status.
+ * R419 v6 binds only simulatorVersion; R419 v7 binds the complete simulator
+ * descriptor. All opponent-policy bundles in one matrix must use the same
+ * binding generation. For v7, compare the exact trained descriptor before
+ * invoking the shared feature provider, not only later during cell scoring.
  */
 function prepareWprBeliefProjectionModels({
   modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
@@ -1159,7 +1104,6 @@ function prepareWprBeliefProjectionModels({
   let commonFeatureProviderImplementation = null;
   let commonFeatureNames = null;
   let commonModelVersion = null;
-  let commonIdentityBound = null;
   for (let index = 0; index < modelBundles.length; index++) {
     const bundle = modelBundles[index];
     exactKeys(bundle, [
@@ -1181,16 +1125,10 @@ function prepareWprBeliefProjectionModels({
     }
     const modelVersion = verified.modelIdentity.modelVersion;
     if (commonModelVersion !== null && commonModelVersion !== modelVersion) {
-      fail('opponent-policy WPR models must share one model artifact version',
+      fail('opponent-policy WPR models must share one simulator-identity binding generation',
         'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MIXED');
     }
     commonModelVersion = modelVersion;
-    const identityBound = verified.modelIdentity.identityBound;
-    if (commonIdentityBound !== null && commonIdentityBound !== identityBound) {
-      fail('opponent-policy WPR models must share one simulator-identity binding form',
-        'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MIXED');
-    }
-    commonIdentityBound = identityBound;
     if (verified.modelIdentity.identityBound
         && (!same(simulator, verified.modelIdentity.simulatorIdentity)
           || !same(simulator, verified.domain.simulatorIdentity)
@@ -1287,7 +1225,6 @@ function prepareWprBeliefProjectionModels({
     commonFeatureProviderImplementation,
     commonFeatureNames,
     commonModelVersion,
-    commonIdentityBound,
     featureContext
   });
 }
@@ -1464,20 +1401,20 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     }),
     simulatorTrainingBinding: Object.freeze({
       modelVersion: prepared.commonModelVersion,
-      trainingBoundField: prepared.commonIdentityBound ? 'simulatorIdentity' : 'simulatorVersion',
-      // v6 and provider-only v8 bind the simulator version; v7 and
-      // identity-bound v8 compare the complete simulator descriptor/digest.
+      trainingBoundField: prepared.commonModelVersion === 7 ? 'simulatorIdentity' : 'simulatorVersion',
+      // v6 binds only the simulator version to training; v7 compares and
+      // binds the complete simulator descriptor and digest.
       runtimeDescriptorFieldsCompared: Object.freeze(
-        prepared.commonIdentityBound
+        prepared.commonModelVersion === 7
           ? ['id', 'version', 'configSha256', 'sourceSha256']
           : ['version']
       ),
-      exactSimulatorSourceIdentityBoundToTraining: prepared.commonIdentityBound,
-      ...(prepared.commonIdentityBound
+      exactSimulatorSourceIdentityBoundToTraining: prepared.commonModelVersion === 7,
+      ...(prepared.commonModelVersion === 7
         ? { simulatorIdentitySha256: sha256Hex(simulator) }
         : {})
     }),
-    qualification: prepared.commonIdentityBound
+    qualification: prepared.commonModelVersion === 7
       ? 'not_qualified_without_independent_wpr_match_quality_validation'
       : 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
   });
