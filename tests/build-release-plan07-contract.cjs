@@ -20,8 +20,6 @@ const {
 
 const repositoryRoot = path.resolve(__dirname, '..');
 const liveManifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'work/CURRENT_ENGINE.json'), 'utf8'));
-assert.equal(Object.hasOwn(liveManifest.completion || {}, 'nextMilestone'), false,
-  'live work priority belongs only in issue #492, not the machine provenance manifest');
 const registeredModules = JSON.parse(fs.readFileSync(
   path.join(repositoryRoot, liveManifest.engine.moduleRegistry), 'utf8'
 ));

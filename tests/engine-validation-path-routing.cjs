@@ -35,7 +35,6 @@ for (const filePath of maintainedInputs) {
 }
 
 const nonEngineInputs = [
-  'README.md',
   'PLAN.md',
   'AGENTS.md',
   'docs/ENGINE_AND_SOURCE_CONTRACT.md',

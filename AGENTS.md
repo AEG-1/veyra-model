@@ -1,17 +1,13 @@
 # Contributor instructions
 
-Read [PLAN.md](PLAN.md) and the relevant source contract before changing behavior. The product order is mechanics, then model, then the complete browser decision/action path. A read-only preview is a validation mode, not the final product.
+Read PLAN.md. Work on the highest-value implementation gap that is not already being delivered. Leave new work unassigned by default.
 
-Choose the highest-value work package that is not already being actively delivered. Leave new work unassigned by default so contributors can self-select. Respect dependencies; do not build on behavior that has not landed or been verified.
+Extend the one maintained Engine. Implement mechanics once and connect them to legal candidates, transitions, simulation and the real decision consumer. Do not create parallel engines, duplicate registries or per-iteration copies.
 
-Implement mechanics once in the maintained modular Engine. Extend its existing state, action, transition and observation paths; do not add a parallel Engine, simulator-only substitute, duplicate registry or versioned copy. A mechanic is not done until it affects legal candidates/simulated consequences and reaches its real consumer.
+Use evidence from the exact actor, response and turn. Preserve unknown, missing, null, zero and malformed values. Do not treat scenario counts as probabilities or historical choices as optimal labels.
 
-Keep observed, inferred and unknown evidence distinct. Preserve missing, null, zero, malformed and unknown values. Never turn a hypothesis count into a probability or copy historical human actions as optimal labels. Preserve the live-action safeguards in [PLAN.md](PLAN.md); never act for another player.
+The product is mechanics → model → authorized own-action product. Read-only preview is only a test mode. Never submit for another player; preserve the owner, fresh-turn, actor, legality, permission, transport and response checks in PLAN.md.
 
-Prefer code and regression tests over process. Do not create PRs or commits solely for hashes, manifests, branch sync, restacking, validation reruns, progress reports, status, handoffs or checklists. Rebase and revalidate an existing branch in place when needed; fold generated metadata into the substantive change that requires it.
+Do not spend implementation time on docs, checklists, status reports, handoffs, hash-only commits, branch-sync/restack PRs or validation-only reruns. Do not make ordinary documentation presence or wording a CI requirement.
 
-CI should validate changed behavior, not assert the presence or exact wording of every document or inventory every repository file. Documentation-only changes do not need broad Engine validation. Update docs only when a real contract or product instruction changes.
-
-Run tests in proportion to the change: focused tests for local behavior; Engine and consumer regressions for mechanics; relevant inference and held-out baseline checks for model changes; browser/action-path checks for product changes. Full model evaluation is not a per-commit ritual.
-
-Do not remove historical data or research merely because a filename is old or versioned. Trace consumers and preserve reproducibility before deleting or moving evidence. PRs should state the behavior changed, the evidence used, validation actually run and any remaining limitations.
+Run tests proportional to the code changed. Trace actual consumers before deleting data or research; do not preserve or remove a file only because of its name or version suffix.

@@ -1,43 +1,35 @@
-# VEYRA operating plan
+# VEYRA plan
 
-**Objective:** Build one trustworthy combat Engine and decision model that measurably improve match outcomes across supported classes, solo and team formats, and the action families the game actually permits. Then deliver those decisions through a browser product that can recommend actions and, when properly authorized, execute the owner's own legal actions.
+**Goal:** one accurate combat Engine and decision model that improve match outcomes across supported classes, actions, solo and team modes. The browser product should recommend decisions and, when authorized, execute the owner's own legal actions.
 
-**Order of work: mechanics → model → product.** A read-only/shadow preview is a development and validation mode, not the final product objective.
+**Priority: mechanics → model → product.**
 
-## 1. Mechanics and Engine
+## Mechanics
 
-- The maintained modular Engine is the one source of executable game rules. Extend its existing state, action, transition, status-effect and observation paths; do not create a parallel Engine, simulator-only substitute or versioned copy.
-- Derive mechanics from current same-actor, same-turn evidence and supported formulas. Record what was observed, its source and its scope. Do not silently generalize across actors, turns, classes or modes.
-- Preserve missing, null, zero, malformed and unknown as distinct states. Unknown is not false, zero, unavailable or permission.
-- Model unresolved mechanics as bounded, unweighted hypotheses. Each world may alter legal candidates or simulated consequences; world counts are never probabilities.
-- Implement each supported mechanic once, then connect it to legal candidate generation, state transitions, simulation and the real decision consumer. Research notes or isolated tests without Engine integration are not completion.
+- The maintained modular Engine is the only implementation of game rules. Extend its existing state, action, effect, transition and observation paths; do not build a parallel Engine or simulator-only copy.
+- Use current evidence for the exact actor, response and turn. Keep observed, inferred and unknown behavior distinct; do not generalize beyond the evidence.
+- Preserve missing, null, zero, false, malformed and unknown as different states. Unknown is never permission or a guessed value.
+- Represent unresolved mechanics as bounded, unweighted hypotheses. Scenario counts are not probabilities.
+- A mechanic is done when it affects supported legal candidates and simulated consequences and reaches the real decision consumer—not when a research note or isolated test exists.
 
-## 2. Decision model
+## Model
 
-- Generate candidates from the current actor's supported legal actions and evaluate them from one coherent, current state.
-- Rank actions by expected consequences and outcome value. Do not treat historical human choices as optimal labels or optimize only for matching past choices.
-- Establish a strong, reproducible baseline before claiming improvement. Compare model and baseline on held-out matches or turns under the same actor/state scope, utility, opponent conditions and rollout budget.
-- Model opponent responses and multi-turn consequences. Evaluate action value across relevant solo and team settings rather than assuming the opponent remains passive.
-- Win-probability prediction is a core model capability. Assess predictive quality and calibration with held-out outcomes, including appropriate Brier/log-loss and calibration diagnostics. Set numerical acceptance thresholds from pilot evidence and freeze them before final confirmation.
-- Keep training, model selection, calibration and final confirmation data disjoint by actor, match and shared-root ancestry. Scenario/world counts and uncorrected action frequencies do not establish probabilities.
+- Generate candidates from the current actor's supported legal actions. Rank them by expected consequences and match outcomes, not by copying historical human choices.
+- Compare against a strong, reproducible baseline on held-out matches/turns under the same actor, state scope, opponent conditions and rollout budget.
+- Model opponent responses and multi-turn consequences in relevant solo and team settings.
+- Win-probability prediction is a core capability. Evaluate Brier score/skill, log loss/skill, calibration error and slope/intercept, reliability, discrimination, natural prevalence, counts, exclusions, uncertainty and supported subgroups.
+- Keep actor, match and shared-root ancestry disjoint across training, model selection, calibration and final confirmation. Set thresholds from pilot evidence and freeze them before confirmation. Legacy R419/LOCKED-05 thresholds are not Plan 07 acceptance criteria.
 
-## 3. Product and action execution
+## Product
 
-- The product goal is not a permanent read-only overlay. It is an effective browser decision system whose recommendations are grounded in the maintained mechanics and model and whose action path can, when authorized, carry out the owner's own legal action.
-- Keep recommendation, action selection and action submission as separate stages. A recommendation can be shown when submission is not safe; uncertain or unsupported states must lead to a clear abstention, not a guessed action.
-- Enable a live submission only when all of these are independently established for that request: authenticated owner, fresh own turn, exact actor binding, current legal action, actual server permission, request identity, safe transport, and a verified response/acknowledgement that can be reconciled with the resulting state. Never act for another player.
-- Read-only/shadow operation remains useful for validating observation and decision quality before execution is enabled. It is a staging mode and must not define the end-state scope.
+- The product is the full browser decision/action system, not a read-only overlay. Recommendations and submission are separate: show a useful recommendation when safe, but abstain when inputs or legality are unknown.
+- Enable submission only for the authenticated owner on a fresh own turn, with exact actor binding, a verified legal action, server permission, request identity, safe transport and a response reconciled to the resulting state. Never act for another player.
+- Read-only preview is a test mode for observations and decisions; it does not define the product's end state.
 
-## Delivery and completion
+## How to work
 
-A mechanics change is complete when the rule is implemented once in the maintained Engine, supported by current evidence, covered by focused regression tests and exercised through its real consumer. A model change is complete when it improves a reproducible baseline on held-out outcomes without leakage and includes the relevant predictive/calibration checks. An action/product change is complete when it consumes the same validated Engine/model decision and independently enforces the owner, turn, legality, permission, transport and acknowledgement gates.
+Prioritize missing or incorrect mechanics that change legal choices or outcomes, then improve outcome-based ranking, opponent response and win-probability prediction against the baseline, then complete the authorized action path. Work in parallel only when dependencies and interfaces are clear.
 
-Prioritize missing or incorrect mechanics that affect legal candidates and simulated outcomes. Next improve outcome-based ranking, opponent response and win-probability prediction against baselines. Then complete the authorized action path and product experience. Work in parallel only where the interface and evidence are stable and dependencies do not overlap.
+Prefer implementation and focused regression tests over process. Add a file or folder only for a real code, data or evidence consumer. Keep useful historical evidence; remove stale artifacts only after tracing consumers. Generate hashes as part of the build, with one authority per artifact. Do not create documentation, checklist, status, handoff, hash-only, branch-sync or validation-only work that delays mechanics, model or product delivery.
 
-## Engineering policy
-
-- Prefer implementation and regression tests over process. Add a file or folder only for a real code, data, evidence or product boundary with a maintained consumer. Extend canonical modules instead of creating per-iteration copies.
-- Keep historical evidence only when it supports reproducibility, an active consumer or a clearly defined evaluation. Do not delete it by filename alone; trace dependencies first.
-- Generate source and build hashes through the build pipeline. Keep one authoritative identity per artifact; do not duplicate checksum exports or create hash-only, manifest-only, audit-only or branch-maintenance PRs.
-- Documentation records real contracts and product instructions. Do not create routine status, handoff, checklist or progress material. Documentation-only changes do not need the Engine test suite.
-- Validate the behavior changed: focused tests for local changes; Engine and consumer regressions for mechanics; baseline/held-out model evaluation for material model changes; browser/action-path checks for product changes. Do not run expensive model evaluation for unrelated documentation or routine changes.
+Test the behavior changed: focused mechanics/consumer regressions, held-out model checks for material model changes, and browser/action-path tests for product changes. Documentation-only edits do not require the Engine suite.
