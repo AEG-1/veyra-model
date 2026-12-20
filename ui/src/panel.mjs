@@ -141,7 +141,10 @@ export function mountVeyraStatusPanel({
   function displayArrayCount(value, maximum = 10000) {
     try {
       if (!Array.isArray(value)) return 0;
-      const length = ownDataValue(value, 'length');
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      const length = lengthDescriptor
+        && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        ? lengthDescriptor.value : -1;
       if (!Number.isSafeInteger(length) || length < 0) return 0;
       return length < maximum ? length : maximum;
     } catch (_) {
