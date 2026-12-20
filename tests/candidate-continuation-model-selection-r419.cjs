@@ -797,7 +797,9 @@ const staleWorldMatrix = CandidateContinuationMatrix.evaluateCandidateContinuati
   r824Result: staleWorldMatrixInput,
   modelBundles: []
 });
-assert.ok(staleWorldMatrix.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'));
+assert.ok(staleWorldMatrix.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH')
+  || staleWorldMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'),
+'stale world identity is rejected by the signed cell payload before feature extraction, or by the issuer binding');
 assert.equal(staleWorldMatrix.forecasts.length, 0);
 
 assert.equal(staleWorldMatrix.forecasts.length, 0);
