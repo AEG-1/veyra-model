@@ -89,7 +89,7 @@ jobs:
           changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
           node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
-          if grep -Eq '^(training/(pipeline|wpr|opponents)/|scripts/run_stage_d_training\.js$|tests/(supported-subset-1v1-wpr-integration|model-inference-equivalence)\.cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if grep -Eq '^(training/(pipeline|wpr|opponents|evaluation|models)/|src/strategy/|scripts/run_stage_d_training\.js$|tests/(supported-subset-1v1-wpr-integration|model-inference-equivalence)\.cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
             echo "training_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "training_changed=false" >> "$GITHUB_OUTPUT"
