@@ -173,7 +173,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
       // A reported prototype is not proof of vacancy absence for a Proxy.
       // Only an exact Engine-owned combatant may use the bounded prototype
       // walk; a Proxy wrapper and a caller-created record fail closed first.
-      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+      if (!effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, target)) {
         fail('untrusted_missing_own_data',
           `${operation} slotVacant must be an own data property on a non-Engine-owned target`);
       }
@@ -259,6 +259,7 @@ function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
+const ENGINE_OWNED_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
 // Only exact row objects emitted by addRain may be refreshed in place. Queue
@@ -552,8 +553,9 @@ function cloneEngineOwnedCombatantSnapshot(value, normalizeMissingAegisLedger, p
         writable: true, enumerable: true, configurable: true
       });
     }
-    effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, participant);
     if (ledgerDescriptor || normalizeMissingAegisLedger) {
+      effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
       assertEngineOwnedAegisParticipant(participant, 'Engine-owned Aegis participant');
     }
   }
@@ -573,6 +575,30 @@ function cloneNativeSnapshotCombatants(value) {
 // Preserve the private ownership marker only for exact source identities that
 // already belong to this Engine module. A Proxy wrapper or caller-created
 // record never inherits that trust merely because it is included in a roster.
+// The private combatant identity is transferable only after the nested
+// R244 source-knownness ledger is still a plain/null-prototype record. Flattening
+// a custom prototype here would erase inherited source tags before the policy's
+// stricter sourceFieldStates validator can classify them and abstain.
+function engineOwnedSourceFieldStatesPrototypeIsStandard(participant) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (!descriptor) return true;
+  if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) return false;
+  const value = descriptor.value;
+  if (value === null || typeof value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(value)) return true;
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    return false;
+  }
+  return prototype === null || prototype === EFFECTS_OBJECT_PROTOTYPE;
+}
+
 function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   let isArray;
   try {
@@ -612,6 +638,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   })();
   if (cloneInput === null) return null;
   const ownership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
+  const aegisOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   const ledgerOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   const rainQueueOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   let hasOwnedParticipant = false;
@@ -626,10 +653,19 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
       return null;
     }
     if (!participant || typeof participant !== 'object' || participantIsArray) return null;
-    const owned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
-    effectsWriteArrayIndex(ownership, index, owned);
+    const engineOwned = effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, participant)
+      || effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    if (engineOwned && !engineOwnedSourceFieldStatesPrototypeIsStandard(participant)) {
+      // Return to StrategicPolicy's own-data snapshot path. It records
+      // sourceFieldStates invalid_prototype on the detached row and withholds
+      // affected candidates instead of accepting a flattened ledger.
+      return null;
+    }
+    const aegisOwned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    effectsWriteArrayIndex(ownership, index, engineOwned);
+    effectsWriteArrayIndex(aegisOwnership, index, aegisOwned);
     let ownedLedger = false;
-    if (owned) {
+    if (aegisOwned) {
       // Combatant identity and Aegis-ledger identity are separate capabilities.
       // Carry the ledger marker only when the exact source ledger is already
       // Engine-owned; cloning must not launder a caller replacement into trust.
@@ -648,7 +684,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
     }
     effectsWriteArrayIndex(ledgerOwnership, index, ownedLedger);
     let ownedRainQueue = null;
-    if (owned) {
+    if (engineOwned) {
       let rainQueueDescriptor;
       try {
         rainQueueDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
@@ -693,7 +729,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
       }
     }
     effectsWriteArrayIndex(rainQueueOwnership, index, ownedRainQueue);
-    if (owned) hasOwnedParticipant = true;
+    if (engineOwned) hasOwnedParticipant = true;
   }
   if (requireOwnedParticipant && !hasOwnedParticipant) return null;
   let cloned;
@@ -725,7 +761,13 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
     }
     const ownershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownership, String(index));
     if (ownershipSlot?.value === true) {
-      effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+      effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, participant);
+      const aegisOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        aegisOwnership, String(index)
+      );
+      if (aegisOwnershipSlot?.value === true) {
+        effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+      }
       const ledgerOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
         ledgerOwnership, String(index)
       );
@@ -1007,6 +1049,9 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
     const row = slot.value;
     if (row && typeof row === 'object'
         && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, row)) {
+      // An Aegis-ledger participant carries a second private capability that
+      // the descriptor sanitizer cannot reconstruct from ordinary source
+      // fields. Keep that exact row identity for the dedicated ledger clone.
       ownedRows[ownedRows.length] = row;
       ownedIndices[ownedIndices.length] = index;
       inheritedFields[index] = [];
@@ -1019,6 +1064,14 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
       );
     } catch (_snapshotError) {
       return null;
+    }
+    // General Native ownership does not bypass the policy snapshot: a caller
+    // may have added inherited or accessor-backed nested knownness after the
+    // adapter returned its private row. Re-issue the general marker only on
+    // the sanitized copy, while leaving the Aegis ledger marker absent.
+    if (row && typeof row === 'object'
+        && effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, row)) {
+      effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, rowSnapshot.record);
     }
     effectsWriteArrayIndex(snapshot, index, rowSnapshot.record);
     effectsWriteArrayIndex(inheritedFields, index, rowSnapshot.inheritedFields);
@@ -1444,6 +1497,7 @@ function makeCombatant(options = {}) {
   validateRadiantGuardSacredOathBundleState(unit);
   validateAegisProtectionState(unit);
   inspectShieldLedger(unit);
+  effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, unit);
   effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, unit);
   if (unit.blackSkyRainQueue === initialBlackSkyRainQueue) {
     effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, initialBlackSkyRainQueue);
@@ -1519,7 +1573,7 @@ function captureReviveShieldDamageState(target) {
   const amount = readField('reviveShieldAmount');
   const turns = readField('reviveShieldTurns');
   const active = amount.value > SHIELD_EPSILON || turns.value > 0;
-  if (active && !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+  if (active && !effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, target)) {
     reviveShieldDamageStateFailure('reviveShieldAmount/reviveShieldTurns',
       'active_state_untrusted',
       'An active Revive shield clock must belong to an exact Engine-owned combatant');
@@ -2922,7 +2976,7 @@ function inspectPoisonStatus(unit) {
       // A prototype walk is authoritative only for the exact Engine-owned
       // object recorded by this module. A Proxy around a combatant is a
       // distinct identity and its getPrototypeOf trap cannot prove absence.
-      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
+      if (!effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, unit)) {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
           `Poison ${field} must be an own data property on a non-Engine-owned target`,
           { field, reason: 'untrusted_missing_own_data' });
@@ -10056,7 +10110,11 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     return { activated: false, reason: 'recipient_required' };
   }
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
-  const ownerCooldownBefore = owner.oathShieldCooldown;
+  const ownerCooldownState = inspectOathShieldCooldown(owner, {
+    requirePresent: true,
+    requireWritableForPositive: false
+  });
+  const ownerCooldownBefore = ownerCooldownState.value;
   if (ownerCooldownBefore > 0) return { activated: false, reason: 'cooldown' };
   // Absence preserves the historical defaults; explicit, inherited or accessor
   // options cannot silently select a different profile or max-level grant.
@@ -11326,7 +11384,10 @@ function ownerTurnOathShieldCooldownFailure(reason) {
   throw error;
 }
 
-function inspectOwnerTurnOathShieldCooldown(unit) {
+function inspectOathShieldCooldown(unit, {
+  requirePresent = false,
+  requireWritableForPositive = true
+} = {}) {
   const field = 'oathShieldCooldown';
   let descriptor;
   try {
@@ -11341,7 +11402,9 @@ function inspectOwnerTurnOathShieldCooldown(unit) {
         inherited.status === 'present' ? 'inherited_property' : 'reflection_failure'
       );
     }
-    // Preserve the legacy absent-field receipt; no decrement is needed.
+    if (requirePresent) ownerTurnOathShieldCooldownFailure('missing_own_data');
+    // Legacy owner-turn receipts can omit this unused counter. A grant cannot:
+    // absence is not evidence that the cooldown is ready.
     return { value: undefined, descriptor: null };
   }
   if (!effectsHasOwnProperty(descriptor, 'value')) {
@@ -11351,7 +11414,7 @@ function inspectOwnerTurnOathShieldCooldown(unit) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     ownerTurnOathShieldCooldownFailure('invalid_value');
   }
-  if (value > 0 && descriptor.writable !== true) {
+  if (requireWritableForPositive && value > 0 && descriptor.writable !== true) {
     ownerTurnOathShieldCooldownFailure('not_writable');
   }
   return { value, descriptor };
@@ -12058,7 +12121,7 @@ function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
   // after the upcoming action has had the full remaining duration.
   const oath = validateOathShieldLayerState(unit);
   const mana = validateManaShieldLayerState(unit);
-  const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
+  const oathShieldCooldownState = inspectOathShieldCooldown(unit);
   const shieldRootDescriptors = shieldLedger.sourceReferences.rootDescriptors;
 
   // validateMana/Oath preserve their existing field/range diagnostics, but
@@ -13573,7 +13636,7 @@ function assertEngineOwnedBlackSkyRainParticipant(participant, label) {
   // the post-damage queue publication or the participant preflight.
   if (!participant || typeof participant !== 'object'
       || EFFECTS_ARRAY_IS_ARRAY(participant)
-      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)) {
+      || !effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, participant)) {
     blackSkyRainQueueFailure('participant_untrusted',
       'Black Sky rain ' + label + ' must be an Engine-owned combatant');
   }
