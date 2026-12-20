@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,18 +26,17 @@ const registeredModules = JSON.parse(fs.readFileSync(
 ));
 assert.equal(liveManifest.engine.registeredModules, registeredModules.modules.length,
   'the live Engine manifest must reflect the current source registry count');
-const distChecksums = new Map(fs.readFileSync(
-  path.join(repositoryRoot, 'build/SHA256SUMS_DIST.txt'), 'utf8'
-).trim().split(/\r?\n/).map(line => {
-  const match = /^([a-f0-9]{64})  (dist\/[^ ]+)$/.exec(line);
-  assert.ok(match, 'generated-output checksum rows must use the canonical format');
-  return [match[2], match[1]];
-}));
-for (const output of Object.values(liveManifest.engine.outputs || {})) {
-  assert.equal(distChecksums.get(output.path), output.sha256,
-    output.path + ' hash in the current Engine manifest must match the build checksum inventory');
-  assert.equal(fs.statSync(path.join(repositoryRoot, output.path)).size, output.bytes,
-    output.path + ' byte count in the current Engine manifest must match the generated output');
+const generatedOutputs = Object.values(liveManifest.engine.outputs || {});
+assert.equal(generatedOutputs.length, 3,
+  'CURRENT_ENGINE must identify the three maintained generated Engine outputs');
+for (const output of generatedOutputs) {
+  assert.match(output.sha256 || '', /^[a-f0-9]{64}$/,
+    output.path + ' must carry a valid generated-output SHA-256');
+  const outputBytes = fs.readFileSync(path.join(repositoryRoot, output.path));
+  assert.equal(outputBytes.length, output.bytes,
+    output.path + ' byte count in CURRENT_ENGINE must match the generated file');
+  assert.equal(crypto.createHash('sha256').update(outputBytes).digest('hex'), output.sha256,
+    output.path + ' SHA-256 in CURRENT_ENGINE must match the generated file');
 }
 
 const retainedDataFalse = Object.freeze({
