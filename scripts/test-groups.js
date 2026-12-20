@@ -180,7 +180,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/r509-token-cost-evidence-tranche-contract.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
-    'tests/verify-source-integrity-contract.cjs',
     'tests/build-release-plan07-contract.cjs',
     'tests/engine-validation-path-routing.cjs',
     'tests/test-group-runner-contract.cjs',

@@ -140,7 +140,7 @@ function refreshDistChecksums(repositoryRoot = ROOT, buildTargets = BUILD_TARGET
 }
 
 function main(argv = process.argv.slice(2)) {
-  runNode('Refresh registered source manifest and source checksums', [
+  runNode('Refresh registered source module identities', [
     'scripts/refresh-source-manifests.js', ...argv
   ]);
   runNode('Verify refreshed source registry', ['scripts/verify-source-integrity.js']);

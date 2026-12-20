@@ -21,86 +21,85 @@ const EXPECTED_GROUPS = [
   'repository-build-integrity'
 ];
 assert.deepEqual(TEST_GROUP_ORDER, EXPECTED_GROUPS);
-const engineWorkflow = fs.readFileSync(
-  path.join(ROOT, '.github/workflows/engine-validation.yml'), 'utf8'
+const ciWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github/workflows/ci.yml'), 'utf8'
 );
-const modularBuildJobStart = engineWorkflow.indexOf('  modular_source_build:');
-const smokeGroupJobStart = engineWorkflow.indexOf('  modular_source_smoke_groups:');
-assert.ok(modularBuildJobStart >= 0 && smokeGroupJobStart > modularBuildJobStart,
-  'the full modular build must complete before its smoke consumers');
-const modularBuildJob = engineWorkflow.slice(modularBuildJobStart, smokeGroupJobStart);
-assert.ok(modularBuildJob.includes('uses: actions/upload-artifact@v4'),
-  'the deterministic build must publish one exact-head provenance artifact for all consumer jobs');
-assert.ok(modularBuildJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'),
-  'consumer jobs must bind to the exact workflow commit build artifact');
+const buildJobStart = ciWorkflow.indexOf('  modular_source_build:');
+const smokeGroupJobStart = ciWorkflow.indexOf('  modular_source_smoke_groups:');
+assert.ok(buildJobStart >= 0 && smokeGroupJobStart > buildJobStart,
+  'the deterministic Engine build must complete before its regression consumers');
+const buildJob = ciWorkflow.slice(buildJobStart, smokeGroupJobStart);
+assert.ok(buildJob.includes('npm run build:refresh'));
+assert.ok(buildJob.includes('npm run build:verify'));
+assert.equal((ciWorkflow.match(/npm run build:refresh/g) || []).length, 1,
+  'the three deterministic Engine targets must be rebuilt only once in CI');
+assert.ok(buildJob.includes('uses: actions/upload-artifact@v4'),
+  'the deterministic build must publish one exact-commit provenance artifact');
+assert.ok(buildJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'));
 for (const artifactPath of [
   'dist/',
   'build/module-registry.json',
-  'build/SHA256SUMS_DIST.txt',
-  'SHA256SUMS_SOURCE.txt',
   'data/r173_simulator_identity.json',
   'work/CURRENT_ENGINE.json'
 ]) {
-  assert.ok(modularBuildJob.includes(artifactPath),
-    artifactPath + ' must be included in the exact generated source/build provenance');
+  assert.ok(buildJob.includes(artifactPath),
+    artifactPath + ' must be included in generated build provenance');
 }
-const smokeGroupJobEnd = engineWorkflow.indexOf('  modular_source_repository_integrity:', smokeGroupJobStart);
-assert.ok(smokeGroupJobStart >= 0 && smokeGroupJobEnd > smokeGroupJobStart,
-  'full modular validation must define the isolated runtime smoke-group matrix');
-const smokeGroupJob = engineWorkflow.slice(smokeGroupJobStart, smokeGroupJobEnd);
+assert.ok(!buildJob.includes('SHA256SUMS_SOURCE.txt'));
+assert.ok(!buildJob.includes('SHA256SUMS_DIST.txt'));
+
+const trainingJobStart = ciWorkflow.indexOf('  modular_source_training_evaluation:');
+assert.ok(smokeGroupJobStart >= 0 && trainingJobStart > smokeGroupJobStart,
+  'full modular validation must define runtime regression groups before model evaluation');
+const smokeGroupJob = ciWorkflow.slice(smokeGroupJobStart, trainingJobStart);
 const matrixLine = smokeGroupJob.split('\n').find(line => line.trimStart().startsWith('group:'));
-assert.ok(matrixLine, 'smoke-group matrix must have an explicit bounded inventory');
+assert.ok(matrixLine, 'regression matrix must have an explicit bounded inventory');
 const matrixOpen = matrixLine.indexOf('[');
 const matrixClose = matrixLine.lastIndexOf(']');
-assert.ok(matrixOpen >= 0 && matrixClose > matrixOpen, 'smoke-group inventory must use a literal list');
+assert.ok(matrixOpen >= 0 && matrixClose > matrixOpen, 'regression matrix must use a literal list');
 const matrixGroups = matrixLine.slice(matrixOpen + 1, matrixClose)
   .split(',').map(value => value.trim());
-assert.deepEqual(matrixGroups, EXPECTED_GROUPS.filter(group =>
-  group !== 'training-evaluation' && group !== 'repository-build-integrity'),
-  'the bounded matrix must include every runtime group exactly once in canonical order');
+assert.deepEqual(matrixGroups, EXPECTED_GROUPS.filter(group => group !== 'training-evaluation'),
+  'runtime mechanics, action, browser, historical and build-integrity groups must each run once');
 assert.ok(smokeGroupJob.includes('fail-fast: false'));
-assert.ok(smokeGroupJob.includes('max-parallel: 2'));
+assert.ok(smokeGroupJob.includes('max-parallel: 3'));
 assert.ok(smokeGroupJob.includes('node scripts/run-test-groups.js "${{ matrix.group }}"'));
 assert.ok(smokeGroupJob.includes('uses: actions/download-artifact@v4'),
-  'runtime jobs must consume the exact generated source/build artifact');
-assert.ok(smokeGroupJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'),
-  'runtime jobs must download the artifact bound to their exact workflow commit');
+  'regression jobs must consume the exact generated build artifact');
+assert.ok(smokeGroupJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'));
 assert.ok(!smokeGroupJob.includes('npm run build:refresh'),
-  'runtime jobs must reuse the one verified build instead of rebuilding it');
-const integrityStart = engineWorkflow.indexOf('  modular_source_repository_integrity:');
-const integrityEnd = engineWorkflow.indexOf('  modular_source_training_evaluation:', integrityStart);
-assert.ok(integrityStart >= 0 && integrityEnd > integrityStart);
-const integrityJob = engineWorkflow.slice(integrityStart, integrityEnd);
-assert.ok(integrityJob.includes('needs: [repository-preflight]'),
-  'the clean source audit must run independently of the generated build job');
-assert.ok(integrityJob.includes('npm run build:refresh'),
-  'the isolated checkout must refresh source registry, CURRENT_ENGINE and deterministic output hashes before release-integrity contracts run');
-assert.ok(integrityJob.includes('node scripts/run-test-groups.js repository-build-integrity'));
-assert.ok(!integrityJob.includes('uses: actions/download-artifact@v4'),
-  'repository/build-integrity audit must regenerate its own exact-head outputs, not consume another job artifact');
-assert.ok(integrityJob.indexOf('npm run build:refresh')
-  < integrityJob.indexOf('node scripts/run-test-groups.js repository-build-integrity'),
-  'the clean-checkout release manifest and output hashes must be refreshed before integrity tests');
-const trainingStart = engineWorkflow.indexOf('  modular_source_training_evaluation:');
-const trainingEnd = engineWorkflow.indexOf('  modular-source-validation:', trainingStart);
-assert.ok(trainingStart >= 0 && trainingEnd > trainingStart);
-const trainingJob = engineWorkflow.slice(trainingStart, trainingEnd);
+  'regression groups must reuse the single verified build');
+assert.ok(smokeGroupJob.includes('veyra-browser-userscript-embedded-ui-${{ github.sha }}'),
+  'the browser regression job must retain the installable preview and provenance');
+
+const aggregateStart = ciWorkflow.indexOf('  modular-source-validation:');
+assert.ok(aggregateStart > trainingJobStart);
+const trainingJob = ciWorkflow.slice(trainingJobStart, aggregateStart);
 assert.ok(trainingJob.includes('npm run test:training-evaluation'));
-assert.ok(trainingJob.includes('uses: actions/download-artifact@v4'),
-  'training evaluation must consume the exact generated source/build artifact');
+assert.ok(trainingJob.includes("training_changed == 'true'"),
+  'model evaluation must run only for model/training/simulator-seed input changes');
+assert.ok(trainingJob.includes('uses: actions/download-artifact@v4'));
 assert.ok(trainingJob.includes('name: veyra-generated-build-provenance-${{ github.sha }}'));
 assert.ok(!trainingJob.includes('npm run build:refresh'),
-  'training evaluation must reuse the one verified build instead of rebuilding it');
-const aggregateStart = engineWorkflow.indexOf('  modular-source-validation:');
-assert.ok(aggregateStart >= 0);
-const aggregate = engineWorkflow.slice(aggregateStart);
-assert.ok(aggregate.includes('name: R508 modular integrity, builds and smoke tests'));
+  'model evaluation must reuse the same verified build');
+
+const aggregate = ciWorkflow.slice(aggregateStart);
+assert.ok(aggregate.includes('name: Engine validation'));
 assert.ok(aggregate.includes('needs.modular_source_smoke_groups.result'));
-assert.ok(aggregate.includes('needs.modular_source_repository_integrity.result'));
-assert.ok(!aggregate.includes('modular_source_training_evaluation'),
-  'training/model-evaluation checks must not gate the ordinary Engine validation aggregate');
-assert.ok(trainingJob.includes("outputs.training_changed == 'true'"),
-  'model regression suite runs only for model/training input changes');
+assert.ok(aggregate.includes('TRAINING_CHANGED'));
+assert.ok(aggregate.includes('if [[ "$TRAINING_CHANGED" == "true" ]]'));
+assert.ok(!aggregate.includes('needs.modular_source_repository_integrity.result'),
+  'repository/build integrity is already in the regression matrix');
+assert.ok(!aggregate.includes('test -s PLAN.md'));
+assert.ok(!aggregate.includes('test -s AGENTS.md'));
+assert.ok(!aggregate.includes('test -s docs/'));
+
+const triggers = ciWorkflow.slice(0, ciWorkflow.indexOf('jobs:'));
+assert.ok(!triggers.includes("'docs/**'"));
+assert.ok(!triggers.includes('README.md'));
+assert.ok(!triggers.includes('PLAN.md'));
+assert.ok(!triggers.includes('AGENTS.md'));
+assert.ok(!ciWorkflow.includes('Veyra_Headless_Automator_R508.cjs'));
 
 
 const flattened = TEST_GROUP_ORDER.flatMap(group => {
