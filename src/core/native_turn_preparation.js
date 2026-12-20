@@ -135,6 +135,32 @@ function preflightOwnerShieldLedger(actor) {
   }
 }
 
+function readNativeOwnBooleanStatus(actor, key, actorId) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(actor, key);
+  } catch (_reflectionError) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key, reason: 'reflection_failure'
+      });
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key,
+        reason: descriptor ? 'accessor' : 'missing_own_data'
+      });
+  }
+  if (typeof descriptor.value !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key, reason: 'invalid_value'
+      });
+  }
+  return descriptor.value;
+}
+
 function validateOwnerEndState(actor, actorId) {
   // One complete descriptor-only shield snapshot is the source of truth for
   // every shield check in this owner-turn preflight. Semantic validators below
@@ -266,16 +292,8 @@ function validateOwnerEndState(actor, actorId) {
       actorId: String(actorId), field: 'partyArmorPenSkipNextOwnerEnd'
     });
   }
-  if (typeof actor.burnActionPending !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnActionPending must be explicitly boolean`, {
-      actorId: String(actorId), field: 'burnActionPending'
-    });
-  }
-  if (typeof actor.burnDamagePenaltyActive !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnDamagePenaltyActive must be explicitly boolean`, {
-      actorId: String(actorId), field: 'burnDamagePenaltyActive'
-    });
-  }
+  const burnActionPending = readNativeOwnBooleanStatus(actor, 'burnActionPending', actorId);
+  const burnDamagePenaltyActive = readNativeOwnBooleanStatus(actor, 'burnDamagePenaltyActive', actorId);
   try {
     effects.validateAegisProtectionState(actor);
   } catch (error) {
@@ -306,7 +324,9 @@ function validateOwnerEndState(actor, actorId) {
   }
   return {
     snapshot: shieldSnapshot,
-    sourceReadSet: shieldValidation.sourceReadSet
+    sourceReadSet: shieldValidation.sourceReadSet,
+    burnActionPending,
+    burnDamagePenaltyActive
   };
 }
 
@@ -1506,6 +1526,7 @@ function createNativeTurnLifecycle({
       }
       frostfireCounters.push(counters);
     }
+    const pendingFrostfireCount = frostfireCounters.filter(row => row.remainingDamage > 0).length;
     const activeFrostfireCount = frostfireCounters.filter(row =>
       row.turnsRemaining > 0 && row.remainingDamage > 0).length;
     if (activeFrostfireCount > 1) {
@@ -1517,6 +1538,14 @@ function createNativeTurnLifecycle({
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
     return {
       dotOwnerStartTicksApplied,
+      poisonTurns: counters.poisonTurns.value,
+      bleedStacks: counters.bleedStacks.value,
+      bleedTurns: counters.bleedTurns.value,
+      burnTurns: counters.burnTurns.value,
+      burnActionPending: ownerShieldValidation.burnActionPending,
+      burnDamagePenaltyActive: ownerShieldValidation.burnDamagePenaltyActive,
+      pendingFrostfireCount,
+      activeFrostfireCount,
       stunTurns: counters.stunTurns.value,
       stunTurnsWritable: counters.stunTurns.writable,
       ownerShieldSnapshot: ownerShieldValidation.snapshot,
@@ -2140,21 +2169,21 @@ function createNativeTurnLifecycle({
       // The opaque composite is expired below before target-owned DOTs.
       // This does not establish any component allocation or standalone
       // Sacred Oath phase, and does not generalize to Burn/Frostfire/Stun.
-      const compositePoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const compositeBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const compositeBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const compositePoisonPending = actorState.poisonTurns > 0;
+      const compositeBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const compositeBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
       const pendingCompositeBoundaryPhases = [
         ...(compositePoisonPending && compositeBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(compositeBleedStatePresent && !compositeBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
-        ...(actor.frostfireEffects || []).some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : [],
+        ...actorState.activeFrostfireCount > 0 ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(actor.reviveShieldAmount > 0 || actor.reviveShieldTurns > 0 ? ['revive_shield'] : [])
+        ...(actorState.ownerShieldSnapshot.reviveShieldAmount > 0 || actorState.ownerShieldSnapshot.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
       if (pendingCompositeBoundaryPhases.length) {
         fail('NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED',
@@ -2166,16 +2195,13 @@ function createNativeTurnLifecycle({
     }
     const sacredOathAtStart = effects.validateSacredOathShieldLayerState(actor, { allowAbsent: false });
     if (sacredOathAtStart && sacredOathAtStart.remaining > 0) {
-      const sacredOathPoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const sacredOathBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const sacredOathBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
-      const sacredOathFrostfireEffects = actor.frostfireEffects || [];
-      const sacredOathFrostfirePendingCount = sacredOathFrostfireEffects.filter(effect =>
-        effect && effect.remainingDamage > 0).length;
-      const sacredOathActiveFrostfireCount = sacredOathFrostfireEffects.filter(effect =>
-        effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0).length;
-      const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actor.burnTurns > 0
-        || actor.burnActionPending === true || sacredOathFrostfirePendingCount > 0
+      const sacredOathPoisonPending = actorState.poisonTurns > 0;
+      const sacredOathBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const sacredOathBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
+      const sacredOathFrostfirePendingCount = actorState.pendingFrostfireCount;
+      const sacredOathActiveFrostfireCount = actorState.activeFrostfireCount;
+      const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actorState.burnTurns > 0
+        || actorState.burnActionPending === true || sacredOathFrostfirePendingCount > 0
         || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueRows.length > 0
         || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
@@ -2189,7 +2215,7 @@ function createNativeTurnLifecycle({
       const unsupportedSacredOathOwnerStartPhases = [
         ...(sacredOathPoisonPending && sacredOathBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(sacredOathBleedStatePresent && !sacredOathBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
@@ -2197,7 +2223,7 @@ function createNativeTurnLifecycle({
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+        ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       // Research.279: 52 strict isolated self-Sacred-Oath timelines support
       // expiry before a single immediately following Poison/Bleed tick.
@@ -2303,21 +2329,21 @@ function createNativeTurnLifecycle({
       // status subset is 12 Poison and 10 Bleed observations. This supports
       // expiry before those observed effects. Frostfire has no equivalent
       // lifecycle trace and remains explicitly blocked below.
-      const rgPoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const rgBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const rgBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const rgPoisonPending = actorState.poisonTurns > 0;
+      const rgBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const rgBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
       const unsupportedRadiantGuardPhases = [
         ...(rgPoisonPending && rgBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(rgBleedStatePresent && !rgBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.frostfireEffects.some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.activeFrostfireCount > 0 ? ['frostfire'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(hasMeteorAtStart ? ['meteor'] : []),
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
         ...(hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+        ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       if (unsupportedRadiantGuardPhases.length) {
         fail('NATIVE_TURN_RADIANT_GUARD_OWNER_START_PHASE_UNRESOLVED',
@@ -2327,9 +2353,9 @@ function createNativeTurnLifecycle({
           });
       }
     }
-    const hasTargetOwnedDotAtStart = actor.poisonTurns > 0 || actor.burnTurns > 0
-      || (actor.bleedStacks > 0 && actor.bleedTurns > 0)
-      || actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0);
+    const hasTargetOwnedDotAtStart = actorState.poisonTurns > 0 || actorState.burnTurns > 0
+      || (actorState.bleedStacks > 0 && actorState.bleedTurns > 0)
+      || actorState.activeFrostfireCount > 0;
     const blackSkyRainTickPlan = hasBlackSkyRainAtStart
       ? validateBlackSkyRainResolutionInput(actor, roster, blackSkyRainQueueSnapshot) : null;
     const witchHuntTarget = hasWitchHuntAtStart
@@ -2341,9 +2367,9 @@ function createNativeTurnLifecycle({
       const teammateLayerSurvivesThisTurn = divineBarrierAtStart.recipientOwnerTurnsRemaining > 1;
       const unsupportedOwnerStartPhases = [
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
-        ...(actor.burnTurns > 0 ? ['burn'] : []),
-        ...(actor.bleedStacks > 0 && actor.bleedTurns > 0 ? ['bleed'] : []),
-        ...(actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0) ? ['frostfire'] : []),
+        ...(actorState.burnTurns > 0 ? ['burn'] : []),
+        ...(actorState.bleedStacks > 0 && actorState.bleedTurns > 0 ? ['bleed'] : []),
+        ...(actorState.activeFrostfireCount > 0 ? ['frostfire'] : []),
         // A remote teammate layer survives the first upcoming owner turn.
         // Opponent-directed queued effects do not touch that recipient's own
         // shield, so they can resolve during this clock-advance-only start.
@@ -2352,7 +2378,7 @@ function createNativeTurnLifecycle({
         ...(!teammateLayerSurvivesThisTurn && hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
         ...(!teammateLayerSurvivesThisTurn && hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
         ...(!teammateLayerSurvivesThisTurn && hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(teammateLayerSurvivesThisTurn && actor.poisonTurns > 0 ? ['poison_while_shield_survives'] : [])
+        ...(teammateLayerSurvivesThisTurn && actorState.poisonTurns > 0 ? ['poison_while_shield_survives'] : [])
       ];
       if (unsupportedOwnerStartPhases.length) {
         fail('NATIVE_TURN_DIVINE_BARRIER_OWNER_START_OVERLAP_UNRESOLVED',
@@ -2408,7 +2434,7 @@ function createNativeTurnLifecycle({
       : null;
 
     let burnOutgoingPenaltyForAction = false;
-    if (actor.burnTurns === 1 && stunTurnsBefore === 0 && actor.burnDamagePenaltyActive === true) {
+    if (actorState.burnTurns === 1 && stunTurnsBefore === 0 && actorState.burnDamagePenaltyActive === true) {
       // A final Burn tick only needs an outgoing-action decision if the actor
       // survives the complete target-owned DOT sequence. Probe on a clone so
       // a lethal Frostfire/Poison/Burn/Bleed sequence does not demand an

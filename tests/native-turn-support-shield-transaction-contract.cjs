@@ -1574,4 +1574,89 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'commit-target rejection must not consume the owner-start phase');
 }
 
+ 
+// Native owner-start phase gates must consume the same descriptor-captured
+// target-owned status values that were validated at entry. A Proxy [[Get]]
+// result cannot hide a Poison clock while a teammate Divine Barrier survives
+// the recipient's first owner turn.
+{
+  const applier = makeActor('r573-poison-barrier-applier', 'Saint');
+  const actor = makeActor('r573-poison-barrier-owner', 'Warrior');
+  effects.addPoison(actor, 1);
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier });
+  const shieldBefore = actor.shield;
+  const barrierBefore = structuredClone(actor.divineBarrierLayer);
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let poisonTurnsGetCalls = 0;
+  const proxy = new Proxy(actor, {
+    get(target, field, receiver) {
+      if (field === 'poisonTurns') {
+        poisonTurnsGetCalls += 1;
+        return 0;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actor.id), error => {
+      assert.equal(error.code, 'NATIVE_TURN_DIVINE_BARRIER_OWNER_START_OVERLAP_UNRESOLVED');
+      assert.ok(error.pendingPhases.includes('poison_while_shield_survives'));
+      return true;
+    }, 'a getter-visible zero cannot erase descriptor-observed Poison from the Divine Barrier overlap gate');
+  assert.equal(poisonTurnsGetCalls, 0,
+    'Native phase selection must not re-read the validated Poison clock through [[Get]]');
+  assert.equal(actor.poisonTurns, 1);
+  assert.equal(actor.shield, shieldBefore);
+  assert.deepEqual(actor.divineBarrierLayer, barrierBefore,
+    'the surviving teammate layer must not advance on an unresolved Poison overlap');
+  assert.equal(actor.hp, hpBefore,
+    'an unresolved owner-start overlap must not tick Poison');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'an unresolved owner-start overlap must not consume the DOT phase');
+}
+
+// The same descriptor/value boundary applies to target-owned Frostfire. A
+// getter-visible empty array cannot make an active Frostfire tick appear
+// compatible with a Radiant Guard owner-start expiry whose phase is unresolved.
+{
+  const actor = makeActor('r573-frostfire-radiant-guard-owner', 'Paladin');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  effects.addFrostfire(actor, 100, 2);
+  const shieldBefore = actor.shield;
+  const layerBefore = structuredClone(actor.radiantGuardShieldLayer);
+  const frostfireBefore = structuredClone(actor.frostfireEffects);
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let frostfireGetCalls = 0;
+  const proxy = new Proxy(actor, {
+    get(target, field, receiver) {
+      if (field === 'frostfireEffects') {
+        frostfireGetCalls += 1;
+        return [];
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actor.id), error => {
+      assert.equal(error.code, 'NATIVE_TURN_RADIANT_GUARD_OWNER_START_PHASE_UNRESOLVED');
+      assert.ok(error.pendingPhases.includes('frostfire'));
+      return true;
+    }, 'a getter-visible empty array cannot hide descriptor-observed Frostfire');
+  assert.equal(frostfireGetCalls, 0,
+    'Native phase selection must use the validated Frostfire row snapshot, not [[Get]]');
+  assert.equal(actor.shield, shieldBefore,
+    'unresolved Frostfire timing must not expire Radiant Guard');
+  assert.deepEqual(actor.radiantGuardShieldLayer, layerBefore);
+  assert.deepEqual(actor.frostfireEffects, frostfireBefore,
+    'the unresolved overlap must not advance or rewrite Frostfire');
+  assert.equal(actor.hp, hpBefore,
+    'the unresolved overlap must not tick Frostfire');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'the unresolved overlap must not consume the DOT phase');
+}
+
 console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');
