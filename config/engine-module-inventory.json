@@ -402,6 +402,11 @@
       "type": "json"
     },
     {
+      "id": "training/opponents/aegis_intervention_response_policy_r396.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "training/opponents/engine_hybrid_policy_r377.js",
       "oldId": "src/engine_hybrid_policy_r377.js",
       "type": "js"
