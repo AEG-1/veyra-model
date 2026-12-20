@@ -11,23 +11,20 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
-assert.ok(agentInstructions.includes('**Priority order: mechanics → model → product.**'));
-assert.ok(agentInstructions.includes('Work on a real behavior or model-quality gap'));
-assert.ok(agentInstructions.includes('Extend the maintained Engine'));
-assert.ok(agentInstructions.includes('Do not make documentation edits trigger Engine builds or training'));
-assert.ok(agentInstructions.includes('A live write requires independently verified authenticated-owner identity'));
-assert.ok(agentInstructions.includes('Do not create validation-only'));
-assert.ok(agentInstructions.includes('Long model runs should answer a real model question'));
+assert.ok(agentInstructions.startsWith('# Contributor instructions'));
+assert.ok(agentInstructions.includes('Work in maintained source and tests.'));
+assert.ok(agentInstructions.includes('Do not create or update routine status, handoff, planning or checklist material.'));
+assert.ok(agentInstructions.includes('Update docs only when a real contract changes.'));
+assert.ok(agentInstructions.includes('CI is the status.'));
 
-assert.ok(operatingPlan.startsWith('# VEYRA — The Model'));
-assert.ok(operatingPlan.includes('**Product order: mechanics → model → product.**'));
-assert.ok(operatingPlan.includes('## 1. Mechanics'));
-assert.ok(operatingPlan.includes('## 2. Model'));
-assert.ok(operatingPlan.includes('## 3. Product'));
-assert.ok(operatingPlan.includes('Do not run a preregistration-only job on ordinary mechanics, documentation or runtime changes.'));
-assert.ok(operatingPlan.includes('The normal pull-request lane must not wait for a full training/evaluation suite.'));
-assert.ok(operatingPlan.includes('A live write requires independently verified owner identity'));
+assert.ok(operatingPlan.startsWith('# VEYRA'));
+assert.ok(operatingPlan.includes('**Mechanics → model → product.**'));
+assert.ok(operatingPlan.includes('## Mechanics'));
+assert.ok(operatingPlan.includes('## Model'));
+assert.ok(operatingPlan.includes('## Product'));
+assert.ok(operatingPlan.includes('Do not create a document, issue, checklist, manifest, status comment, handoff or branch-sync PR for routine progress.'));
+assert.ok(operatingPlan.includes('Full model evaluation is for a real candidate or material training-pipeline change'));
+assert.ok(operatingPlan.includes('Keep live writes disabled unless authenticated owner'));
 assert.ok(!operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 
 const exactHeadValidationWorkflows = [
@@ -103,16 +100,12 @@ for (const file of descriptiveModules) {
   assert.ok(fs.existsSync(path.join(repositoryRoot, file)), file + ' must use its responsibility-based path');
 }
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
-// Operational authorization is separate from game-mechanic inference.
-assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'));
+// Mechanics uncertainty and operational authority remain separate.
 assert.ok(operatingPlan.includes('actual server permission'));
-assert.ok(agentInstructions.includes('Game-mechanic uncertainty can be represented and evaluated as a hypothesis.'));
-assert.ok(agentInstructions.includes('Operational authority cannot be guessed.'));
-assert.ok(agentInstructions.includes('Never act for a teammate or opponent.'));
-assert.ok(operatingPlan.includes('The model is the central product capability.'));
-assert.ok(operatingPlan.includes('Expensive model work is run for an actual candidate'));
-assert.ok(!agentInstructions.includes('comment-retention'));
-assert.ok(!agentInstructions.includes('priority-label workflow'));
+assert.ok(operatingPlan.includes('Never act for another player.'));
+assert.ok(operatingPlan.includes('The model is the central capability.'));
+assert.ok(operatingPlan.includes('Full model evaluation is for a real candidate or material training-pipeline change'));
+assert.ok(operatingPlan.includes('Do not create a document, issue, checklist, manifest, status comment, handoff or branch-sync PR for routine progress.'));
 assert.ok(!operatingPlan.includes('R557.4'));
 
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
@@ -150,7 +143,6 @@ const expectedRoles = [
   ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
   ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
-  ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
   ['work/CURRENT_ENGINE.json', 'operational_state', 'operational_state']
 ];
 for (const [filePath, role, authority] of expectedRoles) {

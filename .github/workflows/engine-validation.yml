@@ -54,7 +54,7 @@ jobs:
           test -s .github/SECURITY.md
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           # The canonical Engine/source contract and evidence boundaries are checked above.
-          test -s docs/EVIDENCE_AND_QUALIFICATION.md
+          test -s docs/ACTOR_RUNTIME_VALUE_AND_MODEL_FEATURE_CONTRACT.md
           test -s work/CURRENT_ENGINE.json
           test ! -e docs/archive
           test ! -e newfolder
