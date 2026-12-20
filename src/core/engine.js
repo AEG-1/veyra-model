@@ -31,6 +31,7 @@ const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
 const ENGINE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const ENGINE_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
 const ENGINE_TYPE_ERROR = TypeError;
 const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
@@ -1463,6 +1464,76 @@ function cloneCombatantSnapshot(value) {
   }
 }
 
+function oathShieldCooldownPreviewFailure(reason) {
+  const error = new ENGINE_TYPE_ERROR(
+    'Oathshield preview could not preserve the acting owner cooldown descriptor'
+  );
+  error.code = 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID';
+  error.field = 'oathShieldCooldown';
+  error.reason = reason;
+  throw error;
+}
+
+// structuredClone normalizes data-property attributes. Oathshield's preview
+// must retain the live owner's cooldown availability and writeability, or a
+// read-only zero can pass preview and fail only after the real exchange mutates.
+function copyOathShieldCooldownDescriptorToPreview(source, preview) {
+  let sourceDescriptor;
+  try {
+    sourceDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(source, 'oathShieldCooldown');
+  } catch (_reflectionError) {
+    oathShieldCooldownPreviewFailure('reflection_failure');
+  }
+
+  if (sourceDescriptor === undefined) {
+    let previewDescriptor;
+    try {
+      previewDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(preview, 'oathShieldCooldown');
+    } catch (_reflectionError) {
+      oathShieldCooldownPreviewFailure('preview_reflection_failure');
+    }
+    if (previewDescriptor !== undefined) {
+      let deleted = false;
+      try {
+        deleted = ENGINE_REFLECT_APPLY(
+          ENGINE_REFLECT_DELETE_PROPERTY, null, [preview, 'oathShieldCooldown']
+        );
+      } catch (_deleteError) {
+        oathShieldCooldownPreviewFailure('preview_write_failure');
+      }
+      if (!deleted) oathShieldCooldownPreviewFailure('preview_write_failure');
+    }
+    return;
+  }
+
+  try {
+    ENGINE_OBJECT_DEFINE_PROPERTY(preview, 'oathShieldCooldown', sourceDescriptor);
+  } catch (_defineError) {
+    oathShieldCooldownPreviewFailure('preview_write_failure');
+  }
+  let actualDescriptor;
+  try {
+    actualDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(preview, 'oathShieldCooldown');
+  } catch (_reflectionError) {
+    oathShieldCooldownPreviewFailure('preview_reflection_failure');
+  }
+  const sourceData = ENGINE_REFLECT_APPLY(
+    ENGINE_OBJECT_HAS_OWN_PROPERTY, sourceDescriptor, ['value']
+  );
+  const actualData = actualDescriptor && ENGINE_REFLECT_APPLY(
+    ENGINE_OBJECT_HAS_OWN_PROPERTY, actualDescriptor, ['value']
+  );
+  const sameDescriptor = !!actualDescriptor && sourceData === actualData
+    && actualDescriptor.enumerable === sourceDescriptor.enumerable
+    && actualDescriptor.configurable === sourceDescriptor.configurable
+    && (sourceData
+      ? ENGINE_OBJECT_IS(actualDescriptor.value, sourceDescriptor.value)
+        && actualDescriptor.writable === sourceDescriptor.writable
+      : ENGINE_OBJECT_IS(actualDescriptor.get, sourceDescriptor.get)
+        && ENGINE_OBJECT_IS(actualDescriptor.set, sourceDescriptor.set));
+  if (!sameDescriptor) oathShieldCooldownPreviewFailure('preview_write_failure');
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   initializeRiderSnapshotIntrinsicGuard();
@@ -2680,6 +2751,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewAttackerAfterExchange = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
     : cloneCombatantSnapshot(attackerRead);
+  copyOathShieldCooldownDescriptorToPreview(attacker, previewAttackerAfterExchange);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
