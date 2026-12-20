@@ -3324,15 +3324,18 @@ const tokenTransitionHypothesisGroups = [];
         throw new LIVE_MECHANICS_TYPE_ERROR('current Native token candidate does not bind a canonical cost and fixed R244 ledger');
       }
 
+      let hypothesisCandidateKind = null;
+      let lifecycleFieldNames = [];
       if (source.hypothesisOnly) {
+        hypothesisCandidateKind = candidateIssuerBinding?.candidateKind || null;
         if (!candidateIssuerBinding
             || typeof candidateIssuerBinding.decisionKey !== 'string'
             || !liveMechanicsStringTrim(candidateIssuerBinding.decisionKey)
+            || !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(hypothesisCandidateKind)
             || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
               action, actorId, actorTokens.value, actorTokensMax.value, cost.value,
-              candidateIssuerBinding.decisionKey)
-            || actorTokens.value >= cost.value) {
-          throw new LIVE_MECHANICS_TYPE_ERROR('hypothesis-only token candidate lost its exact Native affordability-blocked issuer binding');
+              candidateIssuerBinding.decisionKey, hypothesisCandidateKind)) {
+          throw new LIVE_MECHANICS_TYPE_ERROR('hypothesis-only token candidate lost its exact Native issuer binding');
         }
         const legalityEvidence = readOwnDataValue(action, 'legalityEvidence');
         const tokenCostEvidence = legalityEvidence.valid
@@ -3347,11 +3350,64 @@ const tokenTransitionHypothesisGroups = [];
           ? readOwnDataValue(readiness.value, 'requiredTokens') : { valid: false };
         const readinessAfterCost = readiness.valid
           ? readOwnDataValue(readiness.value, 'remainingAfterCost') : { valid: false };
-        if (!readinessStatus.valid || readinessStatus.value !== 'blocked'
+        if (!readinessStatus.valid
             || !readinessTokens.valid || readinessTokens.value !== actorTokens.value
-            || !readinessCost.valid || readinessCost.value !== cost.value
-            || !readinessAfterCost.valid || readinessAfterCost.value !== null) {
-          throw new LIVE_MECHANICS_TYPE_ERROR('hypothesis-only token candidate must retain exact blocked Native readiness evidence');
+            || !readinessCost.valid || readinessCost.value !== cost.value) {
+          throw new LIVE_MECHANICS_TYPE_ERROR('hypothesis-only token candidate must retain exact Native readiness evidence');
+        }
+        if (hypothesisCandidateKind === 'token_affordability_blocked') {
+          if (actorTokens.value >= cost.value || readinessStatus.value !== 'blocked'
+              || !readinessAfterCost.valid || readinessAfterCost.value !== null) {
+            throw new LIVE_MECHANICS_TYPE_ERROR('affordability hypothesis candidate must remain blocked at the same actor token cursor');
+          }
+        } else {
+          if (actorTokens.value < cost.value || readinessStatus.value !== 'satisfied'
+              || !readinessAfterCost.valid || readinessAfterCost.value !== actorTokens.value - cost.value) {
+            throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis candidate must remain affordable at the same actor token cursor');
+          }
+          const observationField = readOwnDataValue(legalityEvidence.value, 'tokenLifecycleObservation');
+          const observation = observationField.valid ? observationField.value : null;
+          const observationSchema = observation ? readOwnDataValue(observation, 'schema') : { valid: false };
+          const observationAuthority = observation ? readOwnDataValue(observation, 'authority') : { valid: false };
+          const observationSource = observation ? readOwnDataValue(observation, 'source') : { valid: false };
+          const observationStatus = observation ? readOwnDataValue(observation, 'status') : { valid: false };
+          const observationProbabilities = observation ? readOwnDataValue(observation, 'probabilitiesAssigned') : { valid: false };
+          const fields = observation ? readOwnDataValue(observation, 'fields') : { valid: false };
+          if (!observationSchema.valid
+              || observationSchema.value !== 'veyra.current_viewer_token_lifecycle_observation.v1'
+              || !observationAuthority.valid
+              || observationAuthority.value !== 'field_presence_and_type_only_not_settlement_authority'
+              || !observationSource.valid || observationSource.value !== 'same_response_me_skills'
+              || !observationStatus.valid || observationStatus.value !== 'observed_unmodeled'
+              || !observationProbabilities.valid || observationProbabilities.value !== false
+              || !fields.valid || !LIVE_MECHANICS_ARRAY_IS_ARRAY(fields.value)
+              || fields.value.length < 1 || fields.value.length > 6
+              || !LIVE_MECHANICS_ARRAY_IS_ARRAY(candidateIssuerBinding.lifecycleFieldNames)
+              || candidateIssuerBinding.lifecycleFieldNames.length !== fields.value.length) {
+            throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis candidate requires a bounded same-response free-proc type-state observation');
+          }
+          const allowedLifecycleFields = [
+            'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+            'freeTokenChanceMode', 'free_token_chance_mode'
+          ];
+          for (let fieldIndex = 0; fieldIndex < fields.value.length; fieldIndex += 1) {
+            const field = readOwnDataValue(fields.value[fieldIndex], 'name');
+            const valueState = readOwnDataValue(fields.value[fieldIndex], 'valueState');
+            if (!field.valid || !liveMechanicsArrayIncludes(allowedLifecycleFields, field.value)
+                || !valueState.valid || typeof valueState.value !== 'string'
+                || field.value !== candidateIssuerBinding.lifecycleFieldNames[fieldIndex]) {
+              throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis candidate field names do not match the Native issuer observation');
+            }
+            const rawValue = readOwnDataValue(fields.value[fieldIndex], 'value');
+            if (rawValue.present) {
+              throw new LIVE_MECHANICS_TYPE_ERROR('lifecycle hypothesis observation must not contain raw descriptor values');
+            }
+          }
+          lifecycleFieldNames = [];
+          for (let fieldIndex = 0; fieldIndex < candidateIssuerBinding.lifecycleFieldNames.length; fieldIndex += 1) {
+            liveMechanicsArrayAppend(lifecycleFieldNames,
+              candidateIssuerBinding.lifecycleFieldNames[fieldIndex]);
+          }
         }
       } else if (actorTokens.value < cost.value) {
         throw new LIVE_MECHANICS_TYPE_ERROR('ordinary Native token candidate is no longer affordable at the current actor cursor');
@@ -3375,7 +3431,11 @@ const tokenTransitionHypothesisGroups = [];
         declaredGain: gain.value,
         skillName: skillName.value,
         hypothesisOnly: source.hypothesisOnly,
-        ...(source.hypothesisOnly ? { nativeDecisionKey: candidateIssuerBinding.decisionKey } : {})
+        ...(source.hypothesisOnly ? {
+          nativeDecisionKey: candidateIssuerBinding.decisionKey,
+          candidateKind: hypothesisCandidateKind,
+          lifecycleFieldNames
+        } : {})
       });
     }
   }
@@ -3472,7 +3532,9 @@ const tokenTransitionHypothesisGroups = [];
               gainOnlyIfActorAlive: alternative.policy.gainOnlyIfActorAlive,
               ...(candidate.hypothesisOnly ? {
                 hypothesisOnlyCandidate: true,
-                nativeDecisionKey: candidate.nativeDecisionKey
+                nativeDecisionKey: candidate.nativeDecisionKey,
+                candidateKind: candidate.candidateKind,
+                lifecycleFieldNames: candidate.lifecycleFieldNames
               } : {})
             }
           }
@@ -3482,7 +3544,7 @@ const tokenTransitionHypothesisGroups = [];
 
     liveMechanicsArrayAppend(tokenTransitionHypothesisGroups, {
       id: 'native-token-settlement-actor-' + actorId,
-      rationale: 'Candidate-bound token transitions remain separate and unweighted. A source-bound Native candidate that passed all non-token gates but failed only token affordability receives a single simulator-only free-proc alternative; it never enters ordinary legal actions or live submission.',
+      rationale: 'Candidate-bound token transitions remain separate and unweighted. Affordability-blocked candidates and affordable candidates with same-response free-proc field type-state observations receive only one bounded simulator-only no-debit alternative; they never enter ordinary legal actions or live submission.',
       evidenceRefs: tokenEvidenceRefs,
       options: tokenOptions
     });
