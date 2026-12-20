@@ -601,7 +601,8 @@ assert.equal(syntheticMatrix.forecasts.length, 0,
   'synthetic-only R824 receipts never produce a calibrated forecast');
 assert.equal(syntheticMatrix.coverage.completedForecastCount, 0);
 assert.equal(syntheticMatrix.coverage.expectedForecastCount,
-  r824SyntheticResult.evaluation.coverage.expectedCellCount * r824DecisionPoint.candidateCount);
+  r824MatrixSyntheticResult.evaluation.coverage.expectedCellCount
+    * r824MatrixDecisionPoint.candidateCount);
 assert.equal(syntheticMatrix.coverage.authenticatedReceiptCount,
   syntheticMatrix.coverage.expectedForecastCount,
   'the consumer distinguishes authenticated-but-synthetic receipts from missing or forged receipts');
