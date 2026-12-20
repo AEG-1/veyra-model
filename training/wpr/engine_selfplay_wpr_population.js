@@ -242,19 +242,6 @@
       return true;
     }
   
-    function modelIdentityBound(model) {
-      return model.version === 7 || (model.version === 8
-        && Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity')
-        && Object.prototype.hasOwnProperty.call(model, 'simulatorIdentitySha256'));
-    }
-
-    function modelMatchesPopulationIdentityForm(model, domain) {
-      const identityBound = modelIdentityBound(model);
-      return domain.identityBound
-        ? ([7, 8].includes(model.version) && identityBound)
-        : (model.version === 6 || (model.version === 8 && !identityBound));
-    }
-
     function sortedUnique(values) { return [...new Set(values)].sort(); }
     function sameArray(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]); }
   
@@ -268,15 +255,16 @@
           || model.policyConfigSha256 !== domain.contract.policyConfigSha256 || model.simulatorVersion !== domain.contract.simulatorVersion) {
         fail('WPR model identity does not match the population contract', 'WPR_POLICY_DOMAIN_MISMATCH');
       }
-      if (!modelMatchesPopulationIdentityForm(model, domain)) {
-        fail('WPR model version and simulator identity form do not match the R419 population contract',
+      if (domain.identityBound) {
+        if (model.version !== 7
+            || !EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
+            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256) {
+          fail('R419 v2 population requires a WPR v7 model bound to the exact four-field R173 simulator identity',
+            'WPR_SIMULATOR_IDENTITY_MISMATCH');
+        }
+      } else if (model.version !== 6) {
+        fail('R419 v1 population requires a version-only WPR v6 model; full-identity models require R419 v2',
           'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH');
-      }
-      if (domain.identityBound
-          && (!EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
-            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256)) {
-        fail('R419 v2 population requires the exact four-field R173 simulator identity used for training',
-          'WPR_SIMULATOR_IDENTITY_MISMATCH');
       }
       validateRowsForDomain(trainingRollouts, domain, 'calibration training');
       if (Learning.digest(trainingRollouts) !== model.trainingRowsSha256) {
@@ -365,15 +353,16 @@
           || model.policyConfigSha256 !== domain.contract.policyConfigSha256 || model.simulatorVersion !== domain.contract.simulatorVersion) {
         fail('WPR model identity does not match the population contract', 'WPR_POLICY_DOMAIN_MISMATCH');
       }
-      if (!modelMatchesPopulationIdentityForm(model, domain)) {
-        fail('WPR model version and simulator identity form do not match the R419 population contract',
+      if (domain.identityBound) {
+        if (model.version !== 7
+            || !EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
+            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256) {
+          fail('R419 v2 population requires a WPR v7 model bound to the exact four-field R173 simulator identity',
+            'WPR_SIMULATOR_IDENTITY_MISMATCH');
+        }
+      } else if (model.version !== 6) {
+        fail('R419 v1 population requires a version-only WPR v6 model; full-identity models require R419 v2',
           'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH');
-      }
-      if (domain.identityBound
-          && (!EngineSimulatorIdentity.sameSimulatorIdentity(model.simulatorIdentity, domain.contract.simulatorIdentity)
-            || model.simulatorIdentitySha256 !== domain.contract.simulatorIdentitySha256)) {
-        fail('R419 v2 population requires the exact four-field R173 simulator identity used for training',
-          'WPR_SIMULATOR_IDENTITY_MISMATCH');
       }
       validateRowsForDomain(trainingRollouts, domain, 'training');
       if (Learning.digest(trainingRollouts) !== model.trainingRowsSha256) {
@@ -648,7 +637,7 @@
       const domain = validatePopulationDomain(boundModel.populationContract);
       const expectedBindingSchema = domain.identityBound ? BINDING_SCHEMA_V2 : BINDING_SCHEMA;
       if (boundModel.schema !== expectedBindingSchema
-          || !modelMatchesPopulationIdentityForm(boundModel.model, domain)) {
+          || (domain.identityBound ? boundModel.model.version !== 7 : boundModel.model.version !== 6)) {
         fail('bound WPR model version and population simulator identity contract disagree',
           'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH');
       }
