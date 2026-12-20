@@ -715,6 +715,9 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(rawBalanced.uncertainty.resamplingUnit, 'cluster_occurrence');
   assert.equal(rawBalanced.uncertainty.independentRootClusterCount, 8);
   assert.equal(rawBalanced.uncertainty.validReplicates, 200);
+  assert.equal(calibratedBalanced.decisiveClusterCount, 8);
+  assertNear(calibratedBalanced.totalWeight, 1, 'calibrated decisive roots have unit total mass');
+  assert.equal(calibratedBalanced.uncertainty.validReplicates, 200);
   assert.ok(rawBalanced.uncertainty.intervals.logLoss);
   assert.ok(calibratedBalanced.uncertainty.intervals.brier);
 
@@ -748,6 +751,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     model, calibration: calibration.calibration, rollouts: duplicatedUnevenRows
   });
   const duplicatedRawBalanced = duplicatedUnevenReport.rawMetrics.clusterBalancedMetrics;
+  const duplicatedCalibratedBalanced = duplicatedUnevenReport.calibratedMetrics.clusterBalancedMetrics;
   const metricKeys = [
     'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
     'brier', 'brierBaseline', 'brierSkillScore', 'accuracy', 'rocAuc',
@@ -755,14 +759,19 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50',
     'calibrationIntercept', 'calibrationSlope'
   ];
-  for (const key of metricKeys) {
-    const original = rawBalanced[key];
-    const duplicated = duplicatedRawBalanced[key];
-    if (original === null || duplicated === null) assert.equal(duplicated, original, key + ' null semantics');
-    else assertNear(duplicated, original, 'duplicating every row in one cluster preserves ' + key);
+  for (const [kind, originalMetrics, duplicatedMetrics] of [
+    ['raw', rawBalanced, duplicatedRawBalanced],
+    ['calibrated', calibratedBalanced, duplicatedCalibratedBalanced]
+  ]) {
+    for (const key of metricKeys) {
+      const original = originalMetrics[key];
+      const duplicated = duplicatedMetrics[key];
+      if (original === null || duplicated === null) assert.equal(duplicated, original, kind + ' ' + key + ' null semantics');
+      else assertNear(duplicated, original, kind + ' duplicating every row in one cluster preserves ' + key);
+    }
+    assert.equal(duplicatedMetrics.decisiveClusterCount, originalMetrics.decisiveClusterCount);
+    assert.equal(duplicatedMetrics.decisiveRowCount, originalMetrics.decisiveRowCount + 2);
   }
-  assert.equal(duplicatedRawBalanced.decisiveClusterCount, rawBalanced.decisiveClusterCount);
-  assert.equal(duplicatedRawBalanced.decisiveRowCount, rawBalanced.decisiveRowCount + 2);
   assert.ok(Math.abs(duplicatedUnevenReport.rawMetrics.logLoss - unevenReport.rawMetrics.logLoss) > 1e-8,
     'the legacy row-weighted metric still responds to oversampling one root cluster');
   assert.deepEqual(
