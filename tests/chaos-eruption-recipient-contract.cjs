@@ -841,19 +841,30 @@ for (const scenario of [
   let changed = false;
   let chaosProviderCalls = 0;
   let recoveryProviderCalls = 0;
-  const proxiedOwner = new Proxy(owner, {
-    get(target, field, receiver) {
-      // validateOwnerStartLedgers reads this queue after validateActorState
-      // has captured both Chaos counters, making this a deterministic
-      // post-snapshot callback boundary.
-      if (field === 'meteorQueue' && !changed) {
+  const originalQueueDescriptor = Object.getOwnPropertyDescriptor(owner, 'meteorQueue');
+  const originalQueue = originalQueueDescriptor.value;
+  // Use an ordinary cloneable combatant. The first own getter access occurs
+  // in validateOwnerStartLedgers after validateActorState captured both Chaos
+  // counters. It publishes the caller's mutation, then restores meteorQueue
+  // to an own data property before any provider structuredClone can run.
+  Object.defineProperty(owner, 'meteorQueue', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      if (!changed) {
         changed = true;
-        Object.defineProperty(target, scenario.field, {
+        Object.defineProperty(owner, scenario.field, {
           ...originalDescriptor,
           value: scenario.replacement
         });
+        Object.defineProperty(owner, 'meteorQueue', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: originalQueue
+        });
       }
-      return Reflect.get(target, field, receiver);
+      return originalQueue;
     }
   });
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
@@ -867,7 +878,7 @@ for (const scenario of [
     }
   });
 
-  assert.throws(() => lifecycle.prepareActorTurn([proxiedOwner, enemy], owner.id), error => {
+  assert.throws(() => lifecycle.prepareActorTurn([owner, enemy], owner.id), error => {
     const diagnostic = error && typeof error === 'object' ? {
       name: error.name,
       message: error.message,
@@ -883,7 +894,7 @@ for (const scenario of [
     return true;
   }, scenario.field + ' drift after the source snapshot must reject before owner-start commit');
   assert.equal(changed, true,
-    'the post-snapshot queue callback must mutate the captured Chaos scalar');
+    'the post-snapshot own queue getter must mutate the captured Chaos scalar');
   assert.deepEqual(Object.getOwnPropertyDescriptor(owner, scenario.field), {
     ...originalDescriptor,
     value: scenario.replacement
