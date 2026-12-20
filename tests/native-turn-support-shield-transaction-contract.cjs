@@ -1808,10 +1808,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'intrinsic poisoning must not allow owner-start phase consumption');
 }
 
-// The actor's Frostfire parent descriptor is a caller-controlled boundary
-// before Native captures the nested rows. It can poison Array.prototype
-// push/filter, so the subsequent read-set and Frostfire census must not use
-// those mutable methods.
+// A later status-counter descriptor is a caller-controlled boundary
+// before Native captures the Frostfire rows. It can poison Array.prototype
+// push/filter, so subsequent read-set appends and the Frostfire census must not
+// use those mutable methods.
 {
   const actor = makeActor('r577-effect-status-array-method-poison', 'Paladin');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
@@ -1826,7 +1826,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   let poisoned = false;
   const proxy = new Proxy(actor, {
     getOwnPropertyDescriptor(target, field) {
-      if (field === 'frostfireEffects' && !poisoned) {
+      if (field === 'burnTurns' && !poisoned) {
         poisoned = true;
         Array.prototype.push = function () { return this.length; };
         Array.prototype.filter = function () { return []; };
