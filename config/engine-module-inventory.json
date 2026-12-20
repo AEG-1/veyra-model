@@ -27,11 +27,6 @@
       "type": "json"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json"
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json"
@@ -43,6 +38,11 @@
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v4.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json"
     },
@@ -442,6 +442,11 @@
       "type": "js"
     },
     {
+      "id": "training/wpr/candidate_continuation_forecast_matrix.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "training/wpr/candidate_continuation_training_rows.js",
       "oldId": null,
       "type": "js"
@@ -457,13 +462,13 @@
       "type": "js"
     },
     {
-      "id": "training/wpr/policy_win_features.js",
-      "oldId": "src/policy_win_features.js",
+      "id": "training/wpr/policy_win_features_r557_v2.js",
+      "oldId": null,
       "type": "js"
     },
     {
-      "id": "training/wpr/policy_win_features_r557_v2.js",
-      "oldId": null,
+      "id": "training/wpr/policy_win_features.js",
+      "oldId": "src/policy_win_features.js",
       "type": "js"
     }
   ]
