@@ -136,6 +136,22 @@ export function mountVeyraStatusPanel({
     }
   }
 
+  // Count only the bounded own-data length of a private diagnostic array.
+  // The panel does not need to read or retain opaque candidate handles.
+  function displayArrayCount(value, maximum = 10000) {
+    try {
+      if (!Array.isArray(value)) return 0;
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      const length = lengthDescriptor
+        && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        ? lengthDescriptor.value : -1;
+      if (!Number.isSafeInteger(length) || length < 0) return 0;
+      return length < maximum ? length : maximum;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   const DISPLAY_READINESS_GATES = [
     'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
     'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
@@ -415,6 +431,103 @@ export function mountVeyraStatusPanel({
     return result;
   }
 
+  function projectDiagnosticCurrentViewerModeSensitivity(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'schema')
+          !== 'veyra.strategic_current_viewer_mode_hypothesis_rankings.r1.v1'
+        || ownDataValue(value, 'source')
+          !== 'same-response pvp_battle_state.php me.skills.allowed_modes'
+        || ownDataValue(value, 'authority') !== 'observational_only_not_legality'
+        || ownDataValue(value, 'interpretation') !== 'counterfactual_candidate_suppression_only'
+        || ownDataValue(value, 'probabilitiesAssigned') !== false
+        || ownDataValue(value, 'liveSubmissionAuthorized') !== false) return null;
+
+    const coverage = ownDataValue(value, 'observationCoverage');
+    const totalCandidateCount = boundedDisplayInteger(
+      ownDataValue(coverage, 'totalCandidateCount'), 0, 1000000);
+    const profileIds = [
+      'descriptor_ignored', 'known_allowed_modes_exclude_other_mode'
+    ];
+    const profileStatuses = [
+      'unique_best_under_interpretation',
+      'unique_best_under_observed_mode_interpretation',
+      'withheld_incomplete_candidate_coverage',
+      'withheld_incomplete_allowed_modes_evidence',
+      'withheld_all_candidates_excluded_by_observed_mode',
+      'withheld_mode_sensitivity_tie',
+      'withheld_no_robust_scored_candidates'
+    ];
+    const projectedProfiles = [];
+    const profiles = displayArrayRows(ownDataValue(value, 'modeHypotheses'), 2);
+    for (let profileIndex = 0; profileIndex < profiles.length; profileIndex += 1) {
+      const profile = profiles[profileIndex];
+      const id = displayEnum({ id: ownDataValue(profile, 'id') }, 'id', profileIds);
+      if (id === null) continue;
+      const candidateRows = displayArrayRows(
+        ownDataValue(profile, 'candidateRankings'), 10);
+      const candidateRankings = [];
+      for (let rankIndex = 0; rankIndex < candidateRows.length; rankIndex += 1) {
+        const row = candidateRows[rankIndex];
+        const candidateIndex = boundedDisplayInteger(
+          ownDataValue(row, 'candidateIndex'), 0, 999999);
+        const rank = boundedDisplayInteger(
+          ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+        const worstCaseScore = ownDataValue(row, 'worstCaseScore');
+        if (candidateIndex === null || totalCandidateCount === null
+            || candidateIndex >= totalCandidateCount || rank === null
+            || !Number.isFinite(worstCaseScore) || Math.abs(worstCaseScore) > 1000000000) continue;
+        candidateRankings.push({ candidateIndex, rank, worstCaseScore });
+      }
+      projectedProfiles.push({
+        id,
+        status: profileStatuses.includes(ownDataValue(profile, 'status'))
+          ? ownDataValue(profile, 'status') : 'not_observed',
+        candidateCount: boundedDisplayInteger(
+          ownDataValue(profile, 'candidateCount'), 0, 1000000),
+        candidateRankings,
+        blockedCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'blockedCandidateHandles'), 10000),
+        unknownCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unknownCandidateHandles'), 10000),
+        unboundCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unboundCandidateHandles'), 10000),
+        unscoredCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unscoredCandidateHandles'), 10000)
+      });
+    }
+    const rootStatus = displayEnum(value, 'status', [
+      'complete',
+      'withheld_incomplete_allowed_modes_evidence',
+      'withheld_current_mode_unclassified'
+    ]);
+    const currentModeValue = ownDataValue(value, 'currentMode');
+    return {
+      schema: 'veyra.strategic_current_viewer_mode_hypothesis_rankings.r1.v1',
+      status: rootStatus || 'withheld_incomplete_allowed_modes_evidence',
+      source: 'same-response pvp_battle_state.php me.skills.allowed_modes',
+      authority: 'observational_only_not_legality',
+      interpretation: 'counterfactual_candidate_suppression_only',
+      currentMode: currentModeValue === 'solo' || currentModeValue === 'team'
+        ? currentModeValue : null,
+      observationCoverage: {
+        totalCandidateCount,
+        boundCandidateCount: boundedDisplayInteger(
+          ownDataValue(coverage, 'boundCandidateCount'), 0, 1000000),
+        knownCandidateCount: boundedDisplayInteger(
+          ownDataValue(coverage, 'knownCandidateCount'), 0, 1000000),
+        unknownCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unknownCandidateHandles'), 10000),
+        unboundCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unboundCandidateHandles'), 10000),
+        unscoredCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unscoredCandidateHandles'), 10000)
+      },
+      modeHypotheses: projectedProfiles,
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false
+    };
+  }
+
   function projectDiagnosticCurrentViewerReadinessRankings(value) {
     if (!isDisplayRecord(value)
         || ownDataValue(value, 'schema')
@@ -476,6 +589,8 @@ export function mountVeyraStatusPanel({
       });
     }
     const recommendation = ownDataValue(value, 'recommendation');
+    const currentViewerModeSensitivity = projectDiagnosticCurrentViewerModeSensitivity(
+      ownDataValue(value, 'currentViewerModeSensitivity'));
     return {
       schema: 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2',
       status: status || 'not_observed',
@@ -510,6 +625,7 @@ export function mountVeyraStatusPanel({
           ownDataValue(recommendation, 'candidateIndex'), 0, 999999),
         liveSubmissionAuthorized: false
       },
+      currentViewerModeSensitivity,
       probabilitiesAssigned: false,
       liveSubmissionAuthorized: false
     };
@@ -1432,6 +1548,98 @@ export function mountVeyraStatusPanel({
         lines.push('These are unweighted readiness interpretations over Native candidates present in every modeled mechanics world. Partial-world union candidates remain in mechanics diagnostics and are excluded from the robust readiness intersection. They do not change legality, assign probabilities, or authorize action submission.');
       }
     }
+
+      // The panel preview receives the raw status snapshot, not the separate
+      // JSON status projection. Sanitize the mode subrecord once at this boundary.
+      const modeSensitivity = projectDiagnosticCurrentViewerModeSensitivity(
+        ownDataValue(readiness, 'currentViewerModeSensitivity'));
+      if (isDisplayRecord(modeSensitivity)
+          && ownDataValue(modeSensitivity, 'authority') === 'observational_only_not_legality'
+          && ownDataValue(modeSensitivity, 'probabilitiesAssigned') === false
+          && ownDataValue(modeSensitivity, 'liveSubmissionAuthorized') === false) {
+        const currentMode = ownDataValue(modeSensitivity, 'currentMode');
+        const modeCoverage = ownDataValue(modeSensitivity, 'observationCoverage');
+        const modeTotal = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'totalCandidateCount'), 0, 1000000);
+        const modeBound = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'boundCandidateCount'), 0, 1000000);
+        const modeKnown = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'knownCandidateCount'), 0, 1000000);
+        const modeUnknownCount = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'unknownCandidateCount'), 0, 1000000) || 0;
+        const modeUnboundCount = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'unboundCandidateCount'), 0, 1000000) || 0;
+        const modeUnscoredCount = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'unscoredCandidateCount'), 0, 1000000) || 0;
+        lines.push('Current-viewer mode sensitivity (same-response me.skills.allowed_modes; observational only, not legality):');
+        lines.push('Current mode: '
+          + (currentMode === 'solo' || currentMode === 'team' ? currentMode : 'unclassified')
+          + ' (derived from the complete same-response roster shape).');
+        lines.push('Mode evidence coverage: '
+          + String(modeBound === null ? 0 : modeBound) + '/'
+          + String(modeTotal === null ? 0 : modeTotal) + ' candidates bound; '
+          + String(modeKnown === null ? 0 : modeKnown) + ' known; '
+          + String(modeUnknownCount) + ' unknown; '
+          + String(modeUnboundCount) + ' unbound; '
+          + String(modeUnscoredCount) + ' unscored.');
+        const modeHypotheses = displayArrayRows(
+          ownDataValue(modeSensitivity, 'modeHypotheses'), 2);
+        const modeProfileLabels = {
+          descriptor_ignored: 'descriptor ignored',
+          known_allowed_modes_exclude_other_mode: 'known nonempty allowed_modes interpretation'
+        };
+        for (let profileIndex = 0; profileIndex < modeHypotheses.length; profileIndex += 1) {
+          const profile = modeHypotheses[profileIndex];
+          const profileId = ownDataValue(profile, 'id');
+          const profileLabel = Object.prototype.hasOwnProperty.call(modeProfileLabels, profileId)
+            ? modeProfileLabels[profileId] : 'unrecognized mode interpretation';
+          const profileStatus = ownDataValue(profile, 'status');
+          const candidateCount = boundedDisplayInteger(
+            ownDataValue(profile, 'candidateCount'), 0, 1000000);
+          const profileStatusLabel = profileStatus === 'unique_best_under_interpretation'
+            ? 'unique best under this interpretation'
+            : profileStatus === 'unique_best_under_observed_mode_interpretation'
+              ? 'unique best under observed mode interpretation'
+              : profileStatus === 'withheld_all_candidates_excluded_by_observed_mode'
+                ? 'all candidates excluded by the observed mode'
+                : profileStatus === 'withheld_incomplete_allowed_modes_evidence'
+                  ? 'withheld: allowed-modes evidence incomplete'
+                  : profileStatus === 'withheld_mode_sensitivity_tie'
+                    ? 'top score tied'
+                    : profileStatus === 'withheld_incomplete_candidate_coverage'
+                      ? 'withheld: candidate coverage incomplete'
+                      : profileStatus === 'withheld_no_robust_scored_candidates'
+                        ? 'no robust scored candidates' : 'status not observed';
+          lines.push('  ' + profileLabel + ': '
+            + String(candidateCount === null ? 0 : candidateCount)
+            + ' eligible; ' + profileStatusLabel + '.');
+          const blockedCount = boundedDisplayInteger(
+            ownDataValue(profile, 'blockedCandidateCount'), 0, 1000000) || 0;
+          if (blockedCount > 0) {
+            lines.push('    ' + String(blockedCount)
+              + ' candidate(s) excluded only in this observational interpretation.');
+          }
+          const candidateRankings = displayArrayRows(
+            ownDataValue(profile, 'candidateRankings'), 10);
+          for (let rankIndex = 0; rankIndex < Math.min(candidateRankings.length, 5); rankIndex += 1) {
+            const row = candidateRankings[rankIndex];
+            const candidateIndex = boundedDisplayInteger(
+              ownDataValue(row, 'candidateIndex'), 0, 999999);
+            const rank = boundedDisplayInteger(
+              ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+            const score = ownDataValue(row, 'worstCaseScore');
+            if (candidateIndex === null || modeTotal === null
+                || candidateIndex >= modeTotal || rank === null || !Number.isFinite(score)
+                || Math.abs(score) > 1000000000) continue;
+            const roundedScore = Math.round(score * 1000) / 1000;
+            const displayScore = Object.is(roundedScore, -0) ? 0 : roundedScore;
+            lines.push('    Candidate ' + String(candidateIndex + 1)
+              + ': mode rank ' + String(rank)
+              + '; worst-case policy score ' + String(displayScore) + '.');
+          }
+        }
+        lines.push('These unweighted mode interpretations do not change Native legal actions, assign probabilities, establish server legality, or authorize action submission.');
+      }
 
     if (multiWorld && typeof multiWorld === 'object') {
       const stateWorldCount = boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 1, 256);
