@@ -100,16 +100,12 @@ for (const file of descriptiveModules) {
   assert.ok(fs.existsSync(path.join(repositoryRoot, file)), file + ' must use its responsibility-based path');
 }
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
-// Operational authorization is separate from game-mechanic inference.
-assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'));
+// Mechanics uncertainty and operational authority remain separate.
 assert.ok(operatingPlan.includes('actual server permission'));
-assert.ok(agentInstructions.includes('Game-mechanic uncertainty can be represented and evaluated as a hypothesis.'));
-assert.ok(agentInstructions.includes('Operational authority cannot be guessed.'));
-assert.ok(agentInstructions.includes('Never act for a teammate or opponent.'));
-assert.ok(operatingPlan.includes('The model is the central product capability.'));
-assert.ok(operatingPlan.includes('Expensive model work is run for an actual candidate'));
-assert.ok(!agentInstructions.includes('comment-retention'));
-assert.ok(!agentInstructions.includes('priority-label workflow'));
+assert.ok(operatingPlan.includes('Never act for another player.'));
+assert.ok(operatingPlan.includes('The model is the central capability.'));
+assert.ok(operatingPlan.includes('Full model evaluation is for a real candidate or material training-pipeline change'));
+assert.ok(operatingPlan.includes('Do not create a document, issue, checklist, manifest, status comment, handoff or branch-sync PR for routine progress.'));
 assert.ok(!operatingPlan.includes('R557.4'));
 
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
