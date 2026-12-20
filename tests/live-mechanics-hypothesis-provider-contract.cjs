@@ -6882,7 +6882,7 @@ const stunSet = buildLiveMechanicsHypothesisSet({
 });
 assert.ok(stunSet, 'a source-joined Stun event with exact recipient and positive duration remains represented');
 assert.equal(stunSet.coverage.hypothesisGroupCount, 1);
-assert.equal(stunSet.coverage.generatedScenarioCount, 2);
+assert.equal(stunSet.coverage.generatedScenarioCount, 3);
 assert.equal(stunSet.coverage.optionCoverageComplete, true);
 assert.equal(stunSet.coverage.mechanicCoverageComplete, false,
   'Stun event application and owner-turn chronology remain unqualified');
@@ -6895,8 +6895,8 @@ assert.ok(stunSet.coverage.unmodeledMechanics.some(row =>
   'the Stun sensitivity retains its exact actor, recipient and R246 log provenance');
 assert.deepEqual(stunSet.scenarios.map(scenario =>
   scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns
-), [0, 2],
-'Stun emits only inactive and maximum-observed-duration simulator assumptions');
+), [0, 1, 2],
+'Stun enumerates every possible remaining recipient owner-turn clock, including intermediate states');
 assert.equal(stunSet.scenarios.every(scenario =>
   scenario.initialState.find(unit => unit.id === 'warrior-2').sourceFieldStates.stunTurns === 'absent'
 ), true, 'simulation patching does not rewrite the captured R244 source-knownness tag');
@@ -6916,23 +6916,17 @@ function prepareStunOwnerTurn(turns) {
     .prepareActorTurn([actor], actor.id);
   return { actor, result };
 }
-const inactiveStunTurn = prepareStunOwnerTurn(
-  stunSet.scenarios.find(scenario =>
-    scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns === 0)
-      .initialState.find(unit => unit.id === 'warrior-2').stunTurns
+const stunTurnResults = stunSet.scenarios.map(scenario =>
+  prepareStunOwnerTurn(scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns)
 );
-const activeStunTurn = prepareStunOwnerTurn(
-  stunSet.scenarios.find(scenario =>
-    scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns === 2)
-      .initialState.find(unit => unit.id === 'warrior-2').stunTurns
-);
-assert.equal(inactiveStunTurn.result.skip, false,
-  'the inactive Stun world preserves the recipient action');
-assert.equal(activeStunTurn.result.skip, true,
-  'the active Stun world flows through maintained Native owner-turn skip');
-assert.equal(activeStunTurn.result.skipReason, 'stunned');
-assert.equal(activeStunTurn.actor.stunTurns, 1,
-  'the maintained owner-turn consumer decrements exactly one Stun counter');
+assert.deepEqual(stunTurnResults.map(row => row.result.skip), [false, true, true],
+  'the inactive world preserves the action and every positive remaining clock uses the maintained Stun skip');
+assert.equal(stunTurnResults[1].result.skipReason, 'stunned');
+assert.equal(stunTurnResults[1].actor.stunTurns, 0,
+  'a one-turn world skips once then reaches zero');
+assert.equal(stunTurnResults[2].result.skipReason, 'stunned');
+assert.equal(stunTurnResults[2].actor.stunTurns, 1,
+  'a two-turn world retains one turn after the first owner start, proving the intermediate state has distinct continuation behavior');
 
 const presentStunRoster = structuredClone(roster);
 presentStunRoster[1].stunTurns = 2;
@@ -7074,8 +7068,23 @@ assert.equal(repeatedStun.coverage.hypothesisGroupCount, 1);
 assert.equal(repeatedStun.coverage.generatedScenarioCount, 2);
 assert.deepEqual(repeatedStun.scenarios.map(scenario =>
   scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns
-), [0, 3],
-'ordered Stun applications use only the maximum observed duration as an upper envelope');
+), [0, 1, 2, 3],
+'ordered Stun applications enumerate every remaining clock through the maximum observed duration');
+
+const overBudgetStun = buildLiveMechanicsHypothesisSet({
+  ...input,
+  eventEvidence: {
+    ...stunEventEvidence,
+    effectObservations: [{ ...stunObservation, durationFullTurns: 256 }]
+  }
+});
+assert.equal(overBudgetStun.coverage.hypothesisGroupCount, 0,
+  'a 257-state Stun clock space is not truncated to a partial candidate set');
+assert.ok(overBudgetStun.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Stun'
+    && row.disposition === 'stun_state_space_exceeds_scenario_budget'
+    && row.eventLogIds.join(',') === '41'),
+  'Stun remains explicitly unmodeled when its complete remaining-clock space exceeds the scenario budget');
 
 const outOfOrderStun = buildLiveMechanicsHypothesisSet({
   ...input,
