@@ -10,6 +10,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+const StrategicObservationR396 = global.__require('src/strategy/strategic_observation.js');
 const R389UltimatePolicy = global.__require('src/strategy/opponent_policy_ultimate_resource_r389.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
@@ -5092,7 +5093,6 @@ console.log(
     ply: 4
   });
   const R396Policy = global.__require('training/opponents/aegis_intervention_response_policy_r396.js');
-  const StrategicObservationR396 = global.__require('src/strategy/strategic_observation.js');
   const r376ControlDescriptorR396 = Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-r396-matched-r376-aegis-control',
     version: 'r376-r396-aegis-matched-control-v1',
