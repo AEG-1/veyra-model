@@ -2000,6 +2000,8 @@ try {
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+  const OwnerPrivateActionValueResearch =
+    require('../training/pipeline/owner_private_action_value_research.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
   const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
   const CurrentViewerSkillDescriptorMetadata =
@@ -3607,6 +3609,19 @@ try {
         });
       }
     }
+    if (readinessOverrides && readinessOverrides.teamRoster === true) {
+      for (const side of ['ally', 'enemy']) {
+        const rows = payload.teams[side].players_by_num;
+        const template = rows['1'];
+        for (let slot = 2; slot <= 5; slot += 1) {
+          const row = JSON.parse(JSON.stringify(template));
+          row.key = side + ':' + slot;
+          row.user_id = side + '-user-' + slot;
+          row.username = side + ' ' + slot;
+          rows[String(slot)] = row;
+        }
+      }
+    }
     // Mirror the production transport's trusted pre-callback snapshot
     // sequence. This exact normalized object is the only same-response state
     // allowed to mint R420 readiness after Native/page callbacks begin.
@@ -3818,6 +3833,571 @@ try {
   assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
   assert.deepEqual(Object.keys(r244Features).sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+
+  // The exact source-bound descriptor distinguishes an explicit empty mode list
+  // from a nonempty list that excludes the current roster mode. Empty must
+  // remain an unknown interpretation, not a positive exclusion feature.
+  function r244FeaturesForSourceBoundAllowedModes(allowedModes, teamRoster = false) {
+    const observation = makeSourceBoundR244TrainingObservation(
+      200, null, undefined, {
+        values: { allowed_modes: allowedModes },
+        ...(teamRoster ? { teamRoster: true } : {})
+      }
+    );
+    const candidate = makeR420ReadinessCandidate(observation, r244AttackCandidate);
+    return PolicyRuntime.buildOwnerPrivateActionValueFeatures(observation, candidate);
+  }
+
+  const r244EmptySoloAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes([], false);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1,
+    'empty solo modes must come from the exact current-viewer response binding');
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesKnown, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty list is not evidence that solo mode is excluded');
+
+  const r244EmptyTeamAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes([], true);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1,
+    'empty team modes must come from the exact current-viewer response binding');
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesKnown, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty list is not evidence that team mode is excluded');
+
+  const r244KnownNonmatchingSoloAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes(['team'], false);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 0);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesIncludesTeam, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'only a bound, known nonempty list can establish a current-mode exclusion');
+
+
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    'veyra.owner_private_action_features.r244.v7');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 416);
+  assert.equal(OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
+    'veyra.owner_private_action_value_research_run.r244.v1');
+  assert.equal(OwnerPrivateActionValueResearch.RESEARCH_MODEL_SCHEMA,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA);
+  assert.equal(OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_ID,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_VERSION,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION);
+  assert.equal(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256);
+  assert.match(PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
+    /^[a-f0-9]{64}$/,
+    'the R369 private feature implementation is source-bound in the immutable provider identity');
+  assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{64}$/);
+  const publicR455Baseline = OwnerPrivateActionValueResearch.createR455BaselineDescriptor();
+  const publicR455BaselinePolicy = publicR455Baseline.createPolicy();
+  assert.equal(publicR455Baseline.id, 'veyra.public_r455_decision_baseline');
+  assert.equal(publicR455BaselinePolicy.id, publicR455Baseline.id);
+  assert.equal(publicR455BaselinePolicy.version, PolicyRuntime.MODEL_ID);
+  assert.equal(publicR455BaselinePolicy.configSha256, PolicyRuntime.MODEL_SHA256);
+  assert.equal(typeof publicR455BaselinePolicy.selectAction, 'function',
+    'the private research runner pairs the trained policy with the actual public R455 decision selector');
+  assert.throws(
+    () => PolicyRuntime.createOwnerPrivateActionValueResearchChooser({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH',
+    'the private chooser rejects unversioned and feature-schema-mismatched artifacts'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({}),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID',
+    'no opt-in chooser is returned without a completed versioned Engine research run'
+  );
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().id, PolicyRuntime.model.policyVersion,
+    'the public R455 descriptor remains the default; private research is opt-in only');
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66);
+
+  // This synthetic fixture verifies only the versioned chooser contract;
+  // it is not used as evidence of training lift. The maintained R369 runner
+  // below accepts Engine-generated counterfactual rows for all model claims.
+  const privateResearchTrainingRows = Array.from({ length: 5 }, (_, index) => {
+    const row = makeRow('private-research-contract-' + index, { complete: true });
+    for (const action of row.actions) {
+      const features = Object.fromEntries(
+        PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.map(name => [name, 0])
+      );
+      features.actorPrivateR244_attackCoreKnown =
+        action.actionId === 'high-utility-action' ? 1 : 0;
+      action.features = features;
+    }
+    return row;
+  });
+  const privateResearchTestModel = Learning.trainActionValueModel({
+    rows: privateResearchTrainingRows,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    lambda: 1,
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'complete_catalog_only'
+  });
+  assert.deepEqual(privateResearchTestModel.featureNames.slice().sort(),
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
+  const privateResearchModelArtifact = {
+    schema: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
+    featureSchema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    providerId: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    providerVersion: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
+    providerConfigSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+    featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    providerBinding: {
+      id: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+      configSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+      implementationSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256
+    },
+    model: privateResearchTestModel
+  };
+  const privateResearchChooser =
+    PolicyRuntime.createOwnerPrivateActionValueResearchChooser(privateResearchModelArtifact);
+  assert.equal(typeof privateResearchChooser, 'function',
+    'a schema-bound private model can construct its separate opt-in chooser');
+
+  const expectedProviderImplementationSha256 = Learning.digest({
+    schema: 'veyra.callback_implementation_binding_r370.v1',
+    id: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    configSha256: PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+    implementationSource: Function.prototype.toString.call(
+      PolicyRuntime.buildOwnerPrivateActionValueFeatures
+    )
+  });
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
+    expectedProviderImplementationSha256,
+    'private runtime and R369 callback binding must use the exact same provider implementation digest');
+
+  const syntheticResearchResult = {
+    schema: 'veyra.engine_learning_pipeline_r369.v1',
+    providerBindings: {
+      actionFeatures: privateResearchModelArtifact.providerBinding
+    },
+    artifacts: { actionValue: { model: privateResearchTestModel } },
+    evaluation: { oracleRows: 2 },
+    qualification: { sourceBackedTraining: false, productionSubmission: false }
+  };
+  const pairedR455Summary = {
+    policy: {
+      id: OwnerPrivateActionValueResearch.R455_BASELINE_ID,
+      version: PolicyRuntime.MODEL_ID,
+      configSha256: PolicyRuntime.MODEL_SHA256
+    },
+    rootCount: 2,
+    candidateSetCoverage: {
+      completeRootCount: 2,
+      incompleteRootCount: 0,
+      completeRate: 1,
+      denominator: 2
+    },
+    selection: {
+      attemptCount: 2,
+      completeCandidateSetAttemptCount: 2,
+      selectedCount: 2,
+      observedSynchronousOutcomeCount: 2,
+      completeCandidateSetOutcomeCount: 2,
+      outOfSetCount: 0,
+      invalidSelectionCount: 0,
+      asyncCount: 0,
+      failureCount: 0,
+      illegalSelectionCount: 0,
+      illegalSelectionDenominator: 2
+    }
+  };
+  syntheticResearchResult.evaluation.decisionBaselines = [pairedR455Summary];
+
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(pairedR455Summary, 2),
+    true,
+    'a fully selected, synchronous and complete candidate-set R455 baseline can qualify as paired'
+  );
+  const attemptedButFailedBaseline = {
+    ...pairedR455Summary,
+    selection: {
+      ...pairedR455Summary.selection,
+      selectedCount: 0,
+      observedSynchronousOutcomeCount: 0,
+      completeCandidateSetOutcomeCount: 0,
+      failureCount: 2
+    }
+  };
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(attemptedButFailedBaseline, 2),
+    false,
+    'attempt counts alone cannot qualify roots where every baseline selection failed'
+  );
+  const incompleteCandidateBaseline = {
+    ...pairedR455Summary,
+    candidateSetCoverage: {
+      completeRootCount: 1,
+      incompleteRootCount: 1,
+      completeRate: 0.5,
+      denominator: 2
+    },
+    selection: {
+      ...pairedR455Summary.selection,
+      completeCandidateSetAttemptCount: 1,
+      completeCandidateSetOutcomeCount: 1,
+      illegalSelectionDenominator: 1
+    }
+  };
+  assert.equal(
+    OwnerPrivateActionValueResearch.hasCompletePairedR455Baseline(incompleteCandidateBaseline, 2),
+    false,
+    'a known-subset/incomplete candidate root is not a complete paired baseline outcome'
+  );
+  const syntheticResearchRun = {
+    schema: OwnerPrivateActionValueResearch.RESEARCH_RUN_SCHEMA,
+    featureSchema: OwnerPrivateActionValueResearch.FEATURE_SCHEMA,
+    providerId: OwnerPrivateActionValueResearch.PROVIDER_ID,
+    providerVersion: OwnerPrivateActionValueResearch.PROVIDER_VERSION,
+    providerConfigSha256: OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256,
+    modelArtifact: privateResearchModelArtifact,
+    baselineDisposition: {
+      status: 'paired_complete', reason: null, expectedRootCount: 2,
+      completeCandidateRootCount: 2, incompleteCandidateRootCount: 0,
+      selectedCount: 2, completeCandidateSetOutcomeCount: 2, evidenceScope: 'engine_simulator'
+    },
+    pairedPublicR455Baseline: pairedR455Summary,
+    publicR455BaselineDiagnostic: null,
+    result: syntheticResearchResult
+  };
+  const explicitPrivateRuntime =
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(
+      syntheticResearchRun
+    );
+  assert.equal(explicitPrivateRuntime.activation, 'explicit_opt_in_research_only');
+  assert.equal(explicitPrivateRuntime.defaultR455RuntimeChanged, false);
+  assert.equal(explicitPrivateRuntime.productionSubmissionEligible, false);
+  assert.equal(explicitPrivateRuntime.policySelectorOptions.chooseMove, explicitPrivateRuntime.chooseMove);
+  assert.equal(explicitPrivateRuntime.policy.id, 'veyra.r244.owner_private_action_value');
+
+  // Public research-artifact ingress must never dispatch caller getters and
+  // must detach the immutable model before constructing an opt-in chooser.
+  let researchArtifactGetterCalls = 0;
+  const accessorResearchArtifact = { ...privateResearchModelArtifact };
+  Object.defineProperty(accessorResearchArtifact, 'schema', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(accessorResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'model-artifact ingress rejects root accessors without executing them'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'root model-artifact accessors are never dispatched');
+  const nestedAccessorResearchArtifact = {
+    ...privateResearchModelArtifact,
+    providerBinding: { ...privateResearchModelArtifact.providerBinding }
+  };
+  Object.defineProperty(nestedAccessorResearchArtifact.providerBinding, 'configSha256', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(nestedAccessorResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'nested model-artifact accessors are rejected without executing them'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'nested provider-binding accessors are never dispatched');
+
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalArrayIsArray = Array.isArray;
+  const originalArraySlice = Array.prototype.slice;
+  const poisonArtifactIntrinsics = target => new Proxy(target, {
+    ownKeys(source) {
+      Object.getOwnPropertyDescriptor = function poisonedGetOwnPropertyDescriptor() {
+        throw new Error('poisoned ambient Object.getOwnPropertyDescriptor');
+      };
+      Array.isArray = function poisonedArrayIsArray() { return false; };
+      Array.prototype.slice = function poisonedArraySlice() {
+        throw new Error('poisoned ambient Array.prototype.slice');
+      };
+      return Reflect.ownKeys(source);
+    }
+  });
+  let poisonedArtifactError = null;
+  try {
+    PolicyRuntime.validateOwnerPrivateActionValueResearchModel(
+      poisonArtifactIntrinsics(privateResearchModelArtifact)
+    );
+  } catch (error) {
+    poisonedArtifactError = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
+    Array.isArray = originalArrayIsArray;
+    Array.prototype.slice = originalArraySlice;
+  }
+  assert.equal(poisonedArtifactError?.code, 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a root Proxy that poisons ambient descriptor and array intrinsics is rejected');
+
+  // A caller-controlled descriptor callback can also install an inherited
+  // numeric setter without changing the Array.prototype identity or the
+  // captured Array methods. The graph copier must publish scratch and output
+  // array slots through captured defineProperty rather than [[Set]].
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeDeleteProperty = Reflect.deleteProperty;
+  const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let arraySlotPoisonTriggered = false;
+  let inheritedArraySlotSetterCalls = 0;
+  let inheritedSetterSnapshot = null;
+  const arraySlotPoisonArtifact = new Proxy(privateResearchModelArtifact, {
+    getOwnPropertyDescriptor(target, key) {
+      if (!arraySlotPoisonTriggered) {
+        arraySlotPoisonTriggered = true;
+        nativeDefineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          set() {
+            inheritedArraySlotSetterCalls += 1;
+            throw new Error('inherited Array.prototype[0] setter must not receive detached graph publication');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    inheritedSetterSnapshot =
+      PolicyRuntime.validateOwnerPrivateActionValueResearchModel(arraySlotPoisonArtifact);
+  } finally {
+    if (originalArrayZeroDescriptor) {
+      nativeDefineProperty(Array.prototype, '0', originalArrayZeroDescriptor);
+    } else {
+      nativeDeleteProperty(Array.prototype, '0');
+    }
+  }
+  assert.equal(arraySlotPoisonTriggered, true,
+    'the source descriptor callback must install the inherited numeric setter');
+  assert.equal(inheritedArraySlotSetterCalls, 0,
+    'graph snapshot scratch and output arrays must bypass inherited numeric setters');
+  assert.equal(inheritedSetterSnapshot.featureNames.length,
+    PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length,
+    'the detached graph snapshot remains complete after the inherited setter is installed');
+
+  const mutableResearchRun = {
+    ...syntheticResearchRun,
+    modelArtifact: {
+      ...syntheticResearchRun.modelArtifact,
+      model: {
+        ...syntheticResearchRun.modelArtifact.model,
+        coefficients: syntheticResearchRun.modelArtifact.model.coefficients.slice()
+      }
+    }
+  };
+  const runtimeModelCoefficient = mutableResearchRun.modelArtifact.model.coefficients[0];
+  const detachedResearchRuntime =
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(mutableResearchRun);
+  mutableResearchRun.modelArtifact.model.coefficients[0] = runtimeModelCoefficient + 123;
+  assert.equal(detachedResearchRuntime.modelArtifact.model.coefficients[0], runtimeModelCoefficient,
+    'post-validation mutation of the caller-owned model cannot change the opt-in runtime model');
+  assert.notStrictEqual(detachedResearchRuntime.modelArtifact.model, mutableResearchRun.modelArtifact.model,
+    'the runtime closes over a detached model object');
+
+  const nestedProxyRun = {
+    ...syntheticResearchRun,
+    result: {
+      ...syntheticResearchResult,
+      providerBindings: poisonArtifactIntrinsics(syntheticResearchResult.providerBindings)
+    }
+  };
+  let nestedProxyRunError = null;
+  try {
+    OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(nestedProxyRun);
+  } catch (error) {
+    nestedProxyRunError = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwnPropertyDescriptor;
+    Array.isArray = originalArrayIsArray;
+    Array.prototype.slice = originalArraySlice;
+  }
+  assert.equal(nestedProxyRunError?.code, 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a nested result/provider-binding Proxy that poisons ambient intrinsics is rejected');
+
+
+  let descriptorDriftReads = 0;
+  const descriptorDriftArtifact = new Proxy(privateResearchModelArtifact, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'schema' && descriptorDriftReads++ > 0) {
+        return { ...descriptor, value: 'veyra.owner_private_action_value_research_model.tampered' };
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(descriptorDriftArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a Proxy that changes a previously captured own descriptor is rejected'
+  );
+
+  let ownKeysDriftReads = 0;
+  const ownKeysDriftArtifact = new Proxy({ ...privateResearchModelArtifact }, {
+    ownKeys(target) {
+      ownKeysDriftReads += 1;
+      const keys = Reflect.ownKeys(target);
+      return ownKeysDriftReads === 1 ? keys : [...keys, 'lateInjectedField'];
+    }
+  });
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(ownKeysDriftArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'a Proxy that changes its own-key set during the snapshot is rejected'
+  );
+
+  const cyclicResearchArtifact = { ...privateResearchModelArtifact };
+  cyclicResearchArtifact.self = cyclicResearchArtifact;
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(cyclicResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'cyclic research artifacts are rejected instead of being partially retained'
+  );
+
+  const sparseFeatureNames = new Array(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
+  sparseFeatureNames[0] = PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES[0];
+  const sparseResearchArtifact = {
+    ...privateResearchModelArtifact,
+    featureNames: sparseFeatureNames
+  };
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(sparseResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'sparse feature-name arrays are rejected at artifact ingress'
+  );
+
+  const exoticFeatureNames = PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice();
+  Object.setPrototypeOf(exoticFeatureNames, { inheritedFeatureName: 'not-allowed' });
+  const exoticResearchArtifact = {
+    ...privateResearchModelArtifact,
+    featureNames: exoticFeatureNames
+  };
+  assert.throws(
+    () => PolicyRuntime.validateOwnerPrivateActionValueResearchModel(exoticResearchArtifact),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'arrays with an inherited/exotic prototype are rejected at artifact ingress'
+  );
+
+  const accessorResearchRun = { ...syntheticResearchRun };
+  Object.defineProperty(accessorResearchRun, 'providerVersion', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      researchArtifactGetterCalls += 1;
+      return OwnerPrivateActionValueResearch.PROVIDER_VERSION;
+    }
+  });
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime(accessorResearchRun),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+    'research-run root accessors are rejected before runtime eligibility checks'
+  );
+  assert.equal(researchArtifactGetterCalls, 0,
+    'research-run accessors are never dispatched');
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      baselineDisposition: {
+        status: 'nonpaired_diagnostic', reason: 'incomplete_candidate_set_coverage',
+        expectedRootCount: 2, completeCandidateRootCount: 1, incompleteCandidateRootCount: 1,
+        selectedCount: 2, completeCandidateSetOutcomeCount: 1, evidenceScope: 'engine_simulator'
+      },
+      pairedPublicR455Baseline: null,
+      publicR455BaselineDiagnostic: {
+        ...pairedR455Summary,
+        candidateSetCoverage: {
+          completeRootCount: 1, incompleteRootCount: 1, completeRate: 0.5, denominator: 2
+        }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'known-subset diagnostics are retained as nonpaired results and cannot activate the paired runtime'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: {
+        ...pairedR455Summary,
+        policy: { ...pairedR455Summary.policy, version: 'R455-stale' }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects a baseline artifact with a stale public R455 version'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: attemptedButFailedBaseline
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects every-root attempts when the pinned R455 selector failed on all roots'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: incompleteCandidateBaseline
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the opt-in runtime rejects a baseline with any incomplete/known-subset candidate root'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      pairedPublicR455Baseline: pairedR455Summary,
+      result: {
+        ...syntheticResearchResult,
+        evaluation: {
+          ...syntheticResearchResult.evaluation,
+          decisionBaselines: [attemptedButFailedBaseline]
+        }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'the runtime loader independently verifies the exact baseline embedded in the R369 result'
+  );
+  assert.throws(
+    () => OwnerPrivateActionValueResearch.createOwnerPrivateActionValueResearchRuntime({
+      ...syntheticResearchRun,
+      result: {
+        ...syntheticResearchResult,
+        evaluation: {
+          ...syntheticResearchResult.evaluation,
+          decisionBaselines: [pairedR455Summary, pairedR455Summary]
+        }
+      }
+    }),
+    error => error && error.code === 'OWNER_PRIVATE_ACTION_RESEARCH_PAIRING_INVALID',
+    'duplicate pinned R455 baseline receipts make the paired runtime ambiguous and are rejected'
+  );
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
+    'the opt-in research runtime cannot replace the frozen public R455 model');
+  assert.equal(PolicyRuntime.getCompactPolicyInfo().featureCount, 66,
+    'constructing a private chooser does not replace or widen the public R455 model');
   assert.equal(r244Features.actorPrivateR244_attackCoreKnown, 1);
   assert.equal(r244Features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2);
   assert.equal(r244Features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
@@ -3857,6 +4437,55 @@ try {
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceR244, 1);
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceSourceFieldState, 0);
   assert.equal(r244SameResponseFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 0);
+
+  function buildBoundAllowedModesFeatures(readinessOptions) {
+    const observation = makeSourceBoundR244TrainingObservation(200, null, undefined, readinessOptions);
+    const candidate = makeR420ReadinessCandidate(observation, r244AttackCandidate);
+    return PolicyRuntime.buildOwnerPrivateActionValueFeatures(observation, candidate);
+  }
+  const emptySoloAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: [] }
+  });
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(emptySoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty solo list is unknown about mode compatibility, not a nonmatching list');
+
+  const emptyTeamAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: [] },
+    teamRoster: true
+  });
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(emptyTeamAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty team list is unknown about mode compatibility, not a nonmatching list');
+
+  const knownNonmatchingAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: ['solo'] },
+    teamRoster: true
+  });
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesIncludesSolo, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(knownNonmatchingAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'a bound known nonempty list that excludes team still produces the mismatch feature');
+
+  const knownMatchingAllowedModes = buildBoundAllowedModesFeatures({
+    values: { allowed_modes: ['team'] },
+    teamRoster: true
+  });
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 1);
+  assert.equal(knownMatchingAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'a bound known nonempty list continues to produce its positive match feature');
 
   const r244SameResponseChangedObservation = makeSourceBoundR244TrainingObservation(400);
   const r244SameResponseChangedFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
@@ -4798,6 +5427,8 @@ try {
     featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
   });
   assert.ok(r244Evaluation && typeof r244Evaluation === 'object');
+
+
 
 } finally {
   if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;

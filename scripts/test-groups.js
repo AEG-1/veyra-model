@@ -142,6 +142,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/feature-boundary-canaries-r513.cjs',
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
+    'tests/r244-owner-private-action-value-real-pipeline.cjs',
     'tests/strategic-multiworld-quality-r558.cjs',
     // Run the focused mark-lifecycle regression before broader R824 orchestration and rollout fixtures.
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',

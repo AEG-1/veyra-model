@@ -20,6 +20,17 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   numberConstructor: Number,
   objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
   objectGetPrototypeOf: Object.getPrototypeOf,
+  objectConstructor: Object,
+  objectPrototype: Object.prototype,
+  arrayPrototype: Array.prototype,
+  objectCreate: Object.create,
+  objectFreeze: Object.freeze,
+  objectKeys: Object.keys,
+  arraySome: Array.prototype.some,
+  arrayReduce: Array.prototype.reduce,
+  arraySort: Array.prototype.sort,
+  reflectObject: Reflect,
+  typeErrorConstructor: TypeError,
   objectDefineProperty: Object.defineProperty,
   reflectOwnKeys: Reflect.ownKeys,
   objectHasOwnProperty: Object.prototype.hasOwnProperty,
@@ -169,6 +180,8 @@ function runtimeUniqueStrings(values) {
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const StrategicObservation = __require("src/strategy/strategic_observation.js");
+const ModelInference = __require("src/strategy/model_inference.js");
+const CanonicalHash = __require("src/core/sha256.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -350,6 +363,29 @@ for (let index = 0; index < StrategicObservation.R244_OWNER_PRIVATE_EFFECT_STATE
 Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
   Object.freeze(runtimeArrayConcat(model.featureNames, OWNER_PRIVATE_ACTION_FEATURE_NAMES));
+
+const OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA =
+  'veyra.owner_private_action_value_research_model.r244.v1';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID =
+  'veyra.owner_private_action_value_features.r244';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION = 'r244-owner-private-v1';
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256 =
+  CanonicalHash.sha256Hex(CanonicalHash.stable({
+    schema: 'veyra.owner_private_action_value_provider_config.r244.v1',
+    providerVersion: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
+    featureSchema: OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+    featureNames: OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+    publicModelSha256: MODEL_SHA256,
+    actorProfileSchema: 'veyra.actor_observation.r244.v1',
+    selectorInputSchema: 'r266_actor_observable_selector_input_v1'
+  }));
+const OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256 =
+  CanonicalHash.sha256Hex(CanonicalHash.stable({
+    schema: 'veyra.callback_implementation_binding_r370.v1',
+    id: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+    configSha256: OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+    implementationSource: Function.prototype.toString.call(buildOwnerPrivateActionValueFeatures)
+  }));
 
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
@@ -958,8 +994,11 @@ function policySetR422PageAllowedModesFeatures(features, observation, descriptor
   features[categoryPrefix + 'RosterModeSolo'] = rosterMode === 'solo' ? 1 : 0;
   features[categoryPrefix + 'RosterModeTeam'] = rosterMode === 'team' ? 1 : 0;
   features[categoryPrefix + 'RosterModeUnknown'] = rosterMode === 'unknown' ? 1 : 0;
+  // Only a bound, known nonempty list can support a roster-mode comparison.
+  // An empty list is preserved as its own observation category, not evidence
+  // that the current mode is excluded.
   const hasObservedModeList = bindingStatus === 'bound'
-    && (category === 'known' || category === 'empty');
+    && category === 'known' && valueCount > 0;
   const modeListed = rosterMode === 'solo' ? includesSolo
     : rosterMode === 'team' ? includesTeam : false;
   features[categoryPrefix + 'MatchesRosterMode'] =
@@ -1650,6 +1689,313 @@ function incompleteEngineStateDecision(input, error) {
   };
 }
 
+function snapshotOwnerPrivateActionValueResearchGraph(root) {
+  const state = { nodeCount: 0 };
+  let active = null;
+  const maximumNodes = 250000;
+  const maximumDepth = 48;
+  const maximumArrayLength = 100000;
+  const maximumRecordKeys = 50000;
+
+  function reject(path, reason) {
+    const error = new POLICY_RUNTIME_INTRINSICS.typeErrorConstructor(
+      'owner-private action-value research data is not a stable own-data graph at ' + path + ' (' + reason + ')'
+    );
+    POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectDefineProperty, Object, [error, 'code', {
+        value: 'OWNER_PRIVATE_ACTION_ARTIFACT_UNINSPECTABLE',
+        enumerable: true,
+        configurable: true,
+        writable: true
+      }]
+    );
+    throw error;
+  }
+
+  function descriptorIsOwnData(descriptor, enumerable) {
+    return !!descriptor
+      && descriptor.enumerable === enumerable
+      && POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']);
+  }
+
+  function assertCapturedArtifactIntrinsics(path) {
+    const intrinsics = POLICY_RUNTIME_INTRINSICS;
+    function requireDataFunction(target, key, expected) {
+      const descriptor = intrinsics.reflectApply(
+        intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor, [target, key]
+      );
+      if (!descriptor
+          || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, descriptor, ['value'])
+          || descriptor.value !== expected) {
+        reject(path, 'ambient_intrinsic_mutated');
+      }
+    }
+    requireDataFunction(intrinsics.objectConstructor, 'getOwnPropertyDescriptor',
+      intrinsics.objectGetOwnPropertyDescriptor);
+    requireDataFunction(intrinsics.objectConstructor, 'getPrototypeOf',
+      intrinsics.objectGetPrototypeOf);
+    requireDataFunction(intrinsics.objectConstructor, 'defineProperty',
+      intrinsics.objectDefineProperty);
+    requireDataFunction(intrinsics.objectConstructor, 'create', intrinsics.objectCreate);
+    requireDataFunction(intrinsics.objectConstructor, 'freeze', intrinsics.objectFreeze);
+    requireDataFunction(intrinsics.objectConstructor, 'keys', intrinsics.objectKeys);
+    requireDataFunction(intrinsics.arrayConstructor, 'isArray', intrinsics.arrayIsArray);
+    requireDataFunction(intrinsics.arrayPrototype, 'slice', intrinsics.arraySlice);
+    requireDataFunction(intrinsics.arrayPrototype, 'map', intrinsics.arrayMap);
+    requireDataFunction(intrinsics.arrayPrototype, 'some', intrinsics.arraySome);
+    requireDataFunction(intrinsics.arrayPrototype, 'reduce', intrinsics.arrayReduce);
+    requireDataFunction(intrinsics.arrayPrototype, 'sort', intrinsics.arraySort);
+    requireDataFunction(intrinsics.reflectObject, 'ownKeys', intrinsics.reflectOwnKeys);
+    requireDataFunction(intrinsics.reflectObject, 'apply', intrinsics.reflectApply);
+    const objectPrototypeDescriptor = intrinsics.reflectApply(
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor,
+      [intrinsics.objectConstructor, 'prototype']
+    );
+    if (!objectPrototypeDescriptor
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, objectPrototypeDescriptor, ['value'])
+        || objectPrototypeDescriptor.value !== intrinsics.objectPrototype) {
+      reject(path, 'ambient_object_constructor_prototype_mutated');
+    }
+    const arrayPrototypeDescriptor = intrinsics.reflectApply(
+      intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor,
+      [intrinsics.arrayConstructor, 'prototype']
+    );
+    if (!arrayPrototypeDescriptor
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, arrayPrototypeDescriptor, ['value'])
+        || arrayPrototypeDescriptor.value !== intrinsics.arrayPrototype) {
+      reject(path, 'ambient_array_constructor_prototype_mutated');
+    }
+  }
+
+  function ownKeys(value, path, maximum) {
+    let keys;
+    try {
+      keys = POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.reflectOwnKeys, POLICY_RUNTIME_INTRINSICS.reflectObject, [value]);
+    } catch (_error) {
+      reject(path, 'reflection_failure');
+    }
+    assertCapturedArtifactIntrinsics(path);
+    if (!keys || keys.length > maximum) reject(path, 'own_key_limit');
+    for (let index = 0; index < keys.length; index += 1) {
+      if (typeof keys[index] !== 'string') reject(path, 'symbol_key');
+    }
+    return keys;
+  }
+
+  function sameKeys(left, right) {
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) return false;
+    }
+    return true;
+  }
+
+  function snapshot(value, depth, path) {
+    if (value === null || typeof value === 'undefined'
+        || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') {
+      if (!POLICY_RUNTIME_INTRINSICS.numberIsFinite(value)) reject(path, 'non_finite_number');
+      return value;
+    }
+    if (typeof value !== 'object') reject(path, 'non_data_value');
+    if (depth > maximumDepth) reject(path, 'maximum_depth');
+    state.nodeCount += 1;
+    if (state.nodeCount > maximumNodes) reject(path, 'maximum_node_count');
+
+    for (let cursor = active; cursor; cursor = cursor.parent) {
+      if (cursor.source === value) reject(path, 'cycle');
+    }
+    const frame = POLICY_RUNTIME_INTRINSICS.objectCreate(null);
+    policyDefineDataField(frame, 'source', value);
+    policyDefineDataField(frame, 'parent', active);
+    active = frame;
+    try {
+      const arrayCheck = policyIsArray(value);
+      if (arrayCheck.status !== 'data') reject(path, arrayCheck.status);
+      const isArray = arrayCheck.value === true;
+      let prototype;
+      try {
+        prototype = POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(value);
+      } catch (_error) {
+        reject(path, 'prototype_reflection_failure');
+      }
+      assertCapturedArtifactIntrinsics(path);
+      if (isArray) {
+        if (prototype !== POLICY_RUNTIME_INTRINSICS.arrayPrototype) reject(path, 'exotic_array_prototype');
+        let lengthDescriptor;
+        try {
+          lengthDescriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+        } catch (_error) {
+          reject(path + '.length', 'reflection_failure');
+        }
+        assertCapturedArtifactIntrinsics(path + '.length');
+        if (!descriptorIsOwnData(lengthDescriptor, false)
+            || !POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+            || lengthDescriptor.value < 0 || lengthDescriptor.value > maximumArrayLength) {
+          reject(path, 'invalid_array_length');
+        }
+        const length = lengthDescriptor.value;
+        const keys = ownKeys(value, path, maximumArrayLength + 1);
+        if (keys.length !== length + 1 || keys[length] !== 'length') reject(path, 'sparse_or_extra_array_property');
+        const detached = new POLICY_RUNTIME_INTRINSICS.arrayConstructor(length);
+        const sourceValues = new POLICY_RUNTIME_INTRINSICS.arrayConstructor(length);
+        for (let index = 0; index < length; index += 1) {
+          const key = POLICY_RUNTIME_INTRINSICS.stringConstructor(index);
+          if (keys[index] !== key) reject(path, 'non_dense_array_key_order');
+          let descriptor;
+          try {
+            descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+          } catch (_error) {
+            reject(path + '[' + index + ']', 'reflection_failure');
+          }
+          assertCapturedArtifactIntrinsics(path + '[' + index + ']');
+          if (!descriptorIsOwnData(descriptor, true)) reject(path + '[' + index + ']', 'accessor_or_non_enumerable');
+          policyDefineDataField(sourceValues, POLICY_RUNTIME_INTRINSICS.stringConstructor(index), descriptor.value);
+          policyDefineDataField(detached, key, snapshot(descriptor.value, depth + 1, path + '[' + index + ']'));
+        }
+        const currentKeys = ownKeys(value, path, maximumArrayLength + 1);
+        if (!sameKeys(keys, currentKeys)) reject(path, 'array_keys_changed_during_snapshot');
+        let currentLength;
+        try {
+          currentLength = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+        } catch (_error) {
+          reject(path + '.length', 'reflection_failure');
+        }
+        assertCapturedArtifactIntrinsics(path + '.length');
+        if (!descriptorIsOwnData(currentLength, false) || currentLength.value !== length
+            || POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(value) !== prototype) {
+          reject(path, 'array_shape_changed_during_snapshot');
+        }
+        for (let index = 0; index < length; index += 1) {
+          const key = POLICY_RUNTIME_INTRINSICS.stringConstructor(index);
+          let current;
+          try {
+            current = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+          } catch (_error) {
+            reject(path + '[' + index + ']', 'reflection_failure');
+          }
+          assertCapturedArtifactIntrinsics(path + '[' + index + ']');
+          if (!descriptorIsOwnData(current, true) || current.value !== sourceValues[index]) {
+            reject(path + '[' + index + ']', 'array_value_changed_during_snapshot');
+          }
+        }
+        assertCapturedArtifactIntrinsics(path);
+        return POLICY_RUNTIME_INTRINSICS.reflectApply(
+          POLICY_RUNTIME_INTRINSICS.objectFreeze, POLICY_RUNTIME_INTRINSICS.objectConstructor, [detached]);
+      }
+
+      if (prototype !== POLICY_RUNTIME_INTRINSICS.objectPrototype && prototype !== null) {
+        reject(path, 'inherited_or_exotic_record');
+      }
+      const keys = ownKeys(value, path, maximumRecordKeys);
+      const detached = POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.objectCreate, Object, [null]);
+      const sourceValues = new POLICY_RUNTIME_INTRINSICS.arrayConstructor(keys.length);
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index];
+        let descriptor;
+        try {
+          descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+        } catch (_error) {
+          reject(path + '.' + key, 'reflection_failure');
+        }
+        assertCapturedArtifactIntrinsics(path + '.' + key);
+        if (!descriptorIsOwnData(descriptor, true)) reject(path + '.' + key, 'accessor_or_non_enumerable');
+        policyDefineDataField(sourceValues, POLICY_RUNTIME_INTRINSICS.stringConstructor(index), descriptor.value);
+        policyDefineDataField(detached, key, snapshot(descriptor.value, depth + 1, path + '.' + key));
+      }
+      const currentKeys = ownKeys(value, path, maximumRecordKeys);
+      if (!sameKeys(keys, currentKeys)
+          || POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(value) !== prototype) {
+        reject(path, 'record_shape_changed_during_snapshot');
+      }
+      for (let index = 0; index < keys.length; index += 1) {
+        let current;
+        try {
+          current = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, keys[index]);
+        } catch (_error) {
+          reject(path + '.' + keys[index], 'reflection_failure');
+        }
+        assertCapturedArtifactIntrinsics(path + '.' + keys[index]);
+        if (!descriptorIsOwnData(current, true) || current.value !== sourceValues[index]) {
+          reject(path + '.' + keys[index], 'record_value_changed_during_snapshot');
+        }
+      }
+      assertCapturedArtifactIntrinsics(path);
+      return POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.objectFreeze, POLICY_RUNTIME_INTRINSICS.objectConstructor, [detached]);
+    } finally {
+      active = frame.parent;
+    }
+  }
+
+  return snapshot(root, 0, '$');
+}
+
+function sameFeatureNameSchema(actual, expected) {
+  const arrayCheck = policyIsArray(actual);
+  if (arrayCheck.status !== 'data' || arrayCheck.value !== true
+      || actual.length !== expected.length) return false;
+  const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
+  for (let index = 0; index < expected.length; index += 1) {
+    const value = actual[index];
+    if (typeof value !== 'string' || runtimeSetHas(seen, value)) return false;
+    runtimeSetAdd(seen, value);
+  }
+  for (let index = 0; index < expected.length; index += 1) {
+    if (!runtimeSetHas(seen, expected[index])) return false;
+  }
+  return true;
+}
+
+function validateOwnerPrivateActionValueResearchModel(artifact) {
+  const detached = snapshotOwnerPrivateActionValueResearchGraph(artifact);
+  if (!detached || typeof detached !== 'object' || runtimeArrayIsArray(detached)
+      || detached.schema !== OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA
+      || detached.featureSchema !== OWNER_PRIVATE_ACTION_FEATURE_SCHEMA
+      || detached.providerId !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID
+      || detached.providerVersion !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION
+      || detached.providerConfigSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256
+      || !sameFeatureNameSchema(detached.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)
+      || !sameFeatureNameSchema(detached.model && detached.model.featureNames, OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES)) {
+    const error = new POLICY_RUNTIME_INTRINSICS.typeErrorConstructor(
+      'owner-private action-value research artifact does not match the exact versioned feature schema');
+    error.code = 'OWNER_PRIVATE_ACTION_MODEL_SCHEMA_MISMATCH';
+    throw error;
+  }
+  const binding = detached.providerBinding;
+  if (!binding || binding.id !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID
+      || binding.configSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256
+      || binding.implementationSha256 !== OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256) {
+    const error = new POLICY_RUNTIME_INTRINSICS.typeErrorConstructor(
+      'owner-private action-value research artifact provider identity is invalid');
+    error.code = 'OWNER_PRIVATE_ACTION_MODEL_PROVIDER_MISMATCH';
+    throw error;
+  }
+  ModelInference.validateActionValueModel(detached.model);
+  return detached.model;
+}
+
+function createOwnerPrivateActionValueResearchChooser(artifact) {
+  const actionValueModel = validateOwnerPrivateActionValueResearchModel(artifact);
+  return function chooseOwnerPrivateResearchMove(input = {}) {
+    const request = captureActorFeatureKnownnessRequest(input);
+    try {
+      return strategicPolicy.chooseStrategicMove({
+        ...request,
+        actionValueModel,
+        actionFeatureProvider: ({ observation, candidate } = {}) =>
+          buildOwnerPrivateActionValueFeatures(observation, candidate)
+      });
+    } catch (error) {
+      if (!isIncompleteEngineStateError(error)) throw error;
+      return incompleteEngineStateDecision(request, error);
+    }
+  };
+}
+
 function isIncompleteEngineStateError(error) {
   return error?.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
     || error?.code === 'STRATEGY_MECHANIC_STATE_INVALID'
@@ -1763,6 +2109,14 @@ module.exports = Object.freeze({
   OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
   OWNER_PRIVATE_ACTION_FEATURE_NAMES,
   OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES,
+  OWNER_PRIVATE_ACTION_RESEARCH_MODEL_SCHEMA,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_ID,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_VERSION,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_CONFIG_SHA256,
+  OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256,
+  snapshotOwnerPrivateActionValueResearchGraph,
+  validateOwnerPrivateActionValueResearchModel,
+  createOwnerPrivateActionValueResearchChooser,
   assertActorFeatureKnownness,
   chooseStrategicMove,
   chooseMechanicsMove,

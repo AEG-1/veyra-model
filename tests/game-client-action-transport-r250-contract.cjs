@@ -5652,8 +5652,53 @@ async function main() {
   // candidate legality gate. Bind it through the real current-viewer path and
   // make it available to the private action-value feature consumer while
   // retaining explicit missing/null/empty/other distinctions.
-  function pageAllowedModesFeatureProbe(modeDescriptor) {
+  function pageAllowedModesFeatureProbe(modeDescriptor, rosterShape = 'solo') {
     const payload = structuredClone(currentGetHealPayload);
+    if (rosterShape === 'team') {
+      const allyRows = payload.teams.ally.players_by_num;
+      const enemyRows = payload.teams.enemy.players_by_num;
+      const allyTemplate = structuredClone(allyRows['1']);
+      const enemyTemplate = structuredClone(enemyRows['1']);
+      for (let slot = 2; slot <= 5; slot += 1) {
+        const sharedState = {
+          alive: true,
+          hp: 100,
+          hp_max: 100,
+          shield: 0,
+          tokens: 40,
+          tokens_max: 40,
+          advanced_resource: 0,
+          advanced_resource_max: 100,
+          advanced_resource_name: 'Rage',
+          advanced_class_name: 'Warrior',
+          role: 'Warrior',
+          effects: [],
+          poisonTurns: 0,
+          poisoned: false,
+          bleedStacks: 0,
+          bleedTurns: 0,
+          reviveShieldAmount: 0,
+          reviveShieldTurns: 0,
+          chaosMarks: 0,
+          stunTurns: 0,
+          burnTurns: 0,
+          burnDamagePenaltyActive: false,
+          burnActionPending: false,
+          tauntTurnsRemaining: 0,
+          tauntSkipNextOwnerEnd: false,
+          tauntSource: null,
+          frostfireEffects: []
+        };
+        allyRows[String(slot)] = {
+          ...allyTemplate, ...sharedState,
+          key: 'ally:' + slot, user_id: 'ally-user-' + slot
+        };
+        enemyRows[String(slot)] = {
+          ...enemyTemplate, ...sharedState,
+          key: 'enemy:' + slot, user_id: 'enemy-user-' + slot
+        };
+      }
+    }
     const skillDescriptor = payload.me.skills[0];
     delete skillDescriptor.allowed_modes;
     delete skillDescriptor.modes;
@@ -5733,7 +5778,9 @@ async function main() {
       gameClientActorUserId: 'u-1',
       gameClientPageUserId: 'u-1',
       gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
-      gameClientIsSoloBattle: true,
+      // This optional page flag is diagnostic only; the mode source is the
+      // exact complete roster captured by the R244 adapter.
+      gameClientIsSoloBattle: rosterShape === 'solo',
       rootConstruction,
       currentViewerSkillDescriptorBinding: descriptorBinding
     });
@@ -5814,6 +5861,23 @@ async function main() {
     'an explicitly empty allowed_modes list remains distinct from a missing member');
   assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesEmpty, 1);
   assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesMissing, 0);
+  assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0,
+    'an empty solo mode list does not establish a positive match interpretation');
+  assert.equal(emptyPageModes.features.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an empty solo mode list does not establish that solo is excluded');
+
+  const emptyTeamPageModes = pageAllowedModesFeatureProbe(
+    { present: true, value: [] }, 'team'
+  );
+  assert.equal(emptyTeamPageModes.bridge.context.mode, 'team',
+    'the team-empty regression is bound to a complete same-response 5v5 roster');
+  assert.equal(emptyTeamPageModes.features.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(emptyTeamPageModes.features.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(emptyTeamPageModes.features.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0,
+    'an empty team mode list does not establish a positive match interpretation');
+  assert.equal(emptyTeamPageModes.features.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an empty team mode list does not establish that team is excluded');
 
   const nullPageModes = pageAllowedModesFeatureProbe({ present: true, value: null });
   assert.equal(nullPageModes.allowedModes.category, 'null',
