@@ -698,6 +698,15 @@ function makeCandidateContinuationMatrixFixture() {
         expectedCellCount: evaluation.coverage.expectedCellCount,
         completedCellCount: evaluation.coverage.completedCellCount,
         continuationReceiptCoverage: evaluation.continuationReceiptCoverage,
+        worldInventoryCoverage: {
+          complete: evaluation.worldInventory.complete,
+          scope: evaluation.worldInventory.complete
+            ? 'declared_complete_inventory' : 'declared_subset_only',
+          completenessEvidenceRef: evaluation.worldInventory.complete
+            ? evaluation.worldInventory.completenessEvidenceRef : null,
+          completenessEvidenceSha256: evaluation.worldInventory.complete
+            ? evaluation.worldInventory.completenessEvidenceSha256 : null
+        },
         cells: matrixCells
       },
       candidateSetBindingReceipt
@@ -772,6 +781,45 @@ const staleWorldMatrix = CandidateContinuationMatrix.evaluateCandidateContinuati
 });
 assert.ok(staleWorldMatrix.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'));
 assert.equal(staleWorldMatrix.forecasts.length, 0);
+
+assert.equal(staleWorldMatrix.forecasts.length, 0);
+
+// Envelope cell and candidate-row digests must authenticate the actual
+// diagnostic matrix payload, not merely a set of caller-claimed digest strings.
+const changedCellPayload = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    worldStateSha256: cell.worldStateSha256 === 'f'.repeat(64)
+      ? 'e'.repeat(64) : 'f'.repeat(64)
+  })
+);
+const changedCellPayloadResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: changedCellPayload,
+    modelBundles: []
+  });
+assert.ok(changedCellPayloadResult.reasonCodes.includes('R824_CANDIDATE_SET_BINDING_MISMATCH')
+  || changedCellPayloadResult.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'));
+assert.equal(changedCellPayloadResult.forecasts.length, 0,
+  'a changed cell payload cannot reuse the original producer binding envelope');
+
+const changedOutcomePayload = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, index) => index === 0
+      ? { ...row, utility: row.utility < 0.99 ? row.utility + 0.01 : row.utility - 0.01 }
+      : row)
+  })
+);
+const changedOutcomePayloadResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: changedOutcomePayload,
+    modelBundles: []
+  });
+assert.ok(changedOutcomePayloadResult.reasonCodes.includes('R824_CANDIDATE_SET_BINDING_MISMATCH'));
+assert.equal(changedOutcomePayloadResult.forecasts.length, 0,
+  'a changed candidate outcome cannot reuse the original producer binding envelope');
+
 
 // Missing and duplicate world-policy cells are withheld rather than repaired,
 // averaged or treated as a zero-valued observation.
