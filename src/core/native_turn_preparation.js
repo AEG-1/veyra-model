@@ -61,7 +61,7 @@ function validateCounter(unit, key) {
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'invalid_value' });
   }
-  return { value, writable: descriptor.writable === true };
+  return { value, writable: descriptor.writable === true, descriptor };
 }
 
 function nativeTurnHasLiteralPrefix(value, prefix) {
@@ -135,6 +135,16 @@ function preflightOwnerShieldLedger(actor) {
   }
 }
 
+function sameNativeOwnDataDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  return Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
 function readNativeOwnBooleanStatus(actor, key, actorId) {
   let descriptor;
   try {
@@ -158,7 +168,7 @@ function readNativeOwnBooleanStatus(actor, key, actorId) {
         actorId: String(actorId), field: key, reason: 'invalid_value'
       });
   }
-  return descriptor.value;
+  return { value: descriptor.value, descriptor };
 }
 
 function validateOwnerEndState(actor, actorId) {
@@ -325,8 +335,10 @@ function validateOwnerEndState(actor, actorId) {
   return {
     snapshot: shieldSnapshot,
     sourceReadSet: shieldValidation.sourceReadSet,
-    burnActionPending,
-    burnDamagePenaltyActive
+    burnActionPending: burnActionPending.value,
+    burnActionPendingDescriptor: burnActionPending.descriptor,
+    burnDamagePenaltyActive: burnDamagePenaltyActive.value,
+    burnDamagePenaltyActiveDescriptor: burnDamagePenaltyActive.descriptor
   };
 }
 
@@ -1455,8 +1467,12 @@ function createNativeTurnLifecycle({
         `actor ${actorId} requires consistent explicit alive/HP/maxHP state`, { actorId: String(actorId) });
     }
     const counters = Object.create(null);
+    const effectStatusReadSet = [];
     for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
       counters[key] = validateCounter(actor, key);
+      effectStatusReadSet.push({
+        target: actor, field: key, descriptor: counters[key].descriptor
+      });
     }
     let frostfireDescriptor;
     try {
@@ -1474,6 +1490,9 @@ function createNativeTurnLifecycle({
       });
     }
     const frostfire = frostfireDescriptor.value;
+    effectStatusReadSet.push({
+      target: actor, field: 'frostfireEffects', descriptor: frostfireDescriptor
+    });
     let frostfireLengthDescriptor;
     try {
       frostfireLengthDescriptor = Object.getOwnPropertyDescriptor(frostfire, 'length');
@@ -1490,6 +1509,9 @@ function createNativeTurnLifecycle({
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
+    effectStatusReadSet.push({
+      target: frostfire, field: 'length', descriptor: frostfireLengthDescriptor
+    });
     const frostfireCounters = [];
     for (let index = 0; index < frostfireLengthDescriptor.value; index += 1) {
       let slot;
@@ -1506,6 +1528,9 @@ function createNativeTurnLifecycle({
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
+      effectStatusReadSet.push({
+        target: frostfire, field: String(index), descriptor: slot
+      });
       const counters = {};
       for (const field of ['remainingDamage', 'turnsRemaining']) {
         let descriptor;
@@ -1522,6 +1547,9 @@ function createNativeTurnLifecycle({
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
+        effectStatusReadSet.push({
+          target: slot.value, field, descriptor
+        });
         counters[field] = descriptor.value;
       }
       frostfireCounters.push(counters);
@@ -1536,6 +1564,43 @@ function createNativeTurnLifecycle({
         });
     }
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
+    effectStatusReadSet.push(
+      {
+        target: actor, field: 'burnActionPending',
+        descriptor: ownerShieldValidation.burnActionPendingDescriptor
+      },
+      {
+        target: actor, field: 'burnDamagePenaltyActive',
+        descriptor: ownerShieldValidation.burnDamagePenaltyActiveDescriptor
+      }
+    );
+
+    // Status values and Frostfire rows are consumed as one owner-start
+    // decision. A later Proxy descriptor trap must not rewrite an earlier
+    // counter after it was captured. Confirm every source descriptor in
+    // bounded forward/reverse sweeps before publishing the detached snapshot.
+    for (let pass = 0; pass < 3; pass += 1) {
+      const reverse = pass === 1;
+      for (let offset = 0; offset < effectStatusReadSet.length; offset += 1) {
+        const index = reverse ? effectStatusReadSet.length - 1 - offset : offset;
+        const entry = effectStatusReadSet[index];
+        let current;
+        try {
+          current = Object.getOwnPropertyDescriptor(entry.target, entry.field);
+        } catch (_reflectionError) {
+          fail('NATIVE_TURN_STATUS_STATE_INVALID',
+            'Native owner-start effect read set became uninspectable', {
+              actorId: String(actorId), field: entry.field, reason: 'reflection_failure'
+            });
+        }
+        if (!sameNativeOwnDataDescriptor(current, entry.descriptor)) {
+          fail('NATIVE_TURN_STATUS_STATE_INVALID',
+            'Native owner-start effect state changed during descriptor capture', {
+              actorId: String(actorId), field: entry.field, reason: 'read_set_changed'
+            });
+        }
+      }
+    }
     return {
       dotOwnerStartTicksApplied,
       poisonTurns: counters.poisonTurns.value,

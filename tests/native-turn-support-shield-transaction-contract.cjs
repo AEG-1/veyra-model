@@ -1659,4 +1659,50 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the unresolved overlap must not consume the DOT phase');
 }
 
+ 
+// A later descriptor callback cannot rewrite an earlier target-owned effect
+// counter after it was captured. The bounded read-set confirmation must reject
+// the mixed snapshot before any owner-start tick or phase-marker write.
+{
+  const actor = makeActor('r574-effect-status-readset-drift', 'Warrior');
+  effects.addPoison(actor, 1);
+  const poisonBefore = Object.getOwnPropertyDescriptor(actor, 'poisonTurns');
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let changed = false;
+  let burnDescriptorCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns') {
+        burnDescriptorCalls += 1;
+        if (!changed) {
+          changed = true;
+          Object.defineProperty(target, 'poisonTurns', {
+            ...poisonBefore, value: 0
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actor.id), error => {
+      assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+      assert.equal(error.field, 'poisonTurns');
+      assert.equal(error.reason, 'read_set_changed');
+      return true;
+    }, 'a later status descriptor callback cannot substitute an earlier captured Poison clock');
+  assert.equal(changed, true,
+    'the adversarial descriptor callback must mutate Poison during later Burn inspection');
+  assert.ok(burnDescriptorCalls > 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'poisonTurns'), {
+    ...poisonBefore, value: 0
+  }, 'the caller-owned mutation is retained and not overwritten by Engine rollback');
+  assert.equal(actor.hp, hpBefore,
+    'rejected mixed status snapshot must not tick owner-start damage');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'rejected mixed status snapshot must not consume the owner-start phase');
+}
+
 console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');
