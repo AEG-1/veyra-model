@@ -519,9 +519,9 @@ function validateOwnerStartLedgers(
   actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined, ownerStartStatusSnapshot = null
 ) {
   if (!ownerStartStatusSnapshot
-      || !Number.isSafeInteger(ownerStartStatusSnapshot.chaosMarks)
+      || !nativeNumberIsSafeInteger(ownerStartStatusSnapshot.chaosMarks)
       || ownerStartStatusSnapshot.chaosMarks < 0
-      || !Number.isSafeInteger(ownerStartStatusSnapshot.chaosRecoveryTurns)
+      || !nativeNumberIsSafeInteger(ownerStartStatusSnapshot.chaosRecoveryTurns)
       || ownerStartStatusSnapshot.chaosRecoveryTurns < 0) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native owner-start Chaos counters require the previously captured own-data snapshot', {
