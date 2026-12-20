@@ -4360,6 +4360,9 @@ function createNativeLegalActionProvider({
         extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
           ...extra,
+          ...(envelopeCheck.tokenLifecycleObservation ? {
+            tokenLifecycleObservation: tokenBoundaryClone(envelopeCheck.tokenLifecycleObservation)
+          } : {}),
           actorId: TOKEN_BOUNDARY_STRING(actorId),
           targetId: spec.targetId,
           targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
@@ -4483,6 +4486,10 @@ function createNativeLegalActionProvider({
       }
       const unresolvedOutcome = unresolvedConditionalOutcome || unresolvedHealOutcome;
       const outcomeUnresolved = unresolvedOutcome !== null;
+      const lifecycleHypothesisOnlyGeneratedCount = tokenBoundaryArrayFilter(
+        tokenBoundaryArraySlice(hypothesisOnlyTokenCandidates, hypothesisOnlyTokenStartIndex),
+        candidate => candidate.legalityEvidence?.hypothesisOnlyTokenCandidateKind === 'token_lifecycle_unresolved'
+      ).length;
       const disposition = tokenReadiness.status === 'blocked' ? {
         skillName, kind: skill.kind,
         status: 'excluded',
@@ -4499,6 +4506,28 @@ function createNativeLegalActionProvider({
           tokenReadiness: tokenBoundaryClone(tokenReadiness),
           candidatePool: 'Native-issued-simulator-only; never part of the ordinary legal-action set',
           nonTokenGates: 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+        },
+        ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+          availability: tokenBoundaryClone(availabilityCallbackBinding),
+          target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
+          actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
+        } } : {})
+      } : lifecycleHypothesisOnlyGeneratedCount > 0 ? {
+        skillName, kind: skill.kind,
+        status: 'hypothesis_only_token_lifecycle_candidates',
+        reasonCode: 'token_lifecycle_unresolved',
+        reason: 'same-response free-proc lifecycle fields are observed by type only; a bounded unweighted no-debit alternative is retained outside ordinary legal actions',
+        legalActionCount: 0,
+        hypothesisOnlyTokenCandidateCount: lifecycleHypothesisOnlyGeneratedCount,
+        targetCandidateCount: validatedSpecs.length,
+        targetSetEvidence: targetSet.evidence,
+        targetCoverage: tokenBoundaryClone(targetCoverage),
+        ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
+        envelopeRejections,
+        evidence: {
+          tokenLifecycleObservation: 'same-response field names and JSON type states only; raw values, probabilities and settlement authority are not consumed',
+          candidatePool: 'Native-issued simulator-only; never part of the ordinary legal-action set',
+          tokenReadiness: tokenBoundaryClone(tokenReadiness)
         },
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
           availability: tokenBoundaryClone(availabilityCallbackBinding),
@@ -4841,6 +4870,12 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
           && (!candidate.legalityEvidence?.tokenLifecycleObservation
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(binding.lifecycleFieldNames)
             || binding.lifecycleFieldNames.length !== candidate.legalityEvidence.tokenLifecycleObservation.fields.length))) return false;
+    if (binding.candidateKind === 'token_lifecycle_unresolved') {
+      for (let fieldIndex = 0; fieldIndex < binding.lifecycleFieldNames.length; fieldIndex += 1) {
+        if (binding.lifecycleFieldNames[fieldIndex]
+            !== candidate.legalityEvidence.tokenLifecycleObservation.fields[fieldIndex]?.name) return false;
+      }
+    } else if (binding.lifecycleFieldNames.length !== 0) return false;
   }
   let descriptor;
   try {
