@@ -994,8 +994,11 @@ function policySetR422PageAllowedModesFeatures(features, observation, descriptor
   features[categoryPrefix + 'RosterModeSolo'] = rosterMode === 'solo' ? 1 : 0;
   features[categoryPrefix + 'RosterModeTeam'] = rosterMode === 'team' ? 1 : 0;
   features[categoryPrefix + 'RosterModeUnknown'] = rosterMode === 'unknown' ? 1 : 0;
+  // Only a bound, known nonempty list can support a roster-mode comparison.
+  // An empty list is preserved as its own observation category, not evidence
+  // that the current mode is excluded.
   const hasObservedModeList = bindingStatus === 'bound'
-    && (category === 'known' || category === 'empty');
+    && category === 'known' && valueCount > 0;
   const modeListed = rosterMode === 'solo' ? includesSolo
     : rosterMode === 'team' ? includesTeam : false;
   features[categoryPrefix + 'MatchesRosterMode'] =
