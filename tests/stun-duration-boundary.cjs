@@ -1939,4 +1939,134 @@ for (const failedEntryPoint of ['advanceOwnerTurn', 'tickStartOfOwnerTurn']) {
     'a setter that mutates and then throws is rolled back to the captured descriptor');
 }
 
+
+ // Oathshield availability is a strict own-data cooldown decision. Malformed,
+ // inherited, accessor-backed or absent counters are not interpreted as ready.
+ function makeOathshieldOwner(id, cooldown = 0) {
+   return effects.makeCombatant({
+     id, side: 'ally', maxHP: 1000, hp: 1000, oathShieldCooldown: cooldown
+   });
+ }
+ function makeOathshieldRecipient(id) {
+   return effects.makeCombatant({
+     id, side: 'ally', maxHP: 1000, hp: 1000
+   });
+ }
+ for (const [label, cooldown] of [
+   ['negative', -1],
+   ['nan', NaN],
+   ['positive-infinity', Infinity],
+   ['negative-infinity', -Infinity],
+   ['unsafe-integer', 2 ** 54],
+   ['numeric-string', '0'],
+   ['boolean-false', false],
+   ['boolean-true', true],
+   ['null', null]
+ ]) {
+   const owner = makeOathshieldOwner('oathshield-cooldown-invalid-' + label, cooldown);
+   const recipient = makeOathshieldRecipient('oathshield-recipient-invalid-' + label);
+   const before = structuredClone([owner, recipient]);
+   assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+     error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+       && error.field === 'oathShieldCooldown'
+       && error.reason === 'invalid_value',
+   label + ': malformed cooldown must not authorize a new Oathshield grant');
+   assert.deepEqual([owner, recipient], before,
+     label + ': invalid cooldown must reject before owner or recipient mutation');
+ }
+
+ {
+   const owner = makeOathshieldOwner('oathshield-cooldown-absent');
+   const recipient = makeOathshieldRecipient('oathshield-recipient-cooldown-absent');
+   delete owner.oathShieldCooldown;
+   const before = structuredClone([owner, recipient]);
+   assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+     error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+       && error.field === 'oathShieldCooldown'
+       && error.reason === 'missing_own_data');
+   assert.deepEqual([owner, recipient], before,
+     'an absent cooldown is unknown, not an available grant');
+ }
+
+ {
+   const owner = makeOathshieldOwner('oathshield-cooldown-own-accessor');
+   const recipient = makeOathshieldRecipient('oathshield-recipient-own-accessor');
+   let getterCalls = 0;
+   Object.defineProperty(owner, 'oathShieldCooldown', {
+     configurable: true, enumerable: true,
+     get() { getterCalls += 1; return 0; }
+   });
+   const recipientBefore = structuredClone(recipient);
+   assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+     error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+       && error.field === 'oathShieldCooldown'
+       && error.reason === 'accessor');
+   assert.equal(getterCalls, 0,
+     'Oathshield cooldown accessors must never be invoked');
+   assert.deepEqual(recipient, recipientBefore);
+ }
+
+ {
+   const rawOwner = makeOathshieldOwner('oathshield-cooldown-inherited-accessor');
+   const recipient = makeOathshieldRecipient('oathshield-recipient-inherited-accessor');
+   delete rawOwner.oathShieldCooldown;
+   let getterCalls = 0;
+   const prototype = Object.create(Object.getPrototypeOf(rawOwner));
+   Object.defineProperty(prototype, 'oathShieldCooldown', {
+     configurable: true,
+     get() { getterCalls += 1; return 0; }
+   });
+   Object.setPrototypeOf(rawOwner, prototype);
+   const recipientBefore = structuredClone(recipient);
+   assert.throws(() => effects.oathshieldOnStun(rawOwner, recipient, 0.12), error =>
+     error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+       && error.field === 'oathShieldCooldown'
+       && error.reason === 'inherited_property');
+   assert.equal(getterCalls, 0,
+     'inherited Oathshield cooldown accessors must never be invoked');
+   assert.deepEqual(recipient, recipientBefore);
+ }
+
+ {
+   const rawOwner = makeOathshieldOwner('oathshield-cooldown-reflection-failure');
+   const recipient = makeOathshieldRecipient('oathshield-recipient-reflection-failure');
+   const before = structuredClone([rawOwner, recipient]);
+   const proxy = new Proxy(rawOwner, {
+     getOwnPropertyDescriptor(target, key) {
+       if (key === 'oathShieldCooldown') throw new Error('private cooldown descriptor detail');
+       return Reflect.getOwnPropertyDescriptor(target, key);
+     }
+   });
+   assert.throws(() => effects.oathshieldOnStun(proxy, recipient, 0.12), error =>
+     error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+       && error.field === 'oathShieldCooldown'
+       && error.reason === 'reflection_failure');
+   assert.deepEqual([rawOwner, recipient], before,
+     'uninspectable cooldown must not commit Oathshield state');
+ }
+
+ {
+   const owner = makeOathshieldOwner('oathshield-cooldown-positive-readonly', 2);
+   const recipient = makeOathshieldRecipient('oathshield-recipient-positive-readonly');
+   Object.defineProperty(owner, 'oathShieldCooldown', {
+     configurable: true, enumerable: true, writable: false, value: 2
+   });
+   const result = effects.oathshieldOnStun(owner, recipient, 0.12);
+   assert.deepEqual(result, { activated: false, reason: 'cooldown' },
+     'a valid positive cooldown remains a read-only no-op even when its descriptor is not writable');
+   assert.equal(owner.oathShieldCooldown, 2);
+   assert.equal(recipient.shield, 0);
+   assert.equal(recipient.oathShieldLayer, null);
+ }
+
+ {
+   const owner = makeOathshieldOwner('oathshield-cooldown-valid-zero', 0);
+   const recipient = makeOathshieldRecipient('oathshield-recipient-valid-zero');
+   const result = effects.oathshieldOnStun(owner, recipient, 0.12);
+   assert.equal(result.activated, true);
+   assert.equal(owner.oathShieldCooldown, 3);
+   assert.equal(recipient.oathShieldLayer.remaining, 120);
+   assert.equal(recipient.shield, 120);
+ }
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
