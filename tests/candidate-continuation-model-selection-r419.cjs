@@ -339,7 +339,7 @@ const r824OpponentPolicies = [
 const r824ContinuationPolicy = createR824FixturePolicy(
   'r419-synthetic-controlled-continuation', 82463, 'st_low'
 );
-const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
+const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds: r824SyntheticScenarios.map((scenario, index) => ({
     worldId: 'r419-synthetic-world-' + index,
     scenario,
@@ -366,7 +366,7 @@ const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 256
 });
 const authenticSyntheticContinuationReceipt =
-  r824SyntheticResult.evaluation.worldCells.flatMap(cell => cell.candidateOutcomes)
+  r824SyntheticResult.output.evaluation.worldCells.flatMap(cell => cell.candidateOutcomes)
     .map(row => row.continuationReceipt).find(Boolean);
 assert.ok(authenticSyntheticContinuationReceipt,
   'the maintained R824 simulator fixture must issue a same-actor continuation receipt');
@@ -1883,6 +1883,168 @@ assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceip
   structuredClone(authenticSyntheticContinuationReceipt), {}
 ), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'structured clones are rejected by the producer-owned same-process brand before any feature extraction');
+
+// Rebuild the compact R824 public matrix into the exact producer evaluation
+// contract and validate it against the producer's candidate-binding digest.
+// The original same-process receipt objects are retained by reference.
+const r824SyntheticEvaluation = r824SyntheticResult.output.evaluation;
+const r824SyntheticMatrixCells = r824SyntheticEvaluation.worldCells.map(cell => ({
+  worldId: cell.worldId,
+  worldStateSha256: cell.worldStateSha256,
+  knownnessSha256: cell.knownnessSha256,
+  opponentPolicyIdentity: cell.opponentPolicyIdentity,
+  status: 'complete',
+  candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
+    candidateIndex,
+    candidateHandle: row.candidateHandle,
+    utility: row.utility,
+    completedPlies: row.completedPlies,
+    continuationReceiptStatus: row.continuationReceiptStatus,
+    receiptAvailable: Boolean(row.continuationReceipt),
+    continuationReceipt: row.continuationReceipt
+  }))
+}));
+const r824SyntheticMechanicsResult = {
+  schema: 'veyra.strategic_move.mechanics_actor_state_policy_continuation.r824.v1',
+  status: 'conditional_mechanics_actor_state_and_policy_analysis',
+  actorId: R824_ROOT_ACTOR_ID,
+  ranking: {
+    rankedCandidates: r824RootActions.map((action, index) => ({
+      candidateHandle: 'candidate:' + String(index),
+      executionKey: R173Runner.counterfactualActionExecutionKey(action)
+    }))
+  },
+  worldPolicyEvaluations: [{
+    scenarioId: 'r419-synthetic-mechanics-root',
+    status: r824SyntheticEvaluation.coverage.gridComplete === true
+      && r824SyntheticEvaluation.continuationReceiptCoverage.complete === true
+      ? 'complete' : 'incomplete',
+    decisionPointIdentity: r824DecisionPoint,
+    matrix: {
+      expectedCellCount: r824SyntheticEvaluation.coverage.expectedCellCount,
+      completedCellCount: r824SyntheticEvaluation.coverage.completedCellCount,
+      gridComplete: r824SyntheticEvaluation.coverage.gridComplete === true,
+      receiptGridComplete: r824SyntheticEvaluation.continuationReceiptCoverage.complete === true,
+      continuationReceiptCoverage: r824SyntheticEvaluation.continuationReceiptCoverage,
+      worldInventoryCoverage: {
+        complete: false,
+        scope: 'declared_subset_only',
+        completenessEvidenceRef: null,
+        completenessEvidenceSha256: null
+      },
+      cells: r824SyntheticMatrixCells
+    },
+    candidateSetBindingReceipt: r824SyntheticResult.receipt
+  }],
+  probabilitiesAssigned: false,
+  liveSubmissionAuthorized: false
+};
+const syntheticForecastMatrix = ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: r824SyntheticMechanicsResult,
+  modelBundles: []
+});
+assert.equal(syntheticForecastMatrix.completedForecastCount, 0,
+  'authentic synthetic receipts must never produce candidate forecasts');
+assert.equal(syntheticForecastMatrix.withheldForecastCount,
+  syntheticForecastMatrix.expectedForecastCount);
+assert.equal(syntheticForecastMatrix.policyRanges.length, 0);
+assert.equal(syntheticForecastMatrix.probabilitiesAssignedToCandidateRanking, false);
+assert.equal(syntheticForecastMatrix.candidateRankingChanged, false);
+assert.equal(syntheticForecastMatrix.decisionInfluenceAuthorized, false);
+assert.equal(syntheticForecastMatrix.liveSubmissionAuthorized, false);
+assert.equal(syntheticForecastMatrix.modelBundleCoverage.complete, false);
+assert.equal(syntheticForecastMatrix.modelBundleCoverage.missingOpponentPolicyIdentities.length,
+  r824OpponentPolicies.length);
+if (r824SyntheticEvaluation.coverage.gridComplete === true
+    && r824SyntheticEvaluation.continuationReceiptCoverage.complete === true) {
+  assert.ok(syntheticForecastMatrix.authenticatedReceiptCount > 0,
+    'complete synthetic grids must validate the original receipts and reconstructed envelope before evidence withholding');
+  assert.equal(syntheticForecastMatrix.syntheticReceiptCount,
+    syntheticForecastMatrix.authenticatedReceiptCount);
+  assert.ok(syntheticForecastMatrix.candidateForecasts.every(row =>
+    row.status === 'withheld' && row.reasonCode === 'synthetic_evidence_ineligible'));
+} else {
+  assert.equal(syntheticForecastMatrix.status, 'withheld_incomplete_r824_grid',
+    'incomplete source coverage must remain unknown rather than being interpreted as a zero forecast');
+}
+
+// Duplicate exact-policy bundles cannot make an ambiguous mapping complete.
+const duplicatePolicyIdentity = {
+  id: r824OpponentPolicies[0].id,
+  version: r824OpponentPolicies[0].version,
+  configSha256: r824OpponentPolicies[0].configSha256
+};
+const duplicateBundleMatrix = ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: r824SyntheticMechanicsResult,
+  modelBundles: [
+    { opponentPolicyIdentity: duplicatePolicyIdentity, model: {}, calibration: {} },
+    { opponentPolicyIdentity: duplicatePolicyIdentity, model: {}, calibration: {} }
+  ]
+});
+assert.equal(duplicateBundleMatrix.modelBundleCoverage.duplicateOpponentPolicyIdentities.length, 1);
+assert.equal(duplicateBundleMatrix.completedForecastCount, 0);
+assert.equal(duplicateBundleMatrix.decisionInfluenceAuthorized, false);
+
+// A gap in the R824 grid remains unknown and cannot be scored.
+const incompleteR824Result = {
+  ...r824SyntheticMechanicsResult,
+  worldPolicyEvaluations: [{
+    ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0],
+    status: 'incomplete',
+    matrix: {
+      ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0].matrix,
+      gridComplete: false
+    }
+  }]
+};
+const incompleteForecastMatrix = ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: incompleteR824Result,
+  modelBundles: []
+});
+assert.equal(incompleteForecastMatrix.completedForecastCount, 0);
+assert.equal(incompleteForecastMatrix.withheldForecastCount,
+  incompleteForecastMatrix.expectedForecastCount);
+assert.equal(incompleteForecastMatrix.worldCoverage[0].status, 'withheld');
+
+// Cloned receipts cannot acquire the producer's same-process capability.
+const clonedReceiptMatrixResult = {
+  ...r824SyntheticMechanicsResult,
+  worldPolicyEvaluations: [{
+    ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0],
+    matrix: {
+      ...r824SyntheticMechanicsResult.worldPolicyEvaluations[0].matrix,
+      cells: r824SyntheticMechanicsResult.worldPolicyEvaluations[0].matrix.cells.map((cell, cellIndex) =>
+        cellIndex !== 0 ? cell : {
+          ...cell,
+          candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) =>
+            rowIndex !== 0 ? row : {
+              ...row,
+              continuationReceipt: structuredClone(row.continuationReceipt)
+            })
+        })
+    }
+  }]
+};
+const clonedReceiptForecast = ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: clonedReceiptMatrixResult,
+  modelBundles: []
+});
+assert.equal(clonedReceiptForecast.completedForecastCount, 0);
+assert.equal(clonedReceiptForecast.worldCoverage[0].status, 'withheld');
+
+// Actor substitution invalidates the receipt context before any forecast.
+const mismatchedForecastActorResult = {
+  ...r824SyntheticMechanicsResult,
+  actorId: R824_ROOT_ACTOR_ID + '-substituted'
+};
+const mismatchedForecastActorMatrix = ContinuationModel.evaluateCandidateContinuationForecastMatrix({
+  r824Result: mismatchedForecastActorResult,
+  modelBundles: []
+});
+assert.equal(mismatchedForecastActorMatrix.completedForecastCount, 0);
+assert.equal(mismatchedForecastActorMatrix.worldCoverage[0].validationErrorCode,
+  'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+
 
 // A caller-authored source-backed-looking forecast has no public way to obtain
 // a trusted capability. The consumer must not execute injected code to inspect it.
