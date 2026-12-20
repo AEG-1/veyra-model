@@ -2415,19 +2415,20 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     gameClientPageUserId: 'u-1'
   };
   const zeroCostLegal = zeroCostProvider(zeroCostBridge.roster, zeroCostBridge.actorId, zeroCostContext);
-  assert.equal(zeroCostLegal.length, 1,
-    'a free-proc field on a canonical zero-cost Slash must not quarantine the ordinary action; dispositions='
-      + JSON.stringify(zeroCostLegal._nativeDecisionMetadata?.skillDispositionReport));
-  assert.equal(zeroCostLegal[0].tokenTransition.cost, 0);
-  assert.equal(zeroCostLegal[0].tokenTransition.gain, 0);
-  assert.equal(zeroCostLegal[0].legalityEvidence.tokenLifecycleObservation.status, 'observed_unmodeled');
-  assert.equal(Object.hasOwn(zeroCostLegal[0].legalityEvidence, 'hypothesisOnlyTokenCandidateKind'), false);
+  assert.equal(zeroCostLegal.length, 5,
+    'a free-proc field on a canonical zero-cost Slash must leave all five team targets in the ordinary legal set');
+  for (let index = 0; index < zeroCostLegal.length; index += 1) {
+    const action = zeroCostLegal[index];
+    assert.equal(action.tokenTransition.cost, 0);
+    assert.equal(action.tokenTransition.gain, 0);
+    assert.equal(action.legalityEvidence.tokenLifecycleObservation.status, 'observed_unmodeled');
+    assert.equal(Object.hasOwn(action.legalityEvidence, 'hypothesisOnlyTokenCandidateKind'), false);
+  }
   assert.equal(zeroCostLegal._nativeDecisionMetadata.hypothesisOnlyTokenCandidates.length, 0);
-  assert.equal(
-    zeroCostLegal._nativeDecisionMetadata.skillDispositionReport
-      .find(row => row.skillName === 'Slash')?.status,
-    'legal_candidates'
-  );
+  const zeroCostDisposition = zeroCostLegal._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Slash');
+  assert.equal(zeroCostDisposition?.status, 'legal_candidates');
+  assert.equal(zeroCostDisposition?.legalActionCount, 5);
 
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
       const variantPayload = structuredClone(payload);
