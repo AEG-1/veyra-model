@@ -806,6 +806,45 @@ assert.ok(duplicateMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_
   || duplicateMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_DUPLICATE_GRID_CELL'));
 assert.equal(duplicateMatrix.forecasts.length, 0);
 
+// The R824 envelope hashes full producer cells/outcomes while the public
+// diagnostics matrix is a compact projection. Both layers must remain bound:
+// cell metadata must equal the canonical projection, and each outcome/cell
+// digest must match reconstruction from the supplied row and exact receipt.
+const mutatedMatrixCellPayloadInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    status: 'complete_but_mutated'
+  })
+);
+const mutatedMatrixCellPayload = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: mutatedMatrixCellPayloadInput,
+  modelBundles: []
+});
+assert.ok(mutatedMatrixCellPayload.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_CELL_PROJECTION_MISMATCH'
+), 'a non-identity diagnostics-cell mutation must not reuse the original producer envelope');
+assert.equal(mutatedMatrixCellPayload.forecasts.length, 0);
+
+const mutatedCandidateOutcomePayloadInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, index) => index === 0 ? {
+      ...row,
+      utility: row.utility > 0.01 ? row.utility - 0.01 : row.utility + 0.01
+    } : row)
+  })
+);
+const mutatedCandidateOutcomePayload =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: mutatedCandidateOutcomePayloadInput,
+    modelBundles: []
+  });
+assert.ok(mutatedCandidateOutcomePayload.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH'
+), 'a non-identity candidate outcome mutation must not reuse its original signed outcome digest');
+assert.equal(mutatedCandidateOutcomePayload.forecasts.length, 0);
+
+
 // Missing/duplicate/mixed bundles are rejected as a whole. These minimal
 // identity-only artifacts deliberately cannot pass full model validation; the
 // assertions target bundle-set and shared-lineage preflight before evaluators.

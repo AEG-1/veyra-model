@@ -177,6 +177,195 @@ function validateDecisionPoint(point, actorId, label) {
   return candidateCount;
 }
 
+
+function reconstructProducerCellFromMatrixProjection(matrixCell, candidateCount, label) {
+  exactKeys(matrixCell, [
+    'worldId', 'worldStateSha256', 'knownnessSha256', 'opponentPolicyIdentity',
+    'status', 'candidateOutcomes'
+  ], label);
+  const worldId = text(ownData(matrixCell, 'worldId', label), label + '.worldId');
+  const worldStateSha256 = digest(
+    ownData(matrixCell, 'worldStateSha256', label), label + '.worldStateSha256'
+  );
+  const knownnessSha256 = validDigestOrNull(
+    ownData(matrixCell, 'knownnessSha256', label), label + '.knownnessSha256'
+  );
+  const opponent = policyIdentity(
+    ownData(matrixCell, 'opponentPolicyIdentity', label), label + '.opponentPolicyIdentity'
+  );
+  const status = ownData(matrixCell, 'status', label);
+  if (status !== 'complete') {
+    fail('WPR_CONTINUATION_MATRIX_BINDING_CELL_PROJECTION_MISMATCH',
+      label + ' is not the canonical complete R824 diagnostics cell');
+  }
+  const matrixRows = ownArray(
+    ownData(matrixCell, 'candidateOutcomes', label), label + '.candidateOutcomes', 256
+  );
+  if (matrixRows.length !== candidateCount) {
+    fail('WPR_CONTINUATION_MATRIX_BINDING_CELL_PROJECTION_MISMATCH',
+      label + ' candidate row count differs from the decision point');
+  }
+
+  const producerRows = [];
+  const projectedRows = [];
+  let sourceCellIdentity = null;
+  for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+    const row = matrixRows[candidateIndex];
+    const rowLabel = label + '.candidateOutcomes[' + candidateIndex + ']';
+    exactKeys(row, [
+      'candidateIndex', 'candidateHandle', 'utility', 'completedPlies',
+      'continuationReceiptStatus', 'receiptAvailable', 'continuationReceipt'
+    ], rowLabel);
+    const rowIndex = ownData(row, 'candidateIndex', rowLabel);
+    const candidateHandle = ownData(row, 'candidateHandle', rowLabel);
+    const utility = ownData(row, 'utility', rowLabel);
+    const completedPlies = ownData(row, 'completedPlies', rowLabel);
+    const receiptStatus = ownData(row, 'continuationReceiptStatus', rowLabel);
+    const receiptAvailable = ownData(row, 'receiptAvailable', rowLabel);
+    const receipt = ownData(row, 'continuationReceipt', rowLabel);
+    if (rowIndex !== candidateIndex
+        || candidateHandle !== 'candidate:' + String(candidateIndex)
+        || !Number.isFinite(utility)
+        || !Number.isSafeInteger(completedPlies)
+        || receiptStatus !== 'issued'
+        || receiptAvailable !== true
+        || !receipt
+        || !R824.isSimulatorCreatedContinuationReceipt(receipt)) {
+      fail('WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH',
+        rowLabel + ' is not the exact issued same-process R824 candidate outcome projection');
+    }
+
+    const sourceWorld = ownData(receipt, 'sourceWorldIdentity', rowLabel + '.receipt');
+    const rootDecisionPoint = ownData(receipt, 'rootDecisionPointIdentity', rowLabel + '.receipt');
+    const rollout = ownData(receipt, 'rolloutConfiguration', rowLabel + '.receipt');
+    const receiptPolicy = policyIdentity(
+      ownData(receipt, 'opponentPolicyIdentity', rowLabel + '.receipt'),
+      rowLabel + '.receipt.opponentPolicyIdentity'
+    );
+    const receiptWorldId = text(
+      ownData(sourceWorld, 'worldId', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.worldId'
+    );
+    const receiptWorldStateSha256 = digest(
+      ownData(sourceWorld, 'worldStateSha256', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.worldStateSha256'
+    );
+    const receiptKnownnessSha256 = validDigestOrNull(
+      ownData(sourceWorld, 'knownnessSha256', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.knownnessSha256'
+    );
+    const evidenceClass = text(
+      ownData(sourceWorld, 'evidenceClass', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.evidenceClass'
+    );
+    const evidenceRef = text(
+      ownData(sourceWorld, 'evidenceRef', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.evidenceRef'
+    );
+    const evidenceSha256 = digest(
+      ownData(sourceWorld, 'evidenceSha256', rowLabel + '.receipt.sourceWorldIdentity'),
+      rowLabel + '.receipt.sourceWorldIdentity.evidenceSha256'
+    );
+    const beliefProviderIdentity = ownData(
+      sourceWorld, 'beliefProviderIdentity', rowLabel + '.receipt.sourceWorldIdentity'
+    );
+    const decisionCursor = ownData(
+      rootDecisionPoint, 'decisionCursor', rowLabel + '.receipt.rootDecisionPointIdentity'
+    );
+    const simulatorIdentity = ownData(receipt, 'simulatorIdentity', rowLabel + '.receipt');
+    const utilityEvaluatorIdentity = ownData(
+      receipt, 'utilityEvaluatorIdentity', rowLabel + '.receipt'
+    );
+    const horizonPlies = ownData(rollout, 'horizonPlies', rowLabel + '.receipt.rolloutConfiguration');
+
+    if (receiptWorldId !== worldId
+        || receiptWorldStateSha256 !== worldStateSha256
+        || receiptKnownnessSha256 !== knownnessSha256
+        || !sameHash(receiptPolicy, opponent)
+        || !Number.isSafeInteger(horizonPlies) || horizonPlies < 1) {
+      fail('WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH',
+        rowLabel + ' receipt provenance differs from the containing R824 diagnostics cell');
+    }
+
+    const cellIdentity = {
+      worldId: receiptWorldId,
+      worldStateSha256: receiptWorldStateSha256,
+      knownnessSha256: receiptKnownnessSha256,
+      evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity,
+      decisionCursor,
+      opponentPolicyIdentity: receiptPolicy,
+      simulatorIdentity,
+      utilityEvaluatorIdentity,
+      horizonPlies
+    };
+    if (sourceCellIdentity === null) sourceCellIdentity = cellIdentity;
+    else if (!sameHash(sourceCellIdentity, cellIdentity)) {
+      fail('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH',
+        label + ' candidate receipts disagree on the original producer cell identity');
+    }
+
+    const terminalStateSha256 = digest(
+      ownData(receipt, 'terminalStateSha256', rowLabel + '.receipt'),
+      rowLabel + '.receipt.terminalStateSha256'
+    );
+    const trajectorySha256 = digest(
+      ownData(receipt, 'trajectorySha256', rowLabel + '.receipt'),
+      rowLabel + '.receipt.trajectorySha256'
+    );
+    const terminalOutcome = ownData(receipt, 'terminalOutcome', rowLabel + '.receipt');
+    producerRows.push({
+      candidateHandle,
+      utility,
+      complete: true,
+      completedPlies,
+      terminal: true,
+      finalStateSha256: terminalStateSha256,
+      trajectorySha256,
+      terminalOutcome,
+      continuationReceipt: receipt,
+      continuationReceiptStatus: 'issued',
+      continuationReceiptUnavailableReason: null
+    });
+    projectedRows.push({
+      candidateIndex,
+      candidateHandle,
+      utility,
+      completedPlies,
+      continuationReceiptStatus: 'issued',
+      receiptAvailable: true,
+      continuationReceipt: receipt
+    });
+  }
+
+  const producerCell = {
+    worldId: sourceCellIdentity.worldId,
+    worldStateSha256: sourceCellIdentity.worldStateSha256,
+    knownnessSha256: sourceCellIdentity.knownnessSha256,
+    evidenceClass: sourceCellIdentity.evidenceClass,
+    evidenceRef: sourceCellIdentity.evidenceRef,
+    evidenceSha256: sourceCellIdentity.evidenceSha256,
+    beliefProviderIdentity: sourceCellIdentity.beliefProviderIdentity,
+    decisionCursor: sourceCellIdentity.decisionCursor,
+    opponentPolicyIdentity: sourceCellIdentity.opponentPolicyIdentity,
+    simulatorIdentity: sourceCellIdentity.simulatorIdentity,
+    utilityEvaluatorIdentity: sourceCellIdentity.utilityEvaluatorIdentity,
+    horizonPlies: sourceCellIdentity.horizonPlies,
+    candidateOutcomes: producerRows
+  };
+  const projectedCell = {
+    worldId,
+    worldStateSha256,
+    knownnessSha256,
+    opponentPolicyIdentity: opponent,
+    status: 'complete',
+    candidateOutcomes: projectedRows
+  };
+  return { producerCell, projectedCell };
+}
+
 function validateBindingEnvelope(envelope, decisionPoint, matrixCells, candidateCount, label) {
   exactKeys(envelope, [
     'schema', 'evaluationSchema', 'decisionPointSha256', 'worldInventorySha256',
@@ -254,7 +443,9 @@ function validateBindingEnvelope(envelope, decisionPoint, matrixCells, candidate
       fail('WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID',
         cellLabel + ' does not bind the corresponding world, policy and candidate set');
     }
-    digest(ownData(bindingCell, 'cellSha256', cellLabel), cellLabel + '.cellSha256');
+    const reconstructed = reconstructProducerCellFromMatrixProjection(
+      cell, candidateCount, 'matrix.cells[' + cellIndex + ']'
+    );
     const key = JSON.stringify([worldId, policyKey(opponent)]);
     if (seen.has(key)) {
       fail('WPR_CONTINUATION_MATRIX_DUPLICATE_GRID_CELL', label + ' contains a duplicate world-policy cell');
@@ -278,7 +469,28 @@ function validateBindingEnvelope(envelope, decisionPoint, matrixCells, candidate
         fail('WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID',
           rowLabel + ' is reordered or detached from its canonical candidate execution identity');
       }
-      digest(ownData(boundRow, 'candidateOutcomeSha256', rowLabel), rowLabel + '.candidateOutcomeSha256');
+      const boundOutcomeSha256 = digest(
+        ownData(boundRow, 'candidateOutcomeSha256', rowLabel),
+        rowLabel + '.candidateOutcomeSha256'
+      );
+      const actualOutcomeSha256 = Runner.hashJson(
+        reconstructed.producerCell.candidateOutcomes[candidateIndex]
+      );
+      if (boundOutcomeSha256 !== actualOutcomeSha256) {
+        fail('WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH',
+          rowLabel + ' digest does not match the outcome reconstructed from the supplied matrix row and issuer receipt');
+      }
+    }
+    const boundCellSha256 = digest(
+      ownData(bindingCell, 'cellSha256', cellLabel), cellLabel + '.cellSha256'
+    );
+    if (boundCellSha256 !== Runner.hashJson(reconstructed.producerCell)) {
+      fail('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH',
+        cellLabel + ' digest does not match the producer cell reconstructed from the supplied matrix and issuer receipts');
+    }
+    if (!sameHash(cell, reconstructed.projectedCell)) {
+      fail('WPR_CONTINUATION_MATRIX_BINDING_CELL_PROJECTION_MISMATCH',
+        cellLabel + ' compact diagnostics payload differs from the canonical projection reconstructed from the producer cell');
     }
   }
   const payload = {
