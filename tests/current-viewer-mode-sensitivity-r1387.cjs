@@ -373,16 +373,15 @@ for (const [label, fields, expectedCategory] of [
       throw new Error('allowed_modes getter must not execute');
     }
   });
-  const accessorNormalized = gameClientState.normalizeGameClientBattleState(accessorPayload, {
+  assert.throws(() => gameClientState.normalizeGameClientBattleState(accessorPayload, {
     pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  assert.equal(getterCalls, 0);
-  assert.equal(accessorNormalized.me.skills[1].descriptorMetadata.allowedModes, null);
+  }), error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+  'snapshot normalization rejects accessor-backed allowed_modes without reading it');
   assert.equal(getterCalls, 0);
   assert.throws(() => DescriptorMetadata.normalizeDescriptorMetadata(
     accessorPayload.me.skills[1], 1
-  ), error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
-    || error?.code === 'R420_SKILL_DESCRIPTOR_MODES_INVALID');
+  ), error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+  'direct descriptor normalization also rejects the accessor without invoking it');
   assert.equal(getterCalls, 0);
 }
 
