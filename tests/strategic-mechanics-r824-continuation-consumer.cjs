@@ -1425,7 +1425,7 @@ function createLowTargetOpponentSelector() {
     perspectiveSide: 'ally',
     searchPlies: 2,
     nodeBudget: 16,
-    maxPlies: 2,
+    maxPlies: 32,
     maxCandidates: 8,
     maxTotalBranches: 8,
     weights: {}
