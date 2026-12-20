@@ -3898,13 +3898,28 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
       && isEmptyArray(row.envelopeRejections)
       && actionEnvelopeBindingCount === row.targetCandidateCount
       && actionEnvelopeBindingsValid;
+    const lifecycleTokenCandidateDisposition = row.reasonCode === 'token_lifecycle_unresolved'
+      && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(row.hypothesisOnlyTokenCandidateCount)
+      && row.hypothesisOnlyTokenCandidateCount > 0
+      && row.hypothesisOnlyTokenCandidateCount === row.targetCandidateCount
+      && row.evidence?.candidatePool === 'Native-issued-simulator-only; never part of the ordinary legal-action set'
+      && row.evidence?.nonTokenGates === 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+      && row.evidence?.lifecycleObservationAuthority
+        === 'field_presence_and_type_only_not_settlement_authority'
+      && row.evidence?.lifecycleProbabilitiesAssigned === false
+      && row.evidence?.lifecycleRawValuesConsumed === false
+      && row.evidence?.tokenReadiness?.status === 'satisfied'
+      && isEmptyArray(row.envelopeRejections)
+      && actionEnvelopeBindingCount === row.targetCandidateCount
+      && actionEnvelopeBindingsValid;
     const callbackBindingsComplete = callbacks && typeof callbacks === 'object'
       && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
       && (callbacks.availability === null
         || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
       && (callbacks.target === null
         || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-      && (isEmptyArray(callbacks.actionEnvelopes) || conditionalTokenCandidateDisposition);
+      && (isEmptyArray(callbacks.actionEnvelopes)
+        || conditionalTokenCandidateDisposition || lifecycleTokenCandidateDisposition);
     if (row.status !== 'excluded'
         || !isNonEmptyString(row.reasonCode)
         || !isNonEmptyString(row.reason)
@@ -3918,7 +3933,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
         || (!callbackBindingsComplete && !callbackFreeInventoryExclusion)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
     }
-    if (conditionalTokenCandidateDisposition) {
+    if (conditionalTokenCandidateDisposition || lifecycleTokenCandidateDisposition) {
       hypothesisOnlyTokenCandidateCount += row.hypothesisOnlyTokenCandidateCount;
     }
     LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {
