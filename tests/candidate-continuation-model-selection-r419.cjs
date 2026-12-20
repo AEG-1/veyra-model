@@ -838,7 +838,9 @@ const changedOutcomePayloadResult =
     r824Result: changedOutcomePayload,
     modelBundles: []
   });
-assert.ok(changedOutcomePayloadResult.reasonCodes.includes('R824_CANDIDATE_SET_BINDING_MISMATCH'));
+assert.ok(changedOutcomePayloadResult.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH'
+), 'the consumer rejects a changed candidate outcome against its producer-bound receipt digest');
 assert.equal(changedOutcomePayloadResult.forecasts.length, 0,
   'a changed candidate outcome cannot reuse the original producer binding envelope');
 
