@@ -88,12 +88,12 @@ assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{
         evidence: 'the Warrior fixture supplies attack candidates only; no support action is inferred'
       }));
       const excludedUnits = roster
-        .filter(unit => String(unit.id) !== String(actor.id)
-          && !eligibleTargetIds.includes(String(unit.id)))
+        .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
         .map(unit => ({
           unitId: String(unit.id),
-          reason: 'not_a_living_opposing_target',
-          evidence: 'the exact two-combatant synthetic roster has no additional eligible opponent'
+          reason: String(unit.side) === String(actor.side)
+            ? 'same_side_not_attackable' : 'not_a_living_opposing_target',
+          evidence: 'the exact synthetic roster partitions every non-target combatant from the eligible opposing target set'
         }));
       return {
         complete: true,
