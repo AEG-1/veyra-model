@@ -2558,6 +2558,280 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(counterfactualResult.afterState.find(unit => unit.id === bridge.actorId).tokens, 30);
 }
 
+// R182's supported Fireball pair is already represented by the canonical
+// current-viewer pipeline, but it must be proven through Native settlement too:
+// the same response admits the cost-6 candidate, Native debits it exactly once,
+// and the resource transition remains the captured 5v5 +25 grant.
+{
+  const payload = {
+    ok: true,
+    season_match: { id: 7002 },
+    match_id: 7002,
+    match: { match_id: 7002, turn_no: 7, ended: false },
+    me: {
+      user_id: 'fireball-viewer',
+      in_match: true,
+      alive: true,
+      tokens: 40,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{
+        id: 'live-fireball-token-settlement',
+        name: 'Fireball',
+        type: 'atk',
+        target: 'enemy',
+        cost: 6,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    },
+    turn: { user_id: 'fireball-viewer', side: 'ally', key: 'ally:1' },
+    teams: { ally: { players_by_num: {} }, enemy: { players_by_num: {} } },
+    last_log_id: 21,
+    new_logs: []
+  };
+
+  for (let slot = 1; slot <= 5; slot += 1) {
+    const actor = slot === 1;
+    payload.teams.ally.players_by_num[String(slot)] = {
+      key: 'ally:' + slot,
+      ...(actor ? { user_id: 'fireball-viewer' } : {}),
+      alive: true,
+      hp: 100,
+      hp_max: 100,
+      shield: 0,
+      attack_core_effective: 0,
+      equipment_attack: 0,
+      pet_attack_contribution: 0,
+      defense_core_effective: 0,
+      equipment_defense: 0,
+      pet_defense_contribution: 0,
+      pet_defense_raw_total: 0,
+      role: actor ? 'Mage' : 'Paladin',
+      advanced_class_name: actor ? 'Mage' : 'Paladin',
+      tokens: actor ? 40 : 20,
+      tokens_max: actor ? 40 : 40,
+      advanced_resource: actor ? 0 : 25,
+      advanced_resource_max: 100,
+      advanced_resource_name: actor ? 'Arcane Charge' : 'Oath',
+      stunTurns: 0,
+      chaosMarks: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false
+    };
+    payload.teams.enemy.players_by_num[String(slot)] = {
+      key: 'enemy:' + slot,
+      alive: true,
+      hp: 100,
+      hp_max: 100,
+      shield: 0,
+      attack_core_effective: 0,
+      equipment_attack: 0,
+      pet_attack_contribution: 0,
+      defense_core_effective: 0,
+      equipment_defense: 0,
+      pet_defense_contribution: 0,
+      pet_defense_raw_total: 0,
+      role: 'Paladin',
+      advanced_class_name: 'Paladin',
+      tokens: 20,
+      tokens_max: 40,
+      advanced_resource: 25,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Oath',
+      stunTurns: 0,
+      chaosMarks: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false
+    };
+  }
+
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'fireball-viewer',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'fireball-viewer',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.ok(actor, 'R244 must bind the current-viewer Fireball actor');
+  assert.equal(actor.class, 'Mage');
+  assert.equal(actor.tokens, 40);
+  assert.equal(actor.tokensMax, 40);
+  assert.equal(actor.resource, 0);
+  assert.equal(actor.resourceMax, 100);
+  assert.equal(actor.advancedResourceName, 'Arcane Charge');
+
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'fireball-viewer',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: normalized.me.skills
+  });
+  const provider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const context = {
+    ...(bridge.context || {}),
+    rootConstruction: {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: descriptorBinding,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'fireball-viewer',
+    gameClientPageUserId: 'fireball-viewer',
+    gameClientIsSoloBattle: false
+  };
+
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.equal(legal.length, 5,
+    'the live R244/R385/R423/R447 pipeline must issue all five same-response Fireball targets');
+  assert.ok(legal.every(candidate => candidate.skill.name === 'Fireball'));
+  assert.deepEqual(legal.map(candidate => candidate.targetId).sort(),
+    bridge.roster.filter(unit => unit.side === 'enemy').map(unit => unit.id).sort());
+  const candidate = legal.find(action => action.targetId === 'game-client:enemy:1') || legal[0];
+  assert.equal(candidate.tokenTransition.cost, 6);
+  assert.equal(candidate.tokenTransition.gain, 0);
+  assert.equal(candidate.tokenTransition.max, 40);
+  assert.equal(candidate.tokenTransition.costPhase, 'before_action');
+  assert.equal(candidate.tokenTransition.gainPhase, 'after_action');
+  assert.equal(candidate.tokenTransition.gainOnlyIfActorAlive, true);
+  assert.deepEqual(candidate.resourceTransition, {
+    gain: 25,
+    max: 100,
+    consumeAtMax: false,
+    gainOnlyIfAlive: true
+  });
+  assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
+  assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
+  assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
+
+  // R244's bridge is a source-bound observation projection, not a completed
+  // simulator combatant ledger. Build the explicit fixture-only Native rows
+  // with the maintained constructor, keeping every observed actor/resource
+  // value while letting the Engine own its empty shield/effect ledgers.
+  const nativeRoster = bridge.roster.map(unit => api.effects.makeCombatant({
+    id: unit.id,
+    side: unit.side,
+    class: unit.class,
+    position: unit.position,
+    hp: unit.hp,
+    maxHP: unit.maxHP,
+    shield: unit.shield,
+    resource: unit.resource,
+    resourceMax: unit.resourceMax,
+    advancedResourceName: unit.advancedResourceName,
+    tokens: unit.tokens,
+    tokensMax: unit.tokensMax,
+    reviveShieldAmount: unit.reviveShieldAmount ?? 0,
+    reviveShieldTurns: unit.reviveShieldTurns ?? 0,
+    chaosMarks: unit.chaosMarks ?? 0,
+    stunTurns: unit.stunTurns ?? 0,
+    burnTurns: unit.burnTurns ?? 0,
+    burnDamagePenaltyActive: unit.burnDamagePenaltyActive ?? false,
+    burnActionPending: unit.burnActionPending ?? false,
+    attackCore: unit.attackCore ?? 0,
+    attackEquipment: unit.attackEquipment ?? 0,
+    petAttackContribution: unit.petAttackContribution ?? 0,
+    defenseCore: unit.defenseCore ?? 0,
+    defenseEquipment: unit.defenseEquipment ?? 0,
+    petDefenseContribution: unit.petDefenseContribution ?? 0,
+    petDefenseRaw: unit.petDefenseRaw ?? 0,
+    critChance: 0,
+    critMultiplier: 1,
+    armorPenBuff: 0,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0
+  }));
+  const beforeRoster = snapshotOwnDescriptorGraph(nativeRoster);
+  const beforeDecisionRoster = snapshotOwnDescriptorGraph(bridge.roster);
+  const result = NativeTransition.createNativeActionTransition()(
+    nativeRoster,
+    candidate,
+    {
+      rng: new RandomStream(18201),
+      eventKey: 'r182-current-viewer-fireball-token-settlement'
+    }
+  );
+  const event = result.events[0];
+  const afterActor = result.afterState.find(unit => unit.id === bridge.actorId);
+  assert.equal(afterActor.tokens, 34,
+    'Native must debit the canonical six-token Fireball cost exactly once');
+  assert.equal(afterActor.tokensMax, 40);
+  assert.equal(afterActor.resource, 25,
+    'the same supported 5v5 Fireball action applies the captured +25 resource transition');
+  assert.equal(event.skill, 'Fireball');
+  assert.equal(event.actorId, candidate.actorId);
+  assert.equal(event.targetId, candidate.targetId);
+  assert.deepEqual({
+    before: event.tokenSettlement.before,
+    cost: event.tokenSettlement.cost,
+    costPhase: event.tokenSettlement.costPhase,
+    declaredGain: event.tokenSettlement.declaredGain,
+    appliedGain: event.tokenSettlement.appliedGain,
+    afterCost: event.tokenSettlement.afterCost,
+    after: event.tokenSettlement.after,
+    max: event.tokenSettlement.max,
+    costRuleSource: event.tokenSettlement.provenance.costRuleSource,
+    costRuleAuthority: event.tokenSettlement.provenance.costRuleAuthority,
+    currentViewerCostFieldPresent: event.tokenSettlement.provenance.currentViewerCostFieldPresent
+  }, {
+    before: 40,
+    cost: 6,
+    costPhase: 'before_action',
+    declaredGain: 0,
+    appliedGain: 0,
+    afterCost: 34,
+    after: 34,
+    max: 40,
+    costRuleSource: 'data/skill_book.json',
+    costRuleAuthority: 'canonical_fixed_game_rule',
+    currentViewerCostFieldPresent: true
+  }, 'Native settlement must retain the exact source-bound Fireball cost and result');
+  const readiness = event.tokenSettlement.provenance.decisionSourceBinding.tokenReadiness;
+  assert.equal(readiness.currentTokens, 40);
+  assert.equal(readiness.requiredTokens, 6);
+  assert.equal(readiness.remainingAfterCost, 34);
+  assert.equal(event.tokenSettlement.provenance.decisionSourceBinding.currentViewerDecisionIdentity.matchId,
+    '7002', 'settlement provenance must remain bound to the same match response');
+  const costObservation = event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations.fields
+    .find(field => field.field === 'cost');
+  assert.equal(costObservation.sourcePresent, true);
+  assert.equal(costObservation.rawOwnDataPresent, true);
+  assert.equal(costObservation.value, 6);
+
+  assert.notStrictEqual(result.afterState, nativeRoster,
+    'Native execution returns a detached committed state');
+  assert.deepEqual(
+    snapshotOwnDescriptorGraph(nativeRoster),
+    beforeRoster,
+    'the Native input roster remains unchanged after detached execution'
+  );
+  assert.deepEqual(
+    snapshotOwnDescriptorGraph(bridge.roster),
+    beforeDecisionRoster,
+    'the original R244 current-viewer decision input remains unchanged'
+  );
+}
+
 (async () => {
   const livePayload = battlePayload('Slash', 5);
   livePayload.me.skills[0].advanced_effect_json = [{
