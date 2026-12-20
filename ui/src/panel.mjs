@@ -1546,7 +1546,8 @@ export function mountVeyraStatusPanel({
       }
     }
 
-      const modeSensitivity = ownDataValue(readiness, 'currentViewerModeSensitivity');
+      const modeSensitivity = projectDiagnosticCurrentViewerModeSensitivity(
+        ownDataValue(readiness, 'currentViewerModeSensitivity'));
       if (isDisplayRecord(modeSensitivity)
           && ownDataValue(modeSensitivity, 'authority') === 'observational_only_not_legality'
           && ownDataValue(modeSensitivity, 'probabilitiesAssigned') === false
