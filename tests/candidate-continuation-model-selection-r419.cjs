@@ -30,6 +30,7 @@ const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
 const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
 const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
 const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
 const CandidateContinuationMatrix =
@@ -390,77 +391,203 @@ assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.rootActorSide,
   authenticSyntheticContinuationReceipt.rootDecisionPointIdentity.side);
 assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 
-// Separate complete-grid fixture: one source-independent root candidate,
-// two mechanically distinct synthetic state worlds and two opponent policies.
-// The duel stays nonterminal through the controlled actor's next turn, then
-// reaches a terminal outcome inside the bounded horizon so every R824 v3
-// candidate-specific continuation receipt is issuer-created. This remains
-// synthetic simulator evidence and can only exercise fail-closed withholding.
-function makeR824MatrixScenario(scenarioId, enemyAttackEquipment) {
-  const scenario = structuredClone(r824SyntheticScenarios[0]);
-  const root = makeR824FixtureFighter(
-    R824_ROOT_ACTOR_ID, 'ally', 1, 0, 100000, 5
-  );
-  const enemy = makeR824FixtureFighter(
-    'enemy-paladin-1', 'enemy', 1, enemyAttackEquipment, 100000, 5
-  );
-  scenario.scenarioId = scenarioId;
-  scenario.sourceMatchId = 'r419-synthetic-matrix-source-' + scenarioId;
-  scenario.initialActorId = R824_ROOT_ACTOR_ID;
-  scenario.initiativeOrder = [R824_ROOT_ACTOR_ID, 'enemy-paladin-1'];
-  scenario.initialStateCluster = 'r419-synthetic-matrix-cluster';
-  scenario.initialState = [root, enemy];
-  scenario.randomSeed = 84100 + enemyAttackEquipment;
-  scenario.syntheticOnly = true;
-  return scenario;
+// Separate complete-grid fixture: one nonlethal Brand of Guilt root candidate,
+// two synthetic state worlds and two distinct R376 opponent policies. The
+// maintained R824 integration test already establishes this exact lifecycle:
+// one opponent response, same-actor Power Slash continuation, then terminal.
+// Reuse that Engine action/turn shape so the receipt matrix is complete without
+// manufacturing any receipt or relaxing R824's terminal/continuation contract.
+const R824_MATRIX_CASTER_ID = 'r419-matrix-inquisitor';
+const R824_MATRIX_TARGET_ID = 'r419-matrix-paladin';
+const R824_MATRIX_EVIDENCE =
+  'TEST-ONLY synthetic R419 matrix fixture; not source legality or WPR training evidence';
+function makeR824MatrixCombatant({
+  id, side, className, hp, attackCore, attackEquipment = 0, defenseCore
+}) {
+  const unit = headlessApi.effects.makeCombatant({
+    id, side, class: className, position: 1, hp, maxHP: hp, shield: 0,
+    tokens: 100, tokensMax: 100,
+    advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
+    resource: 0, resourceMax: 100, armorPenBuff: 0,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+    attackCore, attackEquipment, petAttackContribution: 0,
+    defenseCore, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+  });
+  unit.position = 1;
+  return unit;
+}
+function makeR824MatrixScenario(scenarioId, enemyAttackEquipment, enemyDefenseCore) {
+  return {
+    scenarioId,
+    sourceMatchId: 'r419-synthetic-matrix-source-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 84100 + enemyAttackEquipment + enemyDefenseCore,
+    initialActorId: R824_MATRIX_CASTER_ID,
+    initiativeOrder: [R824_MATRIX_CASTER_ID, R824_MATRIX_TARGET_ID],
+    initialStateCluster: 'r419-synthetic-matrix-brand-guilt-cluster',
+    syntheticOnly: true,
+    initialState: [
+      makeR824MatrixCombatant({
+        id: R824_MATRIX_CASTER_ID, side: 'ally', className: 'Inquisitor',
+        hp: 100000, attackCore: 600, defenseCore: 5
+      }),
+      makeR824MatrixCombatant({
+        id: R824_MATRIX_TARGET_ID, side: 'enemy', className: 'Paladin',
+        hp: 1000, attackCore: 1, attackEquipment: enemyAttackEquipment,
+        defenseCore: enemyDefenseCore
+      })
+    ]
+  };
 }
 const r824MatrixScenarios = [
-  makeR824MatrixScenario('r419-matrix-standard', 0),
-  makeR824MatrixScenario('r419-matrix-heavy', 350)
+  makeR824MatrixScenario('r419-matrix-standard', 0, 1000),
+  makeR824MatrixScenario('r419-matrix-higher-defense', 25, 1200)
 ];
-const r824MatrixRootProvided = r824SyntheticLegalActionsProvider(
-  r824MatrixScenarios[0].initialState, R824_ROOT_ACTOR_ID,
-  { scenarioId: r824MatrixScenarios[0].scenarioId, phase: 'r419_matrix_root_preflight' }
+function r824MatrixLegalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('R419 matrix fixture received an unknown actor');
+  const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
+    && unit.side !== actor.side && unit.alive === true && unit.hp > 0)
+    .map(unit => String(unit.id)).sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const activeSkills = String(currentActorId) === R824_MATRIX_CASTER_ID
+    ? (Number(context.ply || 0) === 0 ? ['Brand of Guilt'] : ['Power Slash'])
+    : String(currentActorId) === R824_MATRIX_TARGET_ID
+      ? ['Judgment Bash', 'Slash'] : null;
+  if (!activeSkills) throw new Error('R419 matrix fixture received an unexpected actor');
+  const declaredSkillNames = R173Runner.listCatalogAttackSkills(actor.class);
+  const declaredNativeActionNames = R173Runner.listCatalogNativeActionSkills(actor.class);
+  for (const skillName of activeSkills) {
+    if (!declaredSkillNames.includes(skillName)) {
+      throw new Error('R419 matrix fixture skill is not in the actor catalog: ' + skillName);
+    }
+  }
+  const activeSkillSet = new Set(activeSkills);
+  const excludedSkills = declaredSkillNames.filter(name => !activeSkillSet.has(name)).map(skillName => ({
+    skillName, status: 'excluded',
+    reasonCode: 'r419_matrix_fixture_inventory_exclusion',
+    reason: 'This synthetic duel exposes only its declared attack slots.',
+    evidence: R824_MATRIX_EVIDENCE
+  }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName, status: 'excluded',
+    reasonCode: 'r419_matrix_fixture_native_action_exclusion',
+    reason: 'This synthetic duel does not declare native support actions.',
+    evidence: R824_MATRIX_EVIDENCE
+  }));
+  const actions = [];
+  for (const skillName of activeSkills) {
+    const skill = SkillRules.getSkill(skillName);
+    for (const targetId of eligibleTargetIds) {
+      const action = {
+        actionId: 'r419-matrix:' + currentActorId + ':' + skillName + ':' + targetId,
+        actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId, turnBonus: 1
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = {
+          cost: skill.cost, gain: 0, max: actor.tokensMax,
+          costPhase: 'after_action', gainPhase: 'after_action', gainOnlyIfActorAlive: true
+        };
+        action.tokenTransitionEvidence = R824_MATRIX_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+  return {
+    complete: true,
+    evidence: R824_MATRIX_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits: roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+        unitId: String(unit.id),
+        reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+        evidence: R824_MATRIX_EVIDENCE
+      })),
+      declaredSkillNames, skillNames: activeSkills, excludedSkills, unresolvedSkills: [],
+      declaredNativeActionNames, nativeActionNames: [], excludedNativeActions,
+      unresolvedNativeActions: [], nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete', trainingEligible: false,
+      winProbabilityEligible: false, fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+const r824MatrixRootProvided = r824MatrixLegalActionsProvider(
+  structuredClone(r824MatrixScenarios[0].initialState),
+  R824_MATRIX_CASTER_ID,
+  { scenarioId: r824MatrixScenarios[0].scenarioId, phase: 'r419_matrix_root_preflight', ply: 0 }
 );
 const r824MatrixRootActions = R173Runner.validateActionSet(
-  r824MatrixScenarios[0].initialState, R824_ROOT_ACTOR_ID, r824MatrixRootProvided
+  r824MatrixScenarios[0].initialState, R824_MATRIX_CASTER_ID, r824MatrixRootProvided
 );
-assert.equal(r824MatrixRootActions.length, 1,
-  'the focused complete-grid fixture has exactly one verified root candidate');
+assert.equal(r824MatrixRootActions.length, 1);
+assert.equal(r824MatrixRootActions[0].skill, 'Brand of Guilt');
 const r824MatrixDecisionPoint = {
   schema: R824Ensemble.DECISION_POINT_SCHEMA,
-  actorId: R824_ROOT_ACTOR_ID,
+  actorId: R824_MATRIX_CASTER_ID,
   side: 'ally',
   decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
   rootStateSha256: R173Runner.hashJson(r824MatrixScenarios[0].initialState),
   candidateSetSha256: R173Runner.hashJson(r824MatrixRootActions),
   candidateCount: r824MatrixRootActions.length
 };
+const r824MatrixLegalActionProviderIdentity = {
+  id: 'r419-matrix-synthetic-legal-actions',
+  version: 'v1',
+  configSha256: R173Runner.hashJson({
+    id: 'r419-matrix-synthetic-legal-actions',
+    rootSkill: 'Brand of Guilt',
+    continuationSkill: 'Power Slash',
+    responderSkills: ['Judgment Bash', 'Slash'],
+    fixtureEvidence: R824_MATRIX_EVIDENCE
+  })
+};
+const r824MatrixBeliefProviderIdentity = {
+  id: 'r419-matrix-synthetic-opponent-worlds',
+  version: 'v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+};
+const r824MatrixOpponentPolicies = [
+  R824Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r419-matrix-response-judgment-bash',
+    version: 'r376-r419-matrix-v1',
+    seed: 82462,
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+  }),
+  R824Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r419-matrix-response-slash',
+    version: 'r376-r419-matrix-v1',
+    seed: 82463,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  })
+];
+assert.notEqual(r824MatrixOpponentPolicies[0].configSha256, r824MatrixOpponentPolicies[1].configSha256);
 const r824MatrixSyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
   worlds: r824MatrixScenarios.map((scenario, index) => ({
-    worldId: 'r419-matrix-world-' + index,
+    worldId: 'r419-matrix-world-' + String(index),
     scenario,
     evidenceClass: 'simulator_assumption',
-    evidenceRef: 'fixture://r419/matrix/world/' + index,
-    evidenceSha256: (index === 1 ? 'a' : '9').repeat(64)
+    evidenceRef: 'fixture://r419/matrix/world/' + String(index),
+    evidenceSha256: (index === 0 ? '9' : 'a').repeat(64)
   })),
-  opponentPolicies: r824OpponentPolicies,
-  legalActionsProvider: r824SyntheticLegalActionsProvider,
+  opponentPolicies: r824MatrixOpponentPolicies,
+  legalActionsProvider: r824MatrixLegalActionsProvider,
   verifiedRootLegalActions: r824MatrixRootActions,
   verifiedRootCandidateSetSha256: r824MatrixDecisionPoint.candidateSetSha256,
-  legalActionProviderIdentity: r824LegalActionProviderIdentity,
-  beliefProviderIdentity: r824BeliefProviderIdentity,
+  legalActionProviderIdentity: r824MatrixLegalActionProviderIdentity,
+  beliefProviderIdentity: r824MatrixBeliefProviderIdentity,
   decisionPointIdentity: r824MatrixDecisionPoint,
   worldInventory: { complete: false },
-  continuationPolicy: 'actor_observable_policy',
-  actorObservableContinuationPolicy: r824ContinuationPolicy,
-  perspectiveSide: 'ally',
-  searchPlies: 4,
-  nodeBudget: 1500,
+  continuationPolicy: 'material_baseline',
   horizonPlies: 32,
-  maxCandidates: 8,
+  maxCandidates: 1,
   maxCells: 4,
-  maxTotalBranches: 16
+  maxTotalBranches: 4
 });
 assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true,
   'R824 matrix grid must be complete: ' + JSON.stringify({
@@ -468,9 +595,10 @@ assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true,
     cells: r824MatrixSyntheticResult.diagnostics.cells
   }));
 assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.complete, true,
-  'the dedicated synthetic duel must issue every candidate receipt across its four declared cells');
+  'every one-candidate matrix cell must issue its own exact R824 v3 receipt');
 assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
 assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+
 
 assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(typeof WprInference.validateCandidateContinuationReceipt, 'undefined',
@@ -724,8 +852,8 @@ assert.equal(duplicateBundlesResult.forecasts.length, 0);
 const mixedLineageResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
   r824Result: syntheticMatrixInput,
   modelBundles: [
-    makeLineageOnlyModelBundle(r824OpponentPolicies[0], '1'.repeat(64)),
-    makeLineageOnlyModelBundle(r824OpponentPolicies[1], '2'.repeat(64))
+    makeLineageOnlyModelBundle(r824MatrixOpponentPolicies[0], '1'.repeat(64)),
+    makeLineageOnlyModelBundle(r824MatrixOpponentPolicies[1], '2'.repeat(64))
   ]
 });
 assert.ok(mixedLineageResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_LINEAGE_MISMATCH'));
