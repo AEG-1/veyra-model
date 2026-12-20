@@ -940,7 +940,7 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     blockedActions, blockedActions._nativeDecisionMetadata), true,
   'the ordinary empty set retains its verified Native disposition and private candidate pool');
   assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
-    [], blockedActions._nativeDecisionMetadata), false,
+    Object.freeze([]), blockedActions._nativeDecisionMetadata), false,
   'a replacement action set cannot borrow another set\'s Native issuer metadata');
 
   const tokenHypotheses = LiveMechanics.buildLiveMechanicsHypothesisSet({
