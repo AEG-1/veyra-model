@@ -923,7 +923,8 @@ for (const scenario of [
     assert.equal(chaosProviderCalls, 0,
       'the Recovery-only drift case must not fabricate a Chaos Eruption phase');
   }
-  assert.ok(recoveryProviderCalls <= 1);
+  assert.equal(recoveryProviderCalls, 0,
+    'the drift is rejected at the first post-snapshot callback boundary, before Recovery multiplier input is requested');
 }
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
