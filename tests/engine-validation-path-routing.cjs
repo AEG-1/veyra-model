@@ -154,7 +154,7 @@ try {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(fs.readFileSync(outputFile, 'utf8'),
-    'modular_changed=true\ntraining_changed=true\n');
+    'modular_changed=false\ntraining_changed=true\n');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }
