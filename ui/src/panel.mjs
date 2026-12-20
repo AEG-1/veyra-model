@@ -90,6 +90,22 @@ export function mountVeyraStatusPanel({
   // across worlds can be larger, but it does not expand an individual rank.
   const MAX_DISPLAY_CANDIDATE_RANK = 10000;
 
+  // Match only symbolic diagnostics that the maintained browser host itself
+  // publishes from its fixed error-code allow-list. Never render arbitrary
+  // error text from a page/client adapter.
+  const PANEL_SAFE_RUNTIME_ERROR_CODES = Object.freeze([
+    'VEYRA_BROWSER_RUNTIME_ERROR',
+    'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+    'VEYRA_BROWSER_PAGE_MATCH_MISMATCH',
+    'VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE',
+    'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
+    'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+    'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+    'GAME_CLIENT_ENGINE_ROSTER_COVERAGE_INCOMPLETE',
+    'GAME_CLIENT_ENGINE_ACTOR_STATE_MISMATCH',
+    'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  ]);
+
   function ownDataValue(record, key) {
     if (!record || typeof record !== 'object') return undefined;
     try {
@@ -1092,8 +1108,41 @@ export function mountVeyraStatusPanel({
     }
   }
 
+  function appendShadowRecoveryDiagnostics(lines, snapshot) {
+    const attempts = boundedDisplayInteger(
+      ownDataValue(snapshot, 'stateReadReconnectAttempts'), 0, 1000000
+    );
+    const retryDelayMs = boundedDisplayInteger(
+      ownDataValue(snapshot, 'stateReadNextRetryDelayMs'), 1, 30000
+    );
+    const shadowRunning = ownDataValue(snapshot, 'shadowRunning') === true;
+    const lastError = ownDataValue(snapshot, 'lastError');
+    if (isDisplayRecord(lastError)) {
+      const code = displayEnum(lastError, 'code', PANEL_SAFE_RUNTIME_ERROR_CODES);
+      lines.push(code
+        ? 'Latest Shadow error: ' + code + '.'
+        : 'Latest Shadow error: details withheld from the preview.');
+    }
+    if (attempts !== null && attempts > 0) {
+      if (shadowRunning) {
+        lines.push('State refresh: ' + String(attempts)
+          + ' reconnect attempt(s) recorded; '
+          + (retryDelayMs === null
+            ? 'next retry timing is not currently published.'
+            : 'next state read retry in ' + String(retryDelayMs) + ' ms.'));
+      } else {
+        lines.push('State refresh: ' + String(attempts)
+          + ' reconnect attempt(s) were recorded before the Shadow session stopped. '
+          + 'Select Start shadow to retry.');
+      }
+    } else if (isDisplayRecord(lastError) && !shadowRunning) {
+      lines.push('Shadow is stopped after a runtime error. Select Start shadow to resume.');
+    }
+  }
+
   function renderDecisionPreview(snapshot) {
     const lines = [];
+    appendShadowRecoveryDiagnostics(lines, snapshot);
     appendResponseEventSequenceDiagnostics(lines, snapshot);
     appendTurnCycleDiagnostics(lines, snapshot);
     const result = ownDataValue(snapshot, 'lastResult');
@@ -1907,7 +1956,9 @@ export function mountVeyraStatusPanel({
       turnCycleObservationError: current.turnCycleObservationError ?? null,
       matchmaking,
       lastResult: projectDiagnosticLastResult(current.lastResult),
-      lastError: current.lastError?.code ?? current.lastError ?? null,
+      lastError: isDisplayRecord(ownDataValue(current, 'lastError'))
+        ? displayEnum(ownDataValue(current, 'lastError'), 'code', PANEL_SAFE_RUNTIME_ERROR_CODES)
+        : null,
       policy: policy?.id || null
     }, null, 2);
     return true;
