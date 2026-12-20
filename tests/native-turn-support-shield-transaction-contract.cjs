@@ -1820,6 +1820,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const originalFilter = Array.prototype.filter;
   const originalDefineProperty = Object.defineProperty;
   const originalIndexFive = Object.getOwnPropertyDescriptor(Array.prototype, '5');
+  const originalArrayLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   const originalRemainingDamage = Object.getOwnPropertyDescriptor(Object.prototype, 'remainingDamage');
   const originalTurnsRemaining = Object.getOwnPropertyDescriptor(Object.prototype, 'turnsRemaining');
   const shieldBefore = actor.shield;
@@ -1866,6 +1867,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     Array.prototype.filter = originalFilter;
     if (originalIndexFive) originalDefineProperty(Array.prototype, '5', originalIndexFive);
     else delete Array.prototype[5];
+    originalDefineProperty(Array.prototype, 'length', originalArrayLength);
     if (originalRemainingDamage) originalDefineProperty(Object.prototype, 'remainingDamage', originalRemainingDamage);
     else delete Object.prototype.remainingDamage;
     if (originalTurnsRemaining) originalDefineProperty(Object.prototype, 'turnsRemaining', originalTurnsRemaining);

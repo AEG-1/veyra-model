@@ -1596,20 +1596,20 @@ function createNativeTurnLifecycle({
     for (let index = 0; index < frostfireLengthDescriptor.value; index += 1) {
       let slot;
       try {
-        slot = nativeGetOwnPropertyDescriptor(frostfire, String(index));
+        slot = nativeGetOwnPropertyDescriptor(frostfire, index);
       } catch (_reflectionError) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
       if (!slot || !nativeHasOwnProperty(slot, 'value')
-          || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) {
+          || !slot.value || typeof slot.value !== 'object' || nativeArrayIsArray(slot.value)) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
       nativeArrayAppendData(effectStatusReadSet, {
-        target: frostfire, field: String(index), descriptor: slot
+        target: frostfire, field: index, descriptor: slot
       });
       const counters = nativeCreateObject(null);
       for (const field of ['remainingDamage', 'turnsRemaining']) {
