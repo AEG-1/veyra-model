@@ -1512,7 +1512,7 @@ const recoveryClient = {
   startShadow() { recoveryShadowStartCalls++; return true; },
   stop() { recoveryStopCalls++; return true; },
   tickNow() { recoveryTickCalls++; }
-}
+};
 const recoveryPanel = context.mountVeyraStatusPanel({
   root: recoveryRoot,
   client: recoveryClient,
@@ -1585,6 +1585,32 @@ assert.match(recoveryPreviewText.textContent,
 assert.match(recoveryPreviewText.textContent,
   /Latest Shadow error: GAME_CLIENT_ACTION_REQUEST_TIMEOUT\./,
   'a recognized transport timeout remains available as a bounded diagnostic');
+
+let lastErrorGetterCalls = 0;
+const accessorBackedLastError = {};
+Object.defineProperty(accessorBackedLastError, 'code', {
+  enumerable: true,
+  get() {
+    lastErrorGetterCalls += 1;
+    return privateStatusFailure;
+  }
+});
+recoveryStatusSnapshot = {
+  ...recoveryStatusSnapshot,
+  status: 'shadow_running',
+  shadowRunning: true,
+  stateReadReconnectAttempts: 4,
+  stateReadNextRetryDelayMs: 6000,
+  lastError: accessorBackedLastError
+};
+recoveryRefresh();
+assert.equal(lastErrorGetterCalls, 0,
+  'the readable preview and diagnostic JSON inspect error codes as own data only');
+assert.equal(JSON.parse(recoveryStatus.textContent).lastError, null,
+  'accessor-backed error codes are omitted rather than invoked or displayed');
+assert.match(recoveryPreviewText.textContent,
+  /Latest Shadow error: details withheld from the preview\./);
+
 assert.equal(recoveryPanel.destroy(), true);
 assert.equal(recoveryPanel.destroy(), false);
 
