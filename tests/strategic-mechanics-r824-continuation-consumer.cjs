@@ -14,6 +14,11 @@ const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_co
 const SkillRules = global.__require('src/core/skill_rules.js');
 const NativeActionCatalog = global.__require('src/actions/native_action_catalog.js');
 
+// Keep routine model CI focused on a representative paired grid. The full
+// 64-cell comparison and 256-cell capacity stress remain available through
+// the explicit --extended-scale-benchmark command.
+const RUN_R824_EXTENDED_SCALE_BENCHMARK = process.argv.includes('--extended-scale-benchmark');
+
 const actorId = 'ally-paladin-1';
 const rootSkill = 'Slash';
 const responseSkill = 'Judgment Bash';
@@ -2591,19 +2596,24 @@ function runIntegratedR824ScaleBenchmark({
   };
 }
 
-// Pair the exact same 64-cell scenario, worlds, policy IDs/configurations and
-// seeds with prepared-root reuse disabled and enabled. The semantic fingerprint
-// includes every candidate outcome, terminal state and continuation receipt.
+// Pair identical scenarios, worlds, policy IDs/configurations and seeds with
+// prepared-root reuse disabled and enabled. Normal CI uses a representative
+// 16-cell grid; the original 64-cell comparison remains opt-in. The semantic
+// fingerprint includes every candidate outcome, terminal state and receipt.
+const representativeStateWorldCount = RUN_R824_EXTENDED_SCALE_BENCHMARK ? 4 : 2;
+const representativePolicyCount = RUN_R824_EXTENDED_SCALE_BENCHMARK ? 4 : 2;
+const representativeCellCount = representativeStateWorldCount * representativePolicyCount;
+const representativeLabel = 'representative-' + String(representativeCellCount);
 const representativeBaseline = runIntegratedR824ScaleBenchmark({
-  label: 'representative-64-baseline',
-  stateWorldCount: 4,
-  policyCount: 4,
+  label: representativeLabel + '-baseline',
+  stateWorldCount: representativeStateWorldCount,
+  policyCount: representativePolicyCount,
   reusePrevalidatedRootDecision: false
 });
 const representativeScale = runIntegratedR824ScaleBenchmark({
-  label: 'representative-64-prepared-root-reuse',
-  stateWorldCount: 4,
-  policyCount: 4,
+  label: representativeLabel + '-prepared-root-reuse',
+  stateWorldCount: representativeStateWorldCount,
+  policyCount: representativePolicyCount,
   reusePrevalidatedRootDecision: true
 });
 assert.deepEqual(
@@ -2621,10 +2631,10 @@ const pairedRepresentative = {
   evidenceClass: 'simulator_assumption',
   syntheticOnly: true,
   workload: {
-    mechanicsWorlds: 4,
-    actorStateWorldsPerMechanicsWorld: 4,
-    opponentPoliciesPerMechanicsWorld: 4,
-    completedCells: 64,
+    mechanicsWorlds: scaleHypothesisSet.scenarios.length,
+    actorStateWorldsPerMechanicsWorld: representativeStateWorldCount,
+    opponentPoliciesPerMechanicsWorld: representativePolicyCount,
+    completedCells: scaleHypothesisSet.scenarios.length * representativeCellCount,
     horizonPlies: 32,
     matchingPolicyIdentitiesAndSeeds: true,
     semanticOutputsExactlyEqual: true,
@@ -2663,20 +2673,26 @@ assert.ok(Number.isFinite(pairedRepresentative.delta.wallClockSpeedupRatio));
 process.stdout.write('R824_INTEGRATED_PAIRED_SCALE '
   + JSON.stringify(pairedRepresentative) + '\n');
 
-const stressScale = runIntegratedR824ScaleBenchmark({
-  label: 'stress-256-prepared-root-reuse',
-  stateWorldCount: 8,
-  policyCount: 8,
-  reusePrevalidatedRootDecision: true
-});
+const expectedRepresentativeReceipts = representativeCellCount
+  * expectedCandidateCounts.reduce((total, count) => total + count, 0);
 assert.equal(representativeScale.report.dimensions.mechanicsWorldCount, 4);
-assert.equal(representativeScale.report.dimensions.completedCells, 64);
-assert.equal(representativeScale.report.coverage.expectedContinuationReceiptCount, 432);
-assert.equal(representativeScale.report.coverage.issuedContinuationReceiptCount, 432);
-assert.equal(stressScale.report.dimensions.mechanicsWorldCount, 4);
-assert.equal(stressScale.report.dimensions.completedCells, 256);
-assert.equal(stressScale.report.coverage.expectedContinuationReceiptCount, 1728);
-assert.equal(stressScale.report.coverage.issuedContinuationReceiptCount, 1728);
+assert.equal(representativeScale.report.dimensions.completedCells, representativeCellCount);
+assert.equal(representativeScale.report.coverage.expectedContinuationReceiptCount,
+  expectedRepresentativeReceipts);
+assert.equal(representativeScale.report.coverage.issuedContinuationReceiptCount,
+  expectedRepresentativeReceipts);
+if (RUN_R824_EXTENDED_SCALE_BENCHMARK) {
+  const stressScale = runIntegratedR824ScaleBenchmark({
+    label: 'stress-256-prepared-root-reuse',
+    stateWorldCount: 8,
+    policyCount: 8,
+    reusePrevalidatedRootDecision: true
+  });
+  assert.equal(stressScale.report.dimensions.mechanicsWorldCount, 4);
+  assert.equal(stressScale.report.dimensions.completedCells, 256);
+  assert.equal(stressScale.report.coverage.expectedContinuationReceiptCount, 1728);
+  assert.equal(stressScale.report.coverage.issuedContinuationReceiptCount, 1728);
+}
 
 
 {

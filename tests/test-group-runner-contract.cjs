@@ -75,6 +75,11 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
 assert.equal(packageJson.scripts['test:smoke'], 'node scripts/run-test-groups.js all');
 assert.equal(packageJson.scripts['test:smoke:fast'], 'node scripts/run-test-groups.js fast');
 assert.ok(packageJson.scripts['verify:source'].includes('tests/verify-source-integrity-contract.cjs'));
+assert.equal(
+  packageJson.scripts['benchmark:r824-consumer-scale'],
+  'npm run build:refresh && node tests/strategic-mechanics-r824-continuation-consumer.cjs --extended-scale-benchmark',
+  'the full R824 consumer capacity benchmark must remain available outside routine smoke validation'
+);
 for (const group of EXPECTED_GROUPS) {
   assert.equal(packageJson.scripts[`test:${group}`], `node scripts/run-test-groups.js ${group}`);
 }
