@@ -2,75 +2,21 @@ name: Analyze pinned historical PvP matches and logs
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
-      - tests/test_historical_pvp_raw_effect_object_signatures.py
-      - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
-      - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
-      - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
-      - tests/test_historical_pvp_raw_event_signatures.py
-      - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
-      - scripts/historical_pvp_corpus/summarize_turn_chronology.py
-      - tests/test_historical_pvp_turn_chronology.py
-      - scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py
-      - tests/test_historical_pvp_turns_raw_match_group_coverage.py
-      - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
-      - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
-      - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
-      - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
-      - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
-      - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
       - data/skill_book.json
-      - scripts/historical_pvp_corpus/summarize_counter_splash_cooccurrence.py
-      - tests/test_historical_pvp_match_log_analysis.py
-      - scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py
-      - tests/test_historical_pvp_event_linked_mechanics.py
-      - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
-      - tests/test_historical_pvp_raw_linked_mechanics.py
-      - tests/test_historical_pvp_target_poisoned_attack_context.py
-      - .github/workflows/analyze-pinned-match-log.yml
-  pull_request:
-    branches:
-      - main
-    types: [opened, reopened, synchronize, ready_for_review]
-    paths:
-      - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
-      - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
-      - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
-      - tests/test_historical_pvp_raw_event_signatures.py
-      - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
-      - scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py
-      - tests/test_historical_pvp_turns_raw_match_group_coverage.py
-      - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
-      - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
-      - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
-      - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
-      - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
-      - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
-      - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
+      - scripts/historical_pvp_corpus/*.py
+      - tests/fixtures/**
+      - tests/test_historical_pvp_*.py
       - tests/test_raw_cursor_log_links.py
-      - tests/test_historical_pvp_raw_effect_object_signatures.py
-      - scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py
-      - tests/test_historical_pvp_event_linked_mechanics.py
-      - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
-      - tests/test_historical_pvp_raw_linked_mechanics.py
-      - tests/test_historical_pvp_target_poisoned_attack_context.py
-      - .github/workflows/analyze-pinned-match-log.yml
-      - tests/test_historical_pvp_turns_same_row_control.py
-      - scripts/historical_pvp_corpus/summarize_turn_chronology.py
-      - tests/test_historical_pvp_turn_chronology.py
-      - tests/test_historical_pvp_turns_raw_match_group_coverage.py
-      - tests/test_historical_pvp_raw_roster_member_paths.py
-      - tests/test_historical_pvp_raw_misc_schema.py
-      - tests/test_historical_pvp_raw_embedded_formula_paths.py
-      - tests/test_historical_pvp_match_log_analysis.py
+  pull_request:
+    branches: [main]
+    paths:
       - data/skill_book.json
-      - scripts/historical_pvp_corpus/summarize_counter_splash_cooccurrence.py
-      - tests/test_historical_pvp_viewer_permissions.py
-      - tests/test_historical_pvp_raw_automation_controls.py
-      - tests/test_historical_pvp_wpr_readiness.py
+      - scripts/historical_pvp_corpus/*.py
+      - tests/fixtures/**
+      - tests/test_historical_pvp_*.py
+      - tests/test_raw_cursor_log_links.py
   workflow_dispatch:
 
 permissions:
@@ -109,8 +55,6 @@ jobs:
             tests/test_historical_pvp_raw_misc_schema.py \
             scripts/historical_pvp_corpus/summarize_raw_event_signatures.py \
             tests/test_historical_pvp_raw_event_signatures.py \
-            scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py \
-            tests/test_historical_pvp_raw_embedded_formula_paths.py \
             scripts/historical_pvp_corpus/summarize_turns_same_row_control.py \
             tests/test_historical_pvp_turns_same_row_control.py \
             scripts/historical_pvp_corpus/summarize_turn_chronology.py \
@@ -140,8 +84,6 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_raw_misc_schema.py -v
       - name: Run raw nested-event same-row signature tests
         run: python -m unittest tests/test_historical_pvp_raw_event_signatures.py -v
-      - name: Run raw embedded formula path census tests
-        run: python -m unittest tests/test_historical_pvp_raw_embedded_formula_paths.py -v
       - name: Run same-row turns/roster control tests
         run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
       - name: Run turn source-row progression tests
@@ -163,7 +105,7 @@ jobs:
     # Focused tests stay automatic; full Parquet analysis is an explicit exact-ref dispatch.
     # Reuses the pinned 7M-row logs artifact across multiple aggregate scans; leave
     # time for the final raw-linked mechanics join without truncating earlier receipts.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -242,22 +184,6 @@ jobs:
           path: |
             ${{ runner.temp }}/counter-splash-cooccurrence.json
             ${{ runner.temp }}/counter-splash-cooccurrence.md
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 9
-      - name: Analyze raw embedded formula paths from sanitized receipt
-        run: |
-          python scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py \
-            --input-json "${{ runner.temp }}/raw-misc-schema.json" \
-            --output-json "${{ runner.temp }}/raw-embedded-formula-paths.json" \
-            --markdown "${{ runner.temp }}/raw-embedded-formula-paths.md"
-      - name: Upload aggregate-only raw embedded formula path receipt
-        uses: actions/upload-artifact@v4
-        with:
-          name: veyra-pinned-raw-embedded-formula-paths
-          path: |
-            ${{ runner.temp }}/raw-embedded-formula-paths.json
-            ${{ runner.temp }}/raw-embedded-formula-paths.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9

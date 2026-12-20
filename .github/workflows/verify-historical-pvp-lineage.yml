@@ -2,32 +2,38 @@ name: Historical PvP Parquet privacy audit
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - .github/workflows/verify-historical-pvp-lineage.yml
-      - scripts/historical_pvp_corpus/download_release.py
-      - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
-      - scripts/historical_pvp_corpus/verify_source_archive_release.py
-  pull_request:
-    branches:
-      - main
-    paths:
-      - .github/workflows/verify-historical-pvp-lineage.yml
       - scripts/historical_pvp_corpus/download_release.py
-      - scripts/historical_pvp_corpus/verify_lineage.py
-      - scripts/historical_pvp_corpus/audit_raw_privacy.py
-      - scripts/historical_pvp_corpus/verify_source_archive_release.py
-      - tests/test_historical_pvp_source_archive_release.py
       - scripts/historical_pvp_corpus/review_pinned_source_content.py
       - scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py
+      - scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py
+      - scripts/historical_pvp_corpus/verify_lineage.py
+      - scripts/historical_pvp_corpus/verify_source_archive_release.py
+      - tests/test_historical_pvp_formula_path_crosswalk.py
       - tests/test_historical_pvp_lineage.py
       - tests/test_historical_pvp_privacy.py
+      - tests/test_historical_pvp_source_archive_release.py
       - tests/test_historical_pvp_source_review.py
-      - tests/test_historical_pvp_formula_path_crosswalk.py
       - tests/test_historical_pvp_target_result_crosswalk.py
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/historical_pvp_corpus/audit_raw_privacy.py
+      - scripts/historical_pvp_corpus/download_release.py
+      - scripts/historical_pvp_corpus/review_pinned_source_content.py
+      - scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py
+      - scripts/historical_pvp_corpus/verify_lineage.py
+      - scripts/historical_pvp_corpus/verify_source_archive_release.py
+      - tests/test_historical_pvp_formula_path_crosswalk.py
+      - tests/test_historical_pvp_lineage.py
+      - tests/test_historical_pvp_privacy.py
+      - tests/test_historical_pvp_source_archive_release.py
+      - tests/test_historical_pvp_source_review.py
+      - tests/test_historical_pvp_target_result_crosswalk.py
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,7 +44,7 @@ concurrency:
 
 jobs:
   audit-raw-parquet-privacy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch'
     name: Pinned Parquet/source lineage plus heuristic privacy review (not acceptance)
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -122,7 +128,6 @@ jobs:
           compression-level: 9
 
   test-lineage-verifier:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     name: Test read-only lineage and privacy verifiers
     runs-on: ubuntu-latest
     timeout-minutes: 15

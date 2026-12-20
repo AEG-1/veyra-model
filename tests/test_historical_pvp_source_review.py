@@ -58,7 +58,9 @@ class SourceReviewHelperTests(unittest.TestCase):
             source,
         )
         self.assertNotIn("source-content-review:", workflow)
-        self.assertNotIn("workflow_dispatch", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow)
+        self.assertNotIn("source-content-review:", workflow)
 
 
     def test_pinned_git_blob_identity_rejects_modified_dependencies(self):
