@@ -5108,6 +5108,34 @@ console.log(
   });
   assert.equal(r396Descriptor.version, R396Policy.POLICY_VERSION);
   assert.match(r396Descriptor.configSha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(r396Descriptor.implementationIdentity).sort(), [
+    'compareRecipientCandidates',
+    'createR396Policy',
+    'denseOwnDataArray',
+    'descriptorFactory',
+    'fail',
+    'maxLegalCandidates',
+    'maxObservationUnits',
+    'observationRecipientHealth',
+    'readOwnData',
+    'recipientFraction',
+    'selectAegisRecipientCandidate',
+    'selectR396Action',
+    'snapshotOptions'
+  ], 'R396 identity must include input validation, bounds, recipient selection and policy composition');
+  assert.equal(r396Descriptor.implementationIdentity.maxObservationUnits, 128);
+  assert.equal(r396Descriptor.implementationIdentity.maxLegalCandidates, 256);
+  assert.match(r396Descriptor.implementationIdentity.readOwnData, /getOwnPropertyDescriptor/);
+  assert.match(r396Descriptor.implementationIdentity.denseOwnDataArray, /Reflect\.ownKeys/);
+  assert.match(r396Descriptor.implementationIdentity.descriptorFactory, /r396PolicyImplementationIdentity/);
+  assert.equal(
+    runner.hashJson({
+      ...r396Descriptor.identityPayload,
+      implementation: r396Descriptor.implementationIdentity
+    }),
+    r396Descriptor.configSha256,
+    'R396 configSha256 must commit to the complete exposed implementation identity payload'
+  );
   const r396Policy = r396Descriptor.createPolicy();
   assert.equal(r396Policy.id, r396Descriptor.id);
   assert.equal(r396Policy.version, r396Descriptor.version);
