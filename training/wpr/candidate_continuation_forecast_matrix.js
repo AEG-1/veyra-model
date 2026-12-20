@@ -124,13 +124,14 @@ function validDigestOrNull(value, label) {
   return digest(value, label);
 }
 
-function withheldResult(reasonCodes, expectedForecastCount, candidateRows, receiptCount = 0) {
+function withheldResult(reasonCodes, expectedForecastCount, candidateRows, receiptCount = 0, scenarioDispositions = []) {
   const uniqueReasons = [...new Set(reasonCodes)];
   return Object.freeze({
     schema: RESULT_SCHEMA,
     status: uniqueReasons.length ? 'withheld' : 'withheld_unavailable',
     reasonCodes: uniqueReasons,
     forecasts: Object.freeze([]),
+    scenarioDispositions: Object.freeze(scenarioDispositions.map(row => Object.freeze({ ...row }))),
     candidateRows: Object.freeze(candidateRows.map(row => Object.freeze({
       candidateHandle: row.candidateHandle,
       executionIdentity: row.executionIdentity,
@@ -934,12 +935,13 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     'r824Result.worldPolicyEvaluations', 256
   );
   if (evaluations.length === 0) {
-    return withheldResult(['empty_r824_world_policy_evaluations'], 0, [], 0);
+    return withheldResult(['empty_r824_world_policy_evaluations'], 0, [], 0, []);
   }
   const validatedReceipts = [];
   const expectedPolicyKeys = new Set();
   const expectedByCandidate = new Map();
   const scenarioRows = [];
+  const scenarioDispositions = [];
   const reasons = [];
   let expectedForecastCount = 0;
   let authenticatedReceiptCount = 0;
@@ -949,24 +951,56 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     const diagnostic = evaluations[scenarioIndex];
     const label = 'r824Result.worldPolicyEvaluations[' + scenarioIndex + ']';
     const scenarioId = text(ownData(diagnostic, 'scenarioId', label), label + '.scenarioId');
+    const recommendationDisposition = ownData(diagnostic, 'status', label, true);
     const decisionPoint = ownData(diagnostic, 'decisionPointIdentity', label);
     const candidateCount = validateDecisionPoint(decisionPoint, actorId, label + '.decisionPointIdentity');
     const matrix = ownData(diagnostic, 'matrix', label, true);
+    const recommendationWithheldReasonCode = isRecord(matrix)
+      ? ownData(matrix, 'recommendationWithheldReasonCode', label + '.matrix', true)
+      : undefined;
+    const scenarioDisposition = {
+      mechanicsScenarioId: scenarioId,
+      r824RecommendationDisposition: typeof recommendationDisposition === 'string'
+        ? recommendationDisposition : null,
+      r824RecommendationDispositionKnown: typeof recommendationDisposition === 'string'
+        && Boolean(recommendationDisposition.trim()),
+      r824RecommendationWithheldReasonCode: typeof recommendationWithheldReasonCode === 'string'
+        ? recommendationWithheldReasonCode : null,
+      r824RecommendationWithheldReasonCodeKnown: typeof recommendationWithheldReasonCode === 'string'
+        && Boolean(recommendationWithheldReasonCode.trim()),
+      matrixGridStatus: 'not_available',
+      bindingEnvelopeStatus: 'not_checked',
+      receiptValidationStatus: 'not_checked',
+      expectedCellCount: null,
+      completedCellCount: null,
+      expectedForecastCount: 0,
+      authenticatedReceiptCount: 0
+    };
+    scenarioDispositions.push(scenarioDisposition);
     if (!isRecord(matrix)) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'missing_matrix';
+      scenarioDisposition.receiptValidationStatus = 'unavailable';
       reasons.push('missing_r824_matrix');
       continue;
     }
     const expectedCellCount = ownData(matrix, 'expectedCellCount', label + '.matrix', true);
     if (Number.isSafeInteger(expectedCellCount) && expectedCellCount > 0) {
       expectedForecastCount += candidateCount * expectedCellCount;
+      scenarioDisposition.expectedCellCount = expectedCellCount;
+      scenarioDisposition.expectedForecastCount = candidateCount * expectedCellCount;
     }
     const completedCellCount = ownData(matrix, 'completedCellCount', label + '.matrix');
+    scenarioDisposition.completedCellCount =
+      Number.isSafeInteger(completedCellCount) && completedCellCount >= 0
+        ? completedCellCount : null;
     if (!Number.isSafeInteger(expectedCellCount) || expectedCellCount < 1
         || ownData(matrix, 'gridComplete', label + '.matrix') !== true
         || ownData(matrix, 'receiptGridComplete', label + '.matrix') !== true
         || completedCellCount !== expectedCellCount) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'incomplete_declared_grid_or_receipt_coverage';
+      scenarioDisposition.receiptValidationStatus = 'incomplete_declared_coverage';
       reasons.push('incomplete_r824_grid');
       continue;
     }
@@ -974,6 +1008,8 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       label + '.matrix.cells', 256);
     if (cells.length !== expectedCellCount) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'incomplete_declared_grid';
+      scenarioDisposition.receiptValidationStatus = 'incomplete_declared_coverage';
       reasons.push('incomplete_r824_grid');
       continue;
     }
@@ -987,6 +1023,8 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         || ownData(receiptCoverage, 'omittedCellReceiptCount', label + '.matrix.continuationReceiptCoverage') !== 0
         || ownData(receiptCoverage, 'notScheduledReceiptCount', label + '.matrix.continuationReceiptCoverage') !== 0) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'incomplete_declared_receipt_coverage';
+      scenarioDisposition.receiptValidationStatus = 'incomplete_declared_coverage';
       reasons.push('incomplete_r824_receipt_coverage');
       continue;
     }
@@ -998,9 +1036,13 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       );
     } catch (error) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'invalid_candidate_binding_envelope';
+      scenarioDisposition.bindingEnvelopeStatus = 'withheld_invalid';
+      scenarioDisposition.receiptValidationStatus = 'not_started';
       reasons.push(error.code || 'invalid_r824_candidate_binding');
       continue;
     }
+    scenarioDisposition.bindingEnvelopeStatus = 'validated';
     const worldIdentityById = new Map();
     const worldIds = new Set();
     const seenCells = new Set();
@@ -1086,6 +1128,11 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         }
         scenarioReceiptRows.push({
           scenarioId,
+          r824RecommendationDisposition: scenarioDisposition.r824RecommendationDisposition,
+          r824RecommendationDispositionKnown: scenarioDisposition.r824RecommendationDispositionKnown,
+          r824RecommendationWithheldReasonCode: scenarioDisposition.r824RecommendationWithheldReasonCode,
+          r824RecommendationWithheldReasonCodeKnown:
+            scenarioDisposition.r824RecommendationWithheldReasonCodeKnown,
           decisionPoint,
           candidateCount,
           candidateHandle: validated.candidateHandle,
@@ -1109,16 +1156,25 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     if (expectedPolicyKeys.size < 2 || worldIds.size < 2
         || seenCells.size !== worldIds.size * expectedPolicyKeys.size) {
       gridComplete = false;
+      scenarioDisposition.matrixGridStatus = 'incomplete_world_policy_cartesian_grid';
       reasons.push('incomplete_r824_world_policy_cartesian_grid');
     }
     for (const worldId of worldIds) {
       for (const policyKeyValue of expectedPolicyKeys) {
         if (!seenCells.has(JSON.stringify([worldId, policyKeyValue]))) {
           gridComplete = false;
+          scenarioDisposition.matrixGridStatus = 'incomplete_world_policy_cartesian_grid';
           reasons.push('incomplete_r824_world_policy_cartesian_grid');
         }
       }
     }
+    if (scenarioDisposition.matrixGridStatus === 'not_available') {
+      scenarioDisposition.matrixGridStatus = 'complete_declared_grid';
+    }
+    scenarioDisposition.receiptValidationStatus =
+      scenarioReceiptRows.length === expectedReceiptCount
+        ? 'complete_for_declared_grid' : 'incomplete_or_invalid_receipts';
+    scenarioDisposition.authenticatedReceiptCount = scenarioReceiptRows.length;
     scenarioRows.push(...scenarioReceiptRows);
     validatedReceipts.push(...scenarioReceiptRows);
   }
@@ -1132,7 +1188,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
 
   if (!gridComplete) {
     return withheldResult(reasons.length ? reasons : ['incomplete_r824_grid'],
-      expectedForecastCount, candidateRows, authenticatedReceiptCount);
+      expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
   if (validatedReceipts.length !== expectedForecastCount) {
     return withheldResult(['r824_forecast_row_count_mismatch'],
@@ -1149,7 +1205,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     );
   } catch (error) {
     reasons.push(error.code || 'invalid_model_bundle_set');
-    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount);
+    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
   if (reasons.length) {
     return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount);
@@ -1183,6 +1239,10 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       const forecastRow = Object.freeze({
         schema: RESULT_SCHEMA,
         mechanicsScenarioId: row.scenarioId,
+        r824RecommendationDisposition: row.r824RecommendationDisposition,
+        r824RecommendationDispositionKnown: row.r824RecommendationDispositionKnown,
+        r824RecommendationWithheldReasonCode: row.r824RecommendationWithheldReasonCode,
+        r824RecommendationWithheldReasonCodeKnown: row.r824RecommendationWithheldReasonCodeKnown,
         worldId: row.worldId,
         worldStateSha256: row.worldStateSha256,
         knownnessSha256: row.knownnessSha256,
@@ -1204,7 +1264,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     }
   } catch (error) {
     return withheldResult([error.code || 'candidate_continuation_evaluator_rejected_receipt'],
-      expectedForecastCount, candidateRows, authenticatedReceiptCount);
+      expectedForecastCount, candidateRows, authenticatedReceiptCount, scenarioDispositions);
   }
 
   const completedByCandidate = new Map();
@@ -1241,6 +1301,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     status: 'complete_conditional_forecast_matrix',
     reasonCodes: Object.freeze([]),
     forecasts: Object.freeze(forecasts),
+    scenarioDispositions: Object.freeze(scenarioDispositions.map(row => Object.freeze({ ...row }))),
     candidateRows: Object.freeze(outputCandidates),
     coverage: Object.freeze({
       expectedForecastCount,

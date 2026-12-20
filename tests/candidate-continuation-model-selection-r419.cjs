@@ -691,10 +691,12 @@ function makeCandidateContinuationMatrixFixture() {
     ranking: { rankedCandidates },
     worldPolicyEvaluations: [{
       scenarioId: 'r419-synthetic-mechanics-world',
+      status: 'withheld_policy_diversity_fixture',
       decisionPointIdentity: decisionPoint,
       matrix: {
         gridComplete: evaluation.coverage.gridComplete,
         receiptGridComplete: evaluation.continuationReceiptCoverage.complete,
+        recommendationWithheldReasonCode: 'R824_FIXTURE_POLICY_DIVERSITY_WITHHELD',
         expectedCellCount: evaluation.coverage.expectedCellCount,
         completedCellCount: evaluation.coverage.completedCellCount,
         continuationReceiptCoverage: evaluation.continuationReceiptCoverage,
@@ -747,6 +749,17 @@ assert.equal(syntheticMatrix.coverage.expectedForecastCount,
 assert.equal(syntheticMatrix.coverage.authenticatedReceiptCount,
   syntheticMatrix.coverage.expectedForecastCount,
   'the consumer distinguishes authenticated-but-synthetic receipts from missing or forged receipts');
+assert.equal(syntheticMatrix.scenarioDispositions.length, 1);
+assert.equal(syntheticMatrix.scenarioDispositions[0].r824RecommendationDisposition,
+  'withheld_policy_diversity_fixture',
+  'the R824 recommendation disposition is retained independently of matrix coverage');
+assert.equal(syntheticMatrix.scenarioDispositions[0].r824RecommendationWithheldReasonCode,
+  'R824_FIXTURE_POLICY_DIVERSITY_WITHHELD');
+assert.equal(syntheticMatrix.scenarioDispositions[0].matrixGridStatus, 'complete_declared_grid',
+  'a diversity-withheld recommendation does not invalidate a complete matrix receipt grid');
+assert.equal(syntheticMatrix.scenarioDispositions[0].receiptValidationStatus, 'complete_for_declared_grid');
+assert.ok(!syntheticMatrix.reasonCodes.includes('incomplete_r824_grid'),
+  'matrix completeness is gated on explicit matrix/receipt coverage, not recommendation status');
 assert.equal(syntheticMatrix.probabilitiesAssigned, false);
 assert.equal(syntheticMatrix.scenarioLikelihoodsAssigned, false);
 assert.equal(syntheticMatrix.decisionInfluenceAuthorized, false);
