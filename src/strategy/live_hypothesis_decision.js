@@ -639,7 +639,8 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
             || ![
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
-              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey',
+              'actorId|candidateExecutionIdentity|candidateKind|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|lifecycleFieldNames|nativeDecisionKey'
             ].includes(Object.keys(policy).sort().join('|'))
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
@@ -657,7 +658,20 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
                 || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true
                 || typeof policy.nativeDecisionKey !== 'string'
                 || !liveProviderStringTrim(policy.nativeDecisionKey)
-                || policy.nativeDecisionKey.length > 1024))) {
+                || policy.nativeDecisionKey.length > 1024))
+            || (Object.prototype.hasOwnProperty.call(policy, 'candidateKind')
+              && !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(policy.candidateKind))
+            || (Object.prototype.hasOwnProperty.call(policy, 'lifecycleFieldNames')
+              && (!Array.isArray(policy.lifecycleFieldNames)
+                || policy.lifecycleFieldNames.length > 6
+                || policy.lifecycleFieldNames.some(field => ![
+                  'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+                  'freeTokenChanceMode', 'free_token_chance_mode'
+                ].includes(field))
+                || new Set(policy.lifecycleFieldNames).size !== policy.lifecycleFieldNames.length))
+            || (policy.candidateKind === 'token_lifecycle_unresolved'
+              && (!Object.prototype.hasOwnProperty.call(policy, 'lifecycleFieldNames')
+                || policy.lifecycleFieldNames.length < 1))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         if (policy.hypothesisOnlyCandidate === true) {
@@ -668,8 +682,16 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
               const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
               if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
                 candidate, policy.actorId, undefined, undefined, policy.canonicalCost,
-                policy.nativeDecisionKey)
+                policy.nativeDecisionKey, policy.candidateKind)
                   && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
+                if (policy.candidateKind === 'token_lifecycle_unresolved') {
+                  const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(candidate);
+                  if (!issuerBinding || !Array.isArray(issuerBinding.lifecycleFieldNames)
+                      || !Array.isArray(policy.lifecycleFieldNames)
+                      || issuerBinding.lifecycleFieldNames.length !== policy.lifecycleFieldNames.length
+                      || issuerBinding.lifecycleFieldNames.some((field, fieldIndex) =>
+                        field !== policy.lifecycleFieldNames[fieldIndex])) continue;
+                }
                 exactNativeCandidateFound = true;
                 break;
               }
