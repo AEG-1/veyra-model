@@ -1705,4 +1705,45 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'rejected mixed status snapshot must not consume the owner-start phase');
 }
 
+ 
+// The status snapshot must remain valid across later read-only preflight
+// callbacks too. A Proxy queue read can mutate the already-captured Poison
+// descriptor; Native must reject before it commits the owner-start tick.
+{
+  const actor = makeActor('r575-effect-status-late-preflight-drift', 'Warrior');
+  effects.addPoison(actor, 1);
+  const poisonBefore = Object.getOwnPropertyDescriptor(actor, 'poisonTurns');
+  const hpBefore = actor.hp;
+  const markerBefore = actor.dotOwnerStartTicksApplied;
+  let changed = false;
+  const proxy = new Proxy(actor, {
+    get(target, field, receiver) {
+      if (field === 'meteorQueue' && !changed) {
+        changed = true;
+        Object.defineProperty(target, 'poisonTurns', {
+          ...poisonBefore, value: 0
+        });
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actor.id), error => {
+      assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+      assert.equal(error.field, 'poisonTurns');
+      assert.equal(error.reason, 'read_set_changed');
+      return true;
+    }, 'late preflight callback cannot change Poison after the status snapshot was confirmed');
+  assert.equal(changed, true,
+    'the queue Proxy callback must run after the initial status capture');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'poisonTurns'), {
+    ...poisonBefore, value: 0
+  }, 'the callback-owned change remains visible');
+  assert.equal(actor.hp, hpBefore,
+    'late read-set drift must reject before the Poison tick');
+  assert.equal(actor.dotOwnerStartTicksApplied, markerBefore,
+    'late read-set drift must reject before owner-start phase consumption');
+}
+
 console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');

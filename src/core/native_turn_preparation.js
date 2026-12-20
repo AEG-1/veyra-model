@@ -145,6 +145,31 @@ function sameNativeOwnDataDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
+function confirmNativeEffectStatusReadSet(readSet, actorId) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSet.length; offset += 1) {
+      const index = reverse ? readSet.length - 1 - offset : offset;
+      const entry = readSet[index];
+      let current;
+      try {
+        current = Object.getOwnPropertyDescriptor(entry.target, entry.field);
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID',
+          'Native owner-start effect read set became uninspectable', {
+            actorId: String(actorId), field: entry.field, reason: 'reflection_failure'
+          });
+      }
+      if (!sameNativeOwnDataDescriptor(current, entry.descriptor)) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID',
+          'Native owner-start effect state changed during descriptor capture', {
+            actorId: String(actorId), field: entry.field, reason: 'read_set_changed'
+          });
+      }
+    }
+  }
+}
+
 function readNativeOwnBooleanStatus(actor, key, actorId) {
   let descriptor;
   try {
@@ -1575,32 +1600,8 @@ function createNativeTurnLifecycle({
       }
     );
 
-    // Status values and Frostfire rows are consumed as one owner-start
-    // decision. A later Proxy descriptor trap must not rewrite an earlier
-    // counter after it was captured. Confirm every source descriptor in
-    // bounded forward/reverse sweeps before publishing the detached snapshot.
-    for (let pass = 0; pass < 3; pass += 1) {
-      const reverse = pass === 1;
-      for (let offset = 0; offset < effectStatusReadSet.length; offset += 1) {
-        const index = reverse ? effectStatusReadSet.length - 1 - offset : offset;
-        const entry = effectStatusReadSet[index];
-        let current;
-        try {
-          current = Object.getOwnPropertyDescriptor(entry.target, entry.field);
-        } catch (_reflectionError) {
-          fail('NATIVE_TURN_STATUS_STATE_INVALID',
-            'Native owner-start effect read set became uninspectable', {
-              actorId: String(actorId), field: entry.field, reason: 'reflection_failure'
-            });
-        }
-        if (!sameNativeOwnDataDescriptor(current, entry.descriptor)) {
-          fail('NATIVE_TURN_STATUS_STATE_INVALID',
-            'Native owner-start effect state changed during descriptor capture', {
-              actorId: String(actorId), field: entry.field, reason: 'read_set_changed'
-            });
-        }
-      }
-    }
+    // Confirm the initial descriptor snapshot before it can be published.
+    confirmNativeEffectStatusReadSet(effectStatusReadSet, actorId);
     return {
       dotOwnerStartTicksApplied,
       poisonTurns: counters.poisonTurns.value,
@@ -1614,7 +1615,8 @@ function createNativeTurnLifecycle({
       stunTurns: counters.stunTurns.value,
       stunTurnsWritable: counters.stunTurns.writable,
       ownerShieldSnapshot: ownerShieldValidation.snapshot,
-      ownerShieldReadSet: ownerShieldValidation.sourceReadSet
+      ownerShieldReadSet: ownerShieldValidation.sourceReadSet,
+      effectStatusReadSet
     };
   }
 
@@ -2574,7 +2576,7 @@ function createNativeTurnLifecycle({
       supportBundle: supportBundleAtStart,
       sacredOath: sacredOathAtStart,
       divineBarrier: divineBarrierAtStart,
-      beforeCommitValidator: meteorTargetAliveReadSet.length > 0 ? () => {
+      beforeCommitValidator: () => {
         const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
         for (let pass = 0; pass < 3; pass += 1) {
           for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
@@ -2626,8 +2628,16 @@ function createNativeTurnLifecycle({
             }
           }
         }
-      } : null
+        // The Meteor resolver's descriptor callbacks may close over and mutate
+        // owner status fields. Confirm those source descriptors last, after its
+        // complete read set, and before the support-shield transaction writes.
+        confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
+      }
     });
+    // The no-expiry path returns before its optional pre-commit hook. Recheck
+    // here as well so callbacks from the remaining read-only preflight cannot
+    // change a status before the first owner-start effect transition.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
     const radiantGuardEvents = radiantGuardExpiry.expired ? [{
       type: 'shield_expiry', phase: 'radiant_guard_shield_owner_turn_start_expiry',
       actorId: String(actor.id), applierId: radiantGuardExpiry.applierId,
