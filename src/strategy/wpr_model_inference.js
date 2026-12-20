@@ -22,7 +22,232 @@ const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_feat
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
-const WPR_SNAPSHOT_ERRORS = new WeakSet();
+// WPR model inputs can be caller-owned page objects. Capture the descriptor and
+// collection primitives before any such object is inspected, and verify that a
+// Proxy callback did not mutate the same-realm intrinsics before control returns
+// to the rest of this module (which intentionally uses the normal built-ins).
+const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
+  globalObject: globalThis,
+  arrayConstructor: Array,
+  arrayIsArray: Array.isArray,
+  arrayPrototype: Array.prototype,
+  arrayEvery: Array.prototype.every,
+  arrayFilter: Array.prototype.filter,
+  arrayIncludes: Array.prototype.includes,
+  arrayJoin: Array.prototype.join,
+  arrayMap: Array.prototype.map,
+  arrayPush: Array.prototype.push,
+  arrayReduce: Array.prototype.reduce,
+  arraySlice: Array.prototype.slice,
+  arraySome: Array.prototype.some,
+  arraySort: Array.prototype.sort,
+  arrayValues: Array.prototype.values,
+  arrayIterator: Array.prototype[Symbol.iterator],
+  arraySpeciesDescriptor: Object.getOwnPropertyDescriptor(Array, Symbol.species),
+  functionConstructor: Function,
+  functionPrototype: Function.prototype,
+  functionCall: Function.prototype.call,
+  numberConstructor: Number,
+  numberIsFinite: Number.isFinite,
+  numberIsInteger: Number.isInteger,
+  numberIsSafeInteger: Number.isSafeInteger,
+  objectConstructor: Object,
+  objectCreate: Object.create,
+  objectDefineProperty: Object.defineProperty,
+  objectFreeze: Object.freeze,
+  objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  objectGetPrototypeOf: Object.getPrototypeOf,
+  objectKeys: Object.keys,
+  objectPrototype: Object.prototype,
+  objectHasOwnProperty: Object.prototype.hasOwnProperty,
+  reflectConstructor: Reflect,
+  reflectApply: Reflect.apply,
+  reflectOwnKeys: Reflect.ownKeys,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapHas: WeakMap.prototype.has,
+  weakMapSet: WeakMap.prototype.set,
+  weakSetConstructor: WeakSet,
+  weakSetAdd: WeakSet.prototype.add,
+  weakSetDelete: WeakSet.prototype.delete,
+  weakSetHas: WeakSet.prototype.has,
+  setConstructor: Set,
+  setAdd: Set.prototype.add,
+  setDelete: Set.prototype.delete,
+  setHas: Set.prototype.has,
+  setValues: Set.prototype.values,
+  mapConstructor: Map,
+  mapSizeDescriptor: Object.getOwnPropertyDescriptor(Map.prototype, 'size'),
+  mapDelete: Map.prototype.delete,
+  mapGet: Map.prototype.get,
+  mapHas: Map.prototype.has,
+  mapSet: Map.prototype.set,
+  mapValues: Map.prototype.values,
+  stringConstructor: String,
+  stringPrototype: String.prototype,
+  stringToLowerCase: String.prototype.toLowerCase,
+  stringTrim: String.prototype.trim,
+  regexpConstructor: RegExp,
+  regexpTest: RegExp.prototype.test,
+  regexpExec: RegExp.prototype.exec,
+  mathObject: Math,
+  mathExp: Math.exp,
+  mathLog: Math.log,
+  mathMax: Math.max,
+  mathMin: Math.min,
+  errorConstructor: Error,
+  symbolConstructor: Symbol,
+  symbolIterator: Symbol.iterator,
+  symbolSpecies: Symbol.species
+});
+
+const WPR_SNAPSHOT_INTRINSIC_CHECKS = Object.freeze([
+  [globalThis, 'Array', Array],
+  [globalThis, 'Number', Number],
+  [globalThis, 'Object', Object],
+  [globalThis, 'Reflect', Reflect],
+  [globalThis, 'WeakMap', WeakMap],
+  [globalThis, 'WeakSet', WeakSet],
+  [globalThis, 'Set', Set],
+  [globalThis, 'Map', Map],
+  [globalThis, 'String', String],
+  [globalThis, 'RegExp', RegExp],
+  [globalThis, 'Math', Math],
+  [globalThis, 'Error', Error],
+  [globalThis, 'Function', Function],
+  [globalThis, 'Symbol', Symbol],
+  [Array, 'prototype', Array.prototype],
+  [Array, 'isArray', Array.isArray],
+  [Array.prototype, 'constructor', Array],
+  [Array.prototype, 'every', Array.prototype.every],
+  [Array.prototype, 'filter', Array.prototype.filter],
+  [Array.prototype, 'includes', Array.prototype.includes],
+  [Array.prototype, 'join', Array.prototype.join],
+  [Array.prototype, 'map', Array.prototype.map],
+  [Array.prototype, 'push', Array.prototype.push],
+  [Array.prototype, 'reduce', Array.prototype.reduce],
+  [Array.prototype, 'slice', Array.prototype.slice],
+  [Array.prototype, 'some', Array.prototype.some],
+  [Array.prototype, 'sort', Array.prototype.sort],
+  [Array.prototype, 'values', Array.prototype.values],
+  [Array.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]],
+  [Function, 'prototype', Function.prototype],
+  [Function.prototype, 'call', Function.prototype.call],
+  [Number, 'isFinite', Number.isFinite],
+  [Number, 'isInteger', Number.isInteger],
+  [Number, 'isSafeInteger', Number.isSafeInteger],
+  [Object, 'prototype', Object.prototype],
+  [Object, 'create', Object.create],
+  [Object, 'defineProperty', Object.defineProperty],
+  [Object, 'freeze', Object.freeze],
+  [Object, 'getOwnPropertyDescriptor', Object.getOwnPropertyDescriptor],
+  [Object, 'getPrototypeOf', Object.getPrototypeOf],
+  [Object, 'keys', Object.keys],
+  [Object.prototype, 'hasOwnProperty', Object.prototype.hasOwnProperty],
+  [Reflect, 'apply', Reflect.apply],
+  [Reflect, 'ownKeys', Reflect.ownKeys],
+  [WeakMap, 'prototype', WeakMap.prototype],
+  [WeakMap.prototype, 'get', WeakMap.prototype.get],
+  [WeakMap.prototype, 'has', WeakMap.prototype.has],
+  [WeakMap.prototype, 'set', WeakMap.prototype.set],
+  [WeakSet, 'prototype', WeakSet.prototype],
+  [WeakSet.prototype, 'add', WeakSet.prototype.add],
+  [WeakSet.prototype, 'delete', WeakSet.prototype.delete],
+  [WeakSet.prototype, 'has', WeakSet.prototype.has],
+  [Set, 'prototype', Set.prototype],
+  [Set.prototype, 'add', Set.prototype.add],
+  [Set.prototype, 'delete', Set.prototype.delete],
+  [Set.prototype, 'has', Set.prototype.has],
+  [Set.prototype, 'values', Set.prototype.values],
+  [Set.prototype, Symbol.iterator, Set.prototype[Symbol.iterator]],
+  [Map, 'prototype', Map.prototype],
+  [Map.prototype, 'delete', Map.prototype.delete],
+  [Map.prototype, 'get', Map.prototype.get],
+  [Map.prototype, 'has', Map.prototype.has],
+  [Map.prototype, 'set', Map.prototype.set],
+  [Map.prototype, 'values', Map.prototype.values],
+  [Map.prototype, Symbol.iterator, Map.prototype[Symbol.iterator]],
+  [String, 'prototype', String.prototype],
+  [String.prototype, 'toLowerCase', String.prototype.toLowerCase],
+  [String.prototype, 'trim', String.prototype.trim],
+  [RegExp, 'prototype', RegExp.prototype],
+  [RegExp.prototype, 'test', RegExp.prototype.test],
+  [RegExp.prototype, 'exec', RegExp.prototype.exec],
+  [Math, 'exp', Math.exp],
+  [Math, 'log', Math.log],
+  [Math, 'max', Math.max],
+  [Math, 'min', Math.min]
+]);
+
+function wprSnapshotHasOwn(record, field) {
+  return WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.objectHasOwnProperty, record, [field]);
+}
+
+function wprSnapshotErrorIsRegistered(error) {
+  return WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.weakSetHas, WPR_SNAPSHOT_ERRORS, [error]);
+}
+
+function wprSnapshotRegisterError(error) {
+  WPR_SNAPSHOT_INTRINSICS.reflectApply(
+    WPR_SNAPSHOT_INTRINSICS.weakSetAdd, WPR_SNAPSHOT_ERRORS, [error]);
+}
+
+function wprSnapshotIntrinsicsIntact() {
+  for (let index = 0; index < WPR_SNAPSHOT_INTRINSIC_CHECKS.length; index += 1) {
+    const check = WPR_SNAPSHOT_INTRINSIC_CHECKS[index];
+    let descriptor;
+    try {
+      descriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(check[0], check[1]);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!descriptor || !wprSnapshotHasOwn(descriptor, 'value')
+        || descriptor.value !== check[2]) return false;
+  }
+  // Array#map/filter/slice and related species-creating methods consult the
+  // constructor's @@species accessor. Verify its descriptor too, not merely
+  // Array's global binding and Array.prototype methods.
+  let arraySpeciesDescriptor;
+  try {
+    arraySpeciesDescriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      WPR_SNAPSHOT_INTRINSICS.arrayConstructor,
+      WPR_SNAPSHOT_INTRINSICS.symbolSpecies
+    );
+  } catch (_reflectionError) {
+    return false;
+  }
+  const expectedSpeciesDescriptor = WPR_SNAPSHOT_INTRINSICS.arraySpeciesDescriptor;
+  if (!arraySpeciesDescriptor || !expectedSpeciesDescriptor
+      || wprSnapshotHasOwn(arraySpeciesDescriptor, 'value')
+      || arraySpeciesDescriptor.get !== expectedSpeciesDescriptor.get
+      || arraySpeciesDescriptor.set !== expectedSpeciesDescriptor.set
+      || arraySpeciesDescriptor.enumerable !== expectedSpeciesDescriptor.enumerable
+      || arraySpeciesDescriptor.configurable !== expectedSpeciesDescriptor.configurable) return false;
+
+  // The conditional-world validator reads Map#size after a model snapshot.
+  // Bind the native accessor descriptor too, so a Proxy callback cannot replace
+  // it and alter complete-grid validation after snapshot acceptance.
+  let mapSizeDescriptor;
+  try {
+    mapSizeDescriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      WPR_SNAPSHOT_INTRINSICS.mapConstructor.prototype, 'size'
+    );
+  } catch (_reflectionError) {
+    return false;
+  }
+  const expectedMapSizeDescriptor = WPR_SNAPSHOT_INTRINSICS.mapSizeDescriptor;
+  if (!mapSizeDescriptor || !expectedMapSizeDescriptor
+      || wprSnapshotHasOwn(mapSizeDescriptor, 'value')
+      || mapSizeDescriptor.get !== expectedMapSizeDescriptor.get
+      || mapSizeDescriptor.set !== expectedMapSizeDescriptor.set
+      || mapSizeDescriptor.enumerable !== expectedMapSizeDescriptor.enumerable
+      || mapSizeDescriptor.configurable !== expectedMapSizeDescriptor.configurable) return false;
+  return true;
+}
+
+const WPR_SNAPSHOT_ERRORS = new WPR_SNAPSHOT_INTRINSICS.weakSetConstructor();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -36,102 +261,135 @@ function isRecord(value) {
 // are copied so getters/accessors are never invoked while taking a trusted
 // model/calibration snapshot. Proxy reflection failures become one stable error.
 function immutableSnapshot(value) {
-  const copies = new WeakMap();
-  const active = new WeakSet();
+  const intrinsics = WPR_SNAPSHOT_INTRINSICS;
+  const copies = new intrinsics.weakMapConstructor();
+  const active = new intrinsics.weakSetConstructor();
   const invalid = () => {
-    const error = new Error(
+    const error = new intrinsics.errorConstructor(
       'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes'
     );
-    error.code = 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID';
-    WPR_SNAPSHOT_ERRORS.add(error);
+    intrinsics.objectDefineProperty(error, 'code', {
+      value: 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    wprSnapshotRegisterError(error);
     throw error;
   };
+  const mapHas = (map, key) => intrinsics.reflectApply(intrinsics.weakMapHas, map, [key]);
+  const mapGet = (map, key) => intrinsics.reflectApply(intrinsics.weakMapGet, map, [key]);
+  const mapSet = (map, key, item) => intrinsics.reflectApply(intrinsics.weakMapSet, map, [key, item]);
+  const setHas = (set, key) => intrinsics.reflectApply(intrinsics.weakSetHas, set, [key]);
+  const setAdd = (set, key) => intrinsics.reflectApply(intrinsics.weakSetAdd, set, [key]);
+  const setDelete = (set, key) => intrinsics.reflectApply(intrinsics.weakSetDelete, set, [key]);
+  const define = (record, key, descriptor) =>
+    intrinsics.objectDefineProperty(record, key, descriptor);
   const clone = input => {
     if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
-    if (typeof input === 'number' && Number.isFinite(input)) return input;
+    if (typeof input === 'number' && intrinsics.numberIsFinite(input)) return input;
     if (typeof input !== 'object') return invalid();
-    if (active.has(input)) return invalid();
-    if (copies.has(input)) return copies.get(input);
+    if (setHas(active, input)) return invalid();
+    if (mapHas(copies, input)) return mapGet(copies, input);
 
     let array;
     let prototype;
     let keys;
     try {
-      array = Array.isArray(input);
-      prototype = Object.getPrototypeOf(input);
-      keys = Reflect.ownKeys(input);
-      if (keys.length > MAX_WPR_SNAPSHOT_ENTRIES + 1) return invalid();
-    } catch (_) {
+      array = intrinsics.arrayIsArray(input);
+      prototype = intrinsics.objectGetPrototypeOf(input);
+      keys = intrinsics.reflectOwnKeys(input);
+    } catch (_reflectionError) {
       return invalid();
     }
+    if (keys.length > MAX_WPR_SNAPSHOT_ENTRIES + 1) return invalid();
 
     if (array) {
-      if (prototype !== Array.prototype || keys.some(key => typeof key !== 'string')) return invalid();
+      if (prototype !== intrinsics.arrayPrototype) return invalid();
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        if (typeof keys[keyIndex] !== 'string') return invalid();
+      }
       let lengthDescriptor;
       try {
-        lengthDescriptor = Object.getOwnPropertyDescriptor(input, 'length');
-      } catch (_) {
+        lengthDescriptor = intrinsics.objectGetOwnPropertyDescriptor(input, 'length');
+      } catch (_reflectionError) {
         return invalid();
       }
-      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+      if (!lengthDescriptor || !wprSnapshotHasOwn(lengthDescriptor, 'value')
+          || !intrinsics.numberIsSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
           || lengthDescriptor.value > MAX_WPR_SNAPSHOT_ENTRIES
           || keys.length !== lengthDescriptor.value + 1) return invalid();
-      const copy = new Array(lengthDescriptor.value);
-      copies.set(input, copy);
-      active.add(input);
+      const copy = new intrinsics.arrayConstructor(lengthDescriptor.value);
+      mapSet(copies, input, copy);
+      setAdd(active, input);
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(input, String(index));
-        } catch (_) {
+          descriptor = intrinsics.objectGetOwnPropertyDescriptor(input, intrinsics.stringConstructor(index));
+        } catch (_reflectionError) {
           return invalid();
         }
         if (!descriptor || !descriptor.enumerable
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || Object.prototype.hasOwnProperty.call(descriptor, 'get')
-            || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
-        copy[index] = clone(descriptor.value);
+            || !wprSnapshotHasOwn(descriptor, 'value')
+            || wprSnapshotHasOwn(descriptor, 'get')
+            || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
+        define(copy, index, {
+          value: clone(descriptor.value),
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
       }
-      active.delete(input);
-      return Object.freeze(copy);
+      setDelete(active, input);
+      return intrinsics.objectFreeze(copy);
     }
 
-    if (prototype !== Object.prototype && prototype !== null
-        || keys.some(key => typeof key !== 'string')) return invalid();
-    const copy = Object.create(null);
-    copies.set(input, copy);
-    active.add(input);
-    for (const key of keys) {
+    if (prototype !== intrinsics.objectPrototype && prototype !== null) return invalid();
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      if (typeof keys[keyIndex] !== 'string') return invalid();
+    }
+    const copy = intrinsics.objectCreate(null);
+    mapSet(copies, input, copy);
+    setAdd(active, input);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       let descriptor;
       try {
-        descriptor = Object.getOwnPropertyDescriptor(input, key);
-      } catch (_) {
+        descriptor = intrinsics.objectGetOwnPropertyDescriptor(input, key);
+      } catch (_reflectionError) {
         return invalid();
       }
       if (!descriptor || !descriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          || Object.prototype.hasOwnProperty.call(descriptor, 'get')
-          || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
-      Object.defineProperty(copy, key, {
+          || !wprSnapshotHasOwn(descriptor, 'value')
+          || wprSnapshotHasOwn(descriptor, 'get')
+          || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
+      define(copy, key, {
         value: clone(descriptor.value),
         enumerable: true,
         writable: false,
         configurable: false
       });
     }
-    active.delete(input);
-    return Object.freeze(copy);
+    setDelete(active, input);
+    return intrinsics.objectFreeze(copy);
   };
+
+  if (!wprSnapshotIntrinsicsIntact()) return invalid();
+  let snapshot;
   try {
-    return clone(value);
+    snapshot = clone(value);
   } catch (error) {
     // Never inspect a caller-thrown value: it may itself be a Proxy or expose
-    // a hostile code getter. Only errors created by this snapshotter pass.
-    if (error !== null && (typeof error === 'object' || typeof error === 'function')
-        && WPR_SNAPSHOT_ERRORS.has(error)) throw error;
+    // a hostile code getter. Only our branded snapshot errors pass through.
+    if (wprSnapshotErrorIsRegistered(error)) throw error;
     return invalid();
   }
+  // The traversal above uses captured primitives exclusively. If any Proxy
+  // trap changed a built-in, stop before downstream validators use the normal
+  // same-realm intrinsics; do not dispatch through the poisoned implementation.
+  if (!wprSnapshotIntrinsicsIntact()) return invalid();
+  return snapshot;
 }
 
 // Feature vectors prepared from an exact, validated provider implementation
@@ -161,12 +419,31 @@ function finite(value, label) {
 function same(left, right) {
   return stable(left) === stable(right);
 }
+function hasDuplicateValues(values, project = value => value) {
+  const seen = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = project(values[index], index);
+    if (seen.has(value)) return true;
+    seen.add(value);
+  }
+  return false;
+}
 function sortedUnique(values) {
-  return [...new Set(values)].sort();
+  const seen = new Set();
+  const output = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (seen.has(value)) continue;
+    seen.add(value);
+    output.push(value);
+  }
+  return output.sort();
 }
 function validateCursor(value, label = 'decisionCursor') {
   exactKeys(value, ['turnNo', 'actionIndex', 'eventOrder'], label);
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let index = 0; index < cursorFields.length; index += 1) {
+    const field = cursorFields[index];
     if (!Number.isSafeInteger(value[field]) || value[field] < 0) {
       fail(label + '.' + field + ' must be a nonnegative safe integer', 'WPR_RUNTIME_DECISION_CURSOR_INVALID');
     }
@@ -324,10 +601,10 @@ function validateWprModel(model) {
       || model.trainingDecisiveInitialStateClusterCount + model.trainingDrawOnlyInitialStateClusterCount !== clusters.length
       || !/^[a-f0-9]{64}$/i.test(model.trainingDecisiveInitialStateClustersSha256 || '')
       || clusters.some(value => typeof value !== 'string' || !value.trim())
-      || new Set(clusters).size !== clusters.length
+      || hasDuplicateValues(clusters)
       || !Array.isArray(hashes) || hashes.length < 1
       || hashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
-      || new Set(hashes.map(value => value.toLowerCase())).size !== hashes.length
+      || hasDuplicateValues(hashes, value => value.toLowerCase())
       || !/^[a-f0-9]{64}$/i.test(model.trainingRowsSha256 || '')) {
     fail('WPR model training root/cluster provenance is invalid', 'WPR_RUNTIME_MODEL_PROVENANCE_INVALID');
   }
@@ -337,7 +614,7 @@ function validateWprModel(model) {
     && rootIdentities.length === hashes.length
     && rootIdentities.every(row => row && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || '')
       && typeof row.cluster === 'string' && row.cluster.length > 0 && clusters.includes(row.cluster))
-    && new Set(rootIdentities.map(row => row.initialStateSha256.toLowerCase())).size === rootIdentities.length
+    && !hasDuplicateValues(rootIdentities, row => row.initialStateSha256.toLowerCase())
     && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
       rootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
     && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
@@ -347,7 +624,7 @@ function validateWprModel(model) {
   if (!rootIdentitiesValid) fail('WPR model root-to-cluster mapping is invalid', 'WPR_RUNTIME_MODEL_ROOT_IDENTITY_INVALID');
   if (!Array.isArray(model.featureNames) || !model.featureNames.length
       || model.featureNames.some(name => typeof name !== 'string' || !name.trim())
-      || new Set(model.featureNames).size !== model.featureNames.length
+      || hasDuplicateValues(model.featureNames)
       || !Array.isArray(model.coefficients) || model.coefficients.length !== model.featureNames.length + 1
       || model.coefficients.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
     fail('WPR model feature/coefficients are invalid', 'WPR_RUNTIME_MODEL_FEATURE_SCHEMA_INVALID');
@@ -462,7 +739,9 @@ function validatePopulationContract(contract) {
   const normalizeController = (value, label) => {
     exactKeys(value, ['engine', 'gameAi', 'player'], label);
     const result = {};
-    for (const key of ['engine', 'gameAi', 'player']) {
+    const keys = ['engine', 'gameAi', 'player'];
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
       if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(label + '.' + key + ' must be a nonnegative safe integer');
       result[key] = value[key];
     }
@@ -480,7 +759,9 @@ function validatePopulationContract(contract) {
   }
   exactKeys(contract.startingAliveCounts, ['ally', 'enemy'], 'populationContract.startingAliveCounts');
   const startingAliveCounts = {};
-  for (const side of ['ally', 'enemy']) {
+  const startingSides = ['ally', 'enemy'];
+  for (let index = 0; index < startingSides.length; index += 1) {
+    const side = startingSides[index];
     const value = contract.startingAliveCounts[side];
     if (!Number.isSafeInteger(value) || value < 1 || value > expectedSlots) {
       fail('WPR startingAliveCounts.' + side + ' is outside the declared roster');
@@ -556,7 +837,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   }
   if (!Array.isArray(calibration.trainingClusters) || calibration.trainingClusters.length < 2
       || calibration.trainingClusters.some(row => typeof row !== 'string' || !row.trim())
-      || new Set(calibration.trainingClusters).size !== calibration.trainingClusters.length
+      || hasDuplicateValues(calibration.trainingClusters)
       || !Array.isArray(calibration.trainingInitialStateHashes) || calibration.trainingInitialStateHashes.length < 1
       || calibration.trainingInitialStateHashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
       || !Array.isArray(calibration.trainingRootIdentities)
@@ -566,7 +847,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   const trainingRoots = calibration.trainingRootIdentities;
   if (trainingRoots.some(row => !isRecord(row) || !calibration.trainingClusters.includes(row.cluster)
       || !/^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
-      || new Set(trainingRoots.map(row => row.initialStateSha256.toLowerCase())).size !== trainingRoots.length
+      || hasDuplicateValues(trainingRoots, row => row.initialStateSha256.toLowerCase())
       || !same(sortedUnique(trainingRoots.map(row => row.cluster)), calibration.trainingClusters.slice().sort())
       || !same(trainingRoots.map(row => row.initialStateSha256.toLowerCase()).sort(),
         calibration.trainingInitialStateHashes.map(value => value.toLowerCase()).sort())) {
@@ -606,7 +887,10 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
     'featureNamesSha256', 'trainerOptionsSha256', 'rolloutFeatureProviderIdentitySha256',
     'foldAssignmentsSha256'
   ];
-  for (const key of requiredBindingDigests) sha(binding[key], 'calibration.modelBinding.' + key);
+  for (let index = 0; index < requiredBindingDigests.length; index += 1) {
+    const key = requiredBindingDigests[index];
+    sha(binding[key], 'calibration.modelBinding.' + key);
+  }
   if (!Number.isInteger(binding.foldCount) || binding.foldCount !== calibration.foldCount
       || !Array.isArray(binding.trainingInitialStateClusters)
       || !Array.isArray(binding.trainingInitialStateHashes)
@@ -668,7 +952,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
       || binding.foldAssignments.some(row => !isRecord(row)
         || !modelIdentity.trainingInitialStateClusters.includes(row.cluster)
         || !Number.isSafeInteger(row.foldIndex) || row.foldIndex < 0 || row.foldIndex >= binding.foldCount)
-      || new Set(binding.foldAssignments.map(row => row.cluster)).size !== modelIdentity.trainingInitialStateClusters.length
+      || hasDuplicateValues(binding.foldAssignments, row => row.cluster)
       || binding.foldAssignments.length !== modelIdentity.trainingInitialStateClusters.length) {
     fail('WPR calibration fold assignments do not cover the exact training clusters',
       'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
@@ -763,11 +1047,13 @@ function verifyBoundWprModel(boundModel) {
   const expected = [
     'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
     'populationContractSha256', 'trainingInitialStateClusters',
-    'trainingInitialStateHashes',
-    ...(identityBound ? ['simulatorIdentity', 'simulatorIdentitySha256'] : []),
-    'calibrationBindingSha256', 'calibrationBinding',
-    'bindingSha256', 'model'
+    'trainingInitialStateHashes'
   ];
+  if (identityBound) {
+    expected.push('simulatorIdentity', 'simulatorIdentitySha256');
+  }
+  expected.push('calibrationBindingSha256', 'calibrationBinding',
+    'bindingSha256', 'model');
   exactKeys(boundModel, expected, 'boundWprModel');
   if (!isRecord(boundModel)
       || (!identityBound && boundModel.schema !== R419_BOUND_MODEL_SCHEMA)) {
@@ -1338,14 +1624,18 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
 
 
   const predictions = [];
-  for (const { observation, worldIdentity } of worldRows) {
+  for (let worldIndex = 0; worldIndex < worldRows.length; worldIndex += 1) {
+    const worldRow = worldRows[worldIndex];
+    const observation = worldRow.observation;
+    const worldIdentity = worldRow.worldIdentity;
     // The provider implementation and identity are identical for every model,
     // so extract one immutable feature vector per state world and reuse it
     // across opponent-policy-specific model weights/calibration.
     const preparedFeatures = bundles[0].evaluator.extractFeatures(
       observation, prepared.featureContext
     );
-    for (const bundle of bundles) {
+    for (let bundleIndex = 0; bundleIndex < bundles.length; bundleIndex += 1) {
+      const bundle = bundles[bundleIndex];
       const contract = bundle.domain.contract;
       const prediction = bundle.evaluator.evaluateWithPreparedFeatures(preparedFeatures, observation, {
         schema: WPR_DECISION_CONTEXT_SCHEMA,
@@ -1458,26 +1748,38 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   if (!Array.isArray(predictions)) fail('predictions must be an array');
   const worlds = stateWorlds.map((row, index) => validateWorldIdentity(row, 'stateWorlds[' + index + ']'));
   const worldIds = worlds.map(row => row.worldId);
-  if (new Set(worldIds).size !== worldIds.length) fail('stateWorlds contains duplicate worldId values');
+  if (hasDuplicateValues(worldIds)) fail('stateWorlds contains duplicate worldId values');
   const policies = opponentPolicies.map((row, index) => validateOpponentPolicyIdentity(row, 'opponentPolicies[' + index + ']'));
   const policyKeys = policies.map(row => stable(row));
-  if (new Set(policyKeys).size !== policyKeys.length) fail('opponentPolicies contains duplicate frozen identities');
+  if (hasDuplicateValues(policyKeys)) fail('opponentPolicies contains duplicate frozen identities');
   const expectedCellCount = worlds.length * policies.length;
   if (expectedCellCount > MAX_WPR_WORLD_CELLS || predictions.length !== expectedCellCount) {
     fail('WPR prediction grid must exactly cover every enumerated state-world × opponent-policy cell',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
   }
-  const worldById = new Map(worlds.map(row => [row.worldId, row]));
-  const policyByKey = new Map(policies.map(row => [stable(row), row]));
+  const worldById = new Map();
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    worldById.set(world.worldId, world);
+  }
+  const policyByKey = new Map();
+  for (let index = 0; index < policies.length; index += 1) {
+    const policy = policies[index];
+    policyByKey.set(stable(policy), policy);
+  }
   const seen = new Set();
   let ownPolicyIdentity = null;
   let simulatorIdentity = null;
   let providerIdentity = null;
   let minimumProbability = Infinity;
   let maximumProbability = -Infinity;
-  const perWorld = new Map(worlds.map(world => [world.worldId, {
-    worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
-  }]));
+  const perWorld = new Map();
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    perWorld.set(world.worldId, {
+      worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
+    });
+  }
   const normalized = predictions.map((row, index) => {
     exactKeys(row, ['worldId', 'opponentPolicyIdentity', 'prediction'], 'predictions[' + index + ']');
     const world = worldById.get(text(row.worldId, 'predictions[' + index + '].worldId'));
@@ -1551,14 +1853,18 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   });
   if (seen.size !== expectedCellCount) fail('WPR prediction grid is missing one or more declared cells',
     'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
-  const perWorldSummary = [...perWorld.values()].map(row => {
+  const perWorldSummary = new Array(worlds.length);
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    const row = perWorld.get(world.worldId);
     if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
-    return Object.freeze({
+    perWorldSummary[index] = Object.freeze({
       worldId: row.worldId, minProbability: row.minProbability,
       maxProbability: row.maxProbability, cellCount: row.cellCount
     });
-  });
+  }
+  Object.freeze(perWorldSummary);
   return Object.freeze({
     schema: WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA,
     status: 'complete_conditional_world_matrix',
