@@ -55,7 +55,7 @@ function nativeNumberIsSafeInteger(value) {
 function nativeArrayAppendData(array, value) {
   // Define the next own index directly. Array.prototype setters must never
   // intercept the post-Proxy publication of a captured read-set row.
-  nativeDefineProperty(array, String(array.length), {
+  nativeDefineProperty(array, array.length, {
     value, enumerable: true, configurable: true, writable: true
   });
 }

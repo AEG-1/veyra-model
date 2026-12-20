@@ -1818,6 +1818,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   effects.addFrostfire(actor, 100, 2);
   const originalPush = Array.prototype.push;
   const originalFilter = Array.prototype.filter;
+  const originalDefineProperty = Object.defineProperty;
   const originalIndexFive = Object.getOwnPropertyDescriptor(Array.prototype, '5');
   const originalRemainingDamage = Object.getOwnPropertyDescriptor(Object.prototype, 'remainingDamage');
   const originalTurnsRemaining = Object.getOwnPropertyDescriptor(Object.prototype, 'turnsRemaining');
