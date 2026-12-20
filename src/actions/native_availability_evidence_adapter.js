@@ -604,6 +604,11 @@ function resolveResourceReadiness(descriptor, actor, skill, context, roster) {
     ? sourceStates.advanced_resource : null;
   const maximumSourceState = sourceStates && own(sourceStates, 'advanced_resource_max')
     ? sourceStates.advanced_resource_max : null;
+  if (maximum.present && current.present && current.value > maximum.value) {
+    fail('R385_AVAILABILITY_RESOURCE_STATE_INVALID', `current advanced resource exceeds its declared maximum for ${skill.name}`, {
+      current: current.value, maximum: maximum.value
+    });
+  }
 
   // Judgment Bash's descriptor advertises no resource debit, but captured
   // action/resource pairs show an Oath readiness predicate nonetheless. Do
