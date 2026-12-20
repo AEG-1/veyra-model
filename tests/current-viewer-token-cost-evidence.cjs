@@ -142,13 +142,13 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
       ally: { players_by_num: { '1': {
-        key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100,
+        key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, shield: 0,
         role: 'Warrior', advanced_class_name: 'Warrior', tokens: 40,
         tokens_max: 40, advanced_resource: 0, advanced_resource_max: 100,
         advanced_resource_name: 'Rage'
       } } },
       enemy: { players_by_num: { '1': {
-        key: 'enemy:1', alive: true, hp: 100, hp_max: 100,
+        key: 'enemy:1', alive: true, hp: 100, hp_max: 100, shield: 0,
         role: 'Warrior', advanced_class_name: 'Warrior'
       } } }
     },
@@ -2272,14 +2272,23 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     // a fresh [] would discard the exact same-response issuer binding.
     legalActions: lifecycleLegal,
     candidateSetProvider({ scenario, baselineLegalActions, tokenTransitionPolicy }) {
-      if (tokenTransitionPolicy != null) lifecyclePolicies.push(tokenTransitionPolicy);
+      // The callback receives the consumer-issued branded scenario, unlike the
+      // raw mechanics-builder scenarios. Resolve only at this boundary and
+      // verify the scorer's callback policy is the same trusted capability.
+      const resolvedPolicy =
+        LiveHypothesisDecision.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario);
+      assert.deepEqual(resolvedPolicy, tokenTransitionPolicy ?? null);
       const trace = scenario.hypothesisTrace.find(row =>
         row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
       if (trace) {
         assert.equal(trace.engineAssumptions.tokenTransitionPolicy.candidateKind, 'token_lifecycle_unresolved');
         assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy.lifecycleFieldNames, ['free_token_proc']);
-        assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy, tokenTransitionPolicy,
+        assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy, resolvedPolicy,
           'the trusted callback policy is the policy carried by this scorer-issued scenario trace');
+        lifecyclePolicies.push(resolvedPolicy);
+      } else {
+        assert.equal(resolvedPolicy, null,
+          'the baseline consumer-issued scenario has no token lifecycle policy');
       }
       assert.equal(baselineLegalActions.length, 0,
         'hypothesis-only lifecycle candidates are not ordinary source-legal actions');
