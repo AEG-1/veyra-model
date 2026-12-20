@@ -110,7 +110,7 @@ assert.ok(agentInstructions.includes('Game-mechanic uncertainty can be represent
 assert.ok(agentInstructions.includes('Operational authority cannot be guessed.'));
 assert.ok(agentInstructions.includes('Never act for a teammate or opponent.'));
 assert.ok(operatingPlan.includes('The model is the central product capability.'));
-assert.ok(operatingPlan.includes('Full model evaluation is reserved for an actual candidate'));
+assert.ok(operatingPlan.includes('Expensive model work is run for an actual candidate'));
 assert.ok(!agentInstructions.includes('comment-retention'));
 assert.ok(!agentInstructions.includes('priority-label workflow'));
 assert.ok(!operatingPlan.includes('R557.4'));
