@@ -30,6 +30,9 @@ const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
 const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const R824ContinuationConsumer = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
+const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
+const CandidateContinuationForecastMatrix = require('../training/wpr/candidate_continuation_forecast_matrix.js');
 
 // Training-row admission relies on a statically registered, exact-source
 // feature provider. Exercise the production resolver (not a test-injected
@@ -339,7 +342,7 @@ const r824OpponentPolicies = [
 const r824ContinuationPolicy = createR824FixturePolicy(
   'r419-synthetic-controlled-continuation', 82463, 'st_low'
 );
-const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
+const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds: r824SyntheticScenarios.map((scenario, index) => ({
     worldId: 'r419-synthetic-world-' + index,
     scenario,
@@ -366,7 +369,7 @@ const r824SyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 256
 });
 const authenticSyntheticContinuationReceipt =
-  r824SyntheticResult.evaluation.worldCells.flatMap(cell => cell.candidateOutcomes)
+  r824SyntheticResult.output.evaluation.worldCells.flatMap(cell => cell.candidateOutcomes)
     .map(row => row.continuationReceipt).find(Boolean);
 assert.ok(authenticSyntheticContinuationReceipt,
   'the maintained R824 simulator fixture must issue a same-actor continuation receipt');
@@ -1902,5 +1905,210 @@ assert.equal(reversedCalibration.kind, 'identity_fallback',
 assert.equal(ContinuationModel.applyCandidateContinuationWprCalibration(0.73, reversedCalibration), 0.73);
 assert.throws(() => ContinuationModel.applyCandidateContinuationWprCalibration(1.2, platt),
   error => error.code === 'WPR_CONTINUATION_CALIBRATION_PROBABILITY_INVALID');
+
+
+ 
+// The downstream R419 matrix consumes the actual R824 consumer result shape.
+// This fixture wraps authentic issuer-created synthetic receipts and the exact
+// R824 candidate-set envelope; it does not manufacture a positive receipt.
+{
+  const evaluation = r824SyntheticResult.output.evaluation;
+  assert.equal(evaluation.schema, R824Ensemble.EVALUATION_SCHEMA);
+  assert.equal(evaluation.coverage.gridComplete, true,
+    'the R824 fixture must provide its complete declared world-policy grid');
+  assert.equal(evaluation.continuationReceiptCoverage.complete, true,
+    'the R824 fixture must provide complete issued-receipt coverage');
+  const worldCells = evaluation.worldCells;
+  const worldIds = new Set(worldCells.map(cell => cell.worldId));
+  const policyKeys = new Set(worldCells.map(cell => JSON.stringify([
+    cell.opponentPolicyIdentity.id,
+    cell.opponentPolicyIdentity.version,
+    cell.opponentPolicyIdentity.configSha256
+  ])));
+  const matrixCells = worldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    status: 'complete',
+    candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
+      candidateIndex,
+      candidateHandle: row.candidateHandle,
+      utility: row.utility,
+      completedPlies: row.completedPlies,
+      continuationReceiptStatus: row.continuationReceiptStatus,
+      receiptAvailable: row.continuationReceiptStatus === 'issued'
+        && R824Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt),
+      continuationReceipt: row.continuationReceipt ?? null
+    }))
+  }));
+  const matrix = {
+    gridComplete: evaluation.coverage.gridComplete,
+    receiptGridComplete: evaluation.continuationReceiptCoverage.complete,
+    worldInventoryCoverage: {
+      complete: false,
+      scope: 'declared_subset_only',
+      completenessEvidenceRef: null,
+      completenessEvidenceSha256: null
+    },
+    coverageScope: {
+      actorStateWorldInventory: 'declared_subset_only',
+      worldPolicyCellGrid: 'complete_declared_grid',
+      continuationReceipts: 'complete_for_declared_grid'
+    },
+    expectedCellCount: evaluation.coverage.expectedCellCount,
+    completedCellCount: evaluation.coverage.completedCellCount,
+    continuationReceiptCoverage: evaluation.continuationReceiptCoverage,
+    worldPolicyDiversity: {
+      worldIdCount: worldIds.size,
+      opponentPolicyCount: policyKeys.size
+    },
+    candidates: r824RootActions.map((action, candidateIndex) => ({
+      candidateIndex,
+      candidateHandle: 'candidate:' + candidateIndex,
+      complete: true,
+      expectedCellCount: evaluation.coverage.expectedCellCount,
+      issuedReceiptCount: worldCells.filter(cell =>
+        cell.candidateOutcomes[candidateIndex]?.continuationReceiptStatus === 'issued').length,
+      utilityRange: null,
+      worstCaseUtility: null,
+      bestCaseUtility: null
+    })),
+    cells: matrixCells
+  };
+  const rankedCandidates = r824RootActions.map((action, candidateIndex) => ({
+    candidateHandle: 'candidate:' + candidateIndex,
+    executionKey: LiveHypothesis.candidateExecutionIdentity(action),
+    status: 'ranked',
+    availabilityByWorld: [{ status: 'available' }]
+  }));
+  const r824ForecastInput = {
+    schema: R824ContinuationConsumer.RESULT_SCHEMA,
+    status: 'conditional_mechanics_actor_state_and_policy_analysis',
+    actorId: R824_ROOT_ACTOR_ID,
+    ranking: {
+      rankedCandidates,
+      worldCount: 1,
+      probabilitiesAssigned: false
+    },
+    worldPolicyEvaluations: [{
+      worldIndex: 0,
+      scenarioId: 'r419-synthetic-mechanics-world',
+      status: 'complete',
+      decisionPointIdentity: evaluation.decisionPoint,
+      matrix,
+      worldInventoryCoverage: matrix.worldInventoryCoverage,
+      coverageScope: matrix.coverageScope,
+      candidateSetBindingReceipt: r824SyntheticResult.receipt,
+      candidateSetBindingEnvelopeSha256: r824SyntheticResult.receipt.envelopeSha256
+    }],
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  };
+
+  const withheldSynthetic =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: r824ForecastInput,
+      modelBundles: []
+    });
+  assert.equal(withheldSynthetic.status, 'withheld_synthetic_r824_receipts');
+  assert.equal(withheldSynthetic.coverage.forecastCount, 0);
+  assert.ok(withheldSynthetic.coverage.syntheticOnlyReceiptCount > 0);
+  assert.equal(withheldSynthetic.probabilitiesAssigned, false);
+  assert.equal(withheldSynthetic.decisionInfluenceAuthorized, false);
+  assert.equal(withheldSynthetic.liveSubmissionAuthorized, false);
+  assert.equal(withheldSynthetic.modelBundleCoverage.missingBundleCount, policyKeys.size);
+  assert.equal(withheldSynthetic.mechanicsWorlds[0].worldInventoryCoverage.complete, false,
+    'the downstream matrix retains the R824 declared-subset inventory limitation');
+  assert.ok(withheldSynthetic.candidateForecastMatrix.every(row =>
+    row.completedForecastCount === 0
+      && row.forecasts.length === 0
+      && row.withheldForecastCount === row.expectedForecastCount));
+  assert.ok(withheldSynthetic.perOpponentPolicyRanges.every(policy =>
+    policy.candidateRanges.every(candidate =>
+      candidate.completedForecastCount === 0
+        && candidate.probabilityRange.min === null
+        && candidate.probabilityRange.max === null)),
+  'the result exposes ranges, not averages or a cross-policy aggregate');
+
+  // Grid preflight is atomic: one incomplete world withholds the full matrix
+  // before any receipt is accepted or a model evaluator can run.
+  const incompleteResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, gridComplete: false }
+    }]
+  };
+  const withheldIncomplete =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: incompleteResult,
+      modelBundles: []
+    });
+  assert.equal(withheldIncomplete.status, 'withheld_incomplete_r824_matrix');
+  assert.equal(withheldIncomplete.coverage.issuedReceiptCount, 0);
+  assert.equal(withheldIncomplete.coverage.forecastCount, 0);
+  assert.ok(withheldIncomplete.mechanicsWorlds.every(row => row.forecasts.length === 0));
+
+  // A structurally valid but cloned receipt is not the R824 issuer capability.
+  // Other rows remain authentic synthetic receipts and are still withheld.
+  const clonedCells = matrix.cells.map((cell, cellIndex) => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
+      ...row,
+      ...(cellIndex === 0 && candidateIndex === 0 && row.continuationReceipt
+        ? { continuationReceipt: structuredClone(row.continuationReceipt) } : {})
+    }))
+  }));
+  const clonedReceiptResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, cells: clonedCells }
+    }]
+  };
+  const withheldClone =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: clonedReceiptResult,
+      modelBundles: []
+    });
+  assert.equal(withheldClone.coverage.forecastCount, 0);
+  assert.ok(withheldClone.coverage.invalidReceiptCount > 0,
+    'the consumer rejects a cloned receipt at the original R824 WeakMap issuer boundary');
+
+  // Missing receipt rows remain explicit coverage losses; they are not
+  // interpreted as a zero probability or removed from the declared grid.
+  const missingCells = matrix.cells.map((cell, cellIndex) => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => (
+      cellIndex === 0 && candidateIndex === 0
+        ? { ...row, receiptAvailable: false, continuationReceiptStatus: 'unavailable',
+          continuationReceipt: null }
+        : row
+    ))
+  }));
+  const missingReceiptResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, cells: missingCells }
+    }]
+  };
+  const withheldMissing =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: missingReceiptResult,
+      modelBundles: []
+    });
+  assert.equal(withheldMissing.coverage.forecastCount, 0);
+  assert.ok(withheldMissing.coverage.missingReceiptCount > 0);
+  assert.equal(withheldMissing.probabilitiesAssigned, false);
+
+  assert.throws(() => CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+    r824Result: r824ForecastInput,
+    modelBundles: [],
+    featureProvider: () => ({})
+  }), error => error.code === 'R419_CONTINUATION_MATRIX_INPUT_INVALID',
+  'the matrix consumer exposes no caller-injected feature-provider or evaluator path');
+}
 
 process.stdout.write('R419 continuation model-selection and held-out calibration contracts passed\n');
