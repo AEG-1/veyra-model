@@ -196,13 +196,10 @@ function makeR824SyntheticScenario(scenarioId, enemyAttackEquipment, enemyHpOffs
   for (let position = 1; position <= 5; position += 1) {
     const allyId = 'ally-paladin-' + position;
     const enemyId = 'enemy-paladin-' + position;
-    // Keep the entire synthetic roster alive through the controlled actor's
-    // next turn so every candidate branch can issue its own continuation
-    // receipt across the complete world × policy grid. This is fixture capacity,
-    // not source-world evidence or a gameplay-health prior.
-    const allyHp = 1000000;
-    const enemyHp = 1000000 + enemyHpOffset;
-    const enemyDefenseCore = 12500;
+    const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
+    const enemyHp = position === 1 ? 5000
+      : position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+    const enemyDefenseCore = position <= 3 ? 12500 : 5;
     initialState.push(makeR824FixtureFighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(makeR824FixtureFighter(
       enemyId, 'enemy', position, enemyAttackEquipment, enemyHp, enemyDefenseCore
@@ -392,6 +389,86 @@ assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.outcome,
 assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.rootActorSide,
   authenticSyntheticContinuationReceipt.rootDecisionPointIdentity.side);
 assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
+
+// Separate complete-grid fixture: one source-independent root candidate,
+// two mechanically distinct synthetic state worlds and two opponent policies.
+// The duel stays nonterminal through the controlled actor's next turn, then
+// reaches a terminal outcome inside the bounded horizon so every R824 v3
+// candidate-specific continuation receipt is issuer-created. This remains
+// synthetic simulator evidence and can only exercise fail-closed withholding.
+function makeR824MatrixScenario(scenarioId, enemyAttackEquipment) {
+  const scenario = structuredClone(r824SyntheticScenarios[0]);
+  const root = makeR824FixtureFighter(
+    R824_ROOT_ACTOR_ID, 'ally', 1, 0, 100000, 5
+  );
+  const enemy = makeR824FixtureFighter(
+    'enemy-paladin-1', 'enemy', 1, enemyAttackEquipment, 100000, 5
+  );
+  scenario.scenarioId = scenarioId;
+  scenario.sourceMatchId = 'r419-synthetic-matrix-source-' + scenarioId;
+  scenario.initialActorId = R824_ROOT_ACTOR_ID;
+  scenario.initiativeOrder = [R824_ROOT_ACTOR_ID, 'enemy-paladin-1'];
+  scenario.initialStateCluster = 'r419-synthetic-matrix-cluster';
+  scenario.initialState = [root, enemy];
+  scenario.randomSeed = 84100 + enemyAttackEquipment;
+  scenario.syntheticOnly = true;
+  return scenario;
+}
+const r824MatrixScenarios = [
+  makeR824MatrixScenario('r419-matrix-standard', 0),
+  makeR824MatrixScenario('r419-matrix-heavy', 350)
+];
+const r824MatrixRootProvided = r824SyntheticLegalActionsProvider(
+  r824MatrixScenarios[0].initialState, R824_ROOT_ACTOR_ID,
+  { scenarioId: r824MatrixScenarios[0].scenarioId, phase: 'r419_matrix_root_preflight' }
+);
+const r824MatrixRootActions = R173Runner.validateActionSet(
+  r824MatrixScenarios[0].initialState, R824_ROOT_ACTOR_ID, r824MatrixRootProvided
+);
+assert.equal(r824MatrixRootActions.length, 1,
+  'the focused complete-grid fixture has exactly one verified root candidate');
+const r824MatrixDecisionPoint = {
+  schema: R824Ensemble.DECISION_POINT_SCHEMA,
+  actorId: R824_ROOT_ACTOR_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: R173Runner.hashJson(r824MatrixScenarios[0].initialState),
+  candidateSetSha256: R173Runner.hashJson(r824MatrixRootActions),
+  candidateCount: r824MatrixRootActions.length
+};
+const r824MatrixSyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
+  worlds: r824MatrixScenarios.map((scenario, index) => ({
+    worldId: 'r419-matrix-world-' + index,
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r419/matrix/world/' + index,
+    evidenceSha256: (index === 1 ? 'a' : '9').repeat(64)
+  })),
+  opponentPolicies: r824OpponentPolicies,
+  legalActionsProvider: r824SyntheticLegalActionsProvider,
+  verifiedRootLegalActions: r824MatrixRootActions,
+  verifiedRootCandidateSetSha256: r824MatrixDecisionPoint.candidateSetSha256,
+  legalActionProviderIdentity: r824LegalActionProviderIdentity,
+  beliefProviderIdentity: r824BeliefProviderIdentity,
+  decisionPointIdentity: r824MatrixDecisionPoint,
+  worldInventory: { complete: false },
+  continuationPolicy: 'actor_observable_policy',
+  actorObservableContinuationPolicy: r824ContinuationPolicy,
+  perspectiveSide: 'ally',
+  searchPlies: 4,
+  nodeBudget: 1500,
+  horizonPlies: 32,
+  maxCandidates: 8,
+  maxCells: 4,
+  maxTotalBranches: 16
+});
+assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true);
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.complete, true,
+  'the dedicated synthetic duel must issue every candidate receipt across its four declared cells');
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+
+assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(typeof WprInference.validateCandidateContinuationReceipt, 'undefined',
   'the browser/shared WPR inference façade must not own simulator receipt validation');
 assert.equal(typeof WprInference.runOpponentPolicyEnsembleWithCandidateSetBinding, 'undefined',
@@ -406,10 +483,10 @@ assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
 // from the existing synthetic simulator grid; it must authenticate and count
 // them, but withhold every forecast because the world provenance is synthetic.
 function makeCandidateContinuationMatrixFixture() {
-  const evaluation = r824SyntheticResult.evaluation;
+  const evaluation = r824MatrixSyntheticResult.evaluation;
   const decisionPoint = evaluation.decisionPoint;
   const candidateCount = decisionPoint.candidateCount;
-  const orderedCandidateExecutionIdentitySha256s = r824RootActions.map(action =>
+  const orderedCandidateExecutionIdentitySha256s = r824MatrixRootActions.map(action =>
     R173Runner.hashJson({
       schema: 'veyra.r824.root_candidate_execution_identity.v1',
       executionKey: R173Runner.counterfactualActionExecutionKey(action)
@@ -471,7 +548,7 @@ function makeCandidateContinuationMatrixFixture() {
     ...envelopePayload,
     envelopeSha256: R173Runner.hashJson(envelopePayload)
   };
-  const rankedCandidates = r824RootActions.map((action, index) => ({
+  const rankedCandidates = r824MatrixRootActions.map((action, index) => ({
     candidateHandle: 'union-candidate:' + String(index),
     executionKey: LiveHypothesis.candidateExecutionIdentity(action)
   }));
