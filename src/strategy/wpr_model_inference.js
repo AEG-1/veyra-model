@@ -22,6 +22,7 @@ const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_feat
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
+const MAX_WPR_SNAPSHOT_DEPTH = 128;
 // WPR model inputs can be caller-owned page objects. Capture the descriptor and
 // collection primitives before any such object is inspected, and verify that a
 // Proxy callback did not mutate the same-realm intrinsics before control returns
@@ -264,6 +265,9 @@ function immutableSnapshot(value) {
   const intrinsics = WPR_SNAPSHOT_INTRINSICS;
   const copies = new intrinsics.weakMapConstructor();
   const active = new intrinsics.weakSetConstructor();
+  // This is an aggregate budget across the complete graph, not a per-container
+  // cap: nested caller-controlled records must not multiply snapshot work.
+  let remainingEntries = MAX_WPR_SNAPSHOT_ENTRIES;
   const invalid = () => {
     const error = new intrinsics.errorConstructor(
       'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes'
@@ -285,7 +289,8 @@ function immutableSnapshot(value) {
   const setDelete = (set, key) => intrinsics.reflectApply(intrinsics.weakSetDelete, set, [key]);
   const define = (record, key, descriptor) =>
     intrinsics.objectDefineProperty(record, key, descriptor);
-  const clone = input => {
+  const clone = (input, depth = 0) => {
+    if (depth > MAX_WPR_SNAPSHOT_DEPTH) return invalid();
     if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
     if (typeof input === 'number' && intrinsics.numberIsFinite(input)) return input;
     if (typeof input !== 'object') return invalid();
@@ -320,6 +325,8 @@ function immutableSnapshot(value) {
           || lengthDescriptor.value < 0
           || lengthDescriptor.value > MAX_WPR_SNAPSHOT_ENTRIES
           || keys.length !== lengthDescriptor.value + 1) return invalid();
+      if (lengthDescriptor.value > remainingEntries) return invalid();
+      remainingEntries -= lengthDescriptor.value;
       const copy = new intrinsics.arrayConstructor(lengthDescriptor.value);
       mapSet(copies, input, copy);
       setAdd(active, input);
@@ -335,7 +342,7 @@ function immutableSnapshot(value) {
             || wprSnapshotHasOwn(descriptor, 'get')
             || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
         define(copy, index, {
-          value: clone(descriptor.value),
+          value: clone(descriptor.value, depth + 1),
           enumerable: true,
           writable: true,
           configurable: true
@@ -349,6 +356,8 @@ function immutableSnapshot(value) {
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       if (typeof keys[keyIndex] !== 'string') return invalid();
     }
+    if (keys.length > remainingEntries) return invalid();
+    remainingEntries -= keys.length;
     const copy = intrinsics.objectCreate(null);
     mapSet(copies, input, copy);
     setAdd(active, input);
@@ -365,7 +374,7 @@ function immutableSnapshot(value) {
           || wprSnapshotHasOwn(descriptor, 'get')
           || wprSnapshotHasOwn(descriptor, 'set')) return invalid();
       define(copy, key, {
-        value: clone(descriptor.value),
+        value: clone(descriptor.value, depth + 1),
         enumerable: true,
         writable: false,
         configurable: false
