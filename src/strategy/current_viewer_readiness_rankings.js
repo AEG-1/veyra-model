@@ -218,7 +218,7 @@ function readModeObservationForCandidate(candidate, legalActions, actorId, profi
   let observed;
   try {
     observed = DescriptorMetadata.readBoundCurrentViewerSkillAllowedModes(
-      source.value, profileBinding, actorId, skillName
+      action, profileBinding, actorId, skillName
     );
   } catch (_readError) {
     return { status: 'unbound', reason: 'allowed_modes_reader_rejected_binding' };
@@ -360,9 +360,10 @@ function projectStrategicMovesAcrossCurrentViewerModeHypothesisRankings(
 
   const ignoredRank = rankModeCandidates(eligibleIgnored);
   const allowedModeRank = rankModeCandidates(eligibleAllowedMode);
-  const incomplete = unknownCandidateHandles.length > 0
+  const modeEvidenceIncomplete = unknownCandidateHandles.length > 0
     || unboundCandidateHandles.length > 0 || unscoredCandidateHandles.length > 0;
-  const allowedModeStatus = incomplete
+  const baselineCandidateCoverageIncomplete = unscoredCandidateHandles.length > 0;
+  const allowedModeStatus = modeEvidenceIncomplete
     ? 'withheld_incomplete_allowed_modes_evidence'
     : eligibleAllowedMode.length === 0
       ? (blockedCandidateHandles.length > 0
@@ -385,7 +386,7 @@ function projectStrategicMovesAcrossCurrentViewerModeHypothesisRankings(
   }
   return {
     schema: 'veyra.strategic_current_viewer_mode_hypothesis_rankings.r1.v1',
-    status: incomplete ? 'withheld_incomplete_allowed_modes_evidence' : 'complete',
+    status: modeEvidenceIncomplete ? 'withheld_incomplete_allowed_modes_evidence' : 'complete',
     source: 'same-response pvp_battle_state.php me.skills.allowed_modes',
     authority: 'observational_only_not_legality',
     interpretation: 'counterfactual_candidate_suppression_only',
@@ -402,7 +403,7 @@ function projectStrategicMovesAcrossCurrentViewerModeHypothesisRankings(
       {
         id: 'descriptor_ignored',
         assumption: 'Keep the Native candidate set unchanged; mode descriptors do not affect this interpretation.',
-        status: incomplete
+        status: baselineCandidateCoverageIncomplete
           ? 'withheld_incomplete_candidate_coverage'
           : ignoredRank.candidateRankings.length === 0
             ? 'withheld_no_robust_scored_candidates'
