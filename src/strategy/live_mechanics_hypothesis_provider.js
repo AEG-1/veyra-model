@@ -1323,7 +1323,7 @@ const aegisObservedLogIds = [];
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
-      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Death Mark', 'Taunt', 'Frostfire', 'Elemental Dominion'
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
     ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
       && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -1412,7 +1412,7 @@ const aegisObservedLogIds = [];
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
-        || row.effect === 'Elemental Dominion' || row.effect === 'Death Mark'
+        || row.effect === 'Elemental Dominion'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
