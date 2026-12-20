@@ -2303,6 +2303,70 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.deepEqual(lifecycleResolverBalances.slice().sort((a, b) => a - b), [30, 40],
     'the maintained StrategyPolicy/Engine resolver applies paid settlement in baseline and no-debit settlement only in the free-proc hypothesis world');
 
+  // A lifecycle field on a zero-token-cost action cannot produce a distinct
+  // token-ledger world. Keep that action in the ordinary legal array; do not
+  // withhold it as a hypothesis-only candidate that the mechanics runner will
+  // skip because both canonical cost and gain are zero.
+  const zeroCostPayload = battlePayload('Slash', 0);
+  zeroCostPayload.me.skills[0].free_token_proc = false;
+  const zeroCostNormalized = gameClientState.normalizeGameClientBattleState(zeroCostPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const zeroCostBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: zeroCostPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const zeroCostDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: zeroCostNormalized.match.matchId,
+    lastLogId: zeroCostNormalized.stream.lastLogId,
+    turnNo: zeroCostNormalized.match.turnNo,
+    actorBattleKey: zeroCostNormalized.turn.key,
+    viewerUserId: zeroCostNormalized.me.userId,
+    viewerSide: zeroCostNormalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: zeroCostNormalized.decision.pageUserIdType,
+    skills: zeroCostPayload.me.skills.map((skill, index) => ({
+      id: skill.id,
+      name: skill.name,
+      targetType: skill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
+  const zeroCostProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const zeroCostContext = {
+    rootConstruction: {
+      matchId: zeroCostNormalized.match.matchId,
+      lastLogId: zeroCostNormalized.stream.lastLogId,
+      turnNo: zeroCostNormalized.match.turnNo,
+      actorBattleKey: zeroCostNormalized.turn.key,
+      viewerUserId: zeroCostNormalized.me.userId,
+      viewerSide: zeroCostNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: zeroCostDescriptorBinding,
+    gameClientState: zeroCostPayload,
+    gameClientNormalizedState: zeroCostNormalized,
+    gameClientNativeIdToBattleKey: zeroCostBridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: zeroCostBridge.actorBattleKey,
+    gameClientActorId: zeroCostBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const zeroCostLegal = zeroCostProvider(zeroCostBridge.roster, zeroCostBridge.actorId, zeroCostContext);
+  assert.equal(zeroCostLegal.length, 1,
+    'a free-proc field on a canonical zero-cost Slash must not quarantine the ordinary action');
+  assert.equal(zeroCostLegal[0].tokenTransition.cost, 0);
+  assert.equal(zeroCostLegal[0].tokenTransition.gain, 0);
+  assert.equal(zeroCostLegal[0].legalityEvidence.tokenLifecycleObservation.status, 'observed_unmodeled');
+  assert.equal(Object.hasOwn(zeroCostLegal[0].legalityEvidence, 'hypothesisOnlyTokenCandidateKind'), false);
+  assert.equal(zeroCostLegal._nativeDecisionMetadata.hypothesisOnlyTokenCandidates.length, 0);
+  assert.equal(
+    zeroCostLegal._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Slash')?.status,
+    'legal_candidates'
+  );
 
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
       const variantPayload = structuredClone(payload);
