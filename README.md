@@ -1,28 +1,24 @@
 # VEYRA
 
-VEYRA is a mechanics-driven decision model delivered through a browser product.
+A combat decision model. **Mechanics → model → product.**
 
-## Build order
+The maintained Engine represents game rules. The model ranks actions by their consequences. The browser exposes useful decisions.
 
-**Mechanics → model → product.**
+## Rules
 
-1. **Mechanics:** understand game state and rules; implement supported rules and labelled hypotheses in the maintained Engine.
-2. **Model:** evaluate candidate actions and consequences, learn from outcomes and measure decision quality against reproducible baselines.
-3. **Product:** expose useful decisions through the browser runtime with strict owner, turn, permission and transport safeguards.
+- Work in the existing source and tests; don't build parallel registries or process systems.
+- Keep observed, inferred and unknown facts distinct. Hypotheses may change per-world candidates, never probabilities by themselves.
+- Live writes require independent proof of owner, own turn, server permission, request identity and safe transport. Never act for another player.
+- Source and tests are the maintained truth. Change docs only when a real contract changes; no routine status or handoff updates.
 
-The model is the central capability. Documentation, tickets, workflows and validation exist to accelerate that work—not to become parallel workstreams.
+## Start
 
-## Start here
+- [PLAN.md](PLAN.md) — product and engineering rules.
+- [docs/ENGINE_AND_SOURCE_CONTRACT.md](docs/ENGINE_AND_SOURCE_CONTRACT.md) — Engine boundary.
+- [docs/ACTOR_RUNTIME_VALUE_AND_MODEL_FEATURE_CONTRACT.md](docs/ACTOR_RUNTIME_VALUE_AND_MODEL_FEATURE_CONTRACT.md) — actor data.
+- [docs/SHADOW_USERSCRIPT_INSTALL.md](docs/SHADOW_USERSCRIPT_INSTALL.md) — read-only browser preview.
 
-- [Product direction and current priorities](PLAN.md)
-- [Contributor guide](AGENTS.md)
-- [Technical reference index](docs/README.md)
-- [Engine and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
-- [Model input contract](docs/ACTOR_RUNTIME_VALUE_AND_MODEL_FEATURE_CONTRACT.md)
-
-## Development
-
-Use the maintained modular source and the package scripts in `package.json`. Typical local checks are:
+## Verify
 
 ```sh
 npm ci
@@ -30,4 +26,4 @@ npm run build:headless
 npm run test:smoke:fast
 ```
 
-Run the affected mechanics, model or browser test group for the change. Full model evaluation is reserved for an actual candidate or a material training-pipeline change.
+Run the affected test group for a change. Evaluate a model only when there is an actual model candidate or a material training change.

@@ -11,23 +11,20 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
-assert.ok(agentInstructions.includes('**Priority order: mechanics → model → product.**'));
-assert.ok(agentInstructions.includes('Work on a real behavior or model-quality gap'));
-assert.ok(agentInstructions.includes('Extend the maintained Engine'));
-assert.ok(agentInstructions.includes('Do not make documentation edits trigger Engine builds or training'));
-assert.ok(agentInstructions.includes('A live write requires independently verified authenticated-owner identity'));
-assert.ok(agentInstructions.includes('Do not create validation-only'));
-assert.ok(agentInstructions.includes('Long model runs should answer a real model question'));
+assert.ok(agentInstructions.startsWith('# Contributor instructions'));
+assert.ok(agentInstructions.includes('Work in maintained source and tests.'));
+assert.ok(agentInstructions.includes('Do not create or update routine status, handoff, planning or checklist material.'));
+assert.ok(agentInstructions.includes('Update docs only when a real contract changes.'));
+assert.ok(agentInstructions.includes('CI is the status.'));
 
-assert.ok(operatingPlan.startsWith('# VEYRA — The Model'));
-assert.ok(operatingPlan.includes('**Product order: mechanics → model → product.**'));
-assert.ok(operatingPlan.includes('## 1. Mechanics'));
-assert.ok(operatingPlan.includes('## 2. Model'));
-assert.ok(operatingPlan.includes('## 3. Product'));
-assert.ok(operatingPlan.includes('Do not run a preregistration-only job on ordinary mechanics, documentation or runtime changes.'));
-assert.ok(operatingPlan.includes('The normal pull-request lane must not wait for a full training/evaluation suite.'));
-assert.ok(operatingPlan.includes('A live write requires independently verified owner identity'));
+assert.ok(operatingPlan.startsWith('# VEYRA'));
+assert.ok(operatingPlan.includes('**Mechanics → model → product.**'));
+assert.ok(operatingPlan.includes('## Mechanics'));
+assert.ok(operatingPlan.includes('## Model'));
+assert.ok(operatingPlan.includes('## Product'));
+assert.ok(operatingPlan.includes('Do not create a document, issue, checklist, manifest, status comment, handoff or branch-sync PR for routine progress.'));
+assert.ok(operatingPlan.includes('Full model evaluation is for a real candidate or material training-pipeline change'));
+assert.ok(operatingPlan.includes('A live write requires independent owner identity'));
 assert.ok(!operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 
 const exactHeadValidationWorkflows = [
