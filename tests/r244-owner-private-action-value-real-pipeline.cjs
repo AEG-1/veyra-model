@@ -161,8 +161,7 @@ assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{
           armorPenBuff: 0,
           miracleThreadHealCut: 0,
           oathShieldCooldown: 0,
-          position: 1,
-          slot: 1
+          position: 1
         }),
         R244EngineEffects.makeCombatant({
           id: enemyId,
@@ -191,8 +190,7 @@ assert.match(OwnerPrivateActionValueResearch.PROVIDER_CONFIG_SHA256, /^[a-f0-9]{
           armorPenBuff: 0,
           miracleThreadHealCut: 0,
           oathShieldCooldown: 0,
-          position: 1,
-          slot: 1
+          position: 1
         })
       ];
       return [1, 2].map(seed => ({
