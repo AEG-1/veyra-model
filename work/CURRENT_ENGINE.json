@@ -1,24 +1,11 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "active_product_focus",
-  "updatedAt": "2026-12-19",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
-    "path": "PLAN.md",
-    "state": "active_product_focus",
-    "version": 7
+    "state": "active_product_focus"
   },
   "product": {
     "deploymentSurface": "browser_userscript",
-    "controlledActor": "owner_account_on_its_fresh_authorized_turn_only",
-    "modes": [
-      "solo",
-      "team_party"
-    ],
-    "scope": "all_currently_supported_classes_and_relevant_action_families",
-    "autonomy": "unattended_matchmaking_when_enabled_and_autonomous_own_turn_actions_only_for_authenticated_owner_on_fresh_authorized_turn",
-    "winProbabilityPrediction": "essential_core_capability",
-    "qualityObjective": "improve_decision_and_match_outcomes_against_strong_reproducible_baselines",
     "modelAcceptance": {
       "decision": "PENDING",
       "decidedBy": null,
@@ -30,8 +17,6 @@
     }
   },
   "engine": {
-    "forwardArchitecture": "maintained_modular_browser_engine",
-    "historicalReference": "R508",
     "registeredModules": 80,
     "moduleRegistry": "build/module-registry.json",
     "outputs": {
