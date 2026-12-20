@@ -6110,10 +6110,15 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       && row.recipientId === 'warrior-2'
       && row.disposition === 'applier_death_cleanup_unresolved'
       && row.eventLogIds.includes(48)));
-  assert.ok(latestDeadResult.coverage.unmodeledMechanics.some(row =>
+  const applicationUnknownRows = latestDeadResult.coverage.unmodeledMechanics.filter(row =>
     row.mechanic === 'Frostfire'
-      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
-      && row.eventLogIds.join(',') === '47,48'));
+      && row.disposition === 'application_total_damage_and_current_loadout_unresolved');
+  assert.ok(applicationUnknownRows.some(row =>
+    row.sourceActorId === 'rogue-1' && row.eventLogIds.join(',') === '47'),
+  'the earlier source actor and event remain separately represented');
+  assert.ok(applicationUnknownRows.some(row =>
+    row.sourceActorId === 'mage-2' && row.eventLogIds.join(',') === '48'),
+  'the latest source actor and event remain separately represented');
 
   const inactiveWorld = latestDeadResult.scenarios.find(scenario =>
     scenario.hypothesisTrace.some(row =>
