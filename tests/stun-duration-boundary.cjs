@@ -492,6 +492,36 @@ function applyEngineOathshieldStun(eventKey, overrides = {}, configureParticipan
   return { attacker, defender, ally, result };
 }
 
+// Engine preview must preserve a valid cooldown's non-writable descriptor.
+// Otherwise structuredClone turns zero into a writable field and defers the
+// failure until after the primary exchange has already mutated combatants.
+{
+  const eventKey = 'stun-oathshield-engine-readonly-zero-preflight';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  Object.defineProperty(attacker, 'oathShieldCooldown', {
+    configurable: true, enumerable: true, writable: false, value: 0
+  });
+  const before = structuredClone([attacker, defender, ally]);
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(550031),
+    procConfig: [{
+      name: 'stun-oathshield-readonly-zero', chance: 1, effect: 'stun',
+      duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'not_writable',
+  'a read-only zero cooldown must reject in preview before the live exchange');
+  assert.deepEqual([attacker, defender, ally], before,
+    'a failed Oathshield availability preflight must not partially mutate combatants');
+}
+
 {
   const valid = applyEngineOathshieldStun('stun-oathshield-valid');
   const applied = valid.result.procs.find(row => row.effect === 'stun').applied;
