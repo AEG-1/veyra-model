@@ -637,6 +637,7 @@ const SKILL_RIDER_FIELD_TYPES = Object.freeze({
   shieldRate: 'number',
   splashRate: 'number',
   splashSkillDamageMultiplier: 'number',
+  splashIgnoresCritAndGlobal: 'boolean',
   fullBarShieldBonus: 'number',
   poisonAllEnemiesTurns: 'number',
   rainRate: 'number',
@@ -738,6 +739,11 @@ function snapshotSkillRiders(value) {
       writable: false,
       configurable: false
     });
+  }
+  const hasSplashMultiplier = snapshot.splashSkillDamageMultiplier != null;
+  if ((hasSplashMultiplier && snapshot.splashIgnoresCritAndGlobal !== true)
+      || (snapshot.splashIgnoresCritAndGlobal === true && !hasSplashMultiplier)) {
+    rejectSkillRiderInput('splashIgnoresCritAndGlobal', 'value');
   }
   return Object.freeze(snapshot);
 }
@@ -3344,7 +3350,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         || activeModifier(u, 'defense_core') < 1
         || activeModifier(u, 'attack_core') < 1
         || liveMods.some(x => x && (x.debuff === true || x.kind === 'debuff'));
-      const splashAmount = aBase.targetBase * (sk.exchangeMultiplier || 1) * (debuffed ? (riders.debuffedSplashMultiplier || 1) : 1);
+      // The captured catalog basis explicitly keeps this lane pre-critical and
+      // pre-global; its independent multiplier must not be borrowed from the
+      // primary action's general exchange multiplier.
+      const splashAmount = aBase.targetBase * riders.splashSkillDamageMultiplier
+        * (debuffed ? (riders.debuffedSplashMultiplier || 1) : 1);
       riderEvents.push({
         ...applyDamage(u, splashAmount, { source: sk.name, tag: 'astral_splash' }),
         targetId: String(u.id)

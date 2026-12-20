@@ -129,12 +129,13 @@ function makeRoster({ evaded = false } = {}) {
 function resolve({
   globalDamageMultiplier = 0.25,
   evaded = false,
-  rosterFixture = makeRoster({ evaded })
+  rosterFixture = makeRoster({ evaded }),
+  riderOverrides = null
 } = {}) {
   const result = api.engine.resolveAttack({
     attacker: rosterFixture.attacker,
     defender: rosterFixture.primary,
-    skill: { name: SKILL },
+    skill: { name: SKILL, ...(riderOverrides === null ? {} : { riders: riderOverrides }) },
     eventKey: 'astral-cataclysm-interaction-contract',
     rng: new api.triggers.RandomStream(54601),
     modifiers: { globalDamageMultiplier },
@@ -188,6 +189,42 @@ assert.equal(lowGlobal.attacker.hp, 100000000 - lowGlobal.result.damage.retaliat
   'the attacker receives only the exchange retaliation');
 assert.equal(lowGlobal.protector.hp, 100000000, 'an ally is not a splash target');
 assert.equal(lowGlobal.deadSecondary.hp, 0, 'a dead enemy is excluded');
+
+// The independent catalog rider, not the primary action multiplier, controls
+// the special splash amount. This is a contract probe, not a new game rule.
+const configuredMultiplier = resolve({
+  riderOverrides: { ...RIDER, splashSkillDamageMultiplier: 6 }
+});
+const configuredMultiplierSplash = splashEvents(configuredMultiplier.result);
+assert.equal(configuredMultiplierSplash.length, lowSplash.length);
+for (let index = 0; index < configuredMultiplierSplash.length; index += 1) {
+  const unit = configuredMultiplier.secondary[index];
+  const expectsDebuff = [
+    'secondary-poison', 'secondary-bleed', 'secondary-burn',
+    'secondary-outgoing-penalty', 'secondary-explicit-debuff'
+  ].includes(unit.id);
+  assert.equal(configuredMultiplierSplash[index].input,
+    baseSplash * (6 / RIDER.splashSkillDamageMultiplier)
+      * (expectsDebuff ? RIDER.debuffedSplashMultiplier : 1),
+    'the dedicated splash multiplier is consumed independently of the primary skill multiplier');
+}
+
+// An explicit pre-critical/pre-global basis is required for this specialized
+// lane. Missing or false declarations remain unresolved and mutate nothing.
+for (const riderVariant of [
+  { ...RIDER, splashIgnoresCritAndGlobal: false },
+  (() => { const value = { ...RIDER }; delete value.splashIgnoresCritAndGlobal; return value; })()
+]) {
+  const fixture = makeRoster();
+  const before = structuredClone(fixture.roster);
+  assert.throws(
+    () => resolve({ rosterFixture: fixture, riderOverrides: riderVariant }),
+    error => error?.code === 'STRATEGY_SKILL_RIDERS_INVALID'
+      && error?.field === 'splashIgnoresCritAndGlobal'
+  );
+  assert.deepEqual(fixture.roster, before,
+    'an unsupported splash damage basis is rejected before combatant mutation');
+}
 
 // 2. The special splash lane uses the pre-critical/pre-global skill stage.
 // Changing the global multiplier changes the primary hit but not secondary
