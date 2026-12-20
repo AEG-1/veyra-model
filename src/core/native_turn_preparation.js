@@ -819,7 +819,10 @@ function readOwnChaosEruptionProviderField(source, field) {
   return descriptor.value;
 }
 
-function validateChaosEruptionInput(actor, roster, context, provider) {
+function validateChaosEruptionInput(actor, roster, context, provider, chaosMarksAtStart = null) {
+  if (!nativeNumberIsSafeInteger(chaosMarksAtStart) || chaosMarksAtStart < 0) {
+    failChaosEruptionPreflight('chaosMarksAtStart', 'invalid_value');
+  }
   if (typeof provider !== 'function') {
     failChaosEruptionPreflight('chaosEruptionInputsProvider', 'missing');
   }
@@ -1088,9 +1091,26 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       }
     }
   }
+  // The recovery projection must use the same owner-start Chaos counter that
+  // selected the Eruption phase. The detached roster was captured before the
+  // provider callback; reassert the Native snapshot after that callback too,
+  // so later projection code never gates on an independently-read live value.
+  const recoveryProjectionActor = byId(recoveryProjectionRoster, actor.id);
+  const recoveryProjectionChaosMarks = nativeGetOwnPropertyDescriptor(
+    recoveryProjectionActor, 'chaosMarks'
+  );
+  if (!recoveryProjectionChaosMarks
+      || !nativeHasOwnProperty(recoveryProjectionChaosMarks, 'value')) {
+    failChaosEruptionPreflight('recoveryProjection.chaosMarks', 'missing_or_accessor');
+  }
+  nativeDefineProperty(recoveryProjectionActor, 'chaosMarks', {
+    ...recoveryProjectionChaosMarks,
+    value: chaosMarksAtStart
+  });
   return {
     slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies,
-    recoveryProjectionRoster
+    recoveryProjectionRoster,
+    chaosMarksAtStart
   };
 }
 
@@ -1111,6 +1131,21 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
   if (!projectedActor.alive || !(projectedActor.hp > 0)) return [];
 
   if (hasChaosEruption) {
+    const capturedChaosMarks = chaosEruptionInput?.chaosMarksAtStart;
+    if (!nativeNumberIsSafeInteger(capturedChaosMarks) || capturedChaosMarks < 0) {
+      failChaosEruptionPreflight('recoveryProjection.chaosMarksAtStart', 'invalid_value');
+    }
+    const projectedChaosMarksDescriptor = nativeGetOwnPropertyDescriptor(
+      projectedActor, 'chaosMarks'
+    );
+    if (!projectedChaosMarksDescriptor
+        || !nativeHasOwnProperty(projectedChaosMarksDescriptor, 'value')) {
+      failChaosEruptionPreflight('recoveryProjection.chaosMarks', 'missing_or_accessor');
+    }
+    nativeDefineProperty(projectedActor, 'chaosMarks', {
+      ...projectedChaosMarksDescriptor,
+      value: capturedChaosMarks
+    });
     if (!chaosEruptionInput) {
       failChaosEruptionPreflight('chaosEruptionInputs', 'missing');
     }
@@ -2576,7 +2611,9 @@ function createNativeTurnLifecycle({
         });
     }
     const chaosEruptionInput = hasChaosEruptionAtStart
-      ? validateChaosEruptionInput(actor, roster, context, chaosEruptionInputsProvider)
+      ? validateChaosEruptionInput(
+        actor, roster, context, chaosEruptionInputsProvider, actorState.chaosMarks
+      )
       : null;
     // The Eruption input provider is caller-controlled and may close over the
     // live actor. Do not let it mutate a previously validated Chaos threshold
