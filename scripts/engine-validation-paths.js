@@ -15,13 +15,25 @@ const SOURCE_ROOT_EXTENSIONS = Object.freeze({
 });
 
 const BUILD_TOOL_PATHS = Object.freeze([
-  /^scripts\/build-[^/]+\.js$/,
-  /^scripts\/(?:verify-source-integrity|refresh-source-manifests|verify-build-artifacts|refresh-build-artifacts|run-test-groups|test-groups|engine-validation-paths)\.js$/
+  /^scripts\/build-[^/]+\.js$/i,
+  /^scripts\/(?:verify-source-integrity|refresh-source-manifests|verify-build-artifacts|refresh-build-artifacts|run-test-groups|test-groups|engine-validation-paths)\.js$/i
 ]);
 
+const MODEL_INPUT_PATHS = Object.freeze([
+  /^training\/(?:pipeline|wpr|opponents|evaluation)\/.*\.(?:js|json|cjs)$/i,
+  /^training\/models\/.*\.(?:js|json)$/i,
+  /^src\/strategy\/.*\.js$/i,
+  /^data\/(?:plan07_simulator_root_seed_manifest_.*|nonultimate_.*)\.json$/i,
+  /^tests\/(?:model|wpr|offline|supported-subset|plan07-|strategic-|opponent-|engine-selfplay|public-state-|candidate-|feature-boundary)[^/]*\.cjs$/i
+]);
+
+function normalizePath(value) {
+  return typeof value === 'string' ? value.replace(/^\.\//, '') : '';
+}
+
 function isModularEngineInputPath(value) {
-  if (typeof value !== 'string' || value.length === 0) return false;
-  const filePath = value.replace(/^\.\//, '');
+  const filePath = normalizePath(value);
+  if (!filePath) return false;
 
   if (filePath === 'package.json'
       || filePath === 'work/CURRENT_ENGINE.json'
@@ -31,15 +43,23 @@ function isModularEngineInputPath(value) {
   }
 
   for (const [root, extensionPattern] of Object.entries(SOURCE_ROOT_EXTENSIONS)) {
-    if (filePath.startsWith(`${root}/`) && extensionPattern.test(filePath)) return true;
+    if (filePath.startsWith(root + '/') && extensionPattern.test(filePath)) return true;
   }
 
   return BUILD_TOOL_PATHS.some(pattern => pattern.test(filePath));
 }
 
+function isModelEvaluationInputPath(value) {
+  const filePath = normalizePath(value);
+  return Boolean(filePath) && MODEL_INPUT_PATHS.some(pattern => pattern.test(filePath));
+}
+
 function classifyChangedPaths(paths) {
   const changedPaths = Array.isArray(paths) ? paths : [];
-  return { modularChanged: changedPaths.some(isModularEngineInputPath) };
+  return {
+    modularChanged: changedPaths.some(isModularEngineInputPath),
+    trainingChanged: changedPaths.some(isModelEvaluationInputPath)
+  };
 }
 
 function main(argv = process.argv.slice(2), env = process.env) {
@@ -57,9 +77,13 @@ function main(argv = process.argv.slice(2), env = process.env) {
     .map(line => line.trim())
     .filter(Boolean);
   const classification = classifyChangedPaths(changedPaths);
-  fs.appendFileSync(env.GITHUB_OUTPUT, `modular_changed=${classification.modularChanged}\n`);
+  fs.appendFileSync(env.GITHUB_OUTPUT,
+    'modular_changed=' + classification.modularChanged + '\n'
+      + 'training_changed=' + classification.trainingChanged + '\n');
   process.stdout.write(
-    `Changed paths: ${changedPaths.length}; Engine validation: ${classification.modularChanged}\n`
+    'Changed paths: ' + changedPaths.length
+      + '; Engine validation: ' + classification.modularChanged
+      + '; model evaluation: ' + classification.trainingChanged + '\n'
   );
   return classification;
 }
@@ -68,14 +92,16 @@ if (require.main === module) {
   try {
     main();
   } catch (error) {
-    process.stderr.write(`${error.stack || error.message}\n`);
+    process.stderr.write((error.stack || error.message) + '\n');
     process.exitCode = 1;
   }
 }
 
 module.exports = {
   SOURCE_ROOT_EXTENSIONS,
+  MODEL_INPUT_PATHS,
   isModularEngineInputPath,
+  isModelEvaluationInputPath,
   classifyChangedPaths,
   main
 };

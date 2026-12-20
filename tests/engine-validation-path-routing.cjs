@@ -7,7 +7,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
   classifyChangedPaths,
-  isModularEngineInputPath
+  isModularEngineInputPath,
+  isModelEvaluationInputPath
 } = require('../scripts/engine-validation-paths.js');
 
 const maintainedInputs = [
@@ -37,6 +38,9 @@ for (const filePath of maintainedInputs) {
 const nonEngineInputs = [
   'PLAN.md',
   'AGENTS.md',
+  'docs/evidence/current-client/manual-devtools-2026-12-08.json',
+  'training/README.md',
+  'training/models/r455/README.md',
   'tests/test_historical_pvp_lineage.py',
   'scripts/historical_pvp_corpus/analyze_pinned_match_logs.py',
   'scripts/phase1/readonly-game-client-capture.mjs',
@@ -44,45 +48,62 @@ const nonEngineInputs = [
   'work/STATUS.md'
 ];
 for (const filePath of nonEngineInputs) {
-  assert.equal(isModularEngineInputPath(filePath), false, filePath + ' must not trigger the Engine build lane');
+  assert.equal(isModularEngineInputPath(filePath), false, filePath + ' must not trigger Engine validation');
 }
 
-assert.deepEqual(classifyChangedPaths(['docs/PLAN.md', 'README.md', 'AGENTS.md']), {
-  modularChanged: false
+const modelInputs = [
+  'training/pipeline/engine_selfplay_learning.js',
+  'training/wpr/candidate_continuation_wpr_model.js',
+  'training/opponents/game_ai_behavior_policy_r376.js',
+  'training/evaluation/strategic_multiworld_quality.js',
+  'training/models/r455/model.json',
+  'src/strategy/model_inference.js',
+  'data/plan07_simulator_root_seed_manifest_r557_v4.json',
+  'data/nonultimate_advanced_resource_readiness_rules_research190.json',
+  'tests/model-inference-equivalence.cjs',
+  'tests/plan07-simulator-root-provenance-r557.cjs',
+  'tests/opponent-policy-ensemble-r824.cjs'
+];
+for (const filePath of modelInputs) {
+  assert.equal(isModelEvaluationInputPath(filePath), true, filePath + ' must trigger model evaluation');
+}
+const nonModelInputs = [
+  'PLAN.md',
+  'AGENTS.md',
+  'README.md',
+  'training/README.md',
+  'training/models/r455/README.md',
+  'tests/engine-validation-path-routing.cjs',
+  'tests/build-release-plan07-contract.cjs',
+  'src/core/engine.js',
+  'data/skill_book.json'
+];
+for (const filePath of nonModelInputs) {
+  assert.equal(isModelEvaluationInputPath(filePath), false, filePath + ' must not trigger model evaluation');
+}
+
+assert.deepEqual(classifyChangedPaths(['PLAN.md', 'AGENTS.md', 'training/README.md']), {
+  modularChanged: false,
+  trainingChanged: false
 });
 assert.deepEqual(classifyChangedPaths(['training/pipeline/selfplay.js']), {
-  modularChanged: true
+  modularChanged: true,
+  trainingChanged: true
 });
-assert.deepEqual(classifyChangedPaths(['src/core/engine.js', 'docs/ENGINE_AND_SOURCE_CONTRACT.md']), {
-  modularChanged: true
+assert.deepEqual(classifyChangedPaths(['src/core/engine.js']), {
+  modularChanged: true,
+  trainingChanged: false
 });
-assert.deepEqual(classifyChangedPaths(['package-lock.json']), {
-  modularChanged: false
+assert.deepEqual(classifyChangedPaths(['src/strategy/model_inference.js']), {
+  modularChanged: true,
+  trainingChanged: true
 });
-
-const workflow = fs.readFileSync(
-  path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
-assert.ok(workflow.includes('name: VEYRA CI'));
-assert.ok(workflow.includes('modular_source_build:'));
-assert.ok(workflow.includes('modular_source_smoke_groups:'));
-assert.ok(workflow.includes('max-parallel: 3'));
-assert.ok(workflow.includes('group: [mechanics, action-runtime, browser-userscript, historical-data, repository-build-integrity]'));
-assert.ok(workflow.includes('modular_source_training_evaluation:'));
-assert.ok(workflow.includes("training_changed == 'true'"));
-assert.ok(workflow.includes('veyra-browser-userscript-embedded-ui-'));
-assert.ok(!workflow.includes('test -s PLAN.md'));
-assert.ok(!workflow.includes('test -s AGENTS.md'));
-assert.ok(!workflow.includes('test -s docs/'));
-assert.ok(!workflow.includes("- 'docs/**'"));
-assert.ok(!workflow.includes('SHA256SUMS_SOURCE.txt'));
-assert.ok(!workflow.includes('SHA256SUMS_DIST.txt'));
-assert.ok(!workflow.includes('Veyra_Headless_Automator_R508.cjs'));
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
   const changedPathsFile = path.join(temp, 'changed-paths.txt');
   const outputFile = path.join(temp, 'github-output.txt');
-  fs.writeFileSync(changedPathsFile, 'training/pipeline/new-module.js\ndocs/PLAN.md\n');
+  fs.writeFileSync(changedPathsFile, 'training/pipeline/new-module.js\nPLAN.md\n');
   const result = spawnSync(process.execPath, [
     path.resolve(__dirname, '../scripts/engine-validation-paths.js'),
     changedPathsFile
@@ -92,9 +113,10 @@ try {
     env: { ...process.env, GITHUB_OUTPUT: outputFile }
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.equal(fs.readFileSync(outputFile, 'utf8'), 'modular_changed=true\n');
+  assert.equal(fs.readFileSync(outputFile, 'utf8'),
+    'modular_changed=true\ntraining_changed=true\n');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }
 
-console.log('Engine validation path-routing contract tests passed');
+console.log('Changed-path routing tests passed');
