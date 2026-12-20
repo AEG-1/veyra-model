@@ -1589,9 +1589,9 @@ function splitByInitialStateCluster(rollouts,holdoutFraction=.2,splitSeed='veyra
 function getWprCalibrationDependencyImplementationIdentity() {
   const functions = {
     fail, digest, stableValue, stable, finiteVector,
-    validateWprTrainerOptions, validateRolloutFeatureProviderIdentity,
-    validateRolloutSimulatorIdentity, validateRollout,
-    validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
+    validateWprTrainerOptions, validateWprTrainingWeighting,
+    validateRolloutFeatureProviderIdentity, validateRolloutSimulatorIdentity,
+    validateRollout, validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
   };
   const implementation = Object.fromEntries(Object.entries(functions).map(([name, fn]) => [
     name, Function.prototype.toString.call(fn)
@@ -1604,6 +1604,7 @@ function getWprCalibrationDependencyImplementationIdentity() {
       wprDrawTreatment: WPR_DRAW_TREATMENT,
       wprTrainingWeightingSchema: WPR_TRAINING_WEIGHTING_SCHEMA,
       wprTrainingWeightingMethod: WPR_TRAINING_WEIGHTING_METHOD,
+      wprTrainingWeightFormula: WPR_TRAINING_WEIGHT_FORMULA,
       featureProviderIdentitySchema: R273_WPR_FEATURE_PROVIDER_IDENTITY_SCHEMA
     }
   };
