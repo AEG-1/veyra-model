@@ -1,9 +1,7 @@
 'use strict';
 
-// Node-only downstream projection for the maintained R824 mechanics-world
-// result. This module never creates receipts, features, probabilities or
-// evaluators from caller code: receipt authenticity remains with the exact
-// R824 issuer and scoring remains with the maintained R419 evaluator.
+// Node-only downstream projection for maintained R824 mechanics-world output.
+// R824 remains the receipt issuer; R419 remains the only scoring/evaluator.
 
 const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 const R824Consumer = __require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
@@ -13,15 +11,11 @@ const ContinuationModel = __require('training/wpr/candidate_continuation_wpr_mod
 const ContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
 const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
-const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 
 const RESULT_SCHEMA = 'veyra.wpr.candidate_continuation_forecast_matrix.r419.v1';
-const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA =
-  'veyra.r824.root_candidate_execution_identity.v1';
-const CANDIDATE_SET_ENVELOPE_SCHEMA =
-  'veyra.r824.root_candidate_set_binding_envelope.v2';
-const ROOT_CANDIDATE_SET_BINDING_SCHEMA =
-  'veyra.r824.verified_root_candidate_set_binding.v1';
+const CANDIDATE_SET_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v2';
+const ROOT_CANDIDATE_SET_BINDING_SCHEMA = 'veyra.r824.verified_root_candidate_set_binding.v1';
+const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA = 'veyra.r824.root_candidate_execution_identity.v1';
 
 function fail(message, code) {
   const error = new TypeError(message);
@@ -44,14 +38,11 @@ function isRecord(value) {
 function ownData(record, key, label) {
   if (!isRecord(record)) fail(label + ' must be a plain record', 'R419_CONTINUATION_MATRIX_RECORD_INVALID');
   let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(record, key);
-  } catch (_) {
-    fail(label + '.' + key + ' descriptor is uninspectable', 'R419_CONTINUATION_MATRIX_RECORD_INVALID');
-  }
+  try { descriptor = Object.getOwnPropertyDescriptor(record, key); }
+  catch (_) { fail(label + '.' + key + ' descriptor is uninspectable', 'R419_CONTINUATION_MATRIX_RECORD_INVALID'); }
   if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
       || descriptor.enumerable !== true) {
-    fail(label + '.' + key + ' must be an own enumerable data property',
+    fail(label + '.' + key + ' must be an enumerable own-data property',
       'R419_CONTINUATION_MATRIX_FIELD_INVALID');
   }
   return descriptor.value;
@@ -60,11 +51,8 @@ function ownData(record, key, label) {
 function optionalOwnData(record, key) {
   if (!isRecord(record)) return { present: false, value: undefined };
   let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(record, key);
-  } catch (_) {
-    return { present: false, value: undefined };
-  }
+  try { descriptor = Object.getOwnPropertyDescriptor(record, key); }
+  catch (_) { return { present: false, value: undefined }; }
   if (!descriptor) return { present: false, value: undefined };
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
     return { present: false, value: undefined };
@@ -75,32 +63,26 @@ function optionalOwnData(record, key) {
 function denseArray(value, label, maximum = 100000) {
   if (!Array.isArray(value)) fail(label + ' must be an array', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
   let lengthDescriptor;
-  try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-  } catch (_) {
-    fail(label + ' length is uninspectable', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
-  }
+  try { lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length'); }
+  catch (_) { fail(label + ' length is uninspectable', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID'); }
   const length = lengthDescriptor
     && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
     ? lengthDescriptor.value : -1;
   if (!Number.isSafeInteger(length) || length < 0 || length > maximum) {
-    fail(label + ' length is outside the supported bound', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
+    fail(label + ' length is outside its supported bound', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
   }
-  const rows = new Array(length);
+  const result = new Array(length);
   for (let index = 0; index < length; index += 1) {
     let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-    } catch (_) {
-      fail(label + '[' + index + '] is uninspectable', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
-    }
+    try { descriptor = Object.getOwnPropertyDescriptor(value, String(index)); }
+    catch (_) { fail(label + '[' + index + '] is uninspectable', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID'); }
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || descriptor.enumerable !== true) {
-      fail(label + ' must be dense own-data indexed rows', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
+      fail(label + ' must contain dense own-data indexed rows', 'R419_CONTINUATION_MATRIX_ARRAY_INVALID');
     }
-    rows[index] = descriptor.value;
+    result[index] = descriptor.value;
   }
-  return rows;
+  return result;
 }
 
 function text(value, label) {
@@ -118,7 +100,7 @@ function digest(value, label) {
 }
 
 function identityKey(value, label) {
-  if (!isRecord(value)) fail(label + ' must be a policy identity record', 'R419_CONTINUATION_MATRIX_IDENTITY_INVALID');
+  if (!isRecord(value)) fail(label + ' must be a policy identity', 'R419_CONTINUATION_MATRIX_IDENTITY_INVALID');
   return JSON.stringify([
     text(ownData(value, 'id', label), label + '.id'),
     text(ownData(value, 'version', label), label + '.version'),
@@ -149,13 +131,14 @@ function deepFreeze(value, seen = new Set()) {
   return Object.freeze(value);
 }
 
-function validateDecisionPoint(value, label) {
-  if (!isRecord(value)
-      || ownData(value, 'schema', label) !== R824.DECISION_POINT_SCHEMA) {
-    fail(label + ' does not use the maintained R824 decision-point schema',
+function validateDecisionPoint(value, label, actorId) {
+  if (!isRecord(value) || ownData(value, 'schema', label) !== R824.DECISION_POINT_SCHEMA) {
+    fail(label + ' must use the maintained R824 decision-point schema',
       'R419_CONTINUATION_MATRIX_DECISION_POINT_INVALID');
   }
-  const actorId = text(ownData(value, 'actorId', label), label + '.actorId');
+  if (text(ownData(value, 'actorId', label), label + '.actorId') !== actorId) {
+    fail(label + ' belongs to another actor', 'R419_CONTINUATION_MATRIX_DECISION_POINT_INVALID');
+  }
   const side = ownData(value, 'side', label);
   if (side !== 'ally' && side !== 'enemy') {
     fail(label + '.side is invalid', 'R419_CONTINUATION_MATRIX_DECISION_POINT_INVALID');
@@ -163,32 +146,33 @@ function validateDecisionPoint(value, label) {
   const cursor = ownData(value, 'decisionCursor', label);
   if (!isRecord(cursor)) fail(label + '.decisionCursor is invalid', 'R419_CONTINUATION_MATRIX_DECISION_POINT_INVALID');
   for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
-    boundedCount(ownData(cursor, field, label + '.decisionCursor'), label + '.decisionCursor.' + field);
+    boundedCount(ownData(cursor, field, label + '.decisionCursor'),
+      label + '.decisionCursor.' + field);
   }
   digest(ownData(value, 'rootStateSha256', label), label + '.rootStateSha256');
   digest(ownData(value, 'candidateSetSha256', label), label + '.candidateSetSha256');
-  boundedCount(ownData(value, 'candidateCount', label), label + '.candidateCount');
-  if (ownData(value, 'candidateCount', label) < 1) {
+  if (boundedCount(ownData(value, 'candidateCount', label), label + '.candidateCount') < 1) {
     fail(label + '.candidateCount must be positive', 'R419_CONTINUATION_MATRIX_DECISION_POINT_INVALID');
   }
   return value;
 }
 
-function validateCandidateSetEnvelope(envelope, decisionPoint, matrix, label) {
-  if (!isRecord(envelope)) fail(label + ' candidate-set receipt is missing', 'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
+function validateCandidateSetEnvelope(envelope, decisionPoint, cells, label) {
+  if (!isRecord(envelope)) fail(label + ' candidate-set receipt is missing',
+    'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   const schema = ownData(envelope, 'schema', label);
   const evaluationSchema = ownData(envelope, 'evaluationSchema', label);
-  const decisionPointSha256 = ownData(envelope, 'decisionPointSha256', label);
-  const worldInventorySha256 = ownData(envelope, 'worldInventorySha256', label);
-  const evaluationCoverageSha256 = ownData(envelope, 'evaluationCoverageSha256', label);
+  const decisionPointSha256 = digest(ownData(envelope, 'decisionPointSha256', label),
+    label + '.decisionPointSha256');
+  digest(ownData(envelope, 'worldInventorySha256', label), label + '.worldInventorySha256');
+  digest(ownData(envelope, 'evaluationCoverageSha256', label), label + '.evaluationCoverageSha256');
   const binding = ownData(envelope, 'candidateSetBinding', label);
-  const cells = denseArray(ownData(envelope, 'cells', label), label + '.cells', 100000);
+  const envelopeCells = denseArray(ownData(envelope, 'cells', label), label + '.cells', 100000);
   const envelopeSha256 = digest(ownData(envelope, 'envelopeSha256', label), label + '.envelopeSha256');
   if (schema !== CANDIDATE_SET_ENVELOPE_SCHEMA
       || evaluationSchema !== R824.EVALUATION_SCHEMA
       || decisionPointSha256 !== R173.hashJson(decisionPoint)
-      || !digest(worldInventorySha256, label + '.worldInventorySha256')
-      || !digest(evaluationCoverageSha256, label + '.evaluationCoverageSha256')) {
+      || envelopeCells.length !== cells.length) {
     fail(label + ' candidate-set envelope identity is inconsistent',
       'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   }
@@ -199,7 +183,7 @@ function validateCandidateSetEnvelope(envelope, decisionPoint, matrix, label) {
         !== ownData(decisionPoint, 'candidateSetSha256', label + '.decisionPointIdentity')
       || ownData(binding, 'candidateCount', label + '.candidateSetBinding')
         !== ownData(decisionPoint, 'candidateCount', label + '.decisionPointIdentity')) {
-    fail(label + ' candidate-set binding does not match the exact R824 decision point',
+    fail(label + ' candidate-set binding does not match its decision point',
       'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   }
   const orderedHashes = denseArray(
@@ -209,7 +193,7 @@ function validateCandidateSetEnvelope(envelope, decisionPoint, matrix, label) {
     fail(label + ' candidate-set binding has the wrong candidate count',
       'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   }
-  for (const value of orderedHashes) digest(value, label + '.candidateSetBinding.candidateExecutionIdentitySha256');
+  for (const value of orderedHashes) digest(value, label + '.candidateExecutionIdentitySha256');
   const bindingPayload = {
     schema: ownData(binding, 'schema', label + '.candidateSetBinding'),
     decisionPointSha256: ownData(binding, 'decisionPointSha256', label + '.candidateSetBinding'),
@@ -219,206 +203,256 @@ function validateCandidateSetEnvelope(envelope, decisionPoint, matrix, label) {
   };
   if (digest(ownData(binding, 'bindingSha256', label + '.candidateSetBinding'),
     label + '.candidateSetBinding.bindingSha256') !== R173.hashJson(bindingPayload)) {
-    fail(label + ' candidate-set binding digest is invalid', 'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
+    fail(label + ' candidate-set binding digest is invalid',
+      'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   }
-  const envelopePayload = {
-    schema, evaluationSchema, decisionPointSha256, worldInventorySha256,
-    evaluationCoverageSha256, candidateSetBinding: binding, cells
+  const payload = {
+    schema,
+    evaluationSchema,
+    decisionPointSha256,
+    worldInventorySha256: ownData(envelope, 'worldInventorySha256', label),
+    evaluationCoverageSha256: ownData(envelope, 'evaluationCoverageSha256', label),
+    candidateSetBinding: binding,
+    cells: envelopeCells
   };
-  if (envelopeSha256 !== R173.hashJson(envelopePayload)
-      || cells.length !== matrix.cells.length) {
-    fail(label + ' candidate-set envelope digest or cell count is invalid',
+  if (envelopeSha256 !== R173.hashJson(payload)) {
+    fail(label + ' candidate-set envelope digest is invalid',
       'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
   }
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
-    const bindingCell = cells[cellIndex];
-    const matrixCell = matrix.cells[cellIndex];
-    if (!isRecord(bindingCell) || !isRecord(matrixCell)) {
-      fail(label + ' envelope cell binding is malformed', 'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
-    }
-    if (ownData(bindingCell, 'worldId', label + '.receipt.cells[' + cellIndex + ']')
+    const bindingCell = envelopeCells[cellIndex];
+    const matrixCell = cells[cellIndex];
+    if (!isRecord(bindingCell) || !isRecord(matrixCell)
+        || ownData(bindingCell, 'worldId', label + '.receipt.cells[' + cellIndex + ']')
           !== ownData(matrixCell, 'worldId', label + '.matrix.cells[' + cellIndex + ']')
         || !sameHash(ownData(bindingCell, 'opponentPolicyIdentity', label + '.receipt.cells[' + cellIndex + ']'),
           ownData(matrixCell, 'opponentPolicyIdentity', label + '.matrix.cells[' + cellIndex + ']'))
         || ownData(bindingCell, 'candidateSetBindingSha256', label + '.receipt.cells[' + cellIndex + ']')
-          !== ownData(binding, 'bindingSha256', label + '.candidateSetBinding')
-        || !digest(ownData(bindingCell, 'cellSha256', label + '.receipt.cells[' + cellIndex + ']'),
-          label + '.receipt.cells[' + cellIndex + '].cellSha256')) {
-      fail(label + ' candidate-set cell binding does not match its matrix cell',
+          !== ownData(binding, 'bindingSha256', label + '.candidateSetBinding')) {
+      fail(label + ' receipt cell does not match its matrix cell',
         'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
     }
-    const candidateRows = denseArray(
+    digest(ownData(bindingCell, 'cellSha256', label + '.receipt.cells[' + cellIndex + ']'),
+      label + '.receipt.cells[' + cellIndex + '].cellSha256');
+    const receiptRows = denseArray(
       ownData(bindingCell, 'candidateRows', label + '.receipt.cells[' + cellIndex + ']'),
       label + '.receipt.cells[' + cellIndex + '].candidateRows', 256);
     const matrixRows = denseArray(
       ownData(matrixCell, 'candidateOutcomes', label + '.matrix.cells[' + cellIndex + ']'),
       label + '.matrix.cells[' + cellIndex + '].candidateOutcomes', 256);
-    if (candidateRows.length !== orderedHashes.length || matrixRows.length !== orderedHashes.length) {
-      fail(label + ' cell candidate rows are not complete', 'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
+    if (receiptRows.length !== orderedHashes.length || matrixRows.length !== orderedHashes.length) {
+      fail(label + ' candidate rows are incomplete', 'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
     }
-    for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
-      const receiptRow = candidateRows[candidateIndex];
+    for (let candidateIndex = 0; candidateIndex < receiptRows.length; candidateIndex += 1) {
+      const receiptRow = receiptRows[candidateIndex];
       const matrixRow = matrixRows[candidateIndex];
       if (!isRecord(receiptRow) || !isRecord(matrixRow)
           || ownData(receiptRow, 'candidateIndex', label) !== candidateIndex
           || ownData(receiptRow, 'candidateHandle', label) !== 'candidate:' + candidateIndex
           || ownData(matrixRow, 'candidateHandle', label) !== 'candidate:' + candidateIndex
           || ownData(receiptRow, 'candidateExecutionIdentitySha256', label) !== orderedHashes[candidateIndex]) {
-        fail(label + ' cell candidate ordinal does not match its binding envelope',
+        fail(label + ' local candidate ordinal differs from its authenticated binding',
           'R419_CONTINUATION_MATRIX_ENVELOPE_INVALID');
       }
       digest(ownData(receiptRow, 'candidateOutcomeSha256', label), label + '.candidateOutcomeSha256');
     }
   }
-  return { binding, orderedHashes, envelope };
+  return { binding, orderedHashes, cells: envelopeCells };
 }
 
 function summarizeSourceWorld(cell) {
-  const worldId = text(ownData(cell, 'worldId', 'R824.matrix.cell'), 'R824.matrix.cell.worldId');
-  const worldStateSha256 = digest(
-    ownData(cell, 'worldStateSha256', 'R824.matrix.cell'),
-    'R824.matrix.cell.worldStateSha256'
-  );
   const knownnessValue = ownData(cell, 'knownnessSha256', 'R824.matrix.cell');
-  const knownnessSha256 = knownnessValue === null ? null
-    : digest(knownnessValue, 'R824.matrix.cell.knownnessSha256');
-  return { worldId, worldStateSha256, knownnessSha256 };
+  return {
+    worldId: text(ownData(cell, 'worldId', 'R824.matrix.cell'), 'R824.matrix.cell.worldId'),
+    worldStateSha256: digest(ownData(cell, 'worldStateSha256', 'R824.matrix.cell'),
+      'R824.matrix.cell.worldStateSha256'),
+    knownnessSha256: knownnessValue === null ? null : digest(knownnessValue, 'R824.matrix.cell.knownnessSha256')
+  };
 }
 
-function validateMatrixWorld(world, index, candidateRows) {
+function validateMatrixWorld(world, index, actorId) {
   const label = 'r824Result.worldPolicyEvaluations[' + index + ']';
   if (!isRecord(world)
       || ownData(world, 'worldIndex', label) !== index
-      || typeof ownData(world, 'scenarioId', label) !== 'string'
-      || !ownData(world, 'scenarioId', label).trim()) {
+      || !text(ownData(world, 'scenarioId', label), label + '.scenarioId')) {
     fail(label + ' must retain its mechanics-world ordinal and scenario identity',
       'R419_CONTINUATION_MATRIX_WORLD_INVALID');
   }
   if (ownData(world, 'status', label) !== 'complete') {
-    return { complete: false, reason: 'r824_mechanics_world_not_complete' };
+    return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+      reason: 'r824_mechanics_world_not_complete', expectedReceiptCount: 0 };
   }
-  const decisionPoint = validateDecisionPoint(ownData(world, 'decisionPointIdentity', label),
-    label + '.decisionPointIdentity');
+  const decisionPoint = validateDecisionPoint(
+    ownData(world, 'decisionPointIdentity', label), label + '.decisionPointIdentity', actorId);
   const matrix = ownData(world, 'matrix', label);
   if (!isRecord(matrix)) fail(label + '.matrix is missing', 'R419_CONTINUATION_MATRIX_GRID_INVALID');
   const cells = denseArray(ownData(matrix, 'cells', label), label + '.matrix.cells', 100000);
   const candidates = denseArray(ownData(matrix, 'candidates', label), label + '.matrix.candidates', 256);
-  const expectedCellCount = boundedCount(
-    ownData(matrix, 'expectedCellCount', label), label + '.matrix.expectedCellCount'
-  );
-  const completedCellCount = boundedCount(
-    ownData(matrix, 'completedCellCount', label), label + '.matrix.completedCellCount'
-  );
+  const expectedCellCount = boundedCount(ownData(matrix, 'expectedCellCount', label),
+    label + '.matrix.expectedCellCount');
+  const completedCellCount = boundedCount(ownData(matrix, 'completedCellCount', label),
+    label + '.matrix.completedCellCount');
   if (ownData(matrix, 'gridComplete', label) !== true
       || ownData(matrix, 'receiptGridComplete', label) !== true
       || completedCellCount !== expectedCellCount || cells.length !== expectedCellCount
-      || candidates.length !== decisionPoint.candidateCount) {
-    return { complete: false, reason: 'r824_declared_grid_or_receipt_coverage_incomplete' };
+      || candidates.length !== ownData(decisionPoint, 'candidateCount', label)) {
+    return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+      decisionPoint, matrix, cells, candidates, reason: 'r824_declared_grid_or_receipt_coverage_incomplete',
+      expectedReceiptCount: expectedCellCount * candidates.length };
   }
   const receiptCoverage = ownData(matrix, 'continuationReceiptCoverage', label);
   if (!isRecord(receiptCoverage)
       || ownData(receiptCoverage, 'complete', label) !== true
-      || ownData(receiptCoverage, 'expectedReceiptCount', label)
-        !== expectedCellCount * candidates.length
-      || ownData(receiptCoverage, 'issuedReceiptCount', label)
-        !== expectedCellCount * candidates.length
+      || ownData(receiptCoverage, 'expectedReceiptCount', label) !== expectedCellCount * candidates.length
+      || ownData(receiptCoverage, 'issuedReceiptCount', label) !== expectedCellCount * candidates.length
       || ownData(receiptCoverage, 'unavailableReceiptCount', label) !== 0
       || ownData(receiptCoverage, 'omittedCellReceiptCount', label) !== 0
       || ownData(receiptCoverage, 'notScheduledReceiptCount', label) !== 0) {
-    return { complete: false, reason: 'r824_continuation_receipt_coverage_incomplete' };
+    return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+      decisionPoint, matrix, cells, candidates, reason: 'r824_continuation_receipt_coverage_incomplete',
+      expectedReceiptCount: expectedCellCount * candidates.length };
   }
   const seenCells = new Set();
+  const worldIdentityById = new Map();
   const policyIdentities = new Map();
-  const sourceWorlds = new Set();
   for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
     const cell = cells[cellIndex];
     if (!isRecord(cell)) fail(label + '.matrix.cells[' + cellIndex + '] is invalid',
       'R419_CONTINUATION_MATRIX_GRID_INVALID');
     const worldIdentity = summarizeSourceWorld(cell);
-    const policy = ownData(matrixCellPolicy = cell, 'opponentPolicyIdentity', label + '.matrix.cells[' + cellIndex + ']');
+    const policy = ownData(cell, 'opponentPolicyIdentity', label + '.matrix.cells[' + cellIndex + ']');
     const policyKey = identityKey(policy, label + '.matrix.cells[' + cellIndex + '].opponentPolicyIdentity');
     const cellKey = JSON.stringify([worldIdentity.worldId, policyKey]);
-    if (seenCells.has(cellKey)) return { complete: false, reason: 'duplicate_r824_world_policy_cell' };
-    seenCells.add(cellKey);
-    sourceWorlds.add(JSON.stringify([worldIdentity.worldStateSha256, worldIdentity.knownnessSha256]));
-    if (!policyIdentities.has(policyKey)) policyIdentities.set(policyKey, policy);
-    const rows = denseArray(
-      ownData(cell, 'candidateOutcomes', label + '.matrix.cells[' + cellIndex + ']'),
-      label + '.matrix.cells[' + cellIndex + '].candidateOutcomes', 256);
-    if (rows.length !== candidates.length) {
-      return { complete: false, reason: 'r824_candidate_rows_incomplete' };
+    if (seenCells.has(cellKey)) {
+      return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+        decisionPoint, matrix, cells, candidates, reason: 'duplicate_r824_world_policy_cell',
+        expectedReceiptCount: expectedCellCount * candidates.length };
     }
-    for (let candidateIndex = 0; candidateIndex < rows.length; candidateIndex += 1) {
-      if (!isRecord(rows[candidateIndex])
-          || ownData(rows[candidateIndex], 'candidateHandle', label) !== 'candidate:' + candidateIndex) {
-        return { complete: false, reason: 'r824_candidate_ordinal_mismatch' };
+    seenCells.add(cellKey);
+    const priorWorldIdentity = worldIdentityById.get(worldIdentity.worldId);
+    const identityKeyForWorld = JSON.stringify([worldIdentity.worldStateSha256, worldIdentity.knownnessSha256]);
+    if (priorWorldIdentity && priorWorldIdentity !== identityKeyForWorld) {
+      return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+        decisionPoint, matrix, cells, candidates, reason: 'r824_world_identity_inconsistent',
+        expectedReceiptCount: expectedCellCount * candidates.length };
+    }
+    worldIdentityById.set(worldIdentity.worldId, identityKeyForWorld);
+    if (!policyIdentities.has(policyKey)) policyIdentities.set(policyKey, policy);
+    const outcomes = denseArray(ownData(cell, 'candidateOutcomes', label + '.matrix.cells[' + cellIndex + ']'),
+      label + '.matrix.cells[' + cellIndex + '].candidateOutcomes', 256);
+    if (outcomes.length !== candidates.length) {
+      return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+        decisionPoint, matrix, cells, candidates, reason: 'r824_candidate_rows_incomplete',
+        expectedReceiptCount: expectedCellCount * candidates.length };
+    }
+    for (let candidateIndex = 0; candidateIndex < outcomes.length; candidateIndex += 1) {
+      const row = outcomes[candidateIndex];
+      if (!isRecord(row)
+          || ownData(row, 'candidateHandle', label) !== 'candidate:' + candidateIndex
+          || ownData(candidates[candidateIndex], 'candidateHandle', label) !== 'candidate:' + candidateIndex
+          || ownData(candidates[candidateIndex], 'candidateIndex', label) !== candidateIndex) {
+        return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+          decisionPoint, matrix, cells, candidates, reason: 'r824_candidate_ordinal_mismatch',
+          expectedReceiptCount: expectedCellCount * candidates.length };
       }
     }
   }
   const diversity = ownData(matrix, 'worldPolicyDiversity', label);
   if (!isRecord(diversity)
-      || ownData(diversity, 'worldIdCount', label) !== seenCells.size / policyIdentities.size
-      || ownData(diversity, 'opponentPolicyCount', label) !== policyIdentities.size) {
-    return { complete: false, reason: 'r824_world_policy_diversity_mismatch' };
+      || ownData(diversity, 'worldIdCount', label) !== worldIdentityById.size
+      || ownData(diversity, 'opponentPolicyCount', label) !== policyIdentities.size
+      || cells.length !== worldIdentityById.size * policyIdentities.size) {
+    return { complete: false, worldIndex: index, scenarioId: ownData(world, 'scenarioId', label),
+      decisionPoint, matrix, cells, candidates, reason: 'r824_world_policy_diversity_mismatch',
+      expectedReceiptCount: expectedCellCount * candidates.length };
   }
   const envelope = validateCandidateSetEnvelope(
-    ownData(world, 'candidateSetBindingReceipt', label), decisionPoint,
-    { cells }, label
-  );
+    ownData(world, 'candidateSetBindingReceipt', label), decisionPoint, cells, label);
   return {
-    complete: true, label, decisionPoint, matrix, cells, candidates,
-    expectedCellCount, sourceWorldCount: diversity.worldIdCount,
-    policyIdentities, envelope
+    complete: true,
+    worldIndex: index,
+    scenarioId: ownData(world, 'scenarioId', label),
+    decisionPoint,
+    matrix,
+    cells,
+    candidates,
+    expectedCellCount,
+    sourceWorldCount: worldIdentityById.size,
+    policyIdentities,
+    envelope,
+    expectedReceiptCount: expectedCellCount * candidates.length
   };
 }
 
-function expectedCandidateBinding(receipt, decisionPoint, cell, candidateHandle, candidateIndex, envelope) {
-  const rootIdentity = ownData(receipt, 'rootCandidateSetIdentity', 'R824.receipt');
-  if (!isRecord(rootIdentity)
-      || ownData(rootIdentity, 'candidateSetSha256', 'R824.receipt.rootCandidateSetIdentity')
-        !== ownData(decisionPoint, 'candidateSetSha256', 'R824.decisionPointIdentity')
-      || ownData(rootIdentity, 'candidateCount', 'R824.receipt.rootCandidateSetIdentity')
-        !== ownData(decisionPoint, 'candidateCount', 'R824.decisionPointIdentity')) {
-    fail('R824 receipt root candidate-set identity does not match the enclosing decision point',
+function expectedCandidateBindings(receipt, decisionPoint, cell, candidateIndex, candidateBindingRow, orderedHashes) {
+  const label = 'R824.receipt';
+  const rootSet = ownData(receipt, 'rootCandidateSetIdentity', label);
+  if (!isRecord(rootSet)
+      || ownData(rootSet, 'candidateSetSha256', label + '.rootCandidateSetIdentity')
+        !== ownData(decisionPoint, 'candidateSetSha256', 'decisionPointIdentity')
+      || ownData(rootSet, 'candidateCount', label + '.rootCandidateSetIdentity')
+        !== ownData(decisionPoint, 'candidateCount', 'decisionPointIdentity')) {
+    fail('receipt root candidate-set identity differs from the enclosing R824 decision point',
       'R419_CONTINUATION_MATRIX_ROOT_SET_MISMATCH');
   }
-  const executionKey = ownData(ownData(receipt, 'rootCandidate', 'R824.receipt'),
-    'executionKey', 'R824.receipt.rootCandidate');
-  const expectedIdentitySha256 = R173.hashJson({
+  const rootCandidate = ownData(receipt, 'rootCandidate', label);
+  const executionKey = text(ownData(rootCandidate, 'executionKey', label + '.rootCandidate'),
+    label + '.rootCandidate.executionKey');
+  const executionIdentitySha256 = R173.hashJson({
     schema: ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA,
     executionKey
   });
-  if (envelope.orderedHashes[candidateIndex] !== expectedIdentitySha256) {
-    fail('R824 receipt root action execution identity does not match the enclosing candidate ordinal',
+  if (orderedHashes[candidateIndex] !== executionIdentitySha256
+      || ownData(candidateBindingRow, 'candidateExecutionIdentitySha256', 'bindingCandidateRow')
+        !== executionIdentitySha256) {
+    fail('receipt root action execution identity differs from the candidate-set envelope',
       'R419_CONTINUATION_MATRIX_CANDIDATE_IDENTITY_MISMATCH');
   }
   const sourceWorld = summarizeSourceWorld(cell);
+  const sourceWorldIdentity = ownData(receipt, 'sourceWorldIdentity', label);
+  if (!isRecord(sourceWorldIdentity)
+      || ownData(sourceWorldIdentity, 'worldId', label + '.sourceWorldIdentity') !== sourceWorld.worldId
+      || ownData(sourceWorldIdentity, 'worldStateSha256', label + '.sourceWorldIdentity') !== sourceWorld.worldStateSha256
+      || ownData(sourceWorldIdentity, 'knownnessSha256', label + '.sourceWorldIdentity') !== sourceWorld.knownnessSha256) {
+    fail('receipt source-world identity differs from its enclosing R824 matrix cell',
+      'R419_CONTINUATION_MATRIX_SOURCE_WORLD_MISMATCH');
+  }
+  const policy = ownData(cell, 'opponentPolicyIdentity', 'R824.matrix.cell');
+  if (!sameHash(ownData(receipt, 'opponentPolicyIdentity', label), policy)) {
+    fail('receipt opponent policy differs from its enclosing R824 cell',
+      'R419_CONTINUATION_MATRIX_POLICY_MISMATCH');
+  }
+  const receiptDecisionPoint = ownData(receipt, 'rootDecisionPointIdentity', label);
+  if (!sameHash(receiptDecisionPoint, decisionPoint)) {
+    fail('receipt root decision point differs from its enclosing mechanics-world point',
+      'R419_CONTINUATION_MATRIX_DECISION_POINT_MISMATCH');
+  }
   return {
-    candidateHandle,
+    candidateHandle: 'candidate:' + candidateIndex,
+    rootActionSha256: ownData(rootCandidate, 'actionSha256', label + '.rootCandidate'),
+    verifiedRootActionSha256: ownData(rootCandidate, 'verifiedRootActionSha256', label + '.rootCandidate'),
     rootActionExecutionKey: executionKey,
-    rootCandidateSetIdentity: {
-      candidateSetSha256: ownData(decisionPoint, 'candidateSetSha256', 'R824.decisionPointIdentity'),
-      candidateCount: ownData(decisionPoint, 'candidateCount', 'R824.decisionPointIdentity')
-    },
-    rootDecisionPointIdentity: decisionPoint,
+    rootActionExecutionEventSha256: ownData(ownData(rootCandidate, 'executionEvent', label + '.rootCandidate'),
+      'eventSha256', label + '.rootCandidate.executionEvent'),
+    rootCandidateSetIdentity: rootSet,
     sourceWorldId: sourceWorld.worldId,
     sourceWorldStateSha256: sourceWorld.worldStateSha256,
     knownnessSha256: sourceWorld.knownnessSha256,
-    opponentPolicyIdentity: ownData(cell, 'opponentPolicyIdentity', 'R824.matrix.cell')
+    sourceWorldIdentity,
+    rootDecisionPointIdentity: decisionPoint,
+    rootDecisionPointSha256: R173.hashJson(decisionPoint),
+    opponentPolicyIdentity: policy
   };
 }
 
-function policyModelBundles(modelBundles, requiredPolicyIdentities) {
+function policyModelBundles(modelBundles, requiredPolicies) {
   const bundles = denseArray(modelBundles, 'modelBundles', 256);
-  const requiredKeys = new Set(requiredPolicyIdentities.keys());
+  const requiredKeys = new Set(requiredPolicies.keys());
   const byPolicy = new Map();
   let invalidBundleCount = 0;
   for (let index = 0; index < bundles.length; index += 1) {
     const bundle = bundles[index];
-    if (!isRecord(bundle)) {
-      invalidBundleCount += 1;
-      continue;
-    }
+    if (!isRecord(bundle)) { invalidBundleCount += 1; continue; }
     const modelField = optionalOwnData(bundle, 'model');
     const calibrationField = optionalOwnData(bundle, 'calibration');
     if (!modelField.present || !calibrationField.present
@@ -427,37 +461,38 @@ function policyModelBundles(modelBundles, requiredPolicyIdentities) {
       continue;
     }
     const identityField = optionalOwnData(modelField.value, 'opponentPolicyIdentity');
-    if (!identityField.present) {
-      invalidBundleCount += 1;
-      continue;
-    }
+    if (!identityField.present) { invalidBundleCount += 1; continue; }
     let key;
     try { key = identityKey(identityField.value, 'modelBundles[' + index + '].model.opponentPolicyIdentity'); }
     catch (_) { invalidBundleCount += 1; continue; }
-    if (byPolicy.has(key)) return {
-      byPolicy: new Map(), invalidBundleCount: invalidBundleCount + 1,
-      duplicateBundleCount: 1, missingBundleCount: requiredKeys.size
-    };
+    if (byPolicy.has(key)) {
+      return {
+        byPolicy, invalidBundleCount, duplicateBundleCount: 1,
+        missingBundleCount: requiredKeys.size, extraBundleCount: 0, suppliedBundleCount: bundles.length
+      };
+    }
     byPolicy.set(key, bundle);
   }
   let missingBundleCount = 0;
   for (const key of requiredKeys) if (!byPolicy.has(key)) missingBundleCount += 1;
   let extraBundleCount = 0;
   for (const key of byPolicy.keys()) if (!requiredKeys.has(key)) extraBundleCount += 1;
-  return { byPolicy, invalidBundleCount, duplicateBundleCount: 0, missingBundleCount, extraBundleCount };
+  return {
+    byPolicy, invalidBundleCount, duplicateBundleCount: 0,
+    missingBundleCount, extraBundleCount, suppliedBundleCount: bundles.length
+  };
 }
 
-function commonModelLineage(validatedModels) {
-  if (validatedModels.length < 1) return { complete: false, reason: 'no_valid_model_bundles' };
-  const first = validatedModels[0];
+function commonModelLineage(models) {
+  if (models.length < 1) return { complete: false, reason: 'no_valid_model_bundles' };
+  const first = models[0];
   const fields = [
     'policyIdentity', 'simulatorIdentity', 'rolloutConfigurationSha256',
     'featureProviderIdentity', 'featureProviderIdentitySha256', 'utilityEvaluatorIdentity'
   ];
-  for (let index = 1; index < validatedModels.length; index += 1) {
-    const model = validatedModels[index];
+  for (let index = 1; index < models.length; index += 1) {
     for (const field of fields) {
-      if (!sameHash(ownData(model, field, 'model'), ownData(first, field, 'model'))) {
+      if (!sameHash(ownData(models[index], field, 'model'), ownData(first, field, 'model'))) {
         return { complete: false, reason: 'mixed_model_lineage:' + field };
       }
     }
@@ -465,7 +500,7 @@ function commonModelLineage(validatedModels) {
   return { complete: true };
 }
 
-function instantiateModelEvaluators(bundleState, requiredPolicyIdentities) {
+function instantiateModelEvaluators(bundleState) {
   if (bundleState.duplicateBundleCount || bundleState.invalidBundleCount
       || bundleState.missingBundleCount || bundleState.extraBundleCount) {
     return { evaluators: new Map(), validModelCount: 0, reason: 'opponent_policy_model_bundle_set_mismatch' };
@@ -481,7 +516,6 @@ function instantiateModelEvaluators(bundleState, requiredPolicyIdentities) {
   const featureProviderIdentitySha256 = Learning.digest(featureProviderIdentity);
   const evaluators = new Map();
   const validatedModels = [];
-  const staged = [];
   for (const [policyKey, bundle] of bundleState.byPolicy.entries()) {
     try {
       const model = ContinuationModel.validateCandidateContinuationWprModel(
@@ -493,13 +527,12 @@ function instantiateModelEvaluators(bundleState, requiredPolicyIdentities) {
           reason: 'model_opponent_policy_identity_mismatch' };
       }
       const evaluator = ContinuationModel.createCandidateContinuationWprEvaluator({
-        model,
-        calibration,
+        model, calibration,
         featureProvider: registered.provider,
         featureProviderIdentity,
         featureProviderIdentitySha256
       });
-      staged.push([policyKey, evaluator]);
+      evaluators.set(policyKey, evaluator);
       validatedModels.push(model);
     } catch (_) {
       return { evaluators: new Map(), validModelCount: validatedModels.length,
@@ -507,25 +540,26 @@ function instantiateModelEvaluators(bundleState, requiredPolicyIdentities) {
     }
   }
   const lineage = commonModelLineage(validatedModels);
-  if (!lineage.complete) return {
-    evaluators: new Map(), validModelCount: validatedModels.length, reason: lineage.reason
-  };
-  for (const [key, evaluator] of staged) evaluators.set(key, evaluator);
+  if (!lineage.complete) {
+    return { evaluators: new Map(), validModelCount: validatedModels.length, reason: lineage.reason };
+  }
   return { evaluators, validModelCount: validatedModels.length, reason: null };
 }
 
-function noForecastReason(counter, reason) {
-  if (reason === 'synthetic_only_receipt') counter.syntheticOnlyReceiptCount += 1;
-  else if (reason === 'receipt_missing_or_unavailable') counter.missingReceiptCount += 1;
-  else if (reason === 'opponent_policy_model_missing') counter.missingModelReceiptCount += 1;
-  else counter.invalidReceiptCount += 1;
+function emptyCandidateOutput(rankedCandidates) {
+  return rankedCandidates.map(candidate => ({
+    candidateHandle: candidate.candidateHandle,
+    candidateExecutionIdentity: candidate.executionKey,
+    expectedForecastCount: 0,
+    completedForecastCount: 0,
+    withheldForecastCount: 0,
+    forecasts: []
+  }));
 }
 
 function evaluateR824CandidateContinuationForecastMatrix(input = {}) {
-  if (!isRecord(input)
-      || Object.keys(input).sort().join('|') !== 'modelBundles|r824Result') {
-    fail('input must contain exactly r824Result and modelBundles',
-      'R419_CONTINUATION_MATRIX_INPUT_INVALID');
+  if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'modelBundles|r824Result') {
+    fail('input must contain exactly r824Result and modelBundles', 'R419_CONTINUATION_MATRIX_INPUT_INVALID');
   }
   const r824Result = ownData(input, 'r824Result', 'input');
   const modelBundles = ownData(input, 'modelBundles', 'input');
@@ -536,7 +570,7 @@ function evaluateR824CandidateContinuationForecastMatrix(input = {}) {
   }
   if (ownData(r824Result, 'probabilitiesAssigned', 'r824Result') !== false
       || ownData(r824Result, 'liveSubmissionAuthorized', 'r824Result') !== false) {
-    fail('R824 result must preserve its non-probabilistic research-only disposition',
+    fail('R824 result must preserve the research-only disposition',
       'R419_CONTINUATION_MATRIX_R824_AUTHORITY_INVALID');
   }
   const actorId = text(ownData(r824Result, 'actorId', 'r824Result'), 'r824Result.actorId');
@@ -544,14 +578,12 @@ function evaluateR824CandidateContinuationForecastMatrix(input = {}) {
   if (!isRecord(ranking) || ownData(ranking, 'probabilitiesAssigned', 'r824Result.ranking') !== false) {
     fail('R824 ranking is invalid or assigns probabilities', 'R419_CONTINUATION_MATRIX_R824_RANKING_INVALID');
   }
-  const candidateRows = denseArray(
-    ownData(ranking, 'rankedCandidates', 'r824Result.ranking'),
-    'r824Result.ranking.rankedCandidates', 256
-  );
+  const rankedCandidates = denseArray(ownData(ranking, 'rankedCandidates', 'r824Result.ranking'),
+    'r824Result.ranking.rankedCandidates', 256);
+  const candidateRows = [];
   const candidateByExecution = new Map();
-  const candidateOutput = [];
-  for (let index = 0; index < candidateRows.length; index += 1) {
-    const candidate = candidateRows[index];
+  for (let index = 0; index < rankedCandidates.length; index += 1) {
+    const candidate = rankedCandidates[index];
     if (!isRecord(candidate)) fail('R824 ranked candidate is invalid', 'R419_CONTINUATION_MATRIX_CANDIDATE_INVALID');
     const handle = text(ownData(candidate, 'candidateHandle', 'rankedCandidate'), 'rankedCandidate.candidateHandle');
     const executionKey = text(ownData(candidate, 'executionKey', 'rankedCandidate'), 'rankedCandidate.executionKey');
@@ -560,266 +592,298 @@ function evaluateR824CandidateContinuationForecastMatrix(input = {}) {
         'R419_CONTINUATION_MATRIX_CANDIDATE_DUPLICATE');
     }
     candidateByExecution.set(executionKey, index);
-    candidateOutput.push({
+    candidateRows.push({
       candidateHandle: handle,
       candidateExecutionIdentity: executionKey,
       expectedForecastCount: 0,
       completedForecastCount: 0,
       withheldForecastCount: 0,
-      forecasts: []
+      forecasts: [],
+      expectedByPolicy: new Map()
     });
   }
-  const worlds = denseArray(
-    ownData(r824Result, 'worldPolicyEvaluations', 'r824Result'),
-    'r824Result.worldPolicyEvaluations', 256
-  );
+
+  const worlds = denseArray(ownData(r824Result, 'worldPolicyEvaluations', 'r824Result'),
+    'r824Result.worldPolicyEvaluations', 256);
   const worldCount = boundedCount(ownData(ranking, 'worldCount', 'r824Result.ranking'),
     'r824Result.ranking.worldCount');
   if (worldCount !== worlds.length || worlds.length < 1) {
-    fail('R824 mechanics-world result rows do not match the declared candidate ranking world count',
+    fail('R824 world rows do not match the declared mechanics-world count',
       'R419_CONTINUATION_MATRIX_WORLD_COUNT_MISMATCH');
   }
-  const gridRows = [];
+  // Phase one: preflight every world and every receipt-grid binding. No model
+  // evaluator or feature-provider callback runs until this succeeds.
+  const worldStates = [];
   const requiredPolicies = new Map();
   let expectedReceiptCount = 0;
-  let issuedReceiptCount = 0;
-  let gridComplete = true;
+  let preflightComplete = true;
   for (let worldIndex = 0; worldIndex < worlds.length; worldIndex += 1) {
-    const worldState = validateMatrixWorld(worlds[worldIndex], worldIndex, candidateRows);
+    const worldState = validateMatrixWorld(worlds[worldIndex], worldIndex, actorId);
+    worldStates.push(worldState);
     if (!worldState.complete) {
-      gridComplete = false;
-      gridRows.push({ worldIndex, complete: false, reason: worldState.reason, forecasts: [] });
+      preflightComplete = false;
+      expectedReceiptCount += worldState.expectedReceiptCount || 0;
       continue;
     }
-    expectedReceiptCount += worldState.expectedCellCount * worldState.candidates.length;
+    expectedReceiptCount += worldState.expectedReceiptCount;
     for (const [policyKey, policy] of worldState.policyIdentities.entries()) {
-      if (!requiredPolicies.has(policyKey)) requiredPolicies.set(policyKey, policy);
+      requiredPolicies.set(policyKey, policy);
     }
-    for (let candidateIndex = 0; candidateIndex < worldState.candidates.length; candidateIndex += 1) {
-      if (ownData(worldState.candidates[candidateIndex], 'candidateHandle', worldState.label)
-          !== 'candidate:' + candidateIndex) {
-        fail(worldState.label + '.matrix.candidates has a candidate ordinal mismatch',
-          'R419_CONTINUATION_MATRIX_CANDIDATE_ORDINAL_INVALID');
-      }
-    }
-    const candidateForecasts = [];
-    const bindingCells = denseArray(
-      ownData(worldState.envelope.envelope, 'cells', worldState.label + '.candidateSetBindingReceipt'),
-      worldState.label + '.candidateSetBindingReceipt.cells', 100000
-    );
-    const availabilityByWorld = candidateRows.map(candidate => {
-      const rows = denseArray(ownData(candidate, 'availabilityByWorld', 'rankedCandidate'),
+    for (let candidateIndex = 0; candidateIndex < rankedCandidates.length; candidateIndex += 1) {
+      const availabilityRows = denseArray(
+        ownData(rankedCandidates[candidateIndex], 'availabilityByWorld', 'rankedCandidate'),
         'rankedCandidate.availabilityByWorld', 256);
-      if (rows.length !== worlds.length) fail('R824 candidate availability must bind every mechanics world',
-        'R419_CONTINUATION_MATRIX_CANDIDATE_COVERAGE_INVALID');
-      return rows[worldIndex];
-    });
-    for (let candidateIndex = 0; candidateIndex < candidateRows.length; candidateIndex += 1) {
-      const state = availabilityByWorld[candidateIndex];
-      const availabilityStatus = isRecord(state) ? ownData(state, 'status', 'rankedCandidate.availabilityByWorld') : null;
-      if (availabilityStatus === 'available' || availabilityStatus === 'outcome_unresolved') {
-        const expected = candidateOutput[candidateIndex];
-        expected.expectedForecastCount += worldState.sourceWorldCount * worldState.policyIdentities.size;
+      if (availabilityRows.length !== worlds.length || !isRecord(availabilityRows[worldIndex])) {
+        fail('R824 candidate availability must bind each mechanics world',
+          'R419_CONTINUATION_MATRIX_CANDIDATE_COVERAGE_INVALID');
+      }
+      const status = ownData(availabilityRows[worldIndex], 'status', 'rankedCandidate.availabilityByWorld');
+      if (status === 'available' || status === 'outcome_unresolved') {
+        const candidateOutput = candidateRows[candidateIndex];
+        const worldExpected = worldState.sourceWorldCount * worldState.policyIdentities.size;
+        candidateOutput.expectedForecastCount += worldExpected;
+        for (const policyKey of worldState.policyIdentities.keys()) {
+          candidateOutput.expectedByPolicy.set(policyKey,
+            (candidateOutput.expectedByPolicy.get(policyKey) || 0) + worldState.sourceWorldCount);
+        }
+      } else if (status !== 'not_available') {
+        fail('R824 candidate availability status is unsupported',
+          'R419_CONTINUATION_MATRIX_CANDIDATE_COVERAGE_INVALID');
       }
     }
-    const cells = worldState.cells;
-    for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
-      const cell = cells[cellIndex];
-      const bindingCell = bindingCells[cellIndex];
+  }
+
+  if (!preflightComplete) {
+    for (const row of candidateRows) {
+      row.withheldForecastCount = row.expectedForecastCount;
+      delete row.expectedByPolicy;
+    }
+    for (const row of candidateRows) Object.freeze(row.forecasts), Object.freeze(row);
+    return deepFreeze({
+      schema: RESULT_SCHEMA,
+      status: 'withheld_incomplete_r824_matrix',
+      source: 'maintained R824 mechanics-world candidate/policy receipt grid + registered R419 continuation WPR evaluator',
+      actorId,
+      candidateForecastMatrix: candidateRows,
+      mechanicsWorlds: worldStates.map(state => ({
+        worldIndex: state.worldIndex,
+        mechanicsScenarioId: state.scenarioId,
+        complete: false,
+        reason: state.reason,
+        forecasts: []
+      })),
+      perOpponentPolicyRanges: [],
+      modelBundleCoverage: null,
+      coverage: {
+        expectedReceiptCount,
+        issuedReceiptCount: 0,
+        forecastCount: 0,
+        withheldReceiptCount: expectedReceiptCount,
+        syntheticOnlyReceiptCount: 0,
+        missingReceiptCount: expectedReceiptCount,
+        missingModelReceiptCount: 0,
+        invalidReceiptCount: 0
+      },
+      probabilitiesAssigned: false,
+      decisionInfluenceAuthorized: false,
+      liveSubmissionAuthorized: false,
+      qualification: 'conditional_per_receipt_development_calibration_only_not_qualified_no_scenario_or_policy_averaging'
+    });
+  }
+
+  // Model bundles are required to match the complete distinct opponent-policy
+  // set. No partial model set can produce a partially scored result.
+  const bundleState = policyModelBundles(modelBundles, requiredPolicies);
+  const modelState = instantiateModelEvaluators(bundleState);
+  const modelBundleDisposition = {
+    expectedOpponentPolicyCount: requiredPolicies.size,
+    suppliedBundleCount: bundleState.suppliedBundleCount,
+    validModelCount: modelState.validModelCount,
+    missingBundleCount: bundleState.missingBundleCount,
+    invalidBundleCount: bundleState.invalidBundleCount,
+    duplicateBundleCount: bundleState.duplicateBundleCount,
+    extraBundleCount: bundleState.extraBundleCount,
+    lineageStatus: modelState.reason || 'complete_common_lineage'
+  };
+  const counters = {
+    syntheticOnlyReceiptCount: 0,
+    missingReceiptCount: 0,
+    missingModelReceiptCount: 0,
+    invalidReceiptCount: 0
+  };
+  let issuedReceiptCount = 0;
+  const mechanicsWorldRows = [];
+
+  function withhold(reason) {
+    if (reason === 'synthetic_only_receipt') counters.syntheticOnlyReceiptCount += 1;
+    else if (reason === 'receipt_missing_or_unavailable') counters.missingReceiptCount += 1;
+    else if (reason === 'opponent_policy_model_missing') counters.missingModelReceiptCount += 1;
+    else counters.invalidReceiptCount += 1;
+  }
+
+  // Phase two: every world/grid cell has passed preflight. Only original
+  // issuer-branded receipts can reach the maintained R419 evaluator.
+  for (let worldIndex = 0; worldIndex < worldStates.length; worldIndex += 1) {
+    const worldState = worldStates[worldIndex];
+    const worldCellRows = [];
+    for (let cellIndex = 0; cellIndex < worldState.cells.length; cellIndex += 1) {
+      const cell = worldState.cells[cellIndex];
       const policy = ownData(cell, 'opponentPolicyIdentity', worldState.label + '.matrix.cell');
       const policyKey = identityKey(policy, worldState.label + '.matrix.cell.opponentPolicyIdentity');
-      const cellWorld = summarizeSourceWorld(cell);
-      const outcomeRows = denseArray(
-        ownData(cell, 'candidateOutcomes', worldState.label + '.matrix.cell'),
-        worldState.label + '.matrix.cell.candidateOutcomes', 256
-      );
-      const bindingCandidateRows = denseArray(
-        ownData(bindingCell, 'candidateRows', worldState.label + '.candidateSetBindingReceipt.cell'),
-        worldState.label + '.candidateSetBindingReceipt.cell.candidateRows', 256
-      );
+      const outcomes = denseArray(ownData(cell, 'candidateOutcomes', worldState.label + '.matrix.cell'),
+        worldState.label + '.matrix.cell.candidateOutcomes', 256);
+      const envelopeCell = worldState.envelope.cells[cellIndex];
+      const envelopeCandidateRows = denseArray(
+        ownData(envelopeCell, 'candidateRows', worldState.label + '.candidateSetBindingReceipt.cell'),
+        worldState.label + '.candidateSetBindingReceipt.cell.candidateRows', 256);
       const forecastsForCell = [];
-      for (let candidateIndex = 0; candidateIndex < outcomeRows.length; candidateIndex += 1) {
-        const outcome = outcomeRows[candidateIndex];
-        const label = ownData(outcome, 'candidateHandle', 'R824.matrix.candidateOutcome');
-        if (label !== 'candidate:' + candidateIndex) {
-          fail('R824 candidate outcome ordinal is not stable within its root set',
-            'R419_CONTINUATION_MATRIX_CANDIDATE_ORDINAL_INVALID');
-        }
-        const receiptAvailable = ownData(outcome, 'receiptAvailable', 'R824.matrix.candidateOutcome');
-        const receiptStatus = ownData(outcome, 'continuationReceiptStatus', 'R824.matrix.candidateOutcome');
-        const receipt = ownData(outcome, 'continuationReceipt', 'R824.matrix.candidateOutcome');
-        if (receiptAvailable !== true || receiptStatus !== 'issued'
-            || !receipt || typeof receipt !== 'object') {
-          noForecastReason(counter, 'receipt_missing_or_unavailable');
+      for (let candidateIndex = 0; candidateIndex < outcomes.length; candidateIndex += 1) {
+        const outcome = outcomes[candidateIndex];
+        const candidateHandle = ownData(outcome, 'candidateHandle', worldState.label + '.candidateOutcome');
+        const receiptAvailable = ownData(outcome, 'receiptAvailable', worldState.label + '.candidateOutcome');
+        const receiptStatus = ownData(outcome, 'continuationReceiptStatus', worldState.label + '.candidateOutcome');
+        const receipt = ownData(outcome, 'continuationReceipt', worldState.label + '.candidateOutcome');
+        if (receiptAvailable !== true || receiptStatus !== 'issued' || !isRecord(receipt)) {
+          withhold('receipt_missing_or_unavailable');
           continue;
         }
-        const candidateBinding = bindingCandidateRows[candidateIndex];
-        let validatedReceipt;
-        let expectedBindings;
+        const expectedBindings = expectedCandidateBindings(
+          receipt, worldState.decisionPoint, cell, candidateIndex,
+          envelopeCandidateRows[candidateIndex], worldState.envelope.orderedHashes
+        );
+        let issuerValidated;
         try {
-          expectedBindings = expectedCandidateBinding(
-            receipt, worldState.decisionPoint, cell, label, candidateIndex, worldState.envelope
-          );
-          validatedReceipt = R824.validateSimulatorCreatedContinuationReceipt(receipt, expectedBindings);
-          if (validatedReceipt !== receipt) {
-            fail('R824 issuer validation did not preserve the original receipt object',
-              'R419_CONTINUATION_MATRIX_RECEIPT_IDENTITY_INVALID');
-          }
-        } catch (error) {
-          noForecastReason(counter, 'invalid_receipt_binding');
+          issuerValidated = R824.validateSimulatorCreatedContinuationReceipt(receipt, expectedBindings);
+        } catch (_) {
+          withhold('invalid_receipt_binding');
+          continue;
+        }
+        if (issuerValidated !== receipt) {
+          withhold('invalid_receipt_identity');
           continue;
         }
         issuedReceiptCount += 1;
         if (ownData(receipt, 'syntheticOnly', 'R824.receipt') !== false) {
-          noForecastReason(counter, 'synthetic_only_receipt');
+          withhold('synthetic_only_receipt');
           continue;
         }
         const rootCandidate = ownData(receipt, 'rootCandidate', 'R824.receipt');
-        const verifiedAction = ownData(rootCandidate, 'verifiedRootAction', 'R824.receipt.rootCandidate');
-        let candidateExecutionIdentity;
-        try {
-          candidateExecutionIdentity = LiveHypothesis.candidateExecutionIdentity(verifiedAction);
-        } catch (_) {
-          noForecastReason(counter, 'invalid_receipt_action_identity');
-          continue;
-        }
-        const unionIndex = candidateByExecution.get(candidateExecutionIdentity);
+        const verifiedRootAction = ownData(rootCandidate, 'verifiedRootAction', 'R824.receipt.rootCandidate');
+        let executionIdentity;
+        try { executionIdentity = LiveHypothesis.candidateExecutionIdentity(verifiedRootAction); }
+        catch (_) { withhold('invalid_receipt_action_identity'); continue; }
+        const unionIndex = candidateByExecution.get(executionIdentity);
         if (unionIndex === undefined) {
-          noForecastReason(counter, 'receipt_candidate_not_in_cross_world_union');
+          withhold('receipt_candidate_not_in_cross_world_union');
           continue;
         }
-        const expectedBundle = bundleState.evaluators.get(policyKey);
-        if (!expectedBundle) {
-          noForecastReason(counter, 'opponent_policy_model_missing');
+        const evaluator = modelState.evaluators.get(policyKey);
+        if (!evaluator) {
+          withhold('opponent_policy_model_missing');
           continue;
         }
         let forecast;
-        try {
-          forecast = expectedBundle({ receipt, expectedBindings });
-        } catch (_) {
-          noForecastReason(counter, 'forecast_evaluator_withheld');
-          continue;
-        }
+        try { forecast = evaluator({ receipt, expectedBindings }); }
+        catch (_) { withhold('forecast_evaluator_withheld'); continue; }
         if (!isRecord(forecast)
             || ownData(forecast, 'schema', 'R419.forecast') !== 'veyra.wpr.candidate_continuation_forecast.r419.v1'
             || !Number.isFinite(ownData(forecast, 'probability', 'R419.forecast'))
             || ownData(forecast, 'probability', 'R419.forecast') < 0
             || ownData(forecast, 'probability', 'R419.forecast') > 1
-            || ownData(forecast, 'decisionInfluenceAuthorized', 'R419.forecast') !== false
-            || ownData(forecast, 'liveSubmissionAuthorized', 'R419.forecast') !== false) {
-          noForecastReason(counter, 'forecast_output_invalid');
+            || ownData(forecast, 'decisionInfluenceAuthorized', 'R419.forecast') !== false) {
+          withhold('forecast_output_invalid');
           continue;
         }
-        const receiptSha256 = digest(ownData(receipt, 'receiptSha256', 'R824.receipt'),
-          'R824.receipt.receiptSha256');
         const continuation = ownData(receipt, 'continuation', 'R824.receipt');
-        const cursor = ownData(continuation, 'cursor', 'R824.receipt.continuation');
-        const sourceWorldIdentity = ownData(receipt, 'sourceWorldIdentity', 'R824.receipt');
         const forecastRow = {
-          candidateExecutionIdentity,
+          candidateExecutionIdentity: executionIdentity,
           mechanicsWorldIndex: worldIndex,
-          mechanicsScenarioId: text(ownData(worlds[worldIndex], 'scenarioId', worldState.label),
-            worldState.label + '.scenarioId'),
-          sourceWorldIdentity,
+          mechanicsScenarioId: worldState.scenarioId,
+          sourceWorldIdentity: ownData(receipt, 'sourceWorldIdentity', 'R824.receipt'),
           opponentPolicyIdentity: policy,
-          continuationCursor: cursor,
-          receiptSha256,
+          continuationCursor: ownData(continuation, 'cursor', 'R824.receipt.continuation'),
+          receiptSha256: digest(ownData(receipt, 'receiptSha256', 'R824.receipt'),
+            'R824.receipt.receiptSha256'),
           forecast
         };
-        candidateOutput[unionIndex].forecasts.push(forecastRow);
-        candidateOutput[unionIndex].completedForecastCount += 1;
+        candidateRows[unionIndex].forecasts.push(forecastRow);
+        candidateRows[unionIndex].completedForecastCount += 1;
         forecastsForCell.push(forecastRow);
       }
-      candidateForecasts.push({
-        sourceWorldIdentity: cellWorld,
+      worldCellRows.push({
+        sourceWorldIdentity: summarizeSourceWorld(cell),
         opponentPolicyIdentity: policy,
-        status: forecastsForCell.length === outcomeRows.length ? 'complete' : 'withheld_or_partial',
+        status: forecastsForCell.length === outcomes.length ? 'complete' : 'withheld_or_partial',
         forecastCount: forecastsForCell.length,
-        withheldCandidateCount: outcomeRows.length - forecastsForCell.length,
+        withheldCandidateCount: outcomes.length - forecastsForCell.length,
         forecasts: forecastsForCell
       });
     }
-    gridRows.push({
+    mechanicsWorldRows.push({
       worldIndex,
-      mechanicsScenarioId: text(ownData(worlds[worldIndex], 'scenarioId', worldState.label),
-        worldState.label + '.scenarioId'),
-      complete: true,
+      mechanicsScenarioId: worldState.scenarioId,
       expectedCellCount: worldState.expectedCellCount,
-      completedCellCount: worldState.cells.length,
-      cells: candidateForecasts
+      completedCellCount: worldCellRows.length,
+      cells: worldCellRows
     });
   }
-  const bundleState = buildEvaluatorSet(modelBundles, requiredPolicies);
-  for (const row of candidateOutput) {
-    row.withheldForecastCount = Math.max(0, row.expectedForecastCount - row.completedForecastCount);
-    Object.freeze(row.forecasts);
-    Object.freeze(row);
-  }
-  const perPolicyRanges = [];
+
+  const perOpponentPolicyRanges = [];
   for (const [policyKey, policy] of requiredPolicies.entries()) {
     const candidateRanges = [];
-    for (const candidate of candidateOutput) {
-      const values = candidate.forecasts.filter(row => identityKey(row.opponentPolicyIdentity, 'forecast.opponentPolicyIdentity') === policyKey)
-        .map(row => row.forecast.probability);
-      const expected = gridRows.reduce((sum, world) => {
-        if (!world.complete) return sum;
-        const candidateRow = candidateRows[candidateOutput.indexOf(candidate)];
-        const availability = candidateRow?.availabilityByWorld?.[world.worldIndex];
-        const status = availability?.status;
-        if (status !== 'available' && status !== 'outcome_unresolved') return sum;
-        const diagnostic = worlds[world.worldIndex];
-        const matrix = diagnostic?.matrix;
-        const diversity = matrix?.worldPolicyDiversity;
-        return sum + (Number.isSafeInteger(diversity?.worldIdCount) ? diversity.worldIdCount : 0);
-      }, 0);
+    for (const row of candidateRows) {
+      const probabilities = row.forecasts
+        .filter(forecastRow => identityKey(forecastRow.opponentPolicyIdentity,
+          'forecast.opponentPolicyIdentity') === policyKey)
+        .map(forecastRow => forecastRow.forecast.probability);
+      const expected = row.expectedByPolicy.get(policyKey) || 0;
       candidateRanges.push({
-        candidateExecutionIdentity: candidate.candidateExecutionIdentity,
+        candidateExecutionIdentity: row.candidateExecutionIdentity,
         expectedCellCount: expected,
-        completedForecastCount: values.length,
-        withheldForecastCount: Math.max(0, expected - values.length),
-        probabilityRange: values.length > 0
-          ? { min: Math.min(...values), max: Math.max(...values) }
+        completedForecastCount: probabilities.length,
+        withheldForecastCount: Math.max(0, expected - probabilities.length),
+        probabilityRange: probabilities.length > 0
+          ? { min: Math.min(...probabilities), max: Math.max(...probabilities) }
           : { min: null, max: null }
       });
     }
-    perPolicyRanges.push({
-      opponentPolicyIdentity: policy,
-      candidateRanges
-    });
+    perOpponentPolicyRanges.push({ opponentPolicyIdentity: policy, candidateRanges });
   }
-  const forecastCount = candidateOutput.reduce((sum, row) => sum + row.completedForecastCount, 0);
-  const withheldCount = Math.max(0, expectedReceiptCount - forecastCount);
-  const status = !gridComplete ? 'withheld_incomplete_r824_matrix'
-    : counter.syntheticOnlyReceiptCount > 0 ? 'withheld_synthetic_r824_receipts'
-      : bundleState.reason ? 'withheld_model_bundle_or_lineage'
-        : withheldCount > 0 ? 'withheld_incomplete_forecast_coverage' : 'complete_conditional_forecast_matrix';
+
+  for (const row of candidateRows) {
+    row.withheldForecastCount = Math.max(0, row.expectedForecastCount - row.completedForecastCount);
+    delete row.expectedByPolicy;
+    Object.freeze(row.forecasts);
+    Object.freeze(row);
+  }
+  const forecastCount = candidateRows.reduce((sum, row) => sum + row.completedForecastCount, 0);
+  const withheldReceiptCount = Math.max(0, expectedReceiptCount - forecastCount);
+  const status = counters.syntheticOnlyReceiptCount > 0
+    ? 'withheld_synthetic_r824_receipts'
+    : modelState.reason
+      ? 'withheld_model_bundle_or_lineage'
+      : withheldReceiptCount > 0
+        ? 'withheld_incomplete_forecast_coverage'
+        : 'complete_conditional_forecast_matrix';
+
   return deepFreeze({
     schema: RESULT_SCHEMA,
     status,
     source: 'maintained R824 mechanics-world candidate/policy receipt grid + registered R419 continuation WPR evaluator',
     actorId,
-    candidateForecastMatrix: candidateOutput,
-    mechanicsWorlds: gridRows,
-    perOpponentPolicyRanges: perPolicyRanges,
-    modelBundleCoverage: {
-      expectedOpponentPolicyCount: requiredPolicies.size,
-      suppliedBundleCount: denseArray(modelBundles, 'modelBundles', 256).length,
-      validModelCount: bundleState.validModelCount,
-      missingBundleCount: bundleState.missingBundleCount,
-      invalidBundleCount: bundleState.invalidBundleCount,
-      duplicateBundleCount: bundleState.duplicateBundleCount,
-      extraBundleCount: bundleState.extraBundleCount,
-      lineageStatus: bundleState.reason || 'complete_common_lineage'
-    },
+    candidateForecastMatrix: candidateRows,
+    mechanicsWorlds: mechanicsWorldRows,
+    perOpponentPolicyRanges,
+    modelBundleCoverage: modelBundleDisposition,
     coverage: {
       expectedReceiptCount,
       issuedReceiptCount,
       forecastCount,
-      withheldReceiptCount: withheldCount,
-      syntheticOnlyReceiptCount: counter.syntheticOnlyReceiptCount,
-      missingReceiptCount: counter.missingReceiptCount,
-      missingModelReceiptCount: counter.missingModelReceiptCount,
-      invalidReceiptCount: counter.invalidReceiptCount
+      withheldReceiptCount,
+      syntheticOnlyReceiptCount: counters.syntheticOnlyReceiptCount,
+      missingReceiptCount: counters.missingReceiptCount,
+      missingModelReceiptCount: counters.missingModelReceiptCount,
+      invalidReceiptCount: counters.invalidReceiptCount
     },
     probabilitiesAssigned: false,
     decisionInfluenceAuthorized: false,
