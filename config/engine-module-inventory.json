@@ -442,6 +442,11 @@
       "type": "js"
     },
     {
+      "id": "training/wpr/candidate_continuation_forecast_matrix.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "training/wpr/candidate_continuation_training_rows.js",
       "oldId": null,
       "type": "js"
