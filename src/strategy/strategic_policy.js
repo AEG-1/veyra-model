@@ -1543,6 +1543,30 @@ function sameDeterministicTokenLedgerDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
+const MATERIAL_TOKEN_LIFECYCLE_FIELDS = Object.freeze([
+  'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+  'freeTokenChanceMode', 'free_token_chance_mode'
+]);
+
+function hasValidUniqueMaterialTokenLifecycleFields(value) {
+  if (!MATERIAL_STATE_INTRINSICS.isArray(value) || value.length > 6) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const field = value[index];
+    let allowed = false;
+    for (let allowedIndex = 0; allowedIndex < MATERIAL_TOKEN_LIFECYCLE_FIELDS.length; allowedIndex += 1) {
+      if (MATERIAL_TOKEN_LIFECYCLE_FIELDS[allowedIndex] === field) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) return false;
+    for (let prior = 0; prior < index; prior += 1) {
+      if (value[prior] === field) return false;
+    }
+  }
+  return true;
+}
+
 function prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy = null) {
   const canonicalSkills = skillBook().skills;
   const canonicalSkill = MATERIAL_STATE_INTRINSICS.objectHasOwn(
@@ -1618,18 +1642,13 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
           && (typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
             || !materialStringTrim(tokenTransitionPolicy.nativeDecisionKey)
             || tokenTransitionPolicy.nativeDecisionKey.length > 1024))
-        || (Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'candidateKind')
-          && !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(tokenTransitionPolicy.candidateKind))
-        || (Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'lifecycleFieldNames')
-          && (!Array.isArray(tokenTransitionPolicy.lifecycleFieldNames)
-            || tokenTransitionPolicy.lifecycleFieldNames.length > 6
-            || tokenTransitionPolicy.lifecycleFieldNames.some(field => ![
-              'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
-              'freeTokenChanceMode', 'free_token_chance_mode'
-            ].includes(field))
-            || new Set(tokenTransitionPolicy.lifecycleFieldNames).size !== tokenTransitionPolicy.lifecycleFieldNames.length))
+        || (materialHasOwn(tokenTransitionPolicy, 'candidateKind')
+          && tokenTransitionPolicy.candidateKind !== 'token_affordability_blocked'
+          && tokenTransitionPolicy.candidateKind !== 'token_lifecycle_unresolved')
+        || (materialHasOwn(tokenTransitionPolicy, 'lifecycleFieldNames')
+          && !hasValidUniqueMaterialTokenLifecycleFields(tokenTransitionPolicy.lifecycleFieldNames))
         || (tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
-          && (!Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'lifecycleFieldNames')
+          && (!materialHasOwn(tokenTransitionPolicy, 'lifecycleFieldNames')
             || tokenTransitionPolicy.lifecycleFieldNames.length < 1))) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
