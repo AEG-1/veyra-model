@@ -16,6 +16,8 @@ const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescrip
 const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
 const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
 const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const ACTION_ENVELOPE_NUMBER_IS_FINITE = Number.isFinite;
+const ACTION_ENVELOPE_STRING_CONSTRUCTOR = String;
 const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
@@ -152,12 +154,108 @@ function hasOwnTokenLifecycleField(value, key) {
     || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['set']);
 }
 
-function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
-  const keys = [
-    'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
-    'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
-    'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
-  ];
+const TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS = Object.freeze([
+  'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+  'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
+  'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
+]);
+const TOKEN_FREE_PROC_DESCRIPTOR_FIELDS = Object.freeze([
+  'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+  'freeTokenChanceMode', 'free_token_chance_mode'
+]);
+
+function tokenLifecycleValueState(value) {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+  if (typeof value === 'number') {
+    if (!ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_NUMBER_IS_FINITE, null, [value])) return 'number_nonfinite';
+    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+  }
+  if (typeof value === 'string') return value.length === 0 ? 'string_empty' : 'string_nonempty';
+  if (ACTION_ENVELOPE_ARRAY_IS_ARRAY(value)) return 'array';
+  if (typeof value === 'object') return 'object';
+  return 'other';
+}
+
+function readTokenLifecycleObservation(
+  skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}
+) {
+  if (context?.tokenLifecycleHypothesisMode !== true
+      || context?.runtimeDecisionBinding?.providerId !== CURRENT_VIEWER_SKILL_PROVIDER_ID) return null;
+  const descriptorEnvelope = currentViewerSkillDescriptor;
+  const descriptorBody = descriptorEnvelope && typeof descriptorEnvelope === 'object'
+    ? descriptorEnvelope.descriptor : null;
+  const metadata = descriptorBody && typeof descriptorBody === 'object'
+    ? descriptorBody.descriptorMetadata : null;
+  const rawDescriptor = metadata && typeof metadata === 'object' ? metadata.rawDescriptor : null;
+  const sourceFields = metadata && typeof metadata === 'object' ? metadata.sourceFieldsPresent : null;
+  if (!rawDescriptor || typeof rawDescriptor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(rawDescriptor)
+      || !ACTION_ENVELOPE_ARRAY_IS_ARRAY(sourceFields)) return null;
+
+  // A static rule declaration is not a same-response observation and must
+  // remain quarantined even if the live descriptor also contains a proc field.
+  for (let index = 0; index < TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS.length; index += 1) {
+    const key = TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS[index];
+    if (hasOwnTokenLifecycleField(skillRow, key) || hasOwnTokenLifecycleField(riderRow, key)) return null;
+  }
+
+  const sourceFieldNames = new ACTION_ENVELOPE_SET_CONSTRUCTOR();
+  for (let index = 0; index < sourceFields.length; index += 1) {
+    if (typeof sourceFields[index] !== 'string') return null;
+    actionEnvelopeSetAdd(sourceFieldNames, sourceFields[index]);
+  }
+  const fields = [];
+  for (let index = 0; index < TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS.length; index += 1) {
+    const key = TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS[index];
+    let descriptor;
+    try {
+      descriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptor, key);
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (descriptor === undefined) continue;
+    // Only a free-proc family declaration has a bounded no-debit world. Gain,
+    // refund and reward declarations remain unresolved until their semantics
+    // and source consumers are separately supported.
+    let freeProcField = false;
+    for (let allowedIndex = 0; allowedIndex < TOKEN_FREE_PROC_DESCRIPTOR_FIELDS.length; allowedIndex += 1) {
+      if (TOKEN_FREE_PROC_DESCRIPTOR_FIELDS[allowedIndex] === key) {
+        freeProcField = true;
+        break;
+      }
+    }
+    if (!freeProcField || !actionEnvelopeSetHas(sourceFieldNames, key)) return null;
+
+    const hasValue = ACTION_ENVELOPE_REFLECT_APPLY(
+      ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['value']
+    );
+    const enumerable = descriptor.enumerable === true;
+    const valueState = !hasValue ? 'accessor'
+      : !enumerable ? 'non_enumerable'
+        : tokenLifecycleValueState(descriptor.value);
+    ACTION_ENVELOPE_DEFINE_PROPERTY(fields, ACTION_ENVELOPE_STRING_CONSTRUCTOR(fields.length), {
+      value: { name: key, valueState },
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  if (fields.length === 0) return null;
+  return {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields
+  };
+}
+
+function hasTokenGainRule(
+  skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}, tokenLifecycleObservation = null
+) {
+  const keys = TOKEN_LIFECYCLE_DESCRIPTOR_FIELDS;
   // R420 binds the exact current-viewer row and preserves every source field in
   // descriptorMetadata.rawDescriptor. Until proc/refund semantics are modeled,
   // any such live field must quarantine the action instead of silently using
@@ -172,9 +270,22 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
   if (boundDescriptorUnknown) return true;
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    if (hasOwnTokenLifecycleField(skillRow, key)
-        || hasOwnTokenLifecycleField(riderRow, key)
-        || hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
+    if (hasOwnTokenLifecycleField(skillRow, key) || hasOwnTokenLifecycleField(riderRow, key)) return true;
+    if (!hasOwnTokenLifecycleField(rawDescriptor, key)) continue;
+    if (!tokenLifecycleObservation
+        || tokenLifecycleObservation.schema !== 'veyra.current_viewer_token_lifecycle_observation.v1'
+        || tokenLifecycleObservation.status !== 'observed_unmodeled'
+        || tokenLifecycleObservation.source !== 'same_response_me_skills'
+        || tokenLifecycleObservation.authority !== 'field_presence_and_type_only_not_settlement_authority'
+        || tokenLifecycleObservation.probabilitiesAssigned !== false) return true;
+    let observed = false;
+    for (let fieldIndex = 0; fieldIndex < tokenLifecycleObservation.fields.length; fieldIndex += 1) {
+      if (tokenLifecycleObservation.fields[fieldIndex]?.name === key) {
+        observed = true;
+        break;
+      }
+    }
+    if (!observed) return true;
   }
   return false;
 }
@@ -234,7 +345,7 @@ function isExactSolo(roster) {
   return ally.length === 1 && enemy.length === 1;
 }
 
-return Object.freeze({ unresolved, sortedUniqueUnresolvedInputs, hasTokenGainRule, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
+return Object.freeze({ unresolved, sortedUniqueUnresolvedInputs, hasTokenGainRule, readTokenLifecycleObservation, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
 })();
 'use strict';
 
@@ -276,7 +387,8 @@ function createReviveOnlyActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.Revive || null;
     const riderRow = canonical.riders || {};
-    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(skillRow, riderRow, currentViewerSkillDescriptor, context);
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context, tokenLifecycleObservation)) {
       return Shared.unresolved(binding, ['ReviveTokenGainRule'],
         `${REVIVE_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
     }
@@ -303,6 +415,7 @@ function createReviveOnlyActionEnvelopeProvider() {
       turnBonus: 1,
       resourceTransition: null,
       tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
+      ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
       expiryClock: 'recipient_owner_turn',
       hpRate: 0.10,
       shieldRate: 0.10,
@@ -459,6 +572,7 @@ function createSupportActionEnvelopeProvider() {
         gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
       },
       tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
+      ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
       buffRate: 0.10,
       durationFullTurns: 1,
       expiryClock: 'recipient_owner_turn',
@@ -653,8 +767,10 @@ function ownHealInput(source, field) {
 
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, currentViewerSkillDescriptor, context = {} } = args;
+  const tokenLifecycleObservation = Shared.readTokenLifecycleObservation(
+    skillBook().skills?.Heal || null, canonical.riders || {}, currentViewerSkillDescriptor, context);
   if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
-    currentViewerSkillDescriptor, context)) {
+    currentViewerSkillDescriptor, context, tokenLifecycleObservation)) {
     return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
       `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
   }
@@ -700,6 +816,7 @@ function buildHealEnvelope(args, binding, canonical) {
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
+    ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
     evidence: {
       turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
       resourceTransition: 'R189 Heal rule: no advanced-resource transition',
@@ -913,6 +1030,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     turnBonus: 1,
     resourceTransition: resource.transition,
     tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
+    ...(tokenLifecycleObservation ? { tokenLifecycleObservation } : {}),
     procConfig: [],
     procCatalogComplete: true,
     evidence: {
