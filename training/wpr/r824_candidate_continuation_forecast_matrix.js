@@ -546,7 +546,20 @@ function commonModelLineage(headers) {
   return first;
 }
 
-function makeExpectedReceiptBindings(receipt, world, cell, outcome, modelHeader) {
+function makeExpectedReceiptBindings(receipt, world, cell, outcome, modelHeader = null) {
+  const receiptSimulatorIdentity = ownData(receipt, 'simulatorIdentity', 'receipt');
+  const receiptRolloutConfigurationSha256 = ownData(receipt, 'rolloutConfigurationSha256', 'receipt');
+  const receiptUtilityEvaluatorIdentity = ownData(receipt, 'utilityEvaluatorIdentity', 'receipt');
+  // During initial receipt admission there is not yet an external model binding.
+  // Self-bind only these fields while checking the producer receipt's enclosing
+  // root/world/candidate provenance. A later call supplies the exact model's
+  // values and the R419 evaluator rejects any mismatch before feature extraction.
+  const simulatorIdentity = modelHeader === null
+    ? receiptSimulatorIdentity : modelHeader.simulatorIdentity;
+  const rolloutConfigurationSha256 = modelHeader === null
+    ? receiptRolloutConfigurationSha256 : modelHeader.rolloutConfigurationSha256;
+  const utilityEvaluatorIdentity = modelHeader === null
+    ? receiptUtilityEvaluatorIdentity : modelHeader.utilityEvaluatorIdentity;
   const rootCandidate = ownData(receipt, 'rootCandidate', 'receipt');
   const rootCandidateSetIdentity = ownData(receipt, 'rootCandidateSetIdentity', 'receipt');
   const sourceWorldIdentity = ownData(receipt, 'sourceWorldIdentity', 'receipt');
@@ -619,10 +632,10 @@ function makeExpectedReceiptBindings(receipt, world, cell, outcome, modelHeader)
     rootDecisionPointIdentity: world.decisionPoint,
     rootDecisionPointSha256: R173.hashJson(world.decisionPoint),
     opponentPolicyIdentity: cell.opponentPolicyIdentity,
-    simulatorIdentity: modelHeader.simulatorIdentity,
+    simulatorIdentity,
     rolloutConfiguration: ownData(receipt, 'rolloutConfiguration', 'receipt'),
-    rolloutConfigurationSha256: modelHeader.rolloutConfigurationSha256,
-    utilityEvaluatorIdentity: modelHeader.utilityEvaluatorIdentity,
+    rolloutConfigurationSha256,
+    utilityEvaluatorIdentity,
     trajectorySha256: ownData(receipt, 'trajectorySha256', 'receipt'),
     trajectoryEventCount: ownData(receipt, 'trajectoryEventCount', 'receipt'),
     terminalStateSha256: ownData(receipt, 'terminalStateSha256', 'receipt'),
