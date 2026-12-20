@@ -4413,7 +4413,9 @@ function createNativeLegalActionProvider({
             tokenTransition: envelopeEvidenceSnapshot.value.tokenTransition,
             ...(envelopeCheck.tokenLifecycleObservation ? {
               tokenLifecycleObservation: tokenBoundaryClone(envelopeCheck.tokenLifecycleObservation),
-              hypothesisOnlyTokenCandidateKind: 'token_lifecycle_unresolved'
+              ...(tokenTransition.cost > 0 ? {
+                hypothesisOnlyTokenCandidateKind: 'token_lifecycle_unresolved'
+              } : {})
             } : {}),
             catalogSkill: 'data/skill_book.json',
             ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: {
@@ -4450,9 +4452,15 @@ function createNativeLegalActionProvider({
         if (legal.length + hypothesisOnlyTokenCandidates.length >= maxActions) {
           fail('STRATEGY_LEGAL_ACTION_LIMIT', `native candidate count exceeds configured limit ${maxActions}`);
         }
+        // A free-proc lifecycle world only changes the policy when the
+        // canonical action has a positive token debit. A zero-cost action is
+        // already identical in paid/no-debit worlds, so keep it in the ordinary
+        // legal set rather than creating a hypothesis-only candidate that the
+        // token transition runner would correctly skip (cost=0,gain=0).
         const hypothesisOnlyCandidateKind = tokenReadiness.status === 'blocked'
           ? 'token_affordability_blocked'
-          : envelopeCheck.tokenLifecycleObservation ? 'token_lifecycle_unresolved' : null;
+          : envelopeCheck.tokenLifecycleObservation && tokenTransition.cost > 0
+            ? 'token_lifecycle_unresolved' : null;
         if (hypothesisOnlyCandidateKind !== null) {
           action.legalityEvidence.hypothesisOnlyTokenCandidateKind = hypothesisOnlyCandidateKind;
           tokenBoundaryArrayPush(hypothesisOnlyTokenCandidates, action);
