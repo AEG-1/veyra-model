@@ -1599,7 +1599,14 @@ function materialScore(units, weights = {}) {
 
   const ordinary = forecast(makeAttackActor());
   const ordinaryReport = ordinary.rankedActions[0].deterministic;
-  assert.equal(ordinary.selectionStatus, 'ranked');
+  assert.equal(ordinary.selectionStatus, 'ranked', JSON.stringify({
+    selectionStatus: ordinary.selectionStatus,
+    abstentionReason: ordinary.abstentionReason ?? ordinary.reason ?? null,
+    unresolvedCandidates: ordinary.unresolvedCandidates ?? ordinary.unresolvedActions ?? null,
+    candidateCount: ordinary.candidateCount ?? null,
+    rankedActionCount: ordinary.rankedActions?.length ?? null,
+    firstRankedAction: ordinary.rankedActions?.[0] ?? null
+  }));
   assert.ok(ordinaryReport.statMatchup.armorPenetration > 0,
     'the baseline forecast consumes the nonzero armor/backstab penetration inputs');
   assert.ok(ordinaryReport.targetDamage.dealt > 0,

@@ -184,7 +184,8 @@ const tournament = SelfPlay.runSelfPlayTournament({
 });
 
 assert.equal(tournament.pairs.length, scenarios.length,
-  'all ten independent 1v1 roots must complete both seat-swapped games');
+  'all ten independent 1v1 roots must complete both seat-swapped games; blocked='
+    + JSON.stringify(tournament.blockedMatches.slice(0, 10)));
 assert.equal(tournament.blockedMatches.length, 0,
   'the supported Judgment Bash subset must not be blocked by an unrelated 5v5 assumption');
 assert.equal(tournament.metadata.qualification.simulatorRelativeOnly, true);
