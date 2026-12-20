@@ -1630,7 +1630,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
             || new Set(tokenTransitionPolicy.lifecycleFieldNames).size !== tokenTransitionPolicy.lifecycleFieldNames.length))
         || (tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
           && (!Object.prototype.hasOwnProperty.call(tokenTransitionPolicy, 'lifecycleFieldNames')
-            || tokenTransitionPolicy.lifecycleFieldNames.length < 1)))) {
+            || tokenTransitionPolicy.lifecycleFieldNames.length < 1))) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
   const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
