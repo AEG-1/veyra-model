@@ -503,7 +503,7 @@ function applyEngineOathshieldStun(eventKey, overrides = {}, configureParticipan
   Object.defineProperty(attacker, 'oathShieldCooldown', {
     configurable: true, enumerable: true, writable: false, value: 0
   });
-  const before = structuredClone([attacker, defender, ally]);
+  const before = [attacker, defender, ally].map(unit => Object.getOwnPropertyDescriptors(unit));
 
   assert.throws(() => api.engine.resolveAttack({
     attacker, defender, skill: { name: 'Slash' }, eventKey,
@@ -518,8 +518,8 @@ function applyEngineOathshieldStun(eventKey, overrides = {}, configureParticipan
       && error.field === 'oathShieldCooldown'
       && error.reason === 'not_writable',
   'a read-only zero cooldown must reject in preview before the live exchange');
-  assert.deepEqual([attacker, defender, ally], before,
-    'a failed Oathshield availability preflight must not partially mutate combatants');
+  assert.deepEqual([attacker, defender, ally].map(unit => Object.getOwnPropertyDescriptors(unit)), before,
+    'a failed Oathshield availability preflight must preserve every live descriptor');
 }
 
 {
