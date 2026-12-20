@@ -122,19 +122,13 @@ function refreshedManifestText(repositoryRoot, identities) {
 /**
  * Rebuild identity metadata from the actual generated files.
  *
- * The Engine manifest and dist checksum inventory are one provenance contract:
- * refreshing only the checksum file leaves build-release-plan07-contract.cjs
- * correctly failing on stale CURRENT_ENGINE byte/hash identities. Validate the
- * entire output map before writing either file, then replace both atomically
- * at the file level. A rerun safely repairs an interrupted refresh.
+ * CURRENT_ENGINE is the single authority for generated output byte counts and
+ * hashes. Validate the complete output map before replacing that manifest.
  */
 function refreshBuildMetadata(repositoryRoot = ROOT, buildTargets = BUILD_TARGETS) {
   const root = path.resolve(repositoryRoot);
   const identities = collectBuildIdentities(root, buildTargets);
   const manifestText = refreshedManifestText(root, identities);
-  const checksumText = `${identities.map(identity => `${identity.sha256}  ${identity.path}`).join('\n')}\n`;
-
-  writeAtomic(path.join(root, 'build/SHA256SUMS_DIST.txt'), checksumText);
   writeAtomic(path.join(root, 'work/CURRENT_ENGINE.json'), manifestText);
   return identities;
 }
@@ -146,7 +140,7 @@ function refreshDistChecksums(repositoryRoot = ROOT, buildTargets = BUILD_TARGET
 }
 
 function main(argv = process.argv.slice(2)) {
-  runNode('Refresh registered source manifest and source checksums', [
+  runNode('Refresh registered source module identities', [
     'scripts/refresh-source-manifests.js', ...argv
   ]);
   runNode('Verify refreshed source registry', ['scripts/verify-source-integrity.js']);
@@ -158,8 +152,8 @@ function main(argv = process.argv.slice(2)) {
     runNode(`Syntax check ${target.output}`, ['--check', target.output]);
   }
   process.stdout.write(
-    '\nPASS build refresh: source registry, source checksums, three deterministic targets, '
-    + 'generated checksums, CURRENT_ENGINE output identities and syntax\n'
+    '\nPASS build refresh: source registry, verified source identities, three deterministic targets, '
+    + 'CURRENT_ENGINE output identities and syntax\n'
   );
 }
 

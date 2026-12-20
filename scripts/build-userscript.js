@@ -160,7 +160,6 @@ function buildUserscript(options = {}) {
   const sha256 = sha256Bytes(Buffer.from(output, 'utf8'));
   const decisionBytes = fs.readFileSync(decisionPath);
   const sourceManifest = fs.readFileSync(path.join(ROOT, 'build/module-registry.json'));
-  const sourceChecksums = fs.readFileSync(path.join(ROOT, 'SHA256SUMS_SOURCE.txt'));
   const manifest = Object.freeze({
     schema: 'veyra.browser_userscript_build_manifest.v1',
     artifactStatus: prerelease
@@ -209,9 +208,7 @@ function buildUserscript(options = {}) {
       bytes: decisionBytes.byteLength,
       sha256: sha256Bytes(decisionBytes),
       moduleRegistry: 'build/module-registry.json',
-      moduleRegistrySha256: sha256Bytes(sourceManifest),
-      sourceChecksums: 'SHA256SUMS_SOURCE.txt',
-      sourceChecksumsSha256: sha256Bytes(sourceChecksums)
+      moduleRegistrySha256: sha256Bytes(sourceManifest)
     },
     sources: PROVENANCE_PATHS.map(sourceRecord),
     safety: {

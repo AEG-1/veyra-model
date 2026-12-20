@@ -50,13 +50,10 @@ try {
     unrelatedProvenance: { ownerDecision: 'preserve' }
   };
   const manifestPath = path.join(root, 'work/CURRENT_ENGINE.json');
-  const checksumPath = path.join(root, 'build/SHA256SUMS_DIST.txt');
   fs.writeFileSync(manifestPath, `${JSON.stringify(originalManifest, null, 2)}\n`, 'utf8');
-  fs.writeFileSync(checksumPath, 'stale generated checksum inventory\n', 'utf8');
 
   const identities = refreshBuildMetadata(root, targets);
   const refreshedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const checksumRows = fs.readFileSync(checksumPath, 'utf8').trim().split(/\r?\n/);
 
   assert.equal(identities.length, targets.length);
   assert.equal(refreshedManifest.engine.registeredModules, 2,
@@ -69,9 +66,6 @@ try {
     assert.equal(entry.bytes, identity.bytes);
     assert.equal(entry.sha256, identity.sha256);
   }
-  assert.deepEqual(checksumRows, identities.map(
-    identity => `${identity.sha256}  ${identity.path}`
-  ), 'dist checksums and CURRENT_ENGINE identities must come from the same generated files');
   assert.equal(refreshedManifest.product.releaseActivationAuthorized, false,
     'refreshing build provenance must not change release authorization');
   assert.deepEqual(refreshedManifest.unrelatedProvenance, originalManifest.unrelatedProvenance);
@@ -87,16 +81,14 @@ try {
   };
   const invalidManifestText = `${JSON.stringify(invalidManifest, null, 2)}\n`;
   fs.writeFileSync(manifestPath, invalidManifestText, 'utf8');
-  const checksumsBeforeFailure = fs.readFileSync(checksumPath, 'utf8');
   assert.throws(
     () => refreshBuildMetadata(root, targets),
     /outside the maintained build targets/,
     'unknown CURRENT_ENGINE outputs must fail closed'
   );
-  assert.equal(fs.readFileSync(checksumPath, 'utf8'), checksumsBeforeFailure);
   assert.equal(fs.readFileSync(manifestPath, 'utf8'), invalidManifestText);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-console.log('Generated build metadata refresh contract passed: checksum inventory and CURRENT_ENGINE identities stay synchronized.');
+console.log('Generated build metadata refresh contract passed: CURRENT_ENGINE is the sole generated-output identity manifest.');

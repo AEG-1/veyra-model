@@ -1,30 +1,11 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "active_product_focus",
-  "updatedAt": "2026-12-19",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
-    "path": "PLAN.md",
-    "state": "active_product_focus",
-    "version": 7,
-    "predecessor": {
-      "id": "VEYRA-OPERATING-PLAN-06",
-      "state": "historical_only",
-      "path": "history/PLAN_06_LOCKED.md"
-    },
-    "priorPlan07Archive": "history/PLAN_07_PRE_RESET_2026-12-07.md"
+    "state": "active_product_focus"
   },
   "product": {
     "deploymentSurface": "browser_userscript",
-    "controlledActor": "owner_account_on_its_fresh_authorized_turn_only",
-    "modes": [
-      "solo",
-      "team_party"
-    ],
-    "scope": "all_currently_supported_classes_and_relevant_action_families",
-    "autonomy": "unattended_matchmaking_when_enabled_and_autonomous_own_turn_actions_only_for_authenticated_owner_on_fresh_authorized_turn",
-    "winProbabilityPrediction": "essential_core_capability",
-    "qualityObjective": "improve_decision_and_match_outcomes_against_strong_reproducible_baselines",
     "modelAcceptance": {
       "decision": "PENDING",
       "decidedBy": null,
@@ -36,21 +17,8 @@
     }
   },
   "engine": {
-    "forwardArchitecture": "maintained_modular_browser_engine",
-    "historicalReference": "R508",
-    "legacySource": {
-      "version": "R508",
-      "path": "Veyra_Headless_Automator_R508.cjs",
-      "bytes": 12785202,
-      "sha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
-      "parent": {
-        "version": "R507",
-        "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
-      }
-    },
     "registeredModules": 80,
     "moduleRegistry": "build/module-registry.json",
-    "sourceVerificationCommand": "npm run verify:source",
     "outputs": {
       "mechanicsKernel": {
         "path": "dist/veyra-engine-kernel-r508.cjs",
@@ -77,22 +45,6 @@
         "offlineSelfPlayIncluded": true
       }
     }
-  },
-  "historicalData": {
-    "sourceArchive": "ezyZip.zip",
-    "sourceArchiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
-    "parquetArtifactId": 16062205690,
-    "parquetSourceRunId": 47816824681,
-    "rows": 7581330,
-    "familyCounts": {
-      "logs": 7016751,
-      "matches": 29756,
-      "turns": 492520,
-      "raw": 42296,
-      "misc": 7
-    },
-    "sourceLineageVerificationRunId": 47826188036,
-    "conversionPolicy": "reuse existing verified conversion; do not reconvert unchanged source/parser"
   },
   "currentClientCapture": {
     "status": "verified_alternative",
@@ -311,18 +263,6 @@
     "disposition": "owner-approved manual GET-only page/script/state-shape evidence; live credentialed Actions capture retired",
     "unresolved": "Action POST payload/headers, CSRF handling, action response/acceptance, post-action transition, party-leader semantics and unallowlisted/advanced skill metadata remain unknown and fail closed."
   },
-  "privacy": {
-    "canonicalReceiptArtifactId": 16092340933,
-    "rawParquetPublication": "not_authorized",
-    "internalAggregateAnalysis": "permitted_with_minimization_and_no_raw_values_in_public_outputs"
-  },
-  "team": {
-    "type": "persistent_collaborative_research_and_engineering_agents",
-    "sharedBacklogIssue": 492,
-    "collaboration": "all contributors may work across all areas; Tech Lead coordinates and integrates but is not a gate",
-    "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
-    "exclusiveAssignments": false
-  },
   "release": {
     "releaseRequiresExactPackageValidation": true,
     "killSwitchRequired": true,
@@ -330,7 +270,6 @@
     "finalModelAcceptanceRequired": true
   },
   "completion": {
-    "state": "in_progress",
-    "governingChecklist": "PLAN.md §10"
+    "state": "in_progress"
   }
 }

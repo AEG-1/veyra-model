@@ -35,9 +35,6 @@ Thumbs.db
 **/model-artifacts/
 **/local-batch-output/
 
-# Generated source checksum export (authoritative hashes live in build/module-registry.json)
-/SHA256SUMS_SOURCE.txt
-
 # Generated modular builds and accidental upload wrapper
 /dist/
 /newfolder/

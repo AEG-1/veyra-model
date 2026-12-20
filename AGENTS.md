@@ -1,15 +1,13 @@
 # Contributor instructions
 
-Read [PLAN.md](PLAN.md) first, then the relevant Engine contract and tests. Treat the maintained modular Engine and its real consumers as the product—not a documentation, audit or manifest project.
+Read PLAN.md. Work on the highest-value implementation gap that is not already being delivered. Leave new work unassigned by default.
 
-Choose the highest-value work package that is not already being actively delivered. Leave new work unassigned by default so contributors can self-select. Respect dependencies: do not build on a behavior that has not landed or been verified.
+Extend the one maintained Engine. Implement mechanics once and connect them to legal candidates, transitions, simulation and the real decision consumer. Do not create parallel engines, duplicate registries or per-iteration copies.
 
-Implement mechanics once in the existing Engine. Extend its current state, transition, action and observation paths; do not add a parallel Engine, simulator-only substitute, duplicate registry or versioned copy. A mechanic is not done until it reaches the real decision path and relevant consumers.
+Use evidence from the exact actor, response and turn. Preserve unknown, missing, null, zero and malformed values. Do not treat scenario counts as probabilities or historical choices as optimal labels.
 
-Keep observed, inferred and unknown evidence distinct. Preserve missing, null, zero, malformed and unknown values. Never turn uncertainty or a count of simulated worlds into a probability. Preserve the live-action safeguards in [PLAN.md](PLAN.md); never act for another player.
+The product is mechanics → model → authorized own-action product. Read-only preview is only a test mode. Never submit for another player; preserve the owner, fresh-turn, actor, legality, permission, transport and response checks in PLAN.md.
 
-Do not create PRs or commits solely for hashes, manifests, branch sync, restacking, validation reruns, progress reports, status, handoffs or checklists. Rebase and revalidate an existing branch in place when needed; fold generated metadata into the substantive change that requires it. Keep documentation only for real contracts and product instructions.
+Do not spend implementation time on docs, checklists, status reports, handoffs, hash-only commits, branch-sync/restack PRs or validation-only reruns. Do not make ordinary documentation presence or wording a CI requirement.
 
-Run the tests that exercise the changed behavior. Mechanics changes need Engine and consumer regressions; model changes need relevant inference/evaluation checks against the baseline; browser changes need the browser path. Run full model evaluation only for a real model candidate or material training-pipeline change.
-
-Do not remove historical data or research merely because its filename is old or versioned. First trace consumers and preserve evidence needed for reproducibility. PRs should state the user-visible or Engine behavior changed, evidence, validation actually run and remaining limitations.
+Run tests proportional to the code changed. Trace actual consumers before deleting data or research; do not preserve or remove a file only because of its name or version suffix.
