@@ -2751,7 +2751,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewAttackerAfterExchange = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
     : cloneCombatantSnapshot(attackerRead);
-  copyOathShieldCooldownDescriptorToPreview(attacker, previewAttackerAfterExchange);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
@@ -3164,6 +3163,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         source: 'Heaven Mercy team heal preflight'
       });
     }
+  }
+  if (effectiveStunOathshieldProcs.size > 0) {
+    copyOathShieldCooldownDescriptorToPreview(attacker, previewAttackerAfterExchange);
   }
   for (const proc of effectiveStunOathshieldProcs) {
     const input = stunProcInputs.get(proc);
