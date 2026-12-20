@@ -1373,8 +1373,14 @@ function summarizeClusterBalancedWprPredictionRows(rows) {
   return Object.freeze({
     estimand: 'equal_total_weight_per_initial_state_cluster',
     weightingFormula: '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)',
+    // Explicit binary denominators make the estimand's unit visible; the
+    // compatibility aliases above/below remain for compact report consumers.
     count: rows.length,
     clusterCount,
+    decisiveRowCount: rows.length,
+    decisiveClusterCount: clusterCount,
+    decisivePositiveRowCount: rows.reduce((sum, row) => sum + row.y, 0),
+    decisiveNegativeRowCount: rows.length - rows.reduce((sum, row) => sum + row.y, 0),
     totalWeight,
     positiveCount: rows.reduce((sum, row) => sum + row.y, 0),
     negativeCount: rows.length - rows.reduce((sum, row) => sum + row.y, 0),
@@ -1409,7 +1415,7 @@ function clusterBalancedBootstrapIntervalsWpr(rows, requestedReplicates = 200) {
   }
   const clusters = [...byCluster.keys()].sort();
   const metricKeys = [
-    'brier', 'brierSkillScore', 'logLoss', 'logLossSkillScore', 'accuracy',
+    'prevalence', 'brier', 'brierSkillScore', 'logLoss', 'logLossSkillScore', 'accuracy',
     'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
     'eceFixed20', 'eceFixed50', 'eceAdaptive20', 'eceAdaptive50',
     'calibrationIntercept', 'calibrationSlope'
