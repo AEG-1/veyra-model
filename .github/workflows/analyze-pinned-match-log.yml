@@ -1,6 +1,22 @@
 name: Analyze pinned historical PvP matches and logs
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - data/skill_book.json
+      - scripts/historical_pvp_corpus/*.py
+      - tests/fixtures/**
+      - tests/test_historical_pvp_*.py
+      - tests/test_raw_cursor_log_links.py
+  pull_request:
+    branches: [main]
+    paths:
+      - data/skill_book.json
+      - scripts/historical_pvp_corpus/*.py
+      - tests/fixtures/**
+      - tests/test_historical_pvp_*.py
+      - tests/test_raw_cursor_log_links.py
   workflow_dispatch:
 
 permissions:
