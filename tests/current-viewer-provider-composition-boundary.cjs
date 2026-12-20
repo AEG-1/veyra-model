@@ -912,6 +912,26 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   assert.equal(conditionalTokenBinding.actorTokens, 4);
   assert.equal(conditionalTokenBinding.actorTokensMax, 40);
   assert.equal(conditionalTokenBinding.canonicalCost, 5);
+  assert.equal(conditionalCandidates[0].legalityEvidence.hypothesisOnlyTokenCandidateKind,
+    'token_affordability_blocked');
+  assert.equal(conditionalTokenBinding.candidateKind, 'token_affordability_blocked');
+  assert.deepEqual(conditionalTokenBinding.lifecycleFieldNames, [],
+    'affordability-only candidates carry an explicitly empty lifecycle field inventory');
+  assert.equal(Object.isFrozen(conditionalTokenBinding.lifecycleFieldNames), true);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    conditionalCandidates[0], blockedBridge.actorId, 4, 40, 5,
+    blockedActions._nativeDecisionMetadata.decisionKey, 'token_affordability_blocked'), true);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    conditionalCandidates[0], blockedBridge.actorId, 4, 40, 5,
+    blockedActions._nativeDecisionMetadata.decisionKey, 'token_lifecycle_unresolved'), false,
+  'a caller cannot reinterpret an affordability-issued candidate as a lifecycle candidate');
+  const replacedBlockedCandidate = structuredClone(conditionalCandidates[0]);
+  replacedBlockedCandidate.legalityEvidence.hypothesisOnlyTokenCandidateKind = 'token_lifecycle_unresolved';
+  assert.equal(NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(replacedBlockedCandidate), null);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    replacedBlockedCandidate, blockedBridge.actorId, 4, 40, 5,
+    blockedActions._nativeDecisionMetadata.decisionKey, 'token_lifecycle_unresolved'), false,
+  'a cloned/tampered public candidate cannot inherit the private Native issuer brand');
   const blockedDecisionMetadata =
     NativeActionCatalog.getNativeDecisionMetadataForIssuedActionSet(blockedActions);
   assert.equal(typeof blockedDecisionMetadata.decisionKey, 'string');
@@ -919,6 +939,9 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
     blockedActions, blockedActions._nativeDecisionMetadata), true,
   'the ordinary empty set retains its verified Native disposition and private candidate pool');
+  assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    Object.freeze([]), blockedActions._nativeDecisionMetadata), false,
+  'a replacement action set cannot borrow another set\'s Native issuer metadata');
 
   const tokenHypotheses = LiveMechanics.buildLiveMechanicsHypothesisSet({
     matchId: 7001,

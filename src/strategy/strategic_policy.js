@@ -1543,6 +1543,53 @@ function sameDeterministicTokenLedgerDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
+const MATERIAL_TOKEN_LIFECYCLE_FIELDS = Object.freeze([
+  'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+  'freeTokenChanceMode', 'free_token_chance_mode'
+]);
+
+function isValidMaterialTokenTransitionPolicy(policy) {
+  if (!policy || typeof policy !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(policy)) return false;
+  if (typeof policy.actorId !== 'string' || !materialStringTrim(policy.actorId)
+      || typeof policy.candidateExecutionIdentity !== 'string'
+      || !materialStringTrim(policy.candidateExecutionIdentity)
+      || policy.candidateExecutionIdentity.length > 4096
+      || !MATERIAL_STATE_INTRINSICS.isSafeInteger(policy.canonicalCost)
+      || policy.canonicalCost < 0) return false;
+  if (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true) return false;
+  if (policy.hypothesisOnlyCandidate === true
+      && (typeof policy.nativeDecisionKey !== 'string'
+        || !materialStringTrim(policy.nativeDecisionKey)
+        || policy.nativeDecisionKey.length > 1024)) return false;
+  if (materialHasOwn(policy, 'candidateKind')
+      && policy.candidateKind !== 'token_affordability_blocked'
+      && policy.candidateKind !== 'token_lifecycle_unresolved') return false;
+  const hasLifecycleFieldNames = materialHasOwn(policy, 'lifecycleFieldNames');
+  if (hasLifecycleFieldNames && !hasValidUniqueMaterialTokenLifecycleFields(policy.lifecycleFieldNames)) return false;
+  if (policy.candidateKind === 'token_lifecycle_unresolved'
+      && (!hasLifecycleFieldNames || policy.lifecycleFieldNames.length < 1)) return false;
+  return true;
+}
+
+function hasValidUniqueMaterialTokenLifecycleFields(value) {
+  if (!MATERIAL_STATE_INTRINSICS.isArray(value) || value.length > 6) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const field = value[index];
+    let allowed = false;
+    for (let allowedIndex = 0; allowedIndex < MATERIAL_TOKEN_LIFECYCLE_FIELDS.length; allowedIndex += 1) {
+      if (MATERIAL_TOKEN_LIFECYCLE_FIELDS[allowedIndex] === field) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) return false;
+    for (let prior = 0; prior < index; prior += 1) {
+      if (value[prior] === field) return false;
+    }
+  }
+  return true;
+}
+
 function prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy = null) {
   const canonicalSkills = skillBook().skills;
   const canonicalSkill = MATERIAL_STATE_INTRINSICS.objectHasOwn(
@@ -1603,21 +1650,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   // every later settlement read uses the detached frozen record rather than
   // touching the caller-owned transition a second time.
   if (tokenTransitionPolicy != null
-      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
-        || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
-        || typeof tokenTransitionPolicy.actorId !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.actorId)
-        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
-        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
-        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
-        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
-        || tokenTransitionPolicy.canonicalCost < 0
-        || (tokenTransitionPolicy.hypothesisOnlyCandidate !== undefined
-          && tokenTransitionPolicy.hypothesisOnlyCandidate !== true)
-        || (tokenTransitionPolicy.hypothesisOnlyCandidate === true
-          && (typeof tokenTransitionPolicy.nativeDecisionKey !== 'string'
-            || !materialStringTrim(tokenTransitionPolicy.nativeDecisionKey)
-            || tokenTransitionPolicy.nativeDecisionKey.length > 1024)))) {
+      && !isValidMaterialTokenTransitionPolicy(tokenTransitionPolicy)) {
     throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
   const preparedTransition = NativeTokenTransitionContract.prepareNativeTokenTransition({
@@ -1657,13 +1690,23 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
     && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity
     && (tokenTransitionPolicy.hypothesisOnlyCandidate !== true
       || actionNativeDecisionKey === tokenTransitionPolicy.nativeDecisionKey);
-  const hypothesisOnlyFreeProc = tokenPolicyMatchesCandidate
+  const hypothesisOnlyBlockedFreeProc = tokenPolicyMatchesCandidate
     && tokenTransitionPolicy.hypothesisOnlyCandidate === true
     && tokenTransitionPolicy.costMode === 'free_proc'
     && tokenTransitionPolicy.costPhase === 'before_action'
     && tokenTransitionPolicy.gainMode === 'none'
     && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+    && tokenTransitionPolicy.candidateKind !== 'token_lifecycle_unresolved'
     && actorTokens < canonicalCost;
+  const hypothesisOnlyLifecycleFreeProc = tokenPolicyMatchesCandidate
+    && tokenTransitionPolicy.hypothesisOnlyCandidate === true
+    && tokenTransitionPolicy.candidateKind === 'token_lifecycle_unresolved'
+    && tokenTransitionPolicy.costMode === 'free_proc'
+    && tokenTransitionPolicy.costPhase === 'before_action'
+    && tokenTransitionPolicy.gainMode === 'none'
+    && tokenTransitionPolicy.gainOnlyIfActorAlive === true
+    && actorTokens >= canonicalCost;
+  const hypothesisOnlyFreeProc = hypothesisOnlyBlockedFreeProc || hypothesisOnlyLifecycleFreeProc;
   if (!preparedTransition.affordable && !hypothesisOnlyFreeProc) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
   }
@@ -1681,11 +1724,50 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       ? inspectMaterialOwnField(readiness.value, 'requiredTokens') : { state: 'missing' };
     const remainingAfterCost = readiness.state === 'value'
       ? inspectMaterialOwnField(readiness.value, 'remainingAfterCost') : { state: 'missing' };
-    if (status.state !== 'value' || status.value !== 'blocked'
+    if (status.state !== 'value'
         || currentTokens.state !== 'value' || currentTokens.value !== actorTokens
-        || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost
-        || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
-      throw new TypeError('hypothesis-only free-proc candidate must retain exact Native blocked-readiness evidence');
+        || requiredTokens.state !== 'value' || requiredTokens.value !== canonicalCost) {
+      throw new TypeError('hypothesis-only free-proc candidate must retain exact Native readiness evidence');
+    }
+    if (hypothesisOnlyBlockedFreeProc) {
+      if (status.value !== 'blocked' || actorTokens >= canonicalCost
+          || remainingAfterCost.state !== 'value' || remainingAfterCost.value !== null) {
+        throw new TypeError('affordability hypothesis candidate must retain exact Native blocked-readiness evidence');
+      }
+    } else {
+      if (status.value !== 'satisfied' || actorTokens < canonicalCost
+          || remainingAfterCost.state !== 'value'
+          || remainingAfterCost.value !== actorTokens - canonicalCost) {
+        throw new TypeError('lifecycle hypothesis candidate must retain exact Native satisfied-readiness evidence');
+      }
+      const observationField = inspectMaterialOwnField(legalityEvidence.value, 'tokenLifecycleObservation');
+      const observation = observationField.state === 'value' ? observationField.value : null;
+      const schema = observation ? inspectMaterialOwnField(observation, 'schema') : { state: 'missing' };
+      const observationStatus = observation ? inspectMaterialOwnField(observation, 'status') : { state: 'missing' };
+      const source = observation ? inspectMaterialOwnField(observation, 'source') : { state: 'missing' };
+      const authority = observation ? inspectMaterialOwnField(observation, 'authority') : { state: 'missing' };
+      const probabilities = observation ? inspectMaterialOwnField(observation, 'probabilitiesAssigned') : { state: 'missing' };
+      const fields = observation ? inspectMaterialOwnField(observation, 'fields') : { state: 'missing' };
+      if (schema.state !== 'value' || schema.value !== 'veyra.current_viewer_token_lifecycle_observation.v1'
+          || observationStatus.state !== 'value' || observationStatus.value !== 'observed_unmodeled'
+          || source.state !== 'value' || source.value !== 'same_response_me_skills'
+          || authority.state !== 'value' || authority.value !== 'field_presence_and_type_only_not_settlement_authority'
+          || probabilities.state !== 'value' || probabilities.value !== false
+          || fields.state !== 'value' || !MATERIAL_STATE_INTRINSICS.isArray(fields.value)
+          || fields.value.length !== tokenTransitionPolicy.lifecycleFieldNames.length
+          || getCurrentViewerTokenDescriptorForSettlement(action) == null) {
+        throw new TypeError('lifecycle free-proc candidate must retain exact same-response type-state provenance');
+      }
+      for (let index = 0; index < fields.value.length; index += 1) {
+        const field = inspectMaterialOwnField(fields.value[index], 'name');
+        const state = inspectMaterialOwnField(fields.value[index], 'valueState');
+        const rawValue = inspectMaterialOwnField(fields.value[index], 'value');
+        if (field.state !== 'value' || field.value !== tokenTransitionPolicy.lifecycleFieldNames[index]
+            || state.state !== 'value' || typeof state.value !== 'string'
+            || rawValue.state !== 'missing') {
+          throw new TypeError('lifecycle free-proc observation does not match its issuer-bound field inventory');
+        }
+      }
     }
   } else {
     NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
