@@ -1048,7 +1048,10 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
     if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
     const row = slot.value;
     if (row && typeof row === 'object'
-        && effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, row)) {
+        && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, row)) {
+      // An Aegis-ledger participant carries a second private capability that
+      // the descriptor sanitizer cannot reconstruct from ordinary source
+      // fields. Keep that exact row identity for the dedicated ledger clone.
       ownedRows[ownedRows.length] = row;
       ownedIndices[ownedIndices.length] = index;
       inheritedFields[index] = [];
@@ -1061,6 +1064,14 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
       );
     } catch (_snapshotError) {
       return null;
+    }
+    // General Native ownership does not bypass the policy snapshot: a caller
+    // may have added inherited or accessor-backed nested knownness after the
+    // adapter returned its private row. Re-issue the general marker only on
+    // the sanitized copy, while leaving the Aegis ledger marker absent.
+    if (row && typeof row === 'object'
+        && effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, row)) {
+      effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, rowSnapshot.record);
     }
     effectsWriteArrayIndex(snapshot, index, rowSnapshot.record);
     effectsWriteArrayIndex(inheritedFields, index, rowSnapshot.inheritedFields);
