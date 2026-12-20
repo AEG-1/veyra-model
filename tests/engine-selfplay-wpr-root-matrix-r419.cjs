@@ -567,14 +567,32 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     'the shared R369 evaluator rejects a root-to-cluster mapping swapped between known clusters');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
+  const evaluationRowsWithDrawOnlyCluster = makeEvaluationRows(false);
+  evaluationRowsWithDrawOnlyCluster.push(
+    makeRollout('r419-metric-evaluation-draw-only-root', 'draw', 0)
+  );
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
     model,
     calibration: calibration.calibration,
-    rollouts: makeEvaluationRows(false)
+    rollouts: evaluationRowsWithDrawOnlyCluster
   });
   assert.notEqual(rawCalibratedEvaluation.rawMetrics, rawCalibratedEvaluation.calibratedMetrics,
     'R369 retains separate raw and calibrated metric objects');
   assert.equal(rawCalibratedEvaluation.rawMetrics.count, rawCalibratedEvaluation.calibratedMetrics.count);
+  for (const metricSet of [rawCalibratedEvaluation.rawMetrics, rawCalibratedEvaluation.calibratedMetrics]) {
+    const balanced = metricSet.clusterBalancedMetrics;
+    assert.equal(balanced.estimand, 'equal_total_weight_per_initial_state_cluster');
+    assert.equal(balanced.clusterCount, 8,
+      'draw-only evaluation roots do not enter binary cluster-balanced metrics');
+    assert.equal(balanced.count, 160);
+    assert.ok(Math.abs(balanced.totalWeight - 1) < 1e-12);
+    assert.equal(balanced.uncertainty.method,
+      'deterministic_equal_root_cluster_bootstrap_percentile_v1');
+    assert.equal(balanced.uncertainty.independentRootClusterCount, 8);
+  }
+  assert.equal(rawCalibratedEvaluation.initialStateClusterCount, 9,
+    'all-rollout cluster compatibility count retains the draw-only evaluation root');
+  assert.equal(rawCalibratedEvaluation.outcomeEligibleInitialStateClusterCount, 8);
   assert.equal(rawCalibratedEvaluation.raw.logLoss, rawCalibratedEvaluation.rawMetrics.logLoss);
   assert.equal(rawCalibratedEvaluation.logLoss, rawCalibratedEvaluation.calibratedMetrics.logLoss);
   assert.equal(rawCalibratedEvaluation.calibration.foldCount, calibration.calibration.foldCount,
@@ -1203,6 +1221,75 @@ test('R369 cross-fit rejects mixed feature-provider and policy identities', () =
     () => fitR369CrossFitFixture(policyFixture, { model: policyModel }),
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   );
+});
+
+
+test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplication', () => {
+  const rows = [
+    { cluster: 'metric-root-small', y: 1, p: 0.8 },
+    { cluster: 'metric-root-small', y: 0, p: 0.2 },
+    ...Array.from({ length: 4 }, () => ({ cluster: 'metric-root-large', y: 1, p: 0.6 })),
+    ...Array.from({ length: 4 }, () => ({ cluster: 'metric-root-large', y: 0, p: 0.4 }))
+  ];
+  const overSampled = rows.concat(rows.filter(row => row.cluster === 'metric-root-large')
+    .flatMap(row => Array.from({ length: 4 }, () => ({ ...row }))));
+
+  const summary = Pipeline.summarizeClusterBalancedWprPredictionRows(rows);
+  const overSampledSummary = Pipeline.summarizeClusterBalancedWprPredictionRows(overSampled);
+  assert.equal(summary.estimand, 'equal_total_weight_per_initial_state_cluster');
+  assert.equal(summary.weightingFormula,
+    '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
+  assert.equal(summary.clusterCount, 2);
+  assert.equal(summary.count, 10);
+  assert.equal(summary.positiveCount, 5);
+  assert.equal(summary.negativeCount, 5);
+  assert.ok(Math.abs(summary.totalWeight - 1) < 1e-12);
+  assert.ok(Math.abs(summary.positiveWeight - 0.5) < 1e-12);
+  assert.ok(Math.abs(summary.negativeWeight - 0.5) < 1e-12);
+  assert.ok(Math.abs(summary.prevalence - 0.5) < 1e-12);
+  assert.ok(Math.abs(summary.brier - 0.1) < 1e-12,
+    'each cluster contributes half the Brier score, irrespective of its row count');
+  assert.equal(summary.rocAuc, 1);
+  assert.equal(summary.averagePrecision, 1);
+
+  for (const key of [
+    'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
+    'brier', 'brierBaseline', 'brierSkillScore', 'accuracy', 'rocAuc',
+    'averagePrecision', 'averagePrecisionSkill', 'eceFixed20', 'eceFixed50',
+    'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50'
+  ]) {
+    const before = summary[key], after = overSampledSummary[key];
+    if (before === null || after === null) assert.equal(after, before, key + ' remains non-estimable');
+    else assert.ok(Math.abs(after - before) < 1e-12, key + ' is invariant to within-cluster duplication');
+  }
+  for (const key of ['reliabilityFixed20', 'reliabilityFixed50', 'reliabilityAdaptive20', 'reliabilityAdaptive50']) {
+    assert.deepEqual(overSampledSummary[key], summary[key], key + ' retains the equal-cluster estimand');
+  }
+  const beforeBinsWeight = summary.reliabilityFixed20.reduce((sum, bin) => sum + bin.weight, 0);
+  assert.ok(Math.abs(beforeBinsWeight - 1) < 1e-12,
+    'weighted reliability bins account for the full equal-cluster sample mass');
+
+  const rowWeightedBrier = values => values.reduce((sum, row) => sum + (row.y - row.p) ** 2, 0) / values.length;
+  assert.notEqual(rowWeightedBrier(rows), rowWeightedBrier(overSampled),
+    'the legacy rollout-weighted estimand changes when one cluster is oversampled');
+
+  const bootstrapA = Pipeline.clusterBalancedBootstrapIntervalsWpr(rows, 60);
+  const bootstrapB = Pipeline.clusterBalancedBootstrapIntervalsWpr(rows, 60);
+  assert.deepEqual(bootstrapA, bootstrapB, 'cluster-balanced bootstrap is deterministic for exact source rows');
+  assert.equal(bootstrapA.method, 'deterministic_equal_root_cluster_bootstrap_percentile_v1');
+  assert.equal(bootstrapA.samplingUnit, 'initialStateCluster_occurrence');
+  assert.equal(bootstrapA.weighting, 'equal_total_weight_per_sampled_cluster_occurrence');
+  assert.equal(bootstrapA.requestedReplicates, 60);
+  assert.equal(bootstrapA.validReplicates, 60);
+  assert.equal(bootstrapA.independentRootClusterCount, 2);
+  assert.equal(bootstrapA.status, 'low_cluster_count',
+    'two independent roots provide descriptive uncertainty, not a high-cluster availability claim');
+
+  const singleCluster = Pipeline.clusterBalancedBootstrapIntervalsWpr(
+    rows.filter(row => row.cluster === 'metric-root-small'), 20
+  );
+  assert.equal(singleCluster.status, 'insufficient_independent_clusters');
+  assert.equal(singleCluster.validReplicates, 0);
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
