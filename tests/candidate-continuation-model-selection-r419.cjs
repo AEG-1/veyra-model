@@ -196,10 +196,13 @@ function makeR824SyntheticScenario(scenarioId, enemyAttackEquipment, enemyHpOffs
   for (let position = 1; position <= 5; position += 1) {
     const allyId = 'ally-paladin-' + position;
     const enemyId = 'enemy-paladin-' + position;
-    const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
-    const enemyHp = position === 1 ? 5000
-      : position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
-    const enemyDefenseCore = position <= 3 ? 12500 : 5;
+    // Keep the entire synthetic roster alive through the controlled actor's
+    // next turn so every candidate branch can issue its own continuation
+    // receipt across the complete world × policy grid. This is fixture capacity,
+    // not source-world evidence or a gameplay-health prior.
+    const allyHp = 1000000;
+    const enemyHp = 1000000 + enemyHpOffset;
+    const enemyDefenseCore = 12500;
     initialState.push(makeR824FixtureFighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(makeR824FixtureFighter(
       enemyId, 'enemy', position, enemyAttackEquipment, enemyHp, enemyDefenseCore
