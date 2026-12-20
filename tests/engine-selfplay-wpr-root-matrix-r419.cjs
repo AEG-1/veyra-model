@@ -579,6 +579,200 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(rawCalibratedEvaluation.logLoss, rawCalibratedEvaluation.calibratedMetrics.logLoss);
   assert.equal(rawCalibratedEvaluation.calibration.foldCount, calibration.calibration.foldCount,
     'R369 evaluates the nested raw calibrator artifact carried by the R419 population binding');
+
+  // R369's legacy row-weighted metrics remain unchanged, while the sibling
+  // cluster-balanced estimand gives every decisive source root equal total
+  // weight even when its number of held-out rollouts differs substantially.
+  function makeUnevenEvaluationRows() {
+    const rows = [];
+    const decisiveRowsPerCluster = [2, 4, 6, 8, 10, 12, 14, 16];
+    for (let clusterIndex = 0; clusterIndex < decisiveRowsPerCluster.length; clusterIndex += 1) {
+      const clusterId = 'r419-metric-uneven-root-' + clusterIndex;
+      for (let rowIndex = 0; rowIndex < decisiveRowsPerCluster[clusterIndex]; rowIndex += 1) {
+        const outcome = rowIndex % 2 === 0 ? 'ally' : 'enemy';
+        const signal = outcome === 'ally'
+          ? 0.12 + clusterIndex * 0.075 + (rowIndex % 4) * 0.018
+          : -0.19 - clusterIndex * 0.061 - (rowIndex % 4) * 0.014;
+        rows.push(makeRollout(clusterId, outcome, signal));
+      }
+      rows.push(makeRollout(clusterId, 'draw', 0));
+    }
+    // A draw-only source root remains visible in all-rollout counts but is not
+    // an outcome-eligible cluster and receives no binary metric weight.
+    for (let index = 0; index < 3; index += 1) {
+      rows.push(makeRollout('r419-metric-uneven-draw-only-root', 'draw', 0));
+    }
+    return rows;
+  }
+
+  function directEqualClusterReference(rows) {
+    const decisive = rows.filter(row => row.outcome !== 'draw').map(row => ({
+      cluster: row.initialStateCluster,
+      y: row.outcome === 'ally' ? 1 : 0,
+      p: Math.min(1 - 1e-15, Math.max(1e-15, Learning.predictWpr(model, row.features)))
+    }));
+    const rowCounts = new Map();
+    for (const row of decisive) rowCounts.set(row.cluster, (rowCounts.get(row.cluster) || 0) + 1);
+    const clusterCount = rowCounts.size;
+    const weighted = decisive.map(row => ({
+      ...row, weight: 1 / (clusterCount * rowCounts.get(row.cluster))
+    }));
+    const totalWeight = weighted.reduce((sum, row) => sum + row.weight, 0);
+    const positiveWeight = weighted.reduce((sum, row) => sum + row.weight * row.y, 0);
+    const prevalence = positiveWeight / totalWeight;
+    const logLoss = weighted.reduce((sum, row) => sum - row.weight * (
+      row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p)
+    ), 0) / totalWeight;
+    const brier = weighted.reduce((sum, row) => sum + row.weight * (row.y - row.p) ** 2, 0) / totalWeight;
+    const accuracy = weighted.reduce((sum, row) =>
+      sum + row.weight * ((row.p >= 0.5 ? 1 : 0) === row.y ? 1 : 0), 0) / totalWeight;
+
+    // Pairwise weighted AUC and weighted precision-recall area provide
+    // independent references for the non-additive ranking metrics.
+    let aucWins = 0, aucMass = 0;
+    for (const positive of weighted) {
+      if (positive.y !== 1) continue;
+      for (const negative of weighted) {
+        if (negative.y !== 0) continue;
+        const pairWeight = positive.weight * negative.weight;
+        aucMass += pairWeight;
+        if (positive.p > negative.p) aucWins += pairWeight;
+        else if (positive.p === negative.p) aucWins += pairWeight / 2;
+      }
+    }
+    const rocAuc = aucMass > 0 ? aucWins / aucMass : null;
+    const ordered = weighted.slice().sort((left, right) => right.p - left.p);
+    const groups = [];
+    for (const row of ordered) {
+      const prior = groups[groups.length - 1];
+      if (prior && prior.p === row.p) {
+        prior.positiveWeight += row.weight * row.y;
+        prior.negativeWeight += row.weight * (1 - row.y);
+      } else {
+        groups.push({
+          p: row.p,
+          positiveWeight: row.weight * row.y,
+          negativeWeight: row.weight * (1 - row.y)
+        });
+      }
+    }
+    let cumulativePositive = 0, cumulativeNegative = 0, averagePrecision = 0;
+    if (positiveWeight > 0) {
+      for (const group of groups) {
+        cumulativePositive += group.positiveWeight;
+        cumulativeNegative += group.negativeWeight;
+        if (group.positiveWeight > 0) {
+          averagePrecision += group.positiveWeight / positiveWeight
+            * cumulativePositive / (cumulativePositive + cumulativeNegative);
+        }
+      }
+    } else averagePrecision = null;
+
+    const bins = Array.from({ length: 20 }, () => ({
+      weight: 0, probabilityWeightSum: 0, positiveWeight: 0
+    }));
+    for (const row of weighted) {
+      const bin = bins[Math.min(19, Math.floor(row.p * 20))];
+      bin.weight += row.weight;
+      bin.probabilityWeightSum += row.weight * row.p;
+      bin.positiveWeight += row.weight * row.y;
+    }
+    const eceFixed20 = bins.reduce((sum, bin) => {
+      if (!(bin.weight > 0)) return sum;
+      return sum + bin.weight * Math.abs(
+        bin.probabilityWeightSum / bin.weight - bin.positiveWeight / bin.weight
+      );
+    }, 0);
+    return {
+      clusterCount, rowCount: decisive.length, totalWeight,
+      prevalence, logLoss, brier, accuracy, rocAuc, averagePrecision, eceFixed20
+    };
+  }
+
+  function assertNear(actual, expected, message) {
+    assert.ok(Number.isFinite(actual) && Number.isFinite(expected)
+      && Math.abs(actual - expected) < 1e-10, message + ': ' + actual + ' versus ' + expected);
+  }
+
+  const unevenEvaluationRows = makeUnevenEvaluationRows();
+  const unevenReport = Pipeline.evaluateCalibratedWpr({
+    model, calibration: calibration.calibration, rollouts: unevenEvaluationRows
+  });
+  const rawBalanced = unevenReport.rawMetrics.clusterBalancedMetrics;
+  const calibratedBalanced = unevenReport.calibratedMetrics.clusterBalancedMetrics;
+  assert.equal(rawBalanced.estimand, 'equal_total_weight_per_initial_state_cluster');
+  assert.equal(calibratedBalanced.estimand, 'equal_total_weight_per_initial_state_cluster');
+  assert.equal(rawBalanced.decisiveClusterCount, 8,
+    'the draw-only cluster is excluded from decisive root weighting');
+  assert.equal(rawBalanced.decisiveRowCount, 72);
+  assertNear(rawBalanced.totalWeight, 1, 'decisive source clusters have unit total mass');
+  assert.equal(unevenReport.initialStateClusterCount, 9,
+    'the legacy all-rollout cluster count still includes the draw-only root');
+  assert.equal(unevenReport.outcomeEligibleInitialStateClusterCount, 8);
+  assert.equal(unevenReport.rawMetrics.count, 72,
+    'the existing row-weighted metric count remains the decisive row count');
+  assert.equal(unevenReport.rawMetrics.uncertainty.samplingUnit, 'initialStateCluster');
+  assert.equal(rawBalanced.uncertainty.resamplingUnit, 'cluster_occurrence');
+  assert.equal(rawBalanced.uncertainty.independentRootClusterCount, 8);
+  assert.equal(rawBalanced.uncertainty.validReplicates, 200);
+  assert.ok(rawBalanced.uncertainty.intervals.logLoss);
+  assert.ok(calibratedBalanced.uncertainty.intervals.brier);
+
+  const rawReference = directEqualClusterReference(unevenEvaluationRows);
+  assert.equal(rawReference.clusterCount, 8);
+  assert.equal(rawReference.rowCount, 72);
+  assertNear(rawBalanced.prevalence, rawReference.prevalence,
+    'cluster-balanced prevalence matches an explicit equal-cluster calculation');
+  assertNear(rawBalanced.logLoss, rawReference.logLoss,
+    'cluster-balanced log loss matches an explicit equal-cluster calculation');
+  assertNear(rawBalanced.brier, rawReference.brier,
+    'cluster-balanced Brier score matches an explicit equal-cluster calculation');
+  assertNear(rawBalanced.accuracy, rawReference.accuracy,
+    'cluster-balanced accuracy matches an explicit equal-cluster calculation');
+  assertNear(rawBalanced.rocAuc, rawReference.rocAuc,
+    'cluster-balanced AUC matches a pairwise weighted reference');
+  assertNear(rawBalanced.averagePrecision, rawReference.averagePrecision,
+    'cluster-balanced average precision matches a weighted precision-recall reference');
+  assertNear(rawBalanced.eceFixed20, rawReference.eceFixed20,
+    'cluster-balanced fixed-bin ECE uses weighted outcome and prediction mass');
+  assert.equal(rawBalanced.reliabilityFixed20.reduce((sum, bin) => sum + bin.weight, 0) > 0, true);
+  assert.equal(rawBalanced.reliabilityAdaptive20.every(bin =>
+    Number.isFinite(bin.weight) && bin.weight > 0), true);
+
+  const firstClusterId = 'r419-metric-uneven-root-0';
+  const duplicatedFirstCluster = unevenEvaluationRows.filter(row =>
+    row.initialStateCluster === firstClusterId && row.outcome !== 'draw'
+  ).map(row => structuredClone(row));
+  const duplicatedUnevenRows = unevenEvaluationRows.concat(duplicatedFirstCluster);
+  const duplicatedUnevenReport = Pipeline.evaluateCalibratedWpr({
+    model, calibration: calibration.calibration, rollouts: duplicatedUnevenRows
+  });
+  const duplicatedRawBalanced = duplicatedUnevenReport.rawMetrics.clusterBalancedMetrics;
+  const metricKeys = [
+    'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
+    'brier', 'brierBaseline', 'brierSkillScore', 'accuracy', 'rocAuc',
+    'averagePrecision', 'averagePrecisionSkill', 'eceFixed20', 'eceFixed50',
+    'eceAdaptive20', 'eceAdaptive50', 'maxAbsoluteCalibrationGap50',
+    'calibrationIntercept', 'calibrationSlope'
+  ];
+  for (const key of metricKeys) {
+    const original = rawBalanced[key];
+    const duplicated = duplicatedRawBalanced[key];
+    if (original === null || duplicated === null) assert.equal(duplicated, original, key + ' null semantics');
+    else assertNear(duplicated, original, 'duplicating every row in one cluster preserves ' + key);
+  }
+  assert.equal(duplicatedRawBalanced.decisiveClusterCount, rawBalanced.decisiveClusterCount);
+  assert.equal(duplicatedRawBalanced.decisiveRowCount, rawBalanced.decisiveRowCount + 2);
+  assert.ok(Math.abs(duplicatedUnevenReport.rawMetrics.logLoss - unevenReport.rawMetrics.logLoss) > 1e-8,
+    'the legacy row-weighted metric still responds to oversampling one root cluster');
+  assert.deepEqual(
+    Pipeline.evaluateCalibratedWpr({
+      model, calibration: calibration.calibration, rollouts: unevenEvaluationRows
+    }).rawMetrics.clusterBalancedMetrics.uncertainty,
+    rawBalanced.uncertainty,
+    'cluster-occurrence bootstrap intervals are deterministic for the same held-out roots'
+  );
+
   assert.throws(() => Pipeline.evaluateCalibratedWpr({
     model,
     calibration: calibration.calibration,
