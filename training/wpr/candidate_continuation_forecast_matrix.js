@@ -656,30 +656,52 @@ function validateBindingEnvelope(envelope, decisionPoint, matrix, candidateCount
         }
       }
 
+      const evidenceClass = text(
+        ownData(receiptWorld, 'evidenceClass', rowLabel + '.receipt.sourceWorldIdentity'),
+        rowLabel + '.receipt.sourceWorldIdentity.evidenceClass'
+      );
+      const evidenceRef = text(
+        ownData(receiptWorld, 'evidenceRef', rowLabel + '.receipt.sourceWorldIdentity'),
+        rowLabel + '.receipt.sourceWorldIdentity.evidenceRef'
+      );
+      const evidenceSha256 = digest(
+        ownData(receiptWorld, 'evidenceSha256', rowLabel + '.receipt.sourceWorldIdentity'),
+        rowLabel + '.receipt.sourceWorldIdentity.evidenceSha256'
+      );
+      const beliefProviderIdentity = ownData(
+        receiptWorld, 'beliefProviderIdentity', rowLabel + '.receipt.sourceWorldIdentity'
+      );
+      const decisionCursor = ownData(
+        receiptRootPoint, 'decisionCursor', rowLabel + '.receipt.rootDecisionPointIdentity'
+      );
+      const simulatorIdentity = ownData(receipt, 'simulatorIdentity', rowLabel + '.receipt');
+      const utilityEvaluatorIdentity = ownData(receipt, 'utilityEvaluatorIdentity', rowLabel + '.receipt');
       if (sourceCell === null) {
         sourceCell = {
           worldId: receiptWorldId,
           worldStateSha256: receiptWorldStateSha256,
           knownnessSha256: receiptKnownnessSha256,
-          evidenceClass: ownData(receiptWorld, 'evidenceClass', rowLabel + '.receipt.sourceWorldIdentity'),
-          evidenceRef: ownData(receiptWorld, 'evidenceRef', rowLabel + '.receipt.sourceWorldIdentity'),
-          evidenceSha256: ownData(receiptWorld, 'evidenceSha256', rowLabel + '.receipt.sourceWorldIdentity'),
-          beliefProviderIdentity: ownData(receiptWorld, 'beliefProviderIdentity',
-            rowLabel + '.receipt.sourceWorldIdentity'),
-          decisionCursor: ownData(receiptRootPoint, 'decisionCursor', rowLabel + '.receipt.rootDecisionPointIdentity'),
+          evidenceClass,
+          evidenceRef,
+          evidenceSha256,
+          beliefProviderIdentity,
+          decisionCursor,
           opponentPolicyIdentity: receiptPolicy,
-          simulatorIdentity: ownData(receipt, 'simulatorIdentity', rowLabel + '.receipt'),
-          utilityEvaluatorIdentity: ownData(receipt, 'utilityEvaluatorIdentity', rowLabel + '.receipt'),
+          simulatorIdentity,
+          utilityEvaluatorIdentity,
           horizonPlies: rolloutHorizon
         };
       } else if (sourceCell.worldId !== receiptWorldId
           || sourceCell.worldStateSha256 !== receiptWorldStateSha256
           || sourceCell.knownnessSha256 !== receiptKnownnessSha256
+          || sourceCell.evidenceClass !== evidenceClass
+          || sourceCell.evidenceRef !== evidenceRef
+          || sourceCell.evidenceSha256 !== evidenceSha256
+          || !sameHash(sourceCell.beliefProviderIdentity, beliefProviderIdentity)
+          || !sameHash(sourceCell.decisionCursor, decisionCursor)
           || !sameHash(sourceCell.opponentPolicyIdentity, receiptPolicy)
-          || !sameHash(sourceCell.simulatorIdentity,
-            ownData(receipt, 'simulatorIdentity', rowLabel + '.receipt'))
-          || !sameHash(sourceCell.utilityEvaluatorIdentity,
-            ownData(receipt, 'utilityEvaluatorIdentity', rowLabel + '.receipt'))
+          || !sameHash(sourceCell.simulatorIdentity, simulatorIdentity)
+          || !sameHash(sourceCell.utilityEvaluatorIdentity, utilityEvaluatorIdentity)
           || sourceCell.horizonPlies !== rolloutHorizon) {
         fail('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
           cellLabel + ' receipts disagree on their source-world or rollout identity');
