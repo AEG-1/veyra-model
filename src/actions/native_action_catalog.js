@@ -2363,23 +2363,31 @@ function validateTokenLifecycleObservation(
     fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_UNAUTHORIZED',
       'token lifecycle observation is accepted only inside the strict Native current-viewer hypothesis path');
   }
-  if (!observation || typeof observation !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(observation)) {
-    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 'token lifecycle observation must be an own-data record');
-  }
-  const observationKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(observation));
+
+  // Take one bounded own-data snapshot before reading any schema or field leaf.
+  // This rejects accessor-backed records and prevents later consumer reads from
+  // revisiting provider-owned getters or mutable Proxy-backed arrays.
+  const normalizedObservation = readOwnDataTargetRecord(
+    observation, 'tokenLifecycleObservation', 'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
+  const observationKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(normalizedObservation));
   const expectedKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_ARRAY_SLICE(TOKEN_LIFECYCLE_EXPECTED_OBSERVATION_KEYS));
   if (observationKeys.length !== expectedKeys.length
       || tokenBoundaryArrayJoin(observationKeys, '|') !== tokenBoundaryArrayJoin(expectedKeys, '|')
-      || observation.schema !== TOKEN_LIFECYCLE_OBSERVATION_SCHEMA
-      || observation.status !== 'observed_unmodeled'
-      || observation.source !== 'same_response_me_skills'
-      || observation.authority !== 'field_presence_and_type_only_not_settlement_authority'
-      || observation.probabilitiesAssigned !== false
-      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(observation.fields)
-      || observation.fields.length < 1
-      || observation.fields.length > TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length) {
+      || normalizedObservation.schema !== TOKEN_LIFECYCLE_OBSERVATION_SCHEMA
+      || normalizedObservation.status !== 'observed_unmodeled'
+      || normalizedObservation.source !== 'same_response_me_skills'
+      || normalizedObservation.authority !== 'field_presence_and_type_only_not_settlement_authority'
+      || normalizedObservation.probabilitiesAssigned !== false) {
     fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
       'token lifecycle observation schema, authority or bounded field inventory is invalid');
+  }
+  const observationFields = readOwnDataTargetArray(
+    normalizedObservation.fields, 'tokenLifecycleObservation.fields',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length);
+  if (observationFields.length < 1
+      || observationFields.length > TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length) {
+    fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID',
+      'token lifecycle observation must contain a bounded nonempty free-proc field inventory');
   }
 
   const descriptorEnvelope = tokenLifecycleOwnData(currentViewerSkillDescriptor, 'descriptor');
@@ -2391,17 +2399,19 @@ function validateTokenLifecycleObservation(
   if (!metadata || !rawDescriptorField.valid || !rawDescriptorField.present
       || !rawDescriptorField.value || typeof rawDescriptorField.value !== 'object'
       || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rawDescriptorField.value)
-      || !sourceFieldsField.valid || !sourceFieldsField.present
-      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(sourceFieldsField.value)) {
+      || !sourceFieldsField.valid || !sourceFieldsField.present) {
     fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
       'token lifecycle observation requires the exact R420 same-response raw descriptor and field-presence binding');
   }
-  const rawDescriptor = rawDescriptorField.value;
-  const sourceFields = sourceFieldsField.value;
+  const rawDescriptor = readOwnDataTargetRecord(
+    rawDescriptorField.value, 'currentViewerSkillDescriptor.rawDescriptor',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID');
+  const sourceFields = readOwnDataTargetArray(
+    sourceFieldsField.value, 'currentViewerSkillDescriptor.sourceFieldsPresent',
+    'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID', 1024, true);
   const sourceFieldSet = tokenBoundarySetFromArray(sourceFields);
 
   // Live descriptor observations cannot override a static catalog/rider rule.
-  // Keep the independent Native boundary stricter than provider-side metadata.
   const catalogRidersField = tokenLifecycleOwnData(skill, 'riders');
   if (!catalogRidersField.valid) {
     fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_SOURCE_INVALID',
@@ -2422,12 +2432,10 @@ function validateTokenLifecycleObservation(
 
   const observedNames = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
   const normalizedFields = [];
-
-  for (let index = 0; index < observation.fields.length; index += 1) {
-    const row = observation.fields[index];
-    if (!row || typeof row !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row)) {
-      fail('STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID', 'token lifecycle field entry must be an own-data record');
-    }
+  for (let index = 0; index < observationFields.length; index += 1) {
+    const row = readOwnDataTargetRecord(
+      observationFields[index], 'tokenLifecycleObservation.fields[' + index + ']',
+      'STRATEGY_TOKEN_LIFECYCLE_OBSERVATION_INVALID');
     const rowKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(row));
     if (rowKeys.length !== 2 || rowKeys[0] !== 'name' || rowKeys[1] !== 'valueState'
         || typeof row.name !== 'string' || typeof row.valueState !== 'string'
@@ -2457,9 +2465,8 @@ function validateTokenLifecycleObservation(
     tokenBoundaryArrayPush(normalizedFields, { name: row.name, valueState: row.valueState });
   }
 
-  // Every lifecycle field actually present in the raw descriptor must be in
-  // the supported free-proc family. Refund/gain/reward fields remain unknown,
-  // and therefore cannot be hidden behind a free-proc observation.
+  // Every lifecycle field present in the raw descriptor must be observed in
+  // the supported free-proc family. Gain/refund/reward remain quarantined.
   for (let index = 0; index < TOKEN_LIFECYCLE_ALL_FIELDS.length; index += 1) {
     const field = TOKEN_LIFECYCLE_ALL_FIELDS[index];
     const rawField = tokenLifecycleOwnData(rawDescriptor, field);
@@ -4370,7 +4377,7 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = tokenBoundarySetFromArray(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses']);
+        const reserved = tokenBoundarySetFromArray(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses', 'tokenLifecycleObservation']);
         const extra = {};
         const envelopeKeys = TOKEN_BOUNDARY_OBJECT_KEYS(envelope);
         for (let keyIndex = 0; keyIndex < envelopeKeys.length; keyIndex += 1) {
