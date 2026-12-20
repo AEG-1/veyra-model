@@ -515,7 +515,19 @@ function validateWitchHuntOwnerFlag(actor) {
   return descriptor.value;
 }
 
-function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined) {
+function validateOwnerStartLedgers(
+  actor, hasWitchHuntAtStart = undefined, blackSkyRainQueueSnapshot = undefined, ownerStartStatusSnapshot = null
+) {
+  if (!ownerStartStatusSnapshot
+      || !nativeNumberIsSafeInteger(ownerStartStatusSnapshot.chaosMarks)
+      || ownerStartStatusSnapshot.chaosMarks < 0
+      || !nativeNumberIsSafeInteger(ownerStartStatusSnapshot.chaosRecoveryTurns)
+      || ownerStartStatusSnapshot.chaosRecoveryTurns < 0) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native owner-start Chaos counters require the previously captured own-data snapshot', {
+        field: 'chaosMarks/chaosRecoveryTurns', reason: 'missing_snapshot'
+      });
+  }
   const pending = [];
 
   if (!Array.isArray(actor.meteorQueue)) {
@@ -552,18 +564,7 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
     meteorQueueRowSnapshots[index] = { meteor, rowSnapshot };
   }
 
-  if (!Number.isInteger(actor.chaosMarks) || actor.chaosMarks < 0) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosMarks must be an explicit nonnegative integer`, {
-      actorId: String(actor.id), field: 'chaosMarks', value: actor.chaosMarks
-    });
-  }
-  const hasChaosEruption = actor.chaosMarks >= 9;
-
-  if (!Number.isInteger(actor.chaosRecoveryTurns) || actor.chaosRecoveryTurns < 0) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryTurns must be an explicit nonnegative integer`, {
-      actorId: String(actor.id), field: 'chaosRecoveryTurns', value: actor.chaosRecoveryTurns
-    });
-  }
+  const hasChaosEruption = ownerStartStatusSnapshot.chaosMarks >= 9;
   if (!Array.isArray(actor.chaosRecoveryChains)) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryChains must be an explicit array`, {
       actorId: String(actor.id), field: 'chaosRecoveryChains'
@@ -595,11 +596,11 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
       }
     }
   }
-  if (actor.chaosRecoveryTurns !== activeChaosRecoveryTurns) {
+  if (ownerStartStatusSnapshot.chaosRecoveryTurns !== activeChaosRecoveryTurns) {
     fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
       `${actor.id}.chaosRecoveryTurns must equal the maximum active chain duration`, {
         actorId: String(actor.id), field: 'chaosRecoveryTurns',
-        value: actor.chaosRecoveryTurns, expected: activeChaosRecoveryTurns
+        value: ownerStartStatusSnapshot.chaosRecoveryTurns, expected: activeChaosRecoveryTurns
       });
   }
 
@@ -818,7 +819,10 @@ function readOwnChaosEruptionProviderField(source, field) {
   return descriptor.value;
 }
 
-function validateChaosEruptionInput(actor, roster, context, provider) {
+function validateChaosEruptionInput(actor, roster, context, provider, chaosMarksAtStart = null) {
+  if (!nativeNumberIsSafeInteger(chaosMarksAtStart) || chaosMarksAtStart < 0) {
+    failChaosEruptionPreflight('chaosMarksAtStart', 'invalid_value');
+  }
   if (typeof provider !== 'function') {
     failChaosEruptionPreflight('chaosEruptionInputsProvider', 'missing');
   }
@@ -1087,9 +1091,26 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       }
     }
   }
+  // The recovery projection must use the same owner-start Chaos counter that
+  // selected the Eruption phase. The detached roster was captured before the
+  // provider callback; reassert the Native snapshot after that callback too,
+  // so later projection code never gates on an independently-read live value.
+  const recoveryProjectionActor = byId(recoveryProjectionRoster, actor.id);
+  const recoveryProjectionChaosMarks = nativeGetOwnPropertyDescriptor(
+    recoveryProjectionActor, 'chaosMarks'
+  );
+  if (!recoveryProjectionChaosMarks
+      || !nativeHasOwnProperty(recoveryProjectionChaosMarks, 'value')) {
+    failChaosEruptionPreflight('recoveryProjection.chaosMarks', 'missing_or_accessor');
+  }
+  nativeDefineProperty(recoveryProjectionActor, 'chaosMarks', {
+    ...recoveryProjectionChaosMarks,
+    value: chaosMarksAtStart
+  });
   return {
     slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies,
-    recoveryProjectionRoster
+    recoveryProjectionRoster,
+    chaosMarksAtStart
   };
 }
 
@@ -1110,6 +1131,21 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
   if (!projectedActor.alive || !(projectedActor.hp > 0)) return [];
 
   if (hasChaosEruption) {
+    const capturedChaosMarks = chaosEruptionInput?.chaosMarksAtStart;
+    if (!nativeNumberIsSafeInteger(capturedChaosMarks) || capturedChaosMarks < 0) {
+      failChaosEruptionPreflight('recoveryProjection.chaosMarksAtStart', 'invalid_value');
+    }
+    const projectedChaosMarksDescriptor = nativeGetOwnPropertyDescriptor(
+      projectedActor, 'chaosMarks'
+    );
+    if (!projectedChaosMarksDescriptor
+        || !nativeHasOwnProperty(projectedChaosMarksDescriptor, 'value')) {
+      failChaosEruptionPreflight('recoveryProjection.chaosMarks', 'missing_or_accessor');
+    }
+    nativeDefineProperty(projectedActor, 'chaosMarks', {
+      ...projectedChaosMarksDescriptor,
+      value: capturedChaosMarks
+    });
     if (!chaosEruptionInput) {
       failChaosEruptionPreflight('chaosEruptionInputs', 'missing');
     }
@@ -1549,7 +1585,10 @@ function createNativeTurnLifecycle({
     const counters = nativeCreateObject(null);
     const effectStatusReadSet = [];
     const effectCounterFields = [
-      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'
+      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+      // Chaos counters decide the same owner-start phase set and must use the
+      // same descriptor snapshot as the target-owned status overlap gates.
+      'chaosMarks', 'chaosRecoveryTurns'
     ];
     for (let fieldIndex = 0; fieldIndex < effectCounterFields.length; fieldIndex += 1) {
       const key = effectCounterFields[fieldIndex];
@@ -1679,6 +1718,8 @@ function createNativeTurnLifecycle({
       burnTurns: counters.burnTurns.value,
       burnActionPending: ownerShieldValidation.burnActionPending,
       burnDamagePenaltyActive: ownerShieldValidation.burnDamagePenaltyActive,
+      chaosMarks: counters.chaosMarks.value,
+      chaosRecoveryTurns: counters.chaosRecoveryTurns.value,
       pendingFrostfireCount,
       activeFrostfireCount,
       stunTurns: counters.stunTurns.value,
@@ -2316,8 +2357,8 @@ function createNativeTurnLifecycle({
         ...actorState.activeFrostfireCount > 0 ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
-        ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
-        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actorState.chaosMarks >= 9 ? ['chaos_eruption'] : []),
+        ...(actorState.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(actorState.ownerShieldSnapshot.reviveShieldAmount > 0 || actorState.ownerShieldSnapshot.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
@@ -2339,7 +2380,7 @@ function createNativeTurnLifecycle({
       const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actorState.burnTurns > 0
         || actorState.burnActionPending === true || sacredOathFrostfirePendingCount > 0
         || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueRows.length > 0
-        || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
+        || actorState.chaosMarks > 0 || actorState.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
       // separate Frostfire-only boundary tier; never combine these categories.
       const hasSupportedSacredOathDot = (sacredOathPoisonPending && !sacredOathBleedStatePresent)
@@ -2356,8 +2397,8 @@ function createNativeTurnLifecycle({
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
         ...(blackSkyRainQueueRows.length > 0 ? ['black_sky_rain'] : []),
-        ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
-        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actorState.chaosMarks > 0 ? ['chaos_eruption'] : []),
+        ...(actorState.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
@@ -2446,8 +2487,12 @@ function createNativeTurnLifecycle({
     // capture rain-vs-DOT ordering is mixed, and competing Meteor/Chaos phases
     // have no direct co-occurrence evidence, so those combinations fail closed.
     const ownerStartLedgerSnapshot = validateOwnerStartLedgers(
-      actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot
+      actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot, actorState
     );
+    // Owner-start ledger inspection includes caller-controlled queue getters.
+    // Reconfirm the already-captured effect/Chaos state before using any
+    // subsequent phase classification or invoking a model/provider callback.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
       hasChaosEruption: hasChaosEruptionAtStart
@@ -2566,8 +2611,14 @@ function createNativeTurnLifecycle({
         });
     }
     const chaosEruptionInput = hasChaosEruptionAtStart
-      ? validateChaosEruptionInput(actor, roster, context, chaosEruptionInputsProvider)
+      ? validateChaosEruptionInput(
+        actor, roster, context, chaosEruptionInputsProvider, actorState.chaosMarks
+      )
       : null;
+    // The Eruption input provider is caller-controlled and may close over the
+    // live actor. Do not let it mutate a previously validated Chaos threshold
+    // and then hand the resolver a contradictory live actor.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
 
     let burnOutgoingPenaltyForAction = false;
     if (actorState.burnTurns === 1 && stunTurnsBefore === 0 && actorState.burnDamagePenaltyActive === true) {
@@ -2604,6 +2655,9 @@ function createNativeTurnLifecycle({
         chaosEruptionInput
       }
     );
+    // Recovery multiplier callbacks are caller-controlled too; retain one
+    // coherent preflight state through the final callback boundary.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
 
     // A Stun skip finalizes the owner turn inside this preparation call. If
     // Mana Shield has a positive residual on its final turn and no expiry

@@ -818,4 +818,113 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
     'failed ' + field + ' preflight cannot materialize Recovery chains');
 }
 
+// Chaos Marks and Recovery duration participate in the same owner-start phase
+// decision as Poison/Bleed/Burn/Stun. A later callback-capable own-descriptor
+// check cannot change either scalar after Native has captured the phase inputs.
+// The external Proxy mutation is preserved, but the mixed snapshot rejects
+// before provider results can commit HP, Recovery chains or the owner-start phase.
+for (const scenario of [
+  { field: 'chaosMarks', initial: 9, replacement: 0 },
+  { field: 'chaosRecoveryTurns', initial: 0, replacement: 1 }
+]) {
+  const owner = combatant('chaos-owner-readset-' + scenario.field, 'ally', {
+    chaosMarks: scenario.field === 'chaosMarks' ? scenario.initial : 0,
+    chaosRecoveryTurns: scenario.field === 'chaosRecoveryTurns' ? scenario.initial : 0,
+    chaosRecoveryRate: 0.1
+  });
+  const enemy = combatant('chaos-enemy-readset-' + scenario.field, 'enemy');
+  const ownerHpBefore = owner.hp;
+  const enemyHpBefore = enemy.hp;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(owner, scenario.field);
+  const originalRecoveryTurns = owner.chaosRecoveryTurns;
+  const originalChaosMarks = owner.chaosMarks;
+  let changed = false;
+  let chaosProviderCalls = 0;
+  let recoveryProviderCalls = 0;
+  const mutateCapturedStatus = () => {
+    if (!changed) {
+      changed = true;
+      Object.defineProperty(owner, scenario.field, {
+        ...originalDescriptor,
+        value: scenario.replacement
+      });
+    }
+  };
+  if (scenario.field === 'chaosRecoveryTurns') {
+    const originalQueueDescriptor = Object.getOwnPropertyDescriptor(owner, 'meteorQueue');
+    const originalQueue = originalQueueDescriptor.value;
+    // This ordinary own getter mutates Recovery after validateActorState
+    // captured the counter; Native must recheck immediately after ledger
+    // inspection, before classifying or executing later phases.
+    Object.defineProperty(owner, 'meteorQueue', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        mutateCapturedStatus();
+        Object.defineProperty(owner, 'meteorQueue', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: originalQueue
+        });
+        return originalQueue;
+      }
+    });
+  }
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      chaosProviderCalls += 1;
+      // Exercise the >=9 captured phase with a caller callback that mutates
+      // the live actor only after Native has selected the Eruption path.
+      if (scenario.field === 'chaosMarks') mutateCapturedStatus();
+      return { slashBase: 10, turnBonus: 1, evasionRolls: { [enemy.id]: false } };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      recoveryProviderCalls += 1;
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  assert.throws(() => lifecycle.prepareActorTurn([owner, enemy], owner.id), error => {
+    const diagnostic = error && typeof error === 'object' ? {
+      name: error.name,
+      message: error.message,
+      ownFields: Object.getOwnPropertyNames(error),
+      code: error.code,
+      field: error.field,
+      reason: error.reason
+    } : { thrownType: typeof error, thrownValue: String(error) };
+    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID',
+      'unexpected error at Chaos read-set canary: ' + JSON.stringify(diagnostic));
+    assert.equal(error.field, scenario.field);
+    assert.equal(error.reason, 'read_set_changed');
+    return true;
+  }, scenario.field + ' drift after the source snapshot must reject before owner-start commit');
+  assert.equal(changed, true,
+    'the post-snapshot own queue getter must mutate the captured Chaos scalar');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, scenario.field), {
+    ...originalDescriptor,
+    value: scenario.replacement
+  }, 'the callback-owned mutation remains visible and is not overwritten by Engine rollback');
+  assert.equal(owner.hp, ownerHpBefore, 'mixed Chaos state must not tick or heal the owner');
+  assert.equal(enemy.hp, enemyHpBefore, 'mixed Chaos state must not damage an enemy');
+  assert.equal(owner.chaosRecoveryTurns,
+    scenario.field === 'chaosRecoveryTurns' ? scenario.replacement : originalRecoveryTurns);
+  assert.equal(owner.chaosMarks,
+    scenario.field === 'chaosMarks' ? scenario.replacement : originalChaosMarks);
+  assert.deepEqual(owner.chaosRecoveryChains, [],
+    'an uncommitted Chaos phase must not add or consume Recovery chains');
+  assert.equal(owner.dotOwnerStartTicksApplied, false,
+    'a rejected mixed Chaos snapshot must not consume the owner-start phase marker');
+  if (scenario.field === 'chaosMarks') {
+    assert.equal(chaosProviderCalls, 1,
+      'the captured >=9 Chaos Marks snapshot must enter the Eruption provider path before final read-set rejection');
+  } else {
+    assert.equal(chaosProviderCalls, 0,
+      'the Recovery-only drift case must not fabricate a Chaos Eruption phase');
+  }
+  assert.equal(recoveryProviderCalls, 0,
+    'the drift is rejected at the first post-snapshot callback boundary, before Recovery multiplier input is requested');
+}
+
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
