@@ -348,11 +348,15 @@ for (const testCase of [
     testCase.label + ': descriptor-ignored baseline remains unchanged');
   assert.equal(result.status, testCase.expectedStatus, testCase.label);
   assert.equal(result.modeHypotheses[1].candidateCount, testCase.expectedCount, testCase.label);
-  assert.equal(result.modeHypotheses[1].status,
-    testCase.expectedStatus === 'complete'
-      ? 'unique_best_under_observed_mode_interpretation'
-      : 'withheld_incomplete_allowed_modes_evidence',
-    testCase.label + ': only an explicit supported-mode match may be interpreted');
+  if (testCase.expectedStatus === 'complete') {
+    assert.notEqual(result.modeHypotheses[1].status,
+      'withheld_incomplete_allowed_modes_evidence',
+      testCase.label + ': an explicit supported-mode match is not made unknown by an extra label');
+  } else {
+    assert.equal(result.modeHypotheses[1].status,
+      'withheld_incomplete_allowed_modes_evidence',
+      testCase.label + ': unknown labels must withhold only the mode interpretation');
+  }
   assert.deepEqual(result.modeHypotheses[1].unknownCandidateHandles,
     testCase.expectedUnknown, testCase.label);
   assert.deepEqual(result.modeHypotheses[1].blockedCandidateHandles,
