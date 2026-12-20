@@ -145,7 +145,7 @@ const calibration = Pipeline.fitCrossFittedWprCalibration({
   method: 'platt'
 });
 assert.ok(calibration.calibrationSha256,
-  'cross-fitted calibration retrains its held-cluster folds through the v8 trainer');
+  'cross-fitted calibration retrains its held-cluster folds through the weighted trainer');
 
 const evaluationRows = createRollouts('wpr-evaluation', 3);
 const evaluation = Pipeline.evaluateCalibratedWpr({
