@@ -112,10 +112,13 @@ assert.equal(weightingIdentity.constants.wprTrainingWeightingSchema,
   'veyra.engine_selfplay_wpr_training_weighting.r369.v1');
 assert.equal(weightingIdentity.constants.wprTrainingWeightingMethod,
   'equal_total_weight_per_initial_state_cluster');
+assert.equal(weightingIdentity.constants.wprTrainingWeightingClusterKey, 'initialStateCluster');
 assert.equal(weightingIdentity.constants.wprTrainingWeightFormula,
   '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
+assert.match(weightingIdentity.functions.trainWpr, /decisiveRowCountsByCluster/,
+  'the calibration dependency identity binds the per-root decisive row-count aggregation');
 assert.match(weightingIdentity.functions.trainWpr, /sampleWeights/,
-  'the calibration dependency identity binds the changed cluster-weighted trainer');
+  'the calibration dependency identity binds the cluster-weighted gradient');
 assert.equal(model.trainingDecisiveInitialStateClusterCount, 11,
   'the draw-only root does not enter the decisive-cluster weighting denominator');
 assert.equal(model.trainingDrawOnlyInitialStateClusterCount, 1);
