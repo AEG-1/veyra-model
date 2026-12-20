@@ -315,6 +315,46 @@ const evaluatorV2 = inference.createPopulationBoundWprEvaluator({
   id: 'r419-wpr-v7-identity-bound-evaluator'
 });
 
+// A real page can replace Array iteration before the WPR module is loaded.
+// Reload the public module in that same realm, then exercise the bound-model
+// verifier and evaluator constructor before restoring the exact page descriptor.
+// This covers bootstrap and first-call behavior together, not only a preloaded
+// module whose intrinsic snapshot predates the page mutation.
+{
+  const iteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const wprModulePath = require.resolve('../src/strategy/wpr_model_inference.js');
+  const previouslyCachedModule = require.cache[wprModulePath];
+  let pageIteratorCalls = 0;
+  Object.defineProperty(Array.prototype, Symbol.iterator, {
+    value() {
+      pageIteratorCalls += 1;
+      throw new Error('page replaced Array.prototype iterator before WPR module load');
+    },
+    enumerable: iteratorDescriptor.enumerable,
+    configurable: iteratorDescriptor.configurable,
+    writable: iteratorDescriptor.writable
+  });
+  delete require.cache[wprModulePath];
+  try {
+    const pageContextInference = global.__require('src/strategy/wpr_model_inference.js');
+    const pageContextEvaluator = pageContextInference.createPopulationBoundWprEvaluator({
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256,
+      id: 'r558-page-iterator-preloaded-evaluator'
+    });
+    assert.equal(typeof pageContextEvaluator.evaluate, 'function',
+      'a fresh WPR module must construct a usable evaluator with the page iterator already replaced');
+    assert.equal(pageIteratorCalls, 0,
+      'WPR module bootstrap and bound-model verification must not dispatch the page Array iterator');
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, iteratorDescriptor);
+    if (previouslyCachedModule) require.cache[wprModulePath] = previouslyCachedModule;
+    else delete require.cache[wprModulePath];
+  }
+}
+
 const observations = new Map([
   [worldA.worldId, {
     worldIdentity: worldA,
@@ -489,6 +529,151 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 'hostile proxy reflection errors must be normalized without inspecting the thrown object');
 assert.equal(hostileErrorGetterCalls, 0,
   'snapshot error normalization must not execute properties on a caller-thrown object');
+
+// Proxy reflection can execute page code in this same realm. Poison an Array
+// validator, an Array iterator, and Function#call together: no untrusted mutation
+// may reach the snapshot's validation or the caller after it rejects the input.
+{
+  const poisonTargets = [
+    { target: Array.prototype, key: 'some' },
+    { target: Array.prototype, key: Symbol.iterator },
+    { target: Array.prototype, key: 'constructor' },
+    { target: Array, key: Symbol.species },
+    { target: Function.prototype, key: 'call' },
+    { target: RegExp.prototype, key: 'exec' }
+  ];
+  for (let index = 0; index < poisonTargets.length; index += 1) {
+    poisonTargets[index].original = Object.getOwnPropertyDescriptor(
+      poisonTargets[index].target, poisonTargets[index].key
+    );
+  }
+  let poisonedIntrinsicCalls = 0;
+  let snapshotError = null;
+  const intrinsicPoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      for (let index = 0; index < poisonTargets.length; index += 1) {
+        const entry = poisonTargets[index];
+        Object.defineProperty(entry.target, entry.key, {
+          value() {
+            poisonedIntrinsicCalls += 1;
+            throw new Error('poisoned same-realm intrinsic must never run');
+          },
+          enumerable: entry.original.enumerable,
+          configurable: entry.original.configurable,
+          writable: entry.original.writable === undefined ? true : entry.original.writable
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    inference.createPopulationBoundWprEvaluator({
+      boundModel: intrinsicPoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } catch (error) {
+    snapshotError = error;
+  } finally {
+    for (let index = 0; index < poisonTargets.length; index += 1) {
+      const entry = poisonTargets[index];
+      Object.defineProperty(entry.target, entry.key, entry.original);
+    }
+  }
+  assert.equal(snapshotError?.code, 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+    'intrinsic mutation during caller-owned reflection must fail closed at the snapshot boundary');
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'the snapshot and its error path must not dispatch through poisoned Array or Function intrinsics');
+}
+
+// WPR must not depend on iterator-prototype next methods either. Poisoning
+// those methods during caller reflection must not change model validation or
+// invoke the replacements: all WPR traversal is indexed after the snapshot.
+{
+  const iteratorTargets = [
+    { target: Object.getPrototypeOf([][Symbol.iterator]()), key: 'next' },
+    { target: Object.getPrototypeOf(new Map().values()), key: 'next' },
+    { target: Object.getPrototypeOf(new Set().values()), key: 'next' }
+  ];
+  for (let index = 0; index < iteratorTargets.length; index += 1) {
+    iteratorTargets[index].original = Object.getOwnPropertyDescriptor(
+      iteratorTargets[index].target, iteratorTargets[index].key
+    );
+  }
+  let poisonedIteratorCalls = 0;
+  let iteratorEvaluator = null;
+  const iteratorPoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      for (let index = 0; index < iteratorTargets.length; index += 1) {
+        const entry = iteratorTargets[index];
+        Object.defineProperty(entry.target, entry.key, {
+          value() {
+            poisonedIteratorCalls += 1;
+            throw new Error('poisoned iterator next must not be dispatched');
+          },
+          enumerable: entry.original.enumerable,
+          configurable: entry.original.configurable,
+          writable: entry.original.writable
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    iteratorEvaluator = inference.createPopulationBoundWprEvaluator({
+      boundModel: iteratorPoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } finally {
+    for (let index = 0; index < iteratorTargets.length; index += 1) {
+      const entry = iteratorTargets[index];
+      Object.defineProperty(entry.target, entry.key, entry.original);
+    }
+  }
+  assert.ok(iteratorEvaluator, 'the WPR consumer must work without Array/Map/Set iterator traversal');
+  assert.equal(poisonedIteratorCalls, 0,
+    'indexed WPR snapshot and validator paths must not dispatch through iterator next replacements');
+}
+
+// The R558 grid validator uses Map#size after snapshotting. Protect that
+// native accessor descriptor against a Proxy callback replacing its getter.
+{
+  const originalSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size');
+  let poisonedSizeGetterCalls = 0;
+  let snapshotError = null;
+  const mapSizePoisoningProxy = new Proxy(structuredClone(boundA.boundModel), {
+    ownKeys(target) {
+      Object.defineProperty(Map.prototype, 'size', {
+        get() {
+          poisonedSizeGetterCalls += 1;
+          throw new Error('poisoned Map.prototype.size getter must never run');
+        },
+        enumerable: originalSize.enumerable,
+        configurable: originalSize.configurable
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  try {
+    inference.createPopulationBoundWprEvaluator({
+      boundModel: mapSizePoisoningProxy,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    });
+  } catch (error) {
+    snapshotError = error;
+  } finally {
+    Object.defineProperty(Map.prototype, 'size', originalSize);
+  }
+  assert.equal(snapshotError?.code, 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+    'a Proxy-time Map size accessor replacement must fail closed at the snapshot boundary');
+  assert.equal(poisonedSizeGetterCalls, 0,
+    'downstream world-grid validation must never dispatch through a poisoned Map size getter');
+}
 
 let providerOutputGetterCalls = 0;
 const accessorOutputProvider = (observation, context) => {
