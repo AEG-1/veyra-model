@@ -1457,7 +1457,7 @@ function createLowTargetActorObservablePolicy() {
     nodeBudget: 16,
     maxPlies: 32,
     maxCandidates: 8,
-    maxTotalBranches: 8,
+    maxTotalBranches: 10,
     weights: {}
   });
   const firstIdentityScenarios = buildIdentityScenarios(
