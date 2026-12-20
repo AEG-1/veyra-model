@@ -2716,6 +2716,12 @@ for (const [field, inheritedValue] of [
     'Engine damage simulation cannot mutate the page-owned source row');
   assert.equal(enemyRow.reviveShieldAmount, 20);
   assert.equal(enemyRow.reviveShieldTurns, 2);
+
+  const advancedEffects = effects.advanceApplierAction(
+    engineInput.roster, engineInput.actorId
+  );
+  assert.ok(Array.isArray(advancedEffects),
+    'generic Engine-owned Native rows without an Aegis ledger do not enter the Aegis expiry transaction');
 }
 
 // An exhaustive empty same-side defeated-target partition is complete even
