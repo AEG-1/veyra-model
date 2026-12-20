@@ -171,7 +171,7 @@ try {
   const changedPathsFile = path.join(temp, 'changed-paths.txt');
   const outputFile = path.join(temp, 'github-output.txt');
   fs.writeFileSync(changedPathsFile,
-    'training/pipeline/new-module.js\nPLAN.md\ntraining/models/r455/README.md\n');
+    'training/unclassified/module.js\nPLAN.md\ntraining/models/r455/README.md\n');
   const result = spawnSync(process.execPath, [
     path.resolve(__dirname, '../scripts/engine-validation-paths.js'),
     changedPathsFile
@@ -182,7 +182,7 @@ try {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(fs.readFileSync(outputFile, 'utf8'),
-    'modular_changed=true\ntraining_changed=true\n');
+    'modular_changed=true\ntraining_changed=false\n');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }
