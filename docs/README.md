@@ -12,6 +12,6 @@ Start with [the product direction](../PLAN.md). The priority is always **mechani
 
 ## Deeper evidence
 
-The `PLAN07_*` mechanics, formula, effect, skill and historical crosswalks are retained as source/research references. Open one only when it answers a concrete implementation question. Their names and historical plan prefix do not make them current priorities, mandatory work packages or approval gates.
+Detailed mechanics, formula, effect, skill and source-shape crosswalks are grouped in the [mechanics reference shelf](reference/mechanics/). Open an individual reference only when it answers a concrete implementation question. These records preserve useful evidence; their historical names do not make them current priorities, mandatory work packages or approval gates.
 
 Current-client receipts live under [evidence](evidence/). Historical source sharing limits are in [historical-pvp-sharing.md](historical-pvp-sharing.md). Older operating plans are preserved in [history](../history/) for provenance only.
