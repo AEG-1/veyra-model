@@ -462,7 +462,11 @@ const r824MatrixSyntheticResult = R824Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 16
 });
-assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true);
+assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true,
+  'R824 matrix grid must be complete: ' + JSON.stringify({
+    coverage: r824MatrixSyntheticResult.evaluation.coverage,
+    cells: r824MatrixSyntheticResult.diagnostics.cells
+  }));
 assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.complete, true,
   'the dedicated synthetic duel must issue every candidate receipt across its four declared cells');
 assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
