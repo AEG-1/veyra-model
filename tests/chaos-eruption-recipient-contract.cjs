@@ -842,15 +842,18 @@ for (const scenario of [
   let chaosProviderCalls = 0;
   let recoveryProviderCalls = 0;
   const proxiedOwner = new Proxy(owner, {
-    getOwnPropertyDescriptor(target, field) {
-      if (field === 'witchHuntEnabled' && !changed) {
+    get(target, field, receiver) {
+      // validateOwnerStartLedgers reads this queue after validateActorState
+      // has captured both Chaos counters, making this a deterministic
+      // post-snapshot callback boundary.
+      if (field === 'meteorQueue' && !changed) {
         changed = true;
         Object.defineProperty(target, scenario.field, {
           ...originalDescriptor,
           value: scenario.replacement
         });
       }
-      return Reflect.getOwnPropertyDescriptor(target, field);
+      return Reflect.get(target, field, receiver);
     }
   });
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
@@ -871,7 +874,7 @@ for (const scenario of [
     return true;
   }, scenario.field + ' drift after the source snapshot must reject before owner-start commit');
   assert.equal(changed, true,
-    'the later Witch Hunt descriptor callback must mutate the captured Chaos scalar');
+    'the post-snapshot queue callback must mutate the captured Chaos scalar');
   assert.deepEqual(Object.getOwnPropertyDescriptor(owner, scenario.field), {
     ...originalDescriptor,
     value: scenario.replacement
