@@ -2109,6 +2109,97 @@ assert.throws(() => ContinuationModel.applyCandidateContinuationWprCalibration(1
     featureProvider: () => ({})
   }), error => error.code === 'R419_CONTINUATION_MATRIX_INPUT_INVALID',
   'the matrix consumer exposes no caller-injected feature-provider or evaluator path');
+
+  // A receipt transplanted from a different authentic R824 world/policy cell
+  // must fail its source-world or opponent-policy binding.
+  const staleCells = matrix.cells.map((cell, cellIndex) => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
+      ...row,
+      ...(cellIndex === 1 && candidateIndex === 0
+        ? { continuationReceipt: matrix.cells[0].candidateOutcomes[0].continuationReceipt }
+        : {})
+    }))
+  }));
+  const staleReceiptResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, cells: staleCells }
+    }]
+  };
+  const withheldStale =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: staleReceiptResult,
+      modelBundles: []
+    });
+  assert.equal(withheldStale.coverage.forecastCount, 0);
+  assert.ok(withheldStale.coverage.invalidReceiptCount > 0,
+    'a receipt cannot be moved across its original source-world/policy cell');
+
+  // Missing and duplicate declared grid cells are withheld before receipt
+  // validation. A duplicated row is never counted as additional world evidence.
+  const missingGridResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, cells: matrix.cells.slice(0, -1) }
+    }]
+  };
+  const withheldGridMissing =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: missingGridResult,
+      modelBundles: []
+    });
+  assert.equal(withheldGridMissing.status, 'withheld_incomplete_r824_matrix');
+  assert.equal(withheldGridMissing.coverage.issuedReceiptCount, 0);
+
+  const duplicateGridCells = matrix.cells.slice();
+  duplicateGridCells[duplicateGridCells.length - 1] = duplicateGridCells[0];
+  const duplicateGridResult = {
+    ...r824ForecastInput,
+    worldPolicyEvaluations: [{
+      ...r824ForecastInput.worldPolicyEvaluations[0],
+      matrix: { ...matrix, cells: duplicateGridCells }
+    }]
+  };
+  const withheldGridDuplicate =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: duplicateGridResult,
+      modelBundles: []
+    });
+  assert.equal(withheldGridDuplicate.status, 'withheld_incomplete_r824_matrix');
+  assert.equal(withheldGridDuplicate.coverage.issuedReceiptCount, 0);
+
+  // Duplicate policy bundles are rejected before any model/evaluator is
+  // instantiated. A structurally incomplete bundle is sufficient to exercise
+  // exact policy-set duplicate detection without inventing a valid model.
+  const firstPolicy = worldCells[0].opponentPolicyIdentity;
+  const duplicateBundle = {
+    model: { opponentPolicyIdentity: firstPolicy },
+    calibration: {}
+  };
+  const duplicateBundleResult =
+    CandidateContinuationForecastMatrix.evaluateR824CandidateContinuationForecastMatrix({
+      r824Result: r824ForecastInput,
+      modelBundles: [duplicateBundle, duplicateBundle]
+    });
+  assert.equal(duplicateBundleResult.coverage.forecastCount, 0);
+  assert.equal(duplicateBundleResult.modelBundleCoverage.duplicateBundleCount, 1);
+  assert.ok(duplicateBundleResult.modelBundleCoverage.missingBundleCount > 0);
+
+  // The R824 issuer must bind the evaluator's pre-action-exclusive cutoff and
+  // exclusion of post-decision outcomes. Altered provenance is rejected before
+  // the downstream forecast feature provider can be reached.
+  assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
+    authenticSyntheticContinuationReceipt, { featureCutoff: 'post_action_inclusive' }
+  ), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+  assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
+    authenticSyntheticContinuationReceipt, { postDecisionOutcomeIncluded: true }
+  ), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+  assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
+    authenticSyntheticContinuationReceipt, { sourceWorldStateSha256: 'f'.repeat(64) }
+  ), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
 }
 
 process.stdout.write('R419 continuation model-selection and held-out calibration contracts passed\n');
