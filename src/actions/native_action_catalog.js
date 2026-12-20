@@ -4628,6 +4628,47 @@ function createNativeLegalActionProvider({
     for (let actionIndex = 0; actionIndex < hypothesisOnlyTokenCandidates.length; actionIndex += 1) {
       const candidate = hypothesisOnlyTokenCandidates[actionIndex];
       tokenBoundaryDeepFreeze(candidate);
+      const legalityEvidenceField = tokenLifecycleOwnData(candidate, 'legalityEvidence');
+      const legalityEvidence = legalityEvidenceField.valid && legalityEvidenceField.present
+        ? legalityEvidenceField.value : null;
+      const candidateKindField = tokenLifecycleOwnData(
+        legalityEvidence, 'hypothesisOnlyTokenCandidateKind'
+      );
+      const candidateKind = candidateKindField.valid && candidateKindField.present
+        ? candidateKindField.value : null;
+      if (!['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(candidateKind)) {
+        fail('STRATEGY_NATIVE_TOKEN_CANDIDATE_ISSUER_KIND_INVALID',
+          'Native hypothesis-only token candidates require an explicit own-data candidate kind');
+      }
+      let lifecycleFieldNames = TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES;
+      if (candidateKind === 'token_lifecycle_unresolved') {
+        const observationField = tokenLifecycleOwnData(legalityEvidence, 'tokenLifecycleObservation');
+        const observation = observationField.valid && observationField.present
+          ? observationField.value : null;
+        const fieldsField = tokenLifecycleOwnData(observation, 'fields');
+        if (!fieldsField.valid || !fieldsField.present
+            || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(fieldsField.value)
+            || fieldsField.value.length < 1
+            || fieldsField.value.length > TOKEN_LIFECYCLE_FREE_PROC_FIELDS.length) {
+          fail('STRATEGY_NATIVE_TOKEN_CANDIDATE_ISSUER_FIELDS_INVALID',
+            'Native lifecycle candidate requires the validated same-response lifecycle field inventory');
+        }
+        const names = [];
+        for (let fieldIndex = 0; fieldIndex < fieldsField.value.length; fieldIndex += 1) {
+          const nameField = tokenLifecycleOwnData(fieldsField.value[fieldIndex], 'name');
+          const valueStateField = tokenLifecycleOwnData(fieldsField.value[fieldIndex], 'valueState');
+          if (!nameField.valid || !nameField.present
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(TOKEN_LIFECYCLE_FREE_PROC_FIELDS)
+              || !tokenBoundaryArrayIncludes(TOKEN_LIFECYCLE_FREE_PROC_FIELDS, nameField.value)
+              || !valueStateField.valid || !valueStateField.present
+              || typeof valueStateField.value !== 'string') {
+            fail('STRATEGY_NATIVE_TOKEN_CANDIDATE_ISSUER_FIELDS_INVALID',
+              'Native lifecycle candidate field names must come from validated same-response own-data type states');
+          }
+          tokenBoundaryArrayPush(names, nameField.value);
+        }
+        lifecycleFieldNames = TOKEN_BOUNDARY_OBJECT_FREEZE(names);
+      }
       tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES, candidate,
         TOKEN_BOUNDARY_OBJECT_FREEZE({
           actorId: TOKEN_BOUNDARY_STRING(actorId),
@@ -4635,12 +4676,8 @@ function createNativeLegalActionProvider({
           actorTokensMax: actor.tokensMax,
           canonicalCost: candidate.skill.cost,
           decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
-          candidateKind: candidate.legalityEvidence?.hypothesisOnlyTokenCandidateKind
-            || 'token_affordability_blocked',
-          lifecycleFieldNames: candidate.legalityEvidence?.tokenLifecycleObservation?.fields
-            ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArrayMap(
-              candidate.legalityEvidence.tokenLifecycleObservation.fields, field => field.name
-            )) : TOKEN_BOUNDARY_EMPTY_HYPOTHESIS_TOKEN_CANDIDATES
+          candidateKind,
+          lifecycleFieldNames
         }));
     }
     const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
@@ -4897,25 +4934,63 @@ function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
     const candidate = hypothesisCandidates[index];
     const binding = candidate && typeof candidate === 'object'
       ? tokenBoundaryWeakMapGet(TOKEN_BOUNDARY_NATIVE_HYPOTHESIS_ONLY_TOKEN_CANDIDATES, candidate) : null;
+    const evidenceField = tokenLifecycleOwnData(candidate, 'legalityEvidence');
+    const evidence = evidenceField.valid && evidenceField.present ? evidenceField.value : null;
+    const candidateKindField = tokenLifecycleOwnData(evidence, 'hypothesisOnlyTokenCandidateKind');
+    const candidateKind = candidateKindField.valid && candidateKindField.present
+      ? candidateKindField.value : null;
+    const tokenCostField = tokenLifecycleOwnData(evidence, 'tokenCost');
+    const tokenCost = tokenCostField.valid && tokenCostField.present ? tokenCostField.value : null;
+    const readinessField = tokenLifecycleOwnData(tokenCost, 'readiness');
+    const readiness = readinessField.valid && readinessField.present ? readinessField.value : null;
+    const currentTokensField = tokenLifecycleOwnData(readiness, 'currentTokens');
+    const currentTokens = currentTokensField.valid && currentTokensField.present
+      ? currentTokensField.value : undefined;
+    const lifecycleNames = binding && binding.lifecycleFieldNames;
     if (!candidate || typeof candidate !== 'object'
         || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(candidate)
         || !binding
         || binding.actorId !== issuerRecord.metadata.actorId
         || binding.decisionKey !== issuerRecord.metadata.decisionKey
         || binding.canonicalCost !== candidate.skill?.cost
-        || binding.actorTokens !== candidate.legalityEvidence?.tokenCost?.readiness?.currentTokens
+        || binding.actorTokens !== currentTokens
         || !['token_affordability_blocked', 'token_lifecycle_unresolved'].includes(binding.candidateKind)
-        || binding.candidateKind !== candidate.legalityEvidence?.hypothesisOnlyTokenCandidateKind
-        || (binding.candidateKind === 'token_lifecycle_unresolved'
-          && (!candidate.legalityEvidence?.tokenLifecycleObservation
-            || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(binding.lifecycleFieldNames)
-            || binding.lifecycleFieldNames.length !== candidate.legalityEvidence.tokenLifecycleObservation.fields.length))) return false;
+        || binding.candidateKind !== candidateKind
+        || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(lifecycleNames)
+        || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(lifecycleNames)) return false;
     if (binding.candidateKind === 'token_lifecycle_unresolved') {
-      for (let fieldIndex = 0; fieldIndex < binding.lifecycleFieldNames.length; fieldIndex += 1) {
-        if (binding.lifecycleFieldNames[fieldIndex]
-            !== candidate.legalityEvidence.tokenLifecycleObservation.fields[fieldIndex]?.name) return false;
+      const observationField = tokenLifecycleOwnData(evidence, 'tokenLifecycleObservation');
+      const observation = observationField.valid && observationField.present
+        ? observationField.value : null;
+      const fieldsField = tokenLifecycleOwnData(observation, 'fields');
+      const fields = fieldsField.valid && fieldsField.present ? fieldsField.value : null;
+      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(fields)
+          || fields.length < 1
+          || fields.length !== lifecycleNames.length) return false;
+      for (let fieldIndex = 0; fieldIndex < lifecycleNames.length; fieldIndex += 1) {
+        const rowName = tokenLifecycleOwnData(fields[fieldIndex], 'name');
+        const rowValueState = tokenLifecycleOwnData(fields[fieldIndex], 'valueState');
+        if (!rowName.valid || !rowName.present || rowName.value !== lifecycleNames[fieldIndex]
+            || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(TOKEN_LIFECYCLE_FREE_PROC_FIELDS)
+            || !tokenBoundaryArrayIncludes(TOKEN_LIFECYCLE_FREE_PROC_FIELDS, rowName.value)
+            || !rowValueState.valid || !rowValueState.present
+            || typeof rowValueState.value !== 'string') return false;
       }
-    } else if (binding.lifecycleFieldNames.length !== 0) return false;
+      const readinessStatus = tokenLifecycleOwnData(readiness, 'status');
+      const remainingAfterCost = tokenLifecycleOwnData(readiness, 'remainingAfterCost');
+      if (!readinessStatus.valid || !readinessStatus.present || readinessStatus.value !== 'satisfied'
+          || binding.actorTokens < binding.canonicalCost
+          || !remainingAfterCost.valid || !remainingAfterCost.present
+          || remainingAfterCost.value !== binding.actorTokens - binding.canonicalCost) return false;
+    } else {
+      if (lifecycleNames.length !== 0) return false;
+      const readinessStatus = tokenLifecycleOwnData(readiness, 'status');
+      const remainingAfterCost = tokenLifecycleOwnData(readiness, 'remainingAfterCost');
+      if (!readinessStatus.valid || !readinessStatus.present || readinessStatus.value !== 'blocked'
+          || binding.actorTokens >= binding.canonicalCost
+          || !remainingAfterCost.valid || !remainingAfterCost.present
+          || remainingAfterCost.value !== null) return false;
+    }
   }
   let descriptor;
   try {
