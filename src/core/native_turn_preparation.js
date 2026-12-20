@@ -5,6 +5,61 @@ const effects = __require("src/core/effects.js");
 const advancedResource = __require("src/core/advanced_resource.js");
 const { jsRound } = __require("src/core/combat_math.js");
 
+const NATIVE_REFLECT_APPLY = Reflect.apply;
+const NATIVE_OBJECT_CONSTRUCTOR = Object;
+const NATIVE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const NATIVE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const NATIVE_OBJECT_IS = Object.is;
+const NATIVE_OBJECT_CREATE = Object.create;
+const NATIVE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const NATIVE_ARRAY_IS_ARRAY = Array.isArray;
+const NATIVE_NUMBER_CONSTRUCTOR = Number;
+const NATIVE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+
+function nativeApply(fn, receiver, args) {
+  return NATIVE_REFLECT_APPLY(fn, receiver, args);
+}
+
+function nativeGetOwnPropertyDescriptor(target, field) {
+  return nativeApply(
+    NATIVE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, NATIVE_OBJECT_CONSTRUCTOR, [target, field]
+  );
+}
+
+function nativeHasOwnProperty(target, field) {
+  return nativeApply(NATIVE_OBJECT_HAS_OWN_PROPERTY, target, [field]);
+}
+
+function nativeObjectIs(left, right) {
+  return nativeApply(NATIVE_OBJECT_IS, NATIVE_OBJECT_CONSTRUCTOR, [left, right]);
+}
+
+function nativeCreateObject(prototype) {
+  return nativeApply(NATIVE_OBJECT_CREATE, NATIVE_OBJECT_CONSTRUCTOR, [prototype]);
+}
+
+function nativeDefineProperty(target, field, descriptor) {
+  return nativeApply(
+    NATIVE_OBJECT_DEFINE_PROPERTY, NATIVE_OBJECT_CONSTRUCTOR, [target, field, descriptor]
+  );
+}
+
+function nativeArrayIsArray(value) {
+  return nativeApply(NATIVE_ARRAY_IS_ARRAY, NATIVE_OBJECT_CONSTRUCTOR, [value]);
+}
+
+function nativeNumberIsSafeInteger(value) {
+  return nativeApply(NATIVE_NUMBER_IS_SAFE_INTEGER, NATIVE_NUMBER_CONSTRUCTOR, [value]);
+}
+
+function nativeArrayAppendData(array, value) {
+  // Define the next own index directly. Array.prototype setters must never
+  // intercept the post-Proxy publication of a captured read-set row.
+  nativeDefineProperty(array, array.length, {
+    value, enumerable: true, configurable: true, writable: true
+  });
+}
+
 function fail(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -39,7 +94,7 @@ function byId(roster, id) {
 function validateCounter(unit, key) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    descriptor = nativeGetOwnPropertyDescriptor(unit, key);
   } catch (_reflectionError) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
@@ -50,18 +105,18 @@ function validateCounter(unit, key) {
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'missing_own_data' });
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!nativeHasOwnProperty(descriptor, 'value')) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'accessor' });
   }
   const value = descriptor.value;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !nativeNumberIsSafeInteger(value) || value < 0) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'invalid_value' });
   }
-  return { value, writable: descriptor.writable === true };
+  return { value, writable: descriptor.writable === true, descriptor };
 }
 
 function nativeTurnHasLiteralPrefix(value, prefix) {
@@ -133,6 +188,67 @@ function preflightOwnerShieldLedger(actor) {
       causeCode: error.code || null
     });
   }
+}
+
+function sameNativeOwnDataDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  return nativeHasOwnProperty(actual, 'value')
+    && nativeHasOwnProperty(expected, 'value')
+    && nativeObjectIs(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function confirmNativeEffectStatusReadSet(readSet, actorId) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < readSet.length; offset += 1) {
+      const index = reverse ? readSet.length - 1 - offset : offset;
+      const entry = readSet[index];
+      let current;
+      try {
+        current = nativeGetOwnPropertyDescriptor(entry.target, entry.field);
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID',
+          'Native owner-start effect read set became uninspectable', {
+            actorId: String(actorId), field: entry.field, reason: 'reflection_failure'
+          });
+      }
+      if (!sameNativeOwnDataDescriptor(current, entry.descriptor)) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID',
+          'Native owner-start effect state changed during descriptor capture', {
+            actorId: String(actorId), field: entry.field, reason: 'read_set_changed'
+          });
+      }
+    }
+  }
+}
+
+function readNativeOwnBooleanStatus(actor, key, actorId) {
+  let descriptor;
+  try {
+    descriptor = nativeGetOwnPropertyDescriptor(actor, key);
+  } catch (_reflectionError) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key, reason: 'reflection_failure'
+      });
+  }
+  if (!descriptor || !nativeHasOwnProperty(descriptor, 'value')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key,
+        reason: descriptor ? 'accessor' : 'missing_own_data'
+      });
+  }
+  if (typeof descriptor.value !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actorId}.${key} must be explicitly boolean`, {
+        actorId: String(actorId), field: key, reason: 'invalid_value'
+      });
+  }
+  return { value: descriptor.value, descriptor };
 }
 
 function validateOwnerEndState(actor, actorId) {
@@ -266,16 +382,8 @@ function validateOwnerEndState(actor, actorId) {
       actorId: String(actorId), field: 'partyArmorPenSkipNextOwnerEnd'
     });
   }
-  if (typeof actor.burnActionPending !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnActionPending must be explicitly boolean`, {
-      actorId: String(actorId), field: 'burnActionPending'
-    });
-  }
-  if (typeof actor.burnDamagePenaltyActive !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actorId}.burnDamagePenaltyActive must be explicitly boolean`, {
-      actorId: String(actorId), field: 'burnDamagePenaltyActive'
-    });
-  }
+  const burnActionPending = readNativeOwnBooleanStatus(actor, 'burnActionPending', actorId);
+  const burnDamagePenaltyActive = readNativeOwnBooleanStatus(actor, 'burnDamagePenaltyActive', actorId);
   try {
     effects.validateAegisProtectionState(actor);
   } catch (error) {
@@ -306,7 +414,11 @@ function validateOwnerEndState(actor, actorId) {
   }
   return {
     snapshot: shieldSnapshot,
-    sourceReadSet: shieldValidation.sourceReadSet
+    sourceReadSet: shieldValidation.sourceReadSet,
+    burnActionPending: burnActionPending.value,
+    burnActionPendingDescriptor: burnActionPending.descriptor,
+    burnDamagePenaltyActive: burnDamagePenaltyActive.value,
+    burnDamagePenaltyActiveDescriptor: burnDamagePenaltyActive.descriptor
   };
 }
 
@@ -1434,80 +1546,111 @@ function createNativeTurnLifecycle({
       fail('NATIVE_TURN_ACTOR_STATE_INVALID',
         `actor ${actorId} requires consistent explicit alive/HP/maxHP state`, { actorId: String(actorId) });
     }
-    const counters = Object.create(null);
-    for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
+    const counters = nativeCreateObject(null);
+    const effectStatusReadSet = [];
+    const effectCounterFields = [
+      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'
+    ];
+    for (let fieldIndex = 0; fieldIndex < effectCounterFields.length; fieldIndex += 1) {
+      const key = effectCounterFields[fieldIndex];
       counters[key] = validateCounter(actor, key);
+      nativeArrayAppendData(effectStatusReadSet, {
+        target: actor, field: key, descriptor: counters[key].descriptor
+      });
     }
     let frostfireDescriptor;
     try {
-      frostfireDescriptor = Object.getOwnPropertyDescriptor(actor, 'frostfireEffects');
+      frostfireDescriptor = nativeGetOwnPropertyDescriptor(actor, 'frostfireEffects');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireDescriptor
-        || !Object.prototype.hasOwnProperty.call(frostfireDescriptor, 'value')
-        || !Array.isArray(frostfireDescriptor.value)) {
+        || !nativeHasOwnProperty(frostfireDescriptor, 'value')
+        || !nativeArrayIsArray(frostfireDescriptor.value)) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state must be an own array', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     const frostfire = frostfireDescriptor.value;
+    nativeArrayAppendData(effectStatusReadSet, {
+      target: actor, field: 'frostfireEffects', descriptor: frostfireDescriptor
+    });
     let frostfireLengthDescriptor;
     try {
-      frostfireLengthDescriptor = Object.getOwnPropertyDescriptor(frostfire, 'length');
+      frostfireLengthDescriptor = nativeGetOwnPropertyDescriptor(frostfire, 'length');
     } catch (_reflectionError) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
     if (!frostfireLengthDescriptor
-        || !Object.prototype.hasOwnProperty.call(frostfireLengthDescriptor, 'value')
-        || !Number.isSafeInteger(frostfireLengthDescriptor.value)
+        || !nativeHasOwnProperty(frostfireLengthDescriptor, 'value')
+        || !nativeNumberIsSafeInteger(frostfireLengthDescriptor.value)
         || frostfireLengthDescriptor.value < 0) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
         actorId: String(actorId), field: 'frostfireEffects'
       });
     }
+    nativeArrayAppendData(effectStatusReadSet, {
+      target: frostfire, field: 'length', descriptor: frostfireLengthDescriptor
+    });
     const frostfireCounters = [];
     for (let index = 0; index < frostfireLengthDescriptor.value; index += 1) {
       let slot;
       try {
-        slot = Object.getOwnPropertyDescriptor(frostfire, String(index));
+        slot = nativeGetOwnPropertyDescriptor(frostfire, index);
       } catch (_reflectionError) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
-      if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
-          || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) {
+      if (!slot || !nativeHasOwnProperty(slot, 'value')
+          || !slot.value || typeof slot.value !== 'object' || nativeArrayIsArray(slot.value)) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
           actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
         });
       }
-      const counters = {};
-      for (const field of ['remainingDamage', 'turnsRemaining']) {
+      nativeArrayAppendData(effectStatusReadSet, {
+        target: frostfire, field: index, descriptor: slot
+      });
+      const counters = nativeCreateObject(null);
+      const frostfireCounterFields = ['remainingDamage', 'turnsRemaining'];
+      for (let fieldIndex = 0; fieldIndex < frostfireCounterFields.length; fieldIndex += 1) {
+        const field = frostfireCounterFields[fieldIndex];
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(slot.value, field);
+          descriptor = nativeGetOwnPropertyDescriptor(slot.value, field);
         } catch (_reflectionError) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+        if (!descriptor || !nativeHasOwnProperty(descriptor, 'value')
+            || !nativeNumberIsSafeInteger(descriptor.value) || descriptor.value < 0) {
           fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
             actorId: String(actorId), field: 'frostfireEffects[' + index + ']'
           });
         }
-        counters[field] = descriptor.value;
+        nativeArrayAppendData(effectStatusReadSet, {
+          target: slot.value, field, descriptor
+        });
+        nativeDefineProperty(counters, field, {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
       }
-      frostfireCounters.push(counters);
+      nativeArrayAppendData(frostfireCounters, counters);
     }
-    const activeFrostfireCount = frostfireCounters.filter(row =>
-      row.turnsRemaining > 0 && row.remainingDamage > 0).length;
+    let pendingFrostfireCount = 0;
+    let activeFrostfireCount = 0;
+    for (let index = 0; index < frostfireCounters.length; index += 1) {
+      const row = frostfireCounters[index];
+      if (row.remainingDamage > 0) {
+        pendingFrostfireCount += 1;
+        if (row.turnsRemaining > 0) activeFrostfireCount += 1;
+      }
+    }
     if (activeFrostfireCount > 1) {
       fail('NATIVE_TURN_FROSTFIRE_STACK_STATE_UNSUPPORTED',
         'actor has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect', {
@@ -1515,12 +1658,34 @@ function createNativeTurnLifecycle({
         });
     }
     const ownerShieldValidation = validateOwnerEndState(actor, actorId);
+    nativeArrayAppendData(effectStatusReadSet, 
+      {
+        target: actor, field: 'burnActionPending',
+        descriptor: ownerShieldValidation.burnActionPendingDescriptor
+      },
+      {
+        target: actor, field: 'burnDamagePenaltyActive',
+        descriptor: ownerShieldValidation.burnDamagePenaltyActiveDescriptor
+      }
+    );
+
+    // Confirm the initial descriptor snapshot before it can be published.
+    confirmNativeEffectStatusReadSet(effectStatusReadSet, actorId);
     return {
       dotOwnerStartTicksApplied,
+      poisonTurns: counters.poisonTurns.value,
+      bleedStacks: counters.bleedStacks.value,
+      bleedTurns: counters.bleedTurns.value,
+      burnTurns: counters.burnTurns.value,
+      burnActionPending: ownerShieldValidation.burnActionPending,
+      burnDamagePenaltyActive: ownerShieldValidation.burnDamagePenaltyActive,
+      pendingFrostfireCount,
+      activeFrostfireCount,
       stunTurns: counters.stunTurns.value,
       stunTurnsWritable: counters.stunTurns.writable,
       ownerShieldSnapshot: ownerShieldValidation.snapshot,
-      ownerShieldReadSet: ownerShieldValidation.sourceReadSet
+      ownerShieldReadSet: ownerShieldValidation.sourceReadSet,
+      effectStatusReadSet
     };
   }
 
@@ -2140,21 +2305,21 @@ function createNativeTurnLifecycle({
       // The opaque composite is expired below before target-owned DOTs.
       // This does not establish any component allocation or standalone
       // Sacred Oath phase, and does not generalize to Burn/Frostfire/Stun.
-      const compositePoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const compositeBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const compositeBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const compositePoisonPending = actorState.poisonTurns > 0;
+      const compositeBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const compositeBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
       const pendingCompositeBoundaryPhases = [
         ...(compositePoisonPending && compositeBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(compositeBleedStatePresent && !compositeBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
-        ...(actor.frostfireEffects || []).some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : [],
+        ...actorState.activeFrostfireCount > 0 ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(actor.reviveShieldAmount > 0 || actor.reviveShieldTurns > 0 ? ['revive_shield'] : [])
+        ...(actorState.ownerShieldSnapshot.reviveShieldAmount > 0 || actorState.ownerShieldSnapshot.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
       if (pendingCompositeBoundaryPhases.length) {
         fail('NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED',
@@ -2166,16 +2331,13 @@ function createNativeTurnLifecycle({
     }
     const sacredOathAtStart = effects.validateSacredOathShieldLayerState(actor, { allowAbsent: false });
     if (sacredOathAtStart && sacredOathAtStart.remaining > 0) {
-      const sacredOathPoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const sacredOathBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const sacredOathBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
-      const sacredOathFrostfireEffects = actor.frostfireEffects || [];
-      const sacredOathFrostfirePendingCount = sacredOathFrostfireEffects.filter(effect =>
-        effect && effect.remainingDamage > 0).length;
-      const sacredOathActiveFrostfireCount = sacredOathFrostfireEffects.filter(effect =>
-        effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0).length;
-      const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actor.burnTurns > 0
-        || actor.burnActionPending === true || sacredOathFrostfirePendingCount > 0
+      const sacredOathPoisonPending = actorState.poisonTurns > 0;
+      const sacredOathBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const sacredOathBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
+      const sacredOathFrostfirePendingCount = actorState.pendingFrostfireCount;
+      const sacredOathActiveFrostfireCount = actorState.activeFrostfireCount;
+      const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actorState.burnTurns > 0
+        || actorState.burnActionPending === true || sacredOathFrostfirePendingCount > 0
         || (actor.meteorQueue || []).length > 0 || blackSkyRainQueueRows.length > 0
         || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
       // R279/R280 support exactly one Poison or Bleed category. R281 adds a
@@ -2189,7 +2351,7 @@ function createNativeTurnLifecycle({
       const unsupportedSacredOathOwnerStartPhases = [
         ...(sacredOathPoisonPending && sacredOathBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(sacredOathBleedStatePresent && !sacredOathBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
@@ -2197,7 +2359,7 @@ function createNativeTurnLifecycle({
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+        ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       // Research.279: 52 strict isolated self-Sacred-Oath timelines support
       // expiry before a single immediately following Poison/Bleed tick.
@@ -2303,21 +2465,21 @@ function createNativeTurnLifecycle({
       // status subset is 12 Poison and 10 Bleed observations. This supports
       // expiry before those observed effects. Frostfire has no equivalent
       // lifecycle trace and remains explicitly blocked below.
-      const rgPoisonPending = Number(actor.poisonTurns || 0) > 0;
-      const rgBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
-      const rgBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const rgPoisonPending = actorState.poisonTurns > 0;
+      const rgBleedStatePresent = actorState.bleedStacks > 0 || actorState.bleedTurns > 0;
+      const rgBleedPending = actorState.bleedStacks > 0 && actorState.bleedTurns > 0;
       const unsupportedRadiantGuardPhases = [
         ...(rgPoisonPending && rgBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(rgBleedStatePresent && !rgBleedPending ? ['invalid_bleed_state'] : []),
-        ...(actor.frostfireEffects.some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : []),
-        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actorState.activeFrostfireCount > 0 ? ['frostfire'] : []),
+        ...(actorState.burnTurns > 0 || actorState.burnActionPending === true ? ['burn'] : []),
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(hasMeteorAtStart ? ['meteor'] : []),
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
         ...(hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
         ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+        ...(Number(actorState.ownerShieldSnapshot.reviveShieldAmount || 0) > 0 || Number(actorState.ownerShieldSnapshot.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       if (unsupportedRadiantGuardPhases.length) {
         fail('NATIVE_TURN_RADIANT_GUARD_OWNER_START_PHASE_UNRESOLVED',
@@ -2327,9 +2489,9 @@ function createNativeTurnLifecycle({
           });
       }
     }
-    const hasTargetOwnedDotAtStart = actor.poisonTurns > 0 || actor.burnTurns > 0
-      || (actor.bleedStacks > 0 && actor.bleedTurns > 0)
-      || actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0);
+    const hasTargetOwnedDotAtStart = actorState.poisonTurns > 0 || actorState.burnTurns > 0
+      || (actorState.bleedStacks > 0 && actorState.bleedTurns > 0)
+      || actorState.activeFrostfireCount > 0;
     const blackSkyRainTickPlan = hasBlackSkyRainAtStart
       ? validateBlackSkyRainResolutionInput(actor, roster, blackSkyRainQueueSnapshot) : null;
     const witchHuntTarget = hasWitchHuntAtStart
@@ -2341,9 +2503,9 @@ function createNativeTurnLifecycle({
       const teammateLayerSurvivesThisTurn = divineBarrierAtStart.recipientOwnerTurnsRemaining > 1;
       const unsupportedOwnerStartPhases = [
         ...(stunTurnsBefore > 0 ? ['stun'] : []),
-        ...(actor.burnTurns > 0 ? ['burn'] : []),
-        ...(actor.bleedStacks > 0 && actor.bleedTurns > 0 ? ['bleed'] : []),
-        ...(actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0) ? ['frostfire'] : []),
+        ...(actorState.burnTurns > 0 ? ['burn'] : []),
+        ...(actorState.bleedStacks > 0 && actorState.bleedTurns > 0 ? ['bleed'] : []),
+        ...(actorState.activeFrostfireCount > 0 ? ['frostfire'] : []),
         // A remote teammate layer survives the first upcoming owner turn.
         // Opponent-directed queued effects do not touch that recipient's own
         // shield, so they can resolve during this clock-advance-only start.
@@ -2352,7 +2514,7 @@ function createNativeTurnLifecycle({
         ...(!teammateLayerSurvivesThisTurn && hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
         ...(!teammateLayerSurvivesThisTurn && hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
         ...(!teammateLayerSurvivesThisTurn && hasWitchHuntAtStart ? ['witch_hunt'] : []),
-        ...(teammateLayerSurvivesThisTurn && actor.poisonTurns > 0 ? ['poison_while_shield_survives'] : [])
+        ...(teammateLayerSurvivesThisTurn && actorState.poisonTurns > 0 ? ['poison_while_shield_survives'] : [])
       ];
       if (unsupportedOwnerStartPhases.length) {
         fail('NATIVE_TURN_DIVINE_BARRIER_OWNER_START_OVERLAP_UNRESOLVED',
@@ -2408,7 +2570,7 @@ function createNativeTurnLifecycle({
       : null;
 
     let burnOutgoingPenaltyForAction = false;
-    if (actor.burnTurns === 1 && stunTurnsBefore === 0 && actor.burnDamagePenaltyActive === true) {
+    if (actorState.burnTurns === 1 && stunTurnsBefore === 0 && actorState.burnDamagePenaltyActive === true) {
       // A final Burn tick only needs an outgoing-action decision if the actor
       // survives the complete target-owned DOT sequence. Probe on a clone so
       // a lethal Frostfire/Poison/Burn/Bleed sequence does not demand an
@@ -2483,8 +2645,9 @@ function createNativeTurnLifecycle({
       supportBundle: supportBundleAtStart,
       sacredOath: sacredOathAtStart,
       divineBarrier: divineBarrierAtStart,
-      beforeCommitValidator: meteorTargetAliveReadSet.length > 0 ? () => {
-        const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
+      beforeCommitValidator: () => {
+        if (meteorTargetAliveReadSet.length > 0) {
+          const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
         for (let pass = 0; pass < 3; pass += 1) {
           for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
             const index = pass % 2 === 0
@@ -2535,8 +2698,17 @@ function createNativeTurnLifecycle({
             }
           }
         }
-      } : null
+        }
+        // The Meteor resolver's descriptor callbacks may close over and mutate
+        // owner status fields. Confirm those source descriptors last, after its
+        // complete read set, and before the support-shield transaction writes.
+        confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
+      }
     });
+    // The no-expiry path returns before its optional pre-commit hook. Recheck
+    // here as well so callbacks from the remaining read-only preflight cannot
+    // change a status before the first owner-start effect transition.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
     const radiantGuardEvents = radiantGuardExpiry.expired ? [{
       type: 'shield_expiry', phase: 'radiant_guard_shield_owner_turn_start_expiry',
       actorId: String(actor.id), applierId: radiantGuardExpiry.applierId,
