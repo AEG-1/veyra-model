@@ -1018,7 +1018,7 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
     if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
     const row = slot.value;
     if (row && typeof row === 'object'
-        && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, row)) {
+        && effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, row)) {
       ownedRows[ownedRows.length] = row;
       ownedIndices[ownedIndices.length] = index;
       inheritedFields[index] = [];
