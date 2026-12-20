@@ -1546,10 +1546,10 @@ export function mountVeyraStatusPanel({
       }
     }
 
-      // readiness is already a bounded diagnostic projection. Re-projecting
-      // it here would lose retained counts after the underlying handles have
-      // intentionally been removed.
-      const modeSensitivity = ownDataValue(readiness, 'currentViewerModeSensitivity');
+      // The panel preview receives the raw status snapshot, not the separate
+      // JSON status projection. Sanitize the mode subrecord once at this boundary.
+      const modeSensitivity = projectDiagnosticCurrentViewerModeSensitivity(
+        ownDataValue(readiness, 'currentViewerModeSensitivity'));
       if (isDisplayRecord(modeSensitivity)
           && ownDataValue(modeSensitivity, 'authority') === 'observational_only_not_legality'
           && ownDataValue(modeSensitivity, 'probabilitiesAssigned') === false
