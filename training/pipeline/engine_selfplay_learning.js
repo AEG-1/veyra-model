@@ -715,7 +715,7 @@ function validateWprTrainingWeightingDescriptor(model) {
     'decisiveClusterRowCountsSha256', 'decisiveRowCount', 'formula', 'method', 'schema'
   ];
   if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)
-      || Object.keys(descriptor).sort().join('|') !== expectedKeys.join('|')
+      || Object.keys(descriptor).sort().join('|') !== expectedKeys.slice().sort().join('|')
       || descriptor.schema !== WPR_TRAINING_WEIGHTING_SCHEMA
       || descriptor.method !== WPR_TRAINING_WEIGHTING_METHOD
       || descriptor.clusterKey !== WPR_TRAINING_WEIGHTING_CLUSTER_KEY
@@ -780,8 +780,6 @@ function validateWprModel(model) {
     fail('WPR v6 and provider-only v8 cannot carry full simulator identity without the identity-bound form',
       'SELFPLAY_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
-  const trainingWeighting = model.version === 8
-    ? validateWprTrainingWeightingDescriptor(model) : null;
   if (model.outcomeTarget !== WPR_OUTCOME_TARGET || model.drawTreatment !== WPR_DRAW_TREATMENT) {
     fail('WPR model outcome target or draw treatment is invalid', 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
   }
@@ -831,6 +829,8 @@ function validateWprModel(model) {
   if(!Array.isArray(model.featureNames)||!model.featureNames.length||new Set(model.featureNames).size!==model.featureNames.length
       ||!Array.isArray(model.coefficients)||model.coefficients.length!==model.featureNames.length+1
       ||model.coefficients.some(value=>!Number.isFinite(value)))fail('WPR model feature/coefficients are invalid');
+  const trainingWeighting = model.version === 8
+    ? validateWprTrainingWeightingDescriptor(model) : null;
   const featureProvider = validateRolloutFeatureProviderIdentity(
     model.rolloutFeatureProviderIdentity, model.rolloutFeatureProviderIdentitySha256, 'WPR model'
   );
@@ -1446,6 +1446,14 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingDecisiveInitialStateClusterCount = trainingDecisiveInitialStateClusters.length;
   const trainingDrawOnlyInitialStateClusterCount = trainingInitialStateClusters.length - trainingDecisiveInitialStateClusterCount;
   const trainingDecisiveInitialStateClustersSha256 = digest(trainingDecisiveInitialStateClusters);
+  // Each independent root cluster gets equal total influence. Draw-only
+  // clusters are retained in provenance/outcome counts but do not dilute the
+  // weights of clusters with decisive terminal outcomes.
+  const decisiveRowCountsByCluster = new Map();
+  for (const row of rows) {
+    decisiveRowCountsByCluster.set(row.initialStateCluster,
+      (decisiveRowCountsByCluster.get(row.initialStateCluster) || 0) + 1);
+  }
   // The exact per-root decisive row counts are part of the model artifact:
   // inference and R419 binding must be able to distinguish this objective
   // from legacy v6/v7 row-weighted models.
@@ -1462,14 +1470,6 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     decisiveClusterRowCounts: Object.freeze(decisiveClusterRowCounts.map(row => Object.freeze(row))),
     decisiveClusterRowCountsSha256: digest(decisiveClusterRowCounts)
   });
-  // Each independent root cluster gets equal total influence. Draw-only
-  // clusters are retained in provenance/outcome counts but do not dilute the
-  // weights of clusters with decisive terminal outcomes.
-  const decisiveRowCountsByCluster = new Map();
-  for (const row of rows) {
-    decisiveRowCountsByCluster.set(row.initialStateCluster,
-      (decisiveRowCountsByCluster.get(row.initialStateCluster) || 0) + 1);
-  }
   const X=rows.map(r=>[1,...finiteVector(r.features,featureNames,'rollout.features')]);
   const sampleWeights = rows.map(row => 1 / (
     trainingDecisiveInitialStateClusterCount * decisiveRowCountsByCluster.get(row.initialStateCluster)
@@ -1517,9 +1517,9 @@ function evaluateWpr({model,rollouts}) {
     if(r.simulatorVersion!==model.simulatorVersion)fail('evaluation simulator version mismatch');
     const rowHasSimulatorIdentity = Object.prototype.hasOwnProperty.call(r, 'simulatorIdentity')
       || Object.prototype.hasOwnProperty.call(r, 'simulatorIdentitySha256');
-    const identityBound = model.version === 7
-      || (model.version === 8 && rowHasSimulatorIdentity && model.simulatorIdentity != null);
-    if (identityBound) {
+    const modelIdentityBound = model.version === 7
+      || (model.version === 8 && Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity'));
+    if (modelIdentityBound) {
       const rowIdentity = validateRolloutSimulatorIdentity(
         r.simulatorIdentity, r.simulatorIdentitySha256, 'WPR evaluation rollout'
       );
