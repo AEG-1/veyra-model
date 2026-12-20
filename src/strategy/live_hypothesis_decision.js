@@ -699,7 +699,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
               || (policy.candidateKind === 'token_lifecycle_unresolved'
                 && lifecycleFieldNames.length < 1)
               || (policy.candidateKind === 'token_affordability_blocked'
-                && lifecycleFieldNames.length !== 0))) {
+                && lifecycleFieldNames.length !== 0)))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         if (policy.hypothesisOnlyCandidate === true) {
