@@ -2577,7 +2577,8 @@ function createNativeTurnLifecycle({
       sacredOath: sacredOathAtStart,
       divineBarrier: divineBarrierAtStart,
       beforeCommitValidator: () => {
-        const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
+        if (meteorTargetAliveReadSet.length > 0) {
+          const expectedQueue = meteorTargetAliveReadSet.meteorQueue;
         for (let pass = 0; pass < 3; pass += 1) {
           for (let offset = 0; offset < meteorTargetAliveReadSet.length; offset += 1) {
             const index = pass % 2 === 0
@@ -2627,6 +2628,7 @@ function createNativeTurnLifecycle({
               });
             }
           }
+        }
         }
         // The Meteor resolver's descriptor callbacks may close over and mutate
         // owner status fields. Confirm those source descriptors last, after its
