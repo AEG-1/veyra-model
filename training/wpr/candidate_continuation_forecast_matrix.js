@@ -671,6 +671,9 @@ function validateBindingEnvelope(envelope, decisionPoint, matrix, candidateCount
       const beliefProviderIdentity = ownData(
         receiptWorld, 'beliefProviderIdentity', rowLabel + '.receipt.sourceWorldIdentity'
       );
+      const scenarioMaterializationIdentity = ownData(
+        receiptWorld, 'scenarioMaterializationIdentity', rowLabel + '.receipt.sourceWorldIdentity'
+      );
       const decisionCursor = ownData(
         receiptRootPoint, 'decisionCursor', rowLabel + '.receipt.rootDecisionPointIdentity'
       );
@@ -685,6 +688,7 @@ function validateBindingEnvelope(envelope, decisionPoint, matrix, candidateCount
           evidenceRef,
           evidenceSha256,
           beliefProviderIdentity,
+          scenarioMaterializationIdentity,
           decisionCursor,
           opponentPolicyIdentity: receiptPolicy,
           simulatorIdentity,
@@ -698,6 +702,7 @@ function validateBindingEnvelope(envelope, decisionPoint, matrix, candidateCount
           || sourceCell.evidenceRef !== evidenceRef
           || sourceCell.evidenceSha256 !== evidenceSha256
           || !sameHash(sourceCell.beliefProviderIdentity, beliefProviderIdentity)
+          || !sameHash(sourceCell.scenarioMaterializationIdentity, scenarioMaterializationIdentity)
           || !sameHash(sourceCell.decisionCursor, decisionCursor)
           || !sameHash(sourceCell.opponentPolicyIdentity, receiptPolicy)
           || !sameHash(sourceCell.simulatorIdentity, simulatorIdentity)
