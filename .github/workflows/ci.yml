@@ -91,7 +91,7 @@ jobs:
             git diff --name-only "$base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
           fi
           node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
-          if grep -Eq '^(training/(pipeline|wpr|opponents|evaluation|models)/|src/strategy/|data/plan07_simulator_root_seed_manifest_|data/nonultimate_|tests/(supported-subset-1v1-wpr-integration|model-inference-equivalence|strategic-multiworld-quality-r558|candidate-continuation-model-selection)[.]cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if grep -Eq '^(training/(pipeline|wpr|opponents|evaluation|models)/|src/strategy/|data/plan07_simulator_root_seed_manifest_|data/nonultimate_|tests/(model|wpr|offline|supported-subset|plan07-|strategic-|opponent-|engine-selfplay|public-state-|candidate-|feature-boundary)[^/]*[.]cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
             echo "training_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "training_changed=false" >> "$GITHUB_OUTPUT"
