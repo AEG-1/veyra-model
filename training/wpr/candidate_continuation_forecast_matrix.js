@@ -726,7 +726,25 @@ function validateBindingEnvelope(envelope, decisionPoint, matrix, candidateCount
         continuationReceiptUnavailableReason: null
       });
     }
-    reconstructedCells.push({ ...sourceCell, candidateOutcomes: reconstructedOutcomes });
+    // scenarioMaterializationIdentity is retained and reconciled on every
+    // original issuer receipt above. It is not a field of the maintained R558
+    // aggregate world-cell schema, so do not copy receipt-only provenance onto
+    // the reconstructed producer cell.
+    reconstructedCells.push({
+      worldId: sourceCell.worldId,
+      worldStateSha256: sourceCell.worldStateSha256,
+      knownnessSha256: sourceCell.knownnessSha256,
+      evidenceClass: sourceCell.evidenceClass,
+      evidenceRef: sourceCell.evidenceRef,
+      evidenceSha256: sourceCell.evidenceSha256,
+      beliefProviderIdentity: sourceCell.beliefProviderIdentity,
+      decisionCursor: sourceCell.decisionCursor,
+      opponentPolicyIdentity: sourceCell.opponentPolicyIdentity,
+      simulatorIdentity: sourceCell.simulatorIdentity,
+      utilityEvaluatorIdentity: sourceCell.utilityEvaluatorIdentity,
+      horizonPlies: sourceCell.horizonPlies,
+      candidateOutcomes: reconstructedOutcomes
+    });
   }
 
   const reconstructedEvaluation = {
