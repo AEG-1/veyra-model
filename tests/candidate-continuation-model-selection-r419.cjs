@@ -30,6 +30,11 @@ const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const headlessApi = require('../dist/veyra-headless-runtime-r508.cjs');
 const R824Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const R173Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
+const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
+const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
+const CandidateContinuationMatrix =
+  require('../training/wpr/candidate_continuation_forecast_matrix.js');
 
 // Training-row admission relies on a statically registered, exact-source
 // feature provider. Exercise the production resolver (not a test-injected
@@ -385,6 +390,230 @@ assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.outcome,
 assert.equal(verifiedSyntheticContinuationReceipt.terminalOutcome.rootActorSide,
   authenticSyntheticContinuationReceipt.rootDecisionPointIdentity.side);
 assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
+
+// Separate complete-grid fixture: one nonlethal Brand of Guilt root candidate,
+// two synthetic state worlds and two distinct R376 opponent policies. The
+// maintained R824 integration test already establishes this exact lifecycle:
+// one opponent response, same-actor Power Slash continuation, then terminal.
+// Reuse that Engine action/turn shape so the receipt matrix is complete without
+// manufacturing any receipt or relaxing R824's terminal/continuation contract.
+const R824_MATRIX_CASTER_ID = 'r419-matrix-inquisitor';
+const R824_MATRIX_TARGET_ID = 'r419-matrix-paladin';
+const R824_MATRIX_EVIDENCE =
+  'TEST-ONLY synthetic R419 matrix fixture; not source legality or WPR training evidence';
+function makeR824MatrixCombatant({
+  id, side, className, hp, attackCore, attackEquipment = 0, defenseCore
+}) {
+  const unit = headlessApi.effects.makeCombatant({
+    id, side, class: className, position: 1, hp, maxHP: hp, shield: 0,
+    tokens: 100, tokensMax: 100,
+    advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
+    resource: 0, resourceMax: 100, armorPenBuff: 0,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+    attackCore, attackEquipment, petAttackContribution: 0,
+    defenseCore, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+  });
+  unit.position = 1;
+  return unit;
+}
+function makeR824MatrixScenario(scenarioId, enemyAttackEquipment, enemyDefenseCore) {
+  return {
+    scenarioId,
+    sourceMatchId: 'r419-synthetic-matrix-source-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 84100 + enemyAttackEquipment + enemyDefenseCore,
+    initialActorId: R824_MATRIX_CASTER_ID,
+    initiativeOrder: [R824_MATRIX_CASTER_ID, R824_MATRIX_TARGET_ID],
+    initialStateCluster: 'r419-synthetic-matrix-brand-guilt-cluster',
+    syntheticOnly: true,
+    initialState: [
+      makeR824MatrixCombatant({
+        id: R824_MATRIX_CASTER_ID, side: 'ally', className: 'Inquisitor',
+        hp: 100000, attackCore: 600, defenseCore: 5
+      }),
+      makeR824MatrixCombatant({
+        id: R824_MATRIX_TARGET_ID, side: 'enemy', className: 'Paladin',
+        hp: 1000, attackCore: 1, attackEquipment: enemyAttackEquipment,
+        defenseCore: enemyDefenseCore
+      })
+    ]
+  };
+}
+const r824MatrixScenarios = [
+  makeR824MatrixScenario('r419-matrix-standard', 0, 1000),
+  makeR824MatrixScenario('r419-matrix-higher-defense', 25, 1200)
+];
+function r824MatrixLegalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('R419 matrix fixture received an unknown actor');
+  const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
+    && unit.side !== actor.side && unit.alive === true && unit.hp > 0)
+    .map(unit => String(unit.id)).sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const activeSkills = String(currentActorId) === R824_MATRIX_CASTER_ID
+    ? (Number(context.ply || 0) === 0 ? ['Brand of Guilt'] : ['Power Slash'])
+    : String(currentActorId) === R824_MATRIX_TARGET_ID
+      ? ['Judgment Bash', 'Slash'] : null;
+  if (!activeSkills) throw new Error('R419 matrix fixture received an unexpected actor');
+  const declaredSkillNames = R173Runner.listCatalogAttackSkills(actor.class);
+  const declaredNativeActionNames = R173Runner.listCatalogNativeActionSkills(actor.class);
+  for (const skillName of activeSkills) {
+    if (!declaredSkillNames.includes(skillName)) {
+      throw new Error('R419 matrix fixture skill is not in the actor catalog: ' + skillName);
+    }
+  }
+  const activeSkillSet = new Set(activeSkills);
+  const excludedSkills = declaredSkillNames.filter(name => !activeSkillSet.has(name)).map(skillName => ({
+    skillName, status: 'excluded',
+    reasonCode: 'r419_matrix_fixture_inventory_exclusion',
+    reason: 'This synthetic duel exposes only its declared attack slots.',
+    evidence: R824_MATRIX_EVIDENCE
+  }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName, status: 'excluded',
+    reasonCode: 'r419_matrix_fixture_native_action_exclusion',
+    reason: 'This synthetic duel does not declare native support actions.',
+    evidence: R824_MATRIX_EVIDENCE
+  }));
+  const actions = [];
+  for (const skillName of activeSkills) {
+    const skill = SkillRules.getSkill(skillName);
+    for (const targetId of eligibleTargetIds) {
+      const action = {
+        actionId: 'r419-matrix:' + currentActorId + ':' + skillName + ':' + targetId,
+        actorId: String(currentActorId), skill: skillName, kind: 'atk', targetId, turnBonus: 1
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = {
+          cost: skill.cost, gain: 0, max: actor.tokensMax,
+          costPhase: 'after_action', gainPhase: 'after_action', gainOnlyIfActorAlive: true
+        };
+        action.tokenTransitionEvidence = R824_MATRIX_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+  return {
+    complete: true,
+    evidence: R824_MATRIX_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits: roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+        unitId: String(unit.id),
+        reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+        evidence: R824_MATRIX_EVIDENCE
+      })),
+      declaredSkillNames, skillNames: activeSkills, excludedSkills, unresolvedSkills: [],
+      declaredNativeActionNames, nativeActionNames: [], excludedNativeActions,
+      unresolvedNativeActions: [], nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete', trainingEligible: false,
+      winProbabilityEligible: false, fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+const r824MatrixRootProvided = r824MatrixLegalActionsProvider(
+  structuredClone(r824MatrixScenarios[0].initialState),
+  R824_MATRIX_CASTER_ID,
+  { scenarioId: r824MatrixScenarios[0].scenarioId, phase: 'r419_matrix_root_preflight', ply: 0 }
+);
+const r824MatrixRootActions = R173Runner.validateActionSet(
+  r824MatrixScenarios[0].initialState, R824_MATRIX_CASTER_ID, r824MatrixRootProvided
+);
+assert.equal(r824MatrixRootActions.length, 1);
+assert.equal(r824MatrixRootActions[0].skill, 'Brand of Guilt');
+const r824MatrixDecisionPoint = {
+  schema: R824Ensemble.DECISION_POINT_SCHEMA,
+  actorId: R824_MATRIX_CASTER_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: R173Runner.hashJson(r824MatrixScenarios[0].initialState),
+  candidateSetSha256: R173Runner.hashJson(r824MatrixRootActions),
+  candidateCount: r824MatrixRootActions.length
+};
+const r824MatrixLegalActionProviderIdentity = {
+  id: 'r419-matrix-synthetic-legal-actions',
+  version: 'v1',
+  configSha256: R173Runner.hashJson({
+    id: 'r419-matrix-synthetic-legal-actions',
+    rootSkill: 'Brand of Guilt',
+    continuationSkill: 'Power Slash',
+    responderSkills: ['Judgment Bash', 'Slash'],
+    fixtureEvidence: R824_MATRIX_EVIDENCE
+  })
+};
+const r824MatrixBeliefProviderIdentity = {
+  id: 'r419-matrix-synthetic-opponent-worlds',
+  version: 'v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+};
+const r824MatrixOpponentPolicies = [
+  R824Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r419-matrix-response-judgment-bash',
+    version: 'r376-r419-matrix-v1',
+    seed: 82462,
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+  }),
+  R824Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r419-matrix-response-slash',
+    version: 'r376-r419-matrix-v1',
+    seed: 82463,
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  })
+];
+assert.notEqual(r824MatrixOpponentPolicies[0].configSha256, r824MatrixOpponentPolicies[1].configSha256);
+const r824MatrixSyntheticEnvelope = R824Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+  worlds: r824MatrixScenarios.map((scenario, index) => ({
+    worldId: 'r419-matrix-world-' + String(index),
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r419/matrix/world/' + String(index),
+    evidenceSha256: (index === 0 ? '9' : 'a').repeat(64)
+  })),
+  opponentPolicies: r824MatrixOpponentPolicies,
+  legalActionsProvider: r824MatrixLegalActionsProvider,
+  verifiedRootLegalActions: r824MatrixRootActions,
+  verifiedRootCandidateSetSha256: r824MatrixDecisionPoint.candidateSetSha256,
+  legalActionProviderIdentity: r824MatrixLegalActionProviderIdentity,
+  beliefProviderIdentity: r824MatrixBeliefProviderIdentity,
+  decisionPointIdentity: r824MatrixDecisionPoint,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 1,
+  maxCells: 4,
+  maxTotalBranches: 4
+});
+const r824MatrixSyntheticResult = r824MatrixSyntheticEnvelope.output;
+assert.equal(
+  R824Ensemble.validateCandidateSetBindingEnvelope({
+    schema: R824Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+    output: r824MatrixSyntheticResult,
+    receipt: r824MatrixSyntheticEnvelope.receipt
+  }, {
+    verifiedRootLegalActions: r824MatrixRootActions,
+    decisionPointIdentity: r824MatrixDecisionPoint
+  }),
+  r824MatrixSyntheticEnvelope.receipt.candidateSetBinding,
+  'the exact producer-issued R824 envelope validates against its original evaluation before compact projection'
+);
+assert.equal(r824MatrixSyntheticResult.evaluation.coverage.gridComplete, true,
+  'R824 matrix grid must be complete: ' + JSON.stringify({
+    coverage: r824MatrixSyntheticResult.evaluation.coverage,
+    cells: r824MatrixSyntheticResult.diagnostics.cells
+  }));
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.complete, true,
+  'every one-candidate matrix cell must issue its own exact R824 v3 receipt');
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+assert.equal(r824MatrixSyntheticResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+
+
+assert.equal(verifiedSyntheticContinuationReceipt.sourceWorldIdentity.evidenceClass, 'simulator_assumption');
 assert.equal(typeof WprInference.validateCandidateContinuationReceipt, 'undefined',
   'the browser/shared WPR inference façade must not own simulator receipt validation');
 assert.equal(typeof WprInference.runOpponentPolicyEnsembleWithCandidateSetBinding, 'undefined',
@@ -393,6 +622,361 @@ assert.throws(() => R824Ensemble.validateSimulatorCreatedContinuationReceipt(
   structuredClone(authenticSyntheticContinuationReceipt), {}
 ), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
 'the Node-only validator rejects a cloned receipt without the same-process capability');
+
+// The R824→R419 matrix consumer accepts only the maintained R824 strategic
+// consumer schema. This fixture reuses authentic same-process issuer receipts
+// from the existing synthetic simulator grid; it must authenticate and count
+// them, but withhold every forecast because the world provenance is synthetic.
+function makeCandidateContinuationMatrixFixture() {
+  const evaluation = r824MatrixSyntheticResult.evaluation;
+  const decisionPoint = evaluation.decisionPoint;
+  const candidateCount = decisionPoint.candidateCount;
+  const matrixCells = evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    status: 'complete',
+    candidateOutcomes: cell.candidateOutcomes.map((row, candidateIndex) => ({
+      candidateIndex,
+      candidateHandle: row.candidateHandle,
+      utility: row.utility,
+      completedPlies: row.completedPlies,
+      continuationReceiptStatus: row.continuationReceiptStatus,
+      receiptAvailable: row.continuationReceiptStatus === 'issued'
+        && row.continuationReceipt != null,
+      continuationReceipt: row.continuationReceipt ?? null
+    }))
+  }));
+  const candidateSetBindingReceipt = r824MatrixSyntheticEnvelope.receipt;
+  const rankedCandidates = r824MatrixRootActions.map((action, index) => ({
+    candidateHandle: 'union-candidate:' + String(index),
+    executionKey: LiveHypothesis.candidateExecutionIdentity(action)
+  }));
+  return {
+    schema: MechanicsR824.RESULT_SCHEMA,
+    status: 'conditional_mechanics_actor_state_and_policy_analysis',
+    actorId: decisionPoint.actorId,
+    ranking: { rankedCandidates },
+    worldPolicyEvaluations: [{
+      scenarioId: 'r419-synthetic-mechanics-world',
+      status: 'withheld_policy_diversity_fixture',
+      decisionPointIdentity: decisionPoint,
+      matrix: {
+        gridComplete: evaluation.coverage.gridComplete,
+        receiptGridComplete: evaluation.continuationReceiptCoverage.complete,
+        recommendationWithheldReasonCode: 'R824_FIXTURE_POLICY_DIVERSITY_WITHHELD',
+        expectedCellCount: evaluation.coverage.expectedCellCount,
+        completedCellCount: evaluation.coverage.completedCellCount,
+        continuationReceiptCoverage: evaluation.continuationReceiptCoverage,
+        worldInventoryCoverage: {
+          complete: evaluation.worldInventory.complete,
+          scope: evaluation.worldInventory.complete
+            ? 'declared_complete_inventory' : 'declared_subset_only',
+          completenessEvidenceRef: evaluation.worldInventory.complete
+            ? evaluation.worldInventory.completenessEvidenceRef : null,
+          completenessEvidenceSha256: evaluation.worldInventory.complete
+            ? evaluation.worldInventory.completenessEvidenceSha256 : null
+        },
+        cells: matrixCells
+      },
+      candidateSetBindingReceipt
+    }],
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  };
+}
+function replaceMatrixFixtureCell(result, cellIndex, transform) {
+  const diagnostic = result.worldPolicyEvaluations[0];
+  const cells = diagnostic.matrix.cells.slice();
+  cells[cellIndex] = transform(cells[cellIndex]);
+  return {
+    ...result,
+    worldPolicyEvaluations: [{
+      ...diagnostic,
+      matrix: { ...diagnostic.matrix, cells }
+    }]
+  };
+}
+const syntheticMatrixInput = makeCandidateContinuationMatrixFixture();
+assert.ok(syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells.every(cell =>
+  cell.status === 'complete'
+), 'the fixture must match the maintained complete diagnostics-cell projection');
+const syntheticMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: syntheticMatrixInput,
+  modelBundles: []
+});
+assert.equal(syntheticMatrix.schema, CandidateContinuationMatrix.RESULT_SCHEMA);
+assert.equal(syntheticMatrix.status, 'withheld');
+assert.ok(syntheticMatrix.reasonCodes.includes('synthetic_or_unbound_source_world_evidence'),
+  'authentic same-process synthetic receipts remain explicitly ineligible for forecasts; actual reasons: '
+    + JSON.stringify(syntheticMatrix.reasonCodes));
+assert.ok(syntheticMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_SET_MISMATCH'),
+  'the exact per-opponent-policy calibrated model bundle set is mandatory');
+assert.equal(syntheticMatrix.forecasts.length, 0,
+  'synthetic-only R824 receipts never produce a calibrated forecast');
+assert.equal(syntheticMatrix.coverage.completedForecastCount, 0);
+assert.equal(syntheticMatrix.coverage.expectedForecastCount,
+  r824MatrixSyntheticResult.evaluation.coverage.expectedCellCount
+    * r824MatrixDecisionPoint.candidateCount);
+assert.equal(syntheticMatrix.coverage.authenticatedReceiptCount,
+  syntheticMatrix.coverage.expectedForecastCount,
+  'the consumer distinguishes authenticated-but-synthetic receipts from missing or forged receipts');
+assert.equal(syntheticMatrix.scenarioDispositions.length, 1);
+assert.equal(syntheticMatrix.scenarioDispositions[0].r824RecommendationDisposition,
+  'withheld_policy_diversity_fixture',
+  'the R824 recommendation disposition is retained independently of matrix coverage');
+assert.equal(syntheticMatrix.scenarioDispositions[0].r824RecommendationWithheldReasonCode,
+  'R824_FIXTURE_POLICY_DIVERSITY_WITHHELD');
+assert.equal(syntheticMatrix.scenarioDispositions[0].matrixGridStatus, 'complete_declared_grid',
+  'a diversity-withheld recommendation does not invalidate a complete matrix receipt grid');
+assert.equal(syntheticMatrix.scenarioDispositions[0].receiptValidationStatus, 'complete_for_declared_grid');
+assert.ok(!syntheticMatrix.reasonCodes.includes('incomplete_r824_grid'),
+  'matrix completeness is gated on explicit matrix/receipt coverage, not recommendation status');
+assert.equal(syntheticMatrix.probabilitiesAssigned, false);
+assert.equal(syntheticMatrix.scenarioLikelihoodsAssigned, false);
+assert.equal(syntheticMatrix.decisionInfluenceAuthorized, false);
+assert.equal(syntheticMatrix.liveSubmissionAuthorized, false);
+
+// A structured clone loses the exact R824 WeakMap capability even when every
+// visible digest and binding field is otherwise unchanged.
+const clonedMatrixInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, index) => index === 0 ? {
+      ...row,
+      continuationReceipt: structuredClone(row.continuationReceipt)
+    } : row)
+  })
+);
+const clonedMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: clonedMatrixInput,
+  modelBundles: []
+});
+assert.ok(clonedMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_RECEIPT_NOT_ISSUER_BRANDED'));
+assert.equal(clonedMatrix.forecasts.length, 0);
+
+// A stale state-world digest must fail the original issuer receipt binding;
+// the consumer may not transfer a forecast to a different state or knownness.
+const staleWorldMatrixInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({ ...cell, worldStateSha256: 'f'.repeat(64) })
+);
+const staleWorldMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: staleWorldMatrixInput,
+  modelBundles: []
+});
+assert.ok(staleWorldMatrix.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH')
+  || staleWorldMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'),
+'stale world identity is rejected by the signed cell payload before feature extraction, or by the issuer binding');
+assert.equal(staleWorldMatrix.forecasts.length, 0);
+
+assert.equal(staleWorldMatrix.forecasts.length, 0);
+
+// Envelope cell and candidate-row digests must authenticate the actual
+// diagnostic matrix payload, not merely a set of caller-claimed digest strings.
+const changedCellPayload = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    worldStateSha256: cell.worldStateSha256 === 'f'.repeat(64)
+      ? 'e'.repeat(64) : 'f'.repeat(64)
+  })
+);
+const changedCellPayloadResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: changedCellPayload,
+    modelBundles: []
+  });
+assert.ok(changedCellPayloadResult.reasonCodes.includes('R824_CANDIDATE_SET_BINDING_MISMATCH')
+  || changedCellPayloadResult.reasonCodes.includes('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH')
+  || changedCellPayloadResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_CELL_PAYLOAD_MISMATCH'),
+'a stale world digest is rejected by the reconstructed signed cell, or the maintained R824 issuer binding');
+assert.equal(changedCellPayloadResult.forecasts.length, 0,
+  'a changed cell payload cannot reuse the original producer binding envelope');
+
+const changedOutcomePayload = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, index) => index === 0
+      ? { ...row, utility: row.utility < 0.99 ? row.utility + 0.01 : row.utility - 0.01 }
+      : row)
+  })
+);
+const changedOutcomePayloadResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: changedOutcomePayload,
+    modelBundles: []
+  });
+assert.ok(changedOutcomePayloadResult.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH'
+), 'the consumer rejects a changed candidate outcome against its producer-bound receipt digest');
+assert.equal(changedOutcomePayloadResult.forecasts.length, 0,
+  'a changed candidate outcome cannot reuse the original producer binding envelope');
+
+
+// Missing and duplicate world-policy cells are withheld rather than repaired,
+// averaged or treated as a zero-valued observation.
+const incompleteMatrixInput = (() => {
+  const diagnostic = syntheticMatrixInput.worldPolicyEvaluations[0];
+  return {
+    ...syntheticMatrixInput,
+    worldPolicyEvaluations: [{
+      ...diagnostic,
+      matrix: {
+        ...diagnostic.matrix,
+        cells: diagnostic.matrix.cells.slice(0, -1),
+        completedCellCount: diagnostic.matrix.completedCellCount - 1
+      }
+    }]
+  };
+})();
+const incompleteMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: incompleteMatrixInput,
+  modelBundles: []
+});
+assert.ok(incompleteMatrix.reasonCodes.includes('incomplete_r824_grid'));
+assert.equal(incompleteMatrix.forecasts.length, 0);
+const duplicateMatrixInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 1, () => syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0]
+);
+const duplicateMatrix = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: duplicateMatrixInput,
+  modelBundles: []
+});
+assert.ok(duplicateMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID')
+  || duplicateMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_DUPLICATE_GRID_CELL'));
+assert.equal(duplicateMatrix.forecasts.length, 0);
+
+// The R824 envelope hashes full producer cells/outcomes while the public
+// diagnostics matrix is a compact projection. Both layers must remain bound:
+// cell metadata must equal the canonical projection, and each outcome/cell
+// digest must match reconstruction from the supplied row and exact receipt.
+const mutatedMatrixCellPayloadInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    status: 'complete_but_mutated'
+  })
+);
+const mutatedMatrixCellPayload = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: mutatedMatrixCellPayloadInput,
+  modelBundles: []
+});
+assert.ok(mutatedMatrixCellPayload.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_CELL_PROJECTION_MISMATCH'
+), 'a non-identity diagnostics-cell mutation must not reuse the original producer envelope');
+assert.equal(mutatedMatrixCellPayload.forecasts.length, 0);
+
+// Synthetic R173 worlds legitimately carry unknown knownness (null).
+// Preserve that unknown value and mutate a different schema-valid cell identity;
+// the exact original issuer receipts must reject the re-bound world before R419.
+assert.equal(
+  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].knownnessSha256,
+  null,
+  'synthetic R173 fixtures preserve unavailable #823 knownness as null'
+);
+const schemaValidChangedCellInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    worldId: cell.worldId + '-mutated'
+  })
+);
+const schemaValidChangedCell =
+  schemaValidChangedCellInput.worldPolicyEvaluations[0].matrix.cells[0];
+assert.equal(schemaValidChangedCell.status, 'complete');
+assert.equal(schemaValidChangedCell.knownnessSha256, null);
+assert.equal(schemaValidChangedCell.candidateOutcomes,
+  syntheticMatrixInput.worldPolicyEvaluations[0].matrix.cells[0].candidateOutcomes,
+  'the schema-valid cell identity mutation preserves its status and exact candidate rows');
+const schemaValidChangedCellResult =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: schemaValidChangedCellInput,
+    modelBundles: []
+  });
+assert.ok(schemaValidChangedCellResult.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID'
+), 'a schema-valid world identity mutation must be rejected when its cell no longer matches the original envelope binding');
+assert.equal(schemaValidChangedCellResult.forecasts.length, 0);
+
+
+const mutatedCandidateOutcomePayloadInput = replaceMatrixFixtureCell(
+  syntheticMatrixInput, 0, cell => ({
+    ...cell,
+    candidateOutcomes: cell.candidateOutcomes.map((row, index) => index === 0 ? {
+      ...row,
+      utility: row.utility > 0.01 ? row.utility - 0.01 : row.utility + 0.01
+    } : row)
+  })
+);
+const mutatedCandidateOutcomePayload =
+  CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+    r824Result: mutatedCandidateOutcomePayloadInput,
+    modelBundles: []
+  });
+assert.ok(mutatedCandidateOutcomePayload.reasonCodes.includes(
+  'WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH'
+), 'a non-identity candidate outcome mutation must not reuse its original signed outcome digest');
+assert.equal(mutatedCandidateOutcomePayload.forecasts.length, 0);
+
+
+// Missing/duplicate/mixed bundles are rejected as a whole. These minimal
+// identity-only artifacts deliberately cannot pass full model validation; the
+// assertions target bundle-set and shared-lineage preflight before evaluators.
+const registeredMatrixFeatureIdentity =
+  ContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
+    sourceSha256: registeredContinuationProvider.sourceSha256
+  });
+function makeLineageOnlyModelBundle(policy, continuationConfigSha256) {
+  return {
+    model: {
+      opponentPolicyIdentity: {
+        id: policy.id, version: policy.version, configSha256: policy.configSha256
+      },
+      policyIdentity: {
+        id: 'r419-matrix-continuation-policy',
+        version: '1.0.0',
+        configSha256: continuationConfigSha256
+      },
+      simulatorIdentity: { schema: 'synthetic-test-simulator-identity' },
+      simulatorIdentitySha256: 'a'.repeat(64),
+      rolloutConfigurationSha256: 'b'.repeat(64),
+      featureProviderIdentity: registeredMatrixFeatureIdentity,
+      featureProviderIdentitySha256: Learning.digest(registeredMatrixFeatureIdentity),
+      utilityEvaluatorIdentity: {
+        id: 'synthetic-test-utility',
+        version: '1.0.0',
+        configSha256: 'c'.repeat(64),
+        sourceSha256: 'd'.repeat(64)
+      }
+    },
+    calibration: {}
+  };
+}
+const duplicateBundle = makeLineageOnlyModelBundle(
+  r824OpponentPolicies[0], '1'.repeat(64)
+);
+const duplicateBundlesResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: syntheticMatrixInput,
+  modelBundles: [duplicateBundle, duplicateBundle]
+});
+assert.ok(duplicateBundlesResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_DUPLICATE'));
+assert.equal(duplicateBundlesResult.forecasts.length, 0);
+
+const mixedLineageResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: syntheticMatrixInput,
+  modelBundles: [
+    makeLineageOnlyModelBundle(r824MatrixOpponentPolicies[0], '1'.repeat(64)),
+    makeLineageOnlyModelBundle(r824MatrixOpponentPolicies[1], '2'.repeat(64))
+  ]
+});
+assert.ok(mixedLineageResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_LINEAGE_MISMATCH'));
+assert.equal(mixedLineageResult.forecasts.length, 0);
+
+// The maintained evaluator checks feature cutoff before its synthetic-evidence
+// gate. A receipt cannot be reinterpreted as an inclusive/post-action feature row.
+assert.throws(() => ContinuationModel.validateCandidateContinuationRuntimeReceipt(
+  authenticSyntheticContinuationReceipt,
+  { featureCutoff: 'post_action_inclusive' }
+), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'the runtime receipt validator rejects post-cutoff feature input before source qualification');
 
 // Candidate-action type fractions must follow the Engine's compact skill kinds.
 // R173 preserves `atk`; treating only the display alias `attack` as attack
