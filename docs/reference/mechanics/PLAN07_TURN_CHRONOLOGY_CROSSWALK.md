@@ -4,7 +4,7 @@
 
 This bounded companion analysis characterizes how `d.turnNo`, `d.turn.secondsLeft`, `d.turn.key` and `d.myTurn` appear across adjacent turns rows for the same match **in original Parquet iteration order**. The existing [same-row turns/roster crosswalk](PLAN07_TURNS_SAME_ROW_CONTROL_CROSSWALK.md) reports state marginals, unique `(matchId, turnNo, turn.key)` tuples and within-row roster binding. It does not report categorical adjacency patterns.
 
-The analyzer reuses the accepted pinned historical corpus artifact `16062205690` from source run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681). It reads only the `turns` Parquet family and verifies the pinned archive/manifest identity, Parquet row count, byte count and SHA-256. It is registered as a sibling step in the existing one-download [pinned analysis workflow](../.github/workflows/analyze-pinned-match-log.yml); it does not create a second download or reconvert the corpus.
+The analyzer reuses the accepted pinned historical corpus artifact `16062205690` from source run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681). It reads only the `turns` Parquet family and verifies the pinned archive/manifest identity, Parquet row count, byte count and SHA-256. It is registered as a sibling step in the existing one-download [pinned analysis workflow](../../../.github/workflows/analyze-pinned-match-log.yml); it does not create a second download or reconvert the corpus.
 
 ## Method and output
 

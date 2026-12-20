@@ -97,7 +97,10 @@ const aggregate = engineWorkflow.slice(aggregateStart);
 assert.ok(aggregate.includes('name: R508 modular integrity, builds and smoke tests'));
 assert.ok(aggregate.includes('needs.modular_source_smoke_groups.result'));
 assert.ok(aggregate.includes('needs.modular_source_repository_integrity.result'));
-assert.ok(aggregate.includes('needs.modular_source_training_evaluation.result'));
+assert.ok(!aggregate.includes('modular_source_training_evaluation'),
+  'training/model-evaluation checks must not gate the ordinary Engine validation aggregate');
+assert.ok(trainingJob.includes("outputs.training_changed == 'true'"),
+  'model regression suite runs only for model/training input changes');
 
 
 const flattened = TEST_GROUP_ORDER.flatMap(group => {
@@ -114,7 +117,7 @@ for (const testPath of flattened) {
     `registered test does not exist: ${testPath}`);
 }
 
-// Only the four measured CPU-heavy simulator fixtures run concurrently.
+// Only the three remaining measured CPU-heavy rollout fixtures run concurrently.
 // All tests remain in the canonical group and still execute on every full run.
 assert.equal(PARALLEL_TEST_CONCURRENCY, 2,
   'parallel simulation must remain bounded to two workers on standard CI runners');

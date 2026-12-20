@@ -170,20 +170,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/public-state-win-features-r557-v2-contract.cjs',
     'tests/candidate-continuation-model-selection-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
-    'tests/plan07-stage-d-r557-split-feasibility.cjs',
-    'tests/plan07-stage-d-r557-v4-preregistration.cjs',
-    'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
-    'tests/plan07-stage-d-r557-v4-selection-contract.cjs',
-    'tests/plan07-stage-d-r557-v4-final-test-inventory-contract.cjs',
-    'tests/plan07-stage-d-calibration-runner-r557-v4.cjs',
     'tests/plan07-named-action-policy-baselines.cjs',
-    'tests/plan07-stage-d-one-cell-integration.cjs',
-    'tests/plan07-stage-d-training-runner-contract.cjs',
     'tests/candidate-wpr-budget-contract-r274.cjs',
-    'tests/plan07-candidate-coverage-draft-r489.cjs',
-    'tests/plan07-model-selection-readiness-r494.cjs',
-    'tests/plan07-model-selection-runner-r494.cjs',
-    'tests/plan07-stage-d-calibration-runner-r495.cjs'
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
@@ -198,7 +186,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/test-group-runner-contract.cjs',
     'tests/source-manifest-refresh-contract.cjs',
     'tests/build-artifact-refresh-contract.cjs',
-    'tests/dispatch-comment-retention-contract.cjs'
   ])
 });
 

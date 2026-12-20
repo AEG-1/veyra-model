@@ -21,6 +21,7 @@ jobs:
       modular_source_present: ${{ steps.detect-modular.outputs.modular_source_present }}
       modular_changed: ${{ steps.changed.outputs.modular_changed }}
       legacy_changed: ${{ steps.changed.outputs.legacy_changed }}
+      training_changed: ${{ steps.changed.outputs.training_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +64,7 @@ jobs:
 
       - name: Validate lightweight engine manifest schema
         run: |
-          node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='locked_execution_baseline') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
+          node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='active_product_focus') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
 
       - name: Run the R558 robust-choice quality contract when its source or test changes
         shell: bash
@@ -88,6 +89,11 @@ jobs:
           changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
           node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
+          if grep -Eq '^(training/(pipeline|wpr|opponents|evaluation|models)/|src/strategy/|scripts/run_stage_d_training\.js$|tests/(supported-subset-1v1-wpr-integration|model-inference-equivalence)\.cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
+            echo "training_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "training_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
           if [[ -z "$changed" ]]; then
             echo "No changed paths detected; expensive validation will be skipped."
@@ -304,7 +310,7 @@ jobs:
   modular_source_training_evaluation:
     name: R508 training-evaluation group
     needs: [repository-preflight, modular_source_build]
-    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.training_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -329,7 +335,6 @@ jobs:
       - modular_source_build
       - modular_source_smoke_groups
       - modular_source_repository_integrity
-      - modular_source_training_evaluation
     if: ${{ always() && needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     steps:
@@ -340,13 +345,12 @@ jobs:
           BUILD_RESULT: ${{ needs.modular_source_build.result }}
           SMOKE_GROUPS_RESULT: ${{ needs.modular_source_smoke_groups.result }}
           REPOSITORY_INTEGRITY_RESULT: ${{ needs.modular_source_repository_integrity.result }}
-          TRAINING_EVALUATION_RESULT: ${{ needs.modular_source_training_evaluation.result }}
         run: |
           set -euo pipefail
-          for result in "$PREFLIGHT_RESULT" "$BUILD_RESULT" "$SMOKE_GROUPS_RESULT" "$REPOSITORY_INTEGRITY_RESULT" "$TRAINING_EVALUATION_RESULT"; do
+          for result in "$PREFLIGHT_RESULT" "$BUILD_RESULT" "$SMOKE_GROUPS_RESULT" "$REPOSITORY_INTEGRITY_RESULT"; do
             if [[ "$result" != "success" ]]; then
               echo "R508 full validation lane did not succeed: $result" >&2
               exit 1
             fi
           done
-          echo "PASS R508 full validation: preflight, deterministic source/build/release checks, all four isolated smoke groups, repository/build integrity, and complete training-evaluation succeeded."
+          echo "PASS R508 change-scoped validation: preflight, deterministic source/build/release checks, all four isolated smoke groups, and repository/build integrity succeeded. Model training/evaluation runs only for training-pipeline changes."

@@ -12,36 +12,28 @@ const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md')
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
 assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
-assert.ok(agentInstructions.includes('PLAN.md defines product acceptance and release authority'));
-assert.ok(agentInstructions.includes('#492 is the stable priority/ownership index'));
-assert.ok(agentInstructions.includes('Do not preload full issue histories'));
-assert.ok(agentInstructions.includes('Missing server proof for an inferred mechanic is not a reason to stop'));
-assert.ok(agentInstructions.includes('implement bounded alternatives from the same starting state'));
-assert.ok(agentInstructions.includes('each world may derive its own candidate set, availability and consequences'));
-assert.ok(agentInstructions.includes('Compare candidate possibilities across worlds'));
-assert.ok(agentInstructions.includes('one accountable owner and one canonical PR per deliverable'));
-assert.ok(agentInstructions.includes('Never create a [VALIDATION ONLY] carrier PR just to run CI'));
-assert.ok(agentInstructions.includes('Never create a [RESTACK ONLY] PR just to merge a parent into a child'));
-assert.ok(agentInstructions.includes('Do not copy the commit diary, file inventory, head SHA or repeated CI run list'));
-assert.ok(agentInstructions.includes('Issue bodies are stable contracts'));
-assert.ok(agentInstructions.includes('#492 is a stable dispatch map, not a scratchpad'));
-assert.ok(agentInstructions.includes('discovers **all open repository issues and PRs dynamically**'));
-assert.ok(agentInstructions.includes('six per open issue, two per contributor'));
-assert.ok(agentInstructions.includes('prune PR conversation comments, formal reviews or inline review threads'));
-assert.ok(agentInstructions.includes('both <!-- veyra-current-state --> and <!-- veyra-dispatch-keep -->'));
-assert.ok(agentInstructions.includes('Verify actual connector permissions'));
-assert.ok(agentInstructions.includes('A skipped check is not a pass'));
-assert.ok(!agentInstructions.includes('issues/148'));
-assert.ok(agentInstructions.includes('Avoid artificial one-file, one-field, one-skill or checklist PRs'));
-assert.ok(agentInstructions.includes('Routine implementation progress belongs in commits and PR checks'));
-assert.ok(agentInstructions.includes('PR discussions remain intact for the lifetime of the PR and become a closed archive afterward'));
+assert.ok(agentInstructions.includes('**Priority order: mechanics → model → product.**'));
+assert.ok(agentInstructions.includes('Work on a real behavior or model-quality gap'));
+assert.ok(agentInstructions.includes('Extend the maintained Engine'));
+assert.ok(agentInstructions.includes('Do not make documentation edits trigger Engine builds or training'));
+assert.ok(agentInstructions.includes('A live write requires independently verified authenticated-owner identity'));
+assert.ok(agentInstructions.includes('Do not create validation-only'));
+assert.ok(agentInstructions.includes('Long model runs should answer a real model question'));
+
+assert.ok(operatingPlan.startsWith('# VEYRA — The Model'));
+assert.ok(operatingPlan.includes('**Product order: mechanics → model → product.**'));
+assert.ok(operatingPlan.includes('## 1. Mechanics'));
+assert.ok(operatingPlan.includes('## 2. Model'));
+assert.ok(operatingPlan.includes('## 3. Product'));
+assert.ok(operatingPlan.includes('Do not run a preregistration-only job on ordinary mechanics, documentation or runtime changes.'));
+assert.ok(operatingPlan.includes('The normal pull-request lane must not wait for a full training/evaluation suite.'));
+assert.ok(operatingPlan.includes('A live write requires independently verified owner identity'));
+assert.ok(!operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 
 const exactHeadValidationWorkflows = [
   '.github/workflows/engine-validation.yml',
-  '.github/workflows/plan07-stage-d-training.yml',
   '.github/workflows/repository-consumer-audit.yml',
   '.github/workflows/shadow-userscript-artifact.yml',
-  '.github/workflows/plan07-r489-candidate-coverage-draft.yml'
 ];
 for (const relativePath of exactHeadValidationWorkflows) {
   const workflow = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8');
@@ -111,43 +103,18 @@ for (const file of descriptiveModules) {
   assert.ok(fs.existsSync(path.join(repositoryRoot, file)), file + ' must use its responsibility-based path');
 }
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
-// The live authorization boundary belongs to the locked product Plan, not to
-// one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
-assert.ok(operatingPlan.includes('**Live action eligibility:** stale/mismatched/malformed/ambiguous state'));
-assert.ok(operatingPlan.includes('Missing game-mechanic semantics are not a blanket stop'),
-  'hypothesis-derived candidate generation and legality inference must remain part of live decision-making');
-assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'),
-  'the policy may submit an inferred candidate when operational runtime safeguards pass');
-assert.ok(operatingPlan.includes('actual required server permission flags'),
-  'actual platform permissions remain an independent live-write safeguard');
-assert.ok(operatingPlan.includes('Each world starts from the same current state but may derive its **own candidate set**'),
-  'hypothesis worlds may generate different candidate sets');
-assert.ok(agentInstructions.includes('**Hypothesis-driven candidates:**'));
-assert.ok(agentInstructions.includes('**Operational authority remains separate:**'));
-assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
-assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
-assert.ok(operatingPlan.includes('Hypothesis worlds may generate additional candidate actions and conditional legality/eligibility'),
-  'the Plan must permit inferred candidates to influence live decisions without mislabelling their evidence status');
-assert.ok(operatingPlan.includes('The sole owner decision is final model acceptance'));
-assert.ok(!operatingPlan.includes('No unattended matchmaking'));
-assert.ok(!operatingPlan.includes('After the user explicitly starts a match/run'));
-assert.ok(operatingPlan.includes('no separate activation approval'));
-assert.ok(operatingPlan.includes('may autonomously enter matchmaking and start new matches without per-match user intervention once unattended mode is enabled'));
-assert.ok(operatingPlan.includes('Machine-enforced execution order (not owner checkpoints)'));
-assert.ok(operatingPlan.includes('This baseline is frozen after the present owner-directed amendment'));
+// Operational authorization is separate from game-mechanic inference.
+assert.ok(operatingPlan.includes('A hypothesis-derived own-action candidate may enter the live submission path'));
+assert.ok(operatingPlan.includes('actual server permission'));
+assert.ok(agentInstructions.includes('Game-mechanic uncertainty can be represented and evaluated as a hypothesis.'));
+assert.ok(agentInstructions.includes('Operational authority cannot be guessed.'));
+assert.ok(agentInstructions.includes('Never act for a teammate or opponent.'));
+assert.ok(operatingPlan.includes('The model is the central product capability.'));
+assert.ok(operatingPlan.includes('Expensive model work is run for an actual candidate'));
+assert.ok(!agentInstructions.includes('comment-retention'));
+assert.ok(!agentInstructions.includes('priority-label workflow'));
+assert.ok(!operatingPlan.includes('R557.4'));
 
-assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
-assert.ok(!operatingPlan.includes('- [ ] ') && !operatingPlan.includes('- [x] '), 'the Plan must not embed live completion-status markers');
-assert.ok(!operatingPlan.includes('**Effective:** on merge to protected `main`'));
-assert.ok(operatingPlan.includes('## 10. Final acceptance requirements'));
-assert.ok(operatingPlan.includes('Product priority and contribution size are different things'));
-assert.ok(operatingPlan.includes('Any contributor may take an unowned major capability'));
-assert.ok(!operatingPlan.includes('Before PR #255 is merged'));
-assert.ok(!operatingPlan.includes('## 11. Initial execution focus'));
-assert.ok(!operatingPlan.includes('Credentialed source capture remains a separate workflow'));
-assert.ok(!operatingPlan.includes('work/STATUS.md is one short snapshot'));
-assert.ok(operatingPlan.includes('[Issue #492]'));
-assert.ok(!operatingPlan.includes('issues/148'), 'the active Plan must not point at the retired dispatch ID');
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
 assert.equal(report.scope.dynamicOrExternalConsumersMayExist, true);
 assert.match(report.scope.dynamicConsumerAssessment, /dynamic imports/);

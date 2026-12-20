@@ -28,12 +28,9 @@ const maintainedInputs = [
   'scripts/run-test-groups.js',
   'scripts/test-groups.js',
   'scripts/engine-validation-paths.js',
-  'PLAN.md',
-  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/candidate_coverage_bridge.js',
   'scripts/run_stage_d_training.js',
   'dist/veyra-headless-runtime-r508.cjs',
-  '.github/workflows/plan07-stage-d-training.yml',
   'package.json',
   'package-lock.json',
   'SHA256SUMS_SOURCE.txt',
@@ -48,6 +45,10 @@ for (const filePath of maintainedInputs) {
 
 const lightOrScopedInputs = [
   'README.md',
+  'PLAN.md',
+  'docs/reference/mechanics/PLAN07_EFFECT_STATE_CROSSWALK.md',
+  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
+  '.github/workflows/plan07-stage-d-training.yml',
   'AGENTS.md',
   'docs/CI_AND_TESTS.md',
   'build/README.md',
@@ -88,9 +89,9 @@ assert.ok(engineWorkflow.includes(
   'types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]'));
 assert.ok(engineWorkflow.includes('name: R508 modular draft fast feedback (not full validation)'));
 assert.ok(engineWorkflow.includes('npm run test:smoke:fast'));
-// Full R508 validation schedules every canonical group on the same exact
-// merge SHA. Four runtime groups use a bounded matrix, repository integrity
-// runs in a clean checkout, and training-evaluation retains its own worker cap.
+// Source/build and relevant smoke groups validate changed Engine inputs.
+// Model regressions are separate and run only when model-training inputs change.
+// They are never a dependency of the normal Engine aggregate.
 assert.ok(engineWorkflow.includes('name: R508 modular integrity, builds and smoke tests'));
 assert.ok(engineWorkflow.includes('modular_source_smoke_groups:'));
 assert.ok(engineWorkflow.includes('max-parallel: 2'));
@@ -101,7 +102,14 @@ assert.ok(engineWorkflow.includes('node scripts/run-test-groups.js repository-bu
 assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
 assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
 assert.ok(engineWorkflow.includes('needs.modular_source_repository_integrity.result'));
-assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
+assert.ok(engineWorkflow.includes("training_changed == 'true'"));
+assert.ok(engineWorkflow.includes('outputs.training_changed'));
+const aggregateStart = engineWorkflow.indexOf('  modular-source-validation:');
+const aggregateNeedsStart = engineWorkflow.indexOf('    needs:', aggregateStart);
+const aggregateIfStart = engineWorkflow.indexOf('    if:', aggregateNeedsStart);
+const aggregateJob = engineWorkflow.slice(aggregateStart, aggregateIfStart);
+assert.ok(!aggregateJob.includes('modular_source_training_evaluation'),
+  'model evaluation must not block normal Engine validation');
 const repositoryIntegrityJobStart = engineWorkflow.indexOf('  modular_source_repository_integrity:');
 const trainingEvaluationJobStart = engineWorkflow.indexOf('  modular_source_training_evaluation:', repositoryIntegrityJobStart);
 assert.ok(repositoryIntegrityJobStart >= 0 && trainingEvaluationJobStart > repositoryIntegrityJobStart,

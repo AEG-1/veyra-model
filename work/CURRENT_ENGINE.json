@@ -1,11 +1,11 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "locked_plan07_execution_baseline",
-  "updatedAt": "2026-12-13",
+  "status": "active_product_focus",
+  "updatedAt": "2026-12-19",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
-    "state": "locked_execution_baseline",
+    "state": "active_product_focus",
     "version": 7,
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
