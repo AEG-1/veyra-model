@@ -3834,6 +3834,57 @@ try {
   assert.deepEqual(Object.keys(r244Features).sort(),
     PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.slice().sort());
 
+  // The exact source-bound descriptor distinguishes an explicit empty mode list
+  // from a nonempty list that excludes the current roster mode. Empty must
+  // remain an unknown interpretation, not a positive exclusion feature.
+  function r244FeaturesForSourceBoundAllowedModes(allowedModes, teamRoster = false) {
+    const observation = makeSourceBoundR244TrainingObservation(
+      200, null, undefined, {
+        values: { allowed_modes: allowedModes },
+        ...(teamRoster ? { teamRoster: true } : {})
+      }
+    );
+    const candidate = makeR420ReadinessCandidate(observation, r244AttackCandidate);
+    return PolicyRuntime.buildOwnerPrivateActionValueFeatures(observation, candidate);
+  }
+
+  const r244EmptySoloAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes([], false);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1,
+    'empty solo modes must come from the exact current-viewer response binding');
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesKnown, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244EmptySoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty list is not evidence that solo mode is excluded');
+
+  const r244EmptyTeamAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes([], true);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1,
+    'empty team modes must come from the exact current-viewer response binding');
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 1);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesKnown, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesRosterModeTeam, 1);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244EmptyTeamAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
+    'an explicit empty list is not evidence that team mode is excluded');
+
+  const r244KnownNonmatchingSoloAllowedModes =
+    r244FeaturesForSourceBoundAllowedModes(['team'], false);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesBindingBound, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesKnown, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesEmpty, 0);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesRosterModeSolo, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesIncludesTeam, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesValueCount, 1);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesMatchesRosterMode, 0);
+  assert.equal(r244KnownNonmatchingSoloAllowedModes.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'only a bound, known nonempty list can establish a current-mode exclusion');
+
+
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v7');
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 350);
