@@ -224,16 +224,18 @@ function reconstructProducerCellFromMatrixProjection(matrixCell, candidateCount,
     const receiptStatus = ownData(row, 'continuationReceiptStatus', rowLabel);
     const receiptAvailable = ownData(row, 'receiptAvailable', rowLabel);
     const receipt = ownData(row, 'continuationReceipt', rowLabel);
+    if (!receipt || R824.isSimulatorCreatedContinuationReceipt(receipt) !== true) {
+      fail('WPR_CONTINUATION_MATRIX_RECEIPT_NOT_ISSUER_BRANDED',
+        rowLabel + ' does not retain its exact same-process R824 continuation capability');
+    }
     if (rowIndex !== candidateIndex
         || candidateHandle !== 'candidate:' + String(candidateIndex)
         || !Number.isFinite(utility)
         || !Number.isSafeInteger(completedPlies)
         || receiptStatus !== 'issued'
-        || receiptAvailable !== true
-        || !receipt
-        || !R824.isSimulatorCreatedContinuationReceipt(receipt)) {
+        || receiptAvailable !== true) {
       fail('WPR_CONTINUATION_MATRIX_BINDING_OUTCOME_PAYLOAD_MISMATCH',
-        rowLabel + ' is not the exact issued same-process R824 candidate outcome projection');
+        rowLabel + ' is not the exact issued R824 candidate outcome projection');
     }
 
     const sourceWorld = ownData(receipt, 'sourceWorldIdentity', rowLabel + '.receipt');
