@@ -64,7 +64,7 @@ jobs:
 
       - name: Validate lightweight engine manifest schema
         run: |
-          node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='locked_execution_baseline') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
+          node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='active_product_focus') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
 
       - name: Run the R558 robust-choice quality contract when its source or test changes
         shell: bash
