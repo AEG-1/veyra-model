@@ -1548,7 +1548,11 @@ function createNativeTurnLifecycle({
     }
     const counters = Object.create(null);
     const effectStatusReadSet = [];
-    for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
+    const effectCounterFields = [
+      'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns'
+    ];
+    for (let fieldIndex = 0; fieldIndex < effectCounterFields.length; fieldIndex += 1) {
+      const key = effectCounterFields[fieldIndex];
       counters[key] = validateCounter(actor, key);
       nativeArrayAppendData(effectStatusReadSet, {
         target: actor, field: key, descriptor: counters[key].descriptor
@@ -1612,7 +1616,9 @@ function createNativeTurnLifecycle({
         target: frostfire, field: index, descriptor: slot
       });
       const counters = nativeCreateObject(null);
-      for (const field of ['remainingDamage', 'turnsRemaining']) {
+      const frostfireCounterFields = ['remainingDamage', 'turnsRemaining'];
+      for (let fieldIndex = 0; fieldIndex < frostfireCounterFields.length; fieldIndex += 1) {
+        const field = frostfireCounterFields[fieldIndex];
         let descriptor;
         try {
           descriptor = nativeGetOwnPropertyDescriptor(slot.value, field);
