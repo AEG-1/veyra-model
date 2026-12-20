@@ -1,4 +1,4 @@
-# Building VEYRA
+# VEYRA contributor guide
 
 **Priority order: mechanics → model → product.** Read this file, then open only the source, tests and reference documents relevant to the change. The product direction is in [PLAN.md](PLAN.md). The canonical technical references are indexed in [docs/README.md](docs/README.md).
 
