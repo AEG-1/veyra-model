@@ -102,6 +102,8 @@ const CurrentViewerNativeLegalActionProvider =
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const NativeTransition = __require('src/core/native_transition.js');
 const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
+const LiveMechanicsHypothesisProvider = __require('src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
@@ -465,7 +467,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     {
       providerId = 'veyra-r244-current-viewer-me-skills-v1',
       includeDescriptor = true,
-      preboundDescriptor = undefined
+      preboundDescriptor = undefined,
+      tokenLifecycleHypothesisMode = false
     } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
     if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
@@ -525,7 +528,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       context: {
         mode: skillName === 'Sanctified Breach' ? 'team' : 'solo',
         runtimeDecisionBinding: decisionBinding,
-        runtimeProviderCallbackBinding: callbackBinding
+        runtimeProviderCallbackBinding: callbackBinding,
+        tokenLifecycleHypothesisMode
       }
     });
   }
@@ -905,6 +909,47 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
         skillName + ': no zero-gain tokenTransition may be emitted while a lifecycle field is unmodeled');
     }
+  }
+
+  // Only a Native-internal, exact-R244 same-response mode can retain the
+  // supported free-proc field family as a type-state-only simulator input.
+  const falseProcEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false, {
+    tokenLifecycleHypothesisMode: true
+  });
+  assert.equal(falseProcEnvelope.status, 'ready');
+  assert.deepEqual(falseProcEnvelope.tokenTransition, {
+    cost: 10, gain: 0, max: 40, costPhase: 'before_action',
+    gainPhase: 'after_action', gainOnlyIfActorAlive: true
+  }, 'the shared canonical settlement ledger remains unchanged by type-state observation');
+  assert.deepEqual(falseProcEnvelope.tokenLifecycleObservation, {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: [{ name: 'free_token_proc', valueState: 'boolean_false' }]
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    falseProcEnvelope.tokenLifecycleObservation.fields[0], 'value'
+  ), false, 'no raw proc value crosses the provider boundary');
+
+  const zeroChanceEnvelope = resolveEnvelope('Revive', 'Cleric', 'freeTokenChance', 0, {
+    tokenLifecycleHypothesisMode: true
+  });
+  assert.equal(zeroChanceEnvelope.status, 'ready');
+  assert.equal(zeroChanceEnvelope.tokenLifecycleObservation.fields[0].valueState, 'number_zero');
+  const disabledModeEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false);
+  assert.equal(disabledModeEnvelope.status, 'unresolved',
+    'callers cannot enable lifecycle observation outside the Native-owned internal mode');
+  for (const [field, value] of [
+    ['tokenGain', 2], ['tokenRefund', 2], ['tokenReward', 2]
+  ]) {
+    const unsupported = resolveEnvelope('Revive', 'Cleric', field, value, {
+      tokenLifecycleHypothesisMode: true
+    });
+    assert.equal(unsupported.status, 'unresolved',
+      field + ' remains quarantined until its own settlement semantics and consumer are supported');
+    assert.equal(Object.prototype.hasOwnProperty.call(unsupported, 'tokenTransition'), false);
   }
 }
 
