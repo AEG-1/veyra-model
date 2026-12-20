@@ -117,7 +117,7 @@ for (const testPath of flattened) {
     `registered test does not exist: ${testPath}`);
 }
 
-// Only the four measured CPU-heavy simulator fixtures run concurrently.
+// Only the three remaining measured CPU-heavy rollout fixtures run concurrently.
 // All tests remain in the canonical group and still execute on every full run.
 assert.equal(PARALLEL_TEST_CONCURRENCY, 2,
   'parallel simulation must remain bounded to two workers on standard CI runners');
