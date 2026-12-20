@@ -462,7 +462,107 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
   return { descriptor: snapshot, descriptorId: row.id };
 }
 
-function resolveResourceReadiness(descriptor, actor, skill) {
+function resolveJudgmentBashRosterScope(mode, roster) {
+  if (typeof mode !== 'string' || !r385Trim(mode)) {
+    return { status: 'unknown', reason: 'mode is absent from the decision context', counts: [] };
+  }
+  const sideNames = [];
+  const sideCounts = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (!unit || unit.side == null) {
+      return { status: 'unknown', reason: 'roster side identity is incomplete', counts: [] };
+    }
+    const key = R385_STRING(unit.side);
+    let sideIndex = -1;
+    for (let side = 0; side < sideNames.length; side += 1) {
+      if (sideNames[side] === key) {
+        sideIndex = side;
+        break;
+      }
+    }
+    if (sideIndex === -1) {
+      sideIndex = sideNames.length;
+      sideNames[sideIndex] = key;
+      sideCounts[sideIndex] = 0;
+    }
+    sideCounts[sideIndex] += 1;
+  }
+  const counts = [];
+  for (let index = 0; index < sideCounts.length; index += 1) counts[index] = sideCounts[index];
+  for (let index = 1; index < counts.length; index += 1) {
+    const value = counts[index];
+    let cursor = index - 1;
+    while (cursor >= 0 && counts[cursor] > value) {
+      counts[cursor + 1] = counts[cursor];
+      cursor -= 1;
+    }
+    counts[cursor + 1] = value;
+  }
+  const solo = mode === 'solo' && sideNames.length === 2 && counts[0] === 1 && counts[1] === 1;
+  const team = r385ArrayIncludes(['team', '5v5'], mode)
+    && sideNames.length === 2 && counts[0] === 5 && counts[1] === 5;
+  if (solo) return { status: 'supported', mode: 'solo', counts };
+  if (team) return { status: 'supported', mode: 'team', counts };
+  return { status: 'unsupported', reason: 'mode/roster is outside the captured solo 1v1 and team 5v5 scopes', counts };
+}
+
+function resolveJudgmentBashZeroCostReadiness({
+  actor, context, roster, current, maximum, currentSourceState, maximumSourceState
+}) {
+  const evidence = 'R188/R190 Judgment Bash/Oath same-match action/resource pairs';
+  const scope = resolveJudgmentBashRosterScope(context?.mode, roster);
+  if (scope.status !== 'supported') {
+    return gate('unknown', evidence,
+      'Judgment Bash Oath readiness is unresolved because ' + scope.reason
+        + (scope.counts.length ? ' (roster ' + r385ArrayJoin(scope.counts, 'v') + ')' : ''));
+  }
+
+  const sourceStates = isRecord(actor?.sourceFieldStates) ? actor.sourceFieldStates : null;
+  const resourceNameState = sourceStates && own(sourceStates, 'advanced_resource_name')
+    ? sourceStates.advanced_resource_name : null;
+  if (resourceNameState !== 'nonempty_string') {
+    return gate('unknown', evidence,
+      'Judgment Bash readiness requires a same-response nonempty advanced_resource_name source field');
+  }
+  const resourceNameSnapshot = captureOwnDataAliasValues(actor, ['advancedResourceName']);
+  if (resourceNameSnapshot.status !== 'valid'
+      || !own(resourceNameSnapshot.values, 'advancedResourceName')
+      || typeof resourceNameSnapshot.values.advancedResourceName !== 'string') {
+    return gate('unknown', evidence,
+      'Judgment Bash readiness requires an own-data advancedResourceName snapshot');
+  }
+  if (resourceNameSnapshot.values.advancedResourceName !== 'Oath') {
+    return gate('unknown', evidence,
+      'Judgment Bash readiness is only captured for the explicit Oath resource, not '
+        + resourceNameSnapshot.values.advancedResourceName);
+  }
+  if (!r385ArrayIncludes(['number_zero', 'number_positive'], currentSourceState)
+      || !r385ArrayIncludes(['number_zero', 'number_positive'], maximumSourceState)
+      || !current.present || !maximum.present) {
+    return gate('unknown', evidence,
+      'Judgment Bash readiness requires explicit same-response JSON-number Oath and Oath maximum fields');
+  }
+  if (!R385_NUMBER_IS_SAFE_INTEGER(current.value)
+      || !R385_NUMBER_IS_SAFE_INTEGER(maximum.value)
+      || maximum.value !== 100) {
+    return gate('unknown', evidence,
+      'Judgment Bash readiness requires an integer Oath state with the captured 100 maximum');
+  }
+
+  const supportedValues = scope.mode === 'solo' ? [0] : [25, 50, 75, 100];
+  if (!r385ArrayIncludes(supportedValues, current.value)) {
+    return gate('unknown', evidence,
+      'Judgment Bash Oath=' + current.value + '/100 is not covered by the captured '
+        + (scope.mode === 'solo' ? 'solo 1v1 zero-meter' : 'team 5v5 25/50/75/100-meter')
+        + ' observations');
+  }
+  return gate('satisfied',
+    evidence + '; explicit Oath=' + current.value + '/100 within captured '
+      + (scope.mode === 'solo' ? 'solo 1v1' : 'team 5v5') + ' scope');
+}
+
+function resolveResourceReadiness(descriptor, actor, skill, context, roster) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
   }
@@ -499,14 +599,28 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   }
   const current = readNumericAlias(actor, RESOURCE_CURRENT_FIELDS, 'native actor advanced resource');
   const maximum = readNumericAlias(actor, RESOURCE_MAX_FIELDS, 'native actor advanced resource maximum');
-  if (cost.value === 0 && full.value === false) {
-    return gate('not_applicable', `${CURRENT_RESPONSE_EVIDENCE}; descriptor explicitly declares zero resource cost and no full-resource requirement`);
-  }
   const sourceStates = isRecord(actor?.sourceFieldStates) ? actor.sourceFieldStates : null;
   const currentSourceState = sourceStates && own(sourceStates, 'advanced_resource')
     ? sourceStates.advanced_resource : null;
   const maximumSourceState = sourceStates && own(sourceStates, 'advanced_resource_max')
     ? sourceStates.advanced_resource_max : null;
+  if (maximum.present && current.present && current.value > maximum.value) {
+    fail('R385_AVAILABILITY_RESOURCE_STATE_INVALID', `current advanced resource exceeds its declared maximum for ${skill.name}`, {
+      current: current.value, maximum: maximum.value
+    });
+  }
+
+  // Judgment Bash's descriptor advertises no resource debit, but captured
+  // action/resource pairs show an Oath readiness predicate nonetheless. Do
+  // not let the generic zero-cost fast path erase that independent mechanic.
+  if (skill.name === 'Judgment Bash' && cost.value === 0 && full.value === false) {
+    return resolveJudgmentBashZeroCostReadiness({
+      actor, context, roster, current, maximum, currentSourceState, maximumSourceState
+    });
+  }
+  if (cost.value === 0 && full.value === false) {
+    return gate('not_applicable', `${CURRENT_RESPONSE_EVIDENCE}; descriptor explicitly declares zero resource cost and no full-resource requirement`);
+  }
   if (!r385ArrayIncludes(['number_zero', 'number_positive'], currentSourceState)) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; actor resource must retain an explicit JSON-number source state`,
       `current advanced resource for ${skill.name} is absent or was normalized from a non-number wire value`);
@@ -571,57 +685,17 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
   // The canonical skill/rider books contain no per-skill mode allowlists;
   // Judgment Bash alone has separately bounded R188/R190 resource scopes.
   if (skill.name === 'Judgment Bash') {
-    const mode = context.mode;
-    if (typeof mode !== 'string' || !r385Trim(mode)) {
-      return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
+    const scope = resolveJudgmentBashRosterScope(context.mode, roster);
+    if (scope.status === 'unknown') {
+      return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', scope.reason);
     }
-    // This provider may run after the page realm poisons Array iteration.
-    // Count the two roster sides by bounded indexed traversal instead of
-    // consuming caller arrays/Map iterators. Sorting the detached numeric
-    // counts is likewise explicit so no page-owned iterator or sort method
-    // participates in the readiness decision.
-    const sideNames = [];
-    const sideCounts = [];
-    for (let index = 0; index < roster.length; index += 1) {
-      const unit = roster[index];
-      if (!unit || unit.side == null) {
-        return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
-      }
-      const key = R385_STRING(unit.side);
-      let sideIndex = -1;
-      for (let side = 0; side < sideNames.length; side += 1) {
-        if (sideNames[side] === key) {
-          sideIndex = side;
-          break;
-        }
-      }
-      if (sideIndex === -1) {
-        sideIndex = sideNames.length;
-        sideNames[sideIndex] = key;
-        sideCounts[sideIndex] = 0;
-      }
-      sideCounts[sideIndex] += 1;
-    }
-    const counts = [];
-    for (let index = 0; index < sideCounts.length; index += 1) {
-      counts[index] = sideCounts[index];
-    }
-    for (let index = 1; index < counts.length; index += 1) {
-      const value = counts[index];
-      let cursor = index - 1;
-      while (cursor >= 0 && counts[cursor] > value) {
-        counts[cursor + 1] = counts[cursor];
-        cursor -= 1;
-      }
-      counts[cursor + 1] = value;
-    }
-    const isSoloScope = mode === 'solo' && sideNames.length === 2 && counts[0] === 1 && counts[1] === 1;
-    const isTeamScope = r385ArrayIncludes(['team', '5v5'], mode) && sideNames.length === 2 && counts[0] === 5 && counts[1] === 5;
-    if (isSoloScope || isTeamScope) {
-      return gate('satisfied', `R188/R190 Judgment Bash mode and exact ${isSoloScope ? '1v1' : '5v5'} roster scope`);
+    if (scope.status === 'supported') {
+      return gate('satisfied',
+        'R188/R190 Judgment Bash mode and exact ' + (scope.mode === 'solo' ? '1v1' : '5v5') + ' roster scope');
     }
     return gate('blocked', 'R188/R190 Judgment Bash mode and roster scopes',
-      `Judgment Bash is outside the captured solo/1v1 or team/5v5 mode-roster scopes (${mode}; roster ${r385ArrayJoin(counts, 'v')})`);
+      'Judgment Bash is outside the captured solo/1v1 or team/5v5 mode-roster scopes ('
+        + context.mode + '; roster ' + r385ArrayJoin(scope.counts, 'v') + ')');
   }
 
   return gate('not_applicable', 'R384 captured/native skill-rule inventory declares no additional per-skill mode predicate for this skill');
@@ -647,7 +721,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, curre
     cooldown: gate('not_applicable', 'R441 canonical skill/rider rules: no active-skill cooldown predicate; passive Oathshield cooldown is modeled as an effect clock'),
     charges: gate('not_applicable', 'R441 canonical skill/rider rules: no per-skill charge system'),
     ultimateReadiness: gate('not_applicable', 'native catalog owns the captured 100/100 ultimate readiness preflight'),
-    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill),
+    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill, context, roster),
     statusRestrictions: stunIsValid
       ? (actor.stunTurns === 0
         ? gate('satisfied', 'R63/R117 native owner-start Stun boundary; zero Stun charges before legal-action generation')

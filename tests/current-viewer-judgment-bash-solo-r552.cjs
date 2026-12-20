@@ -149,7 +149,9 @@ function evaluateCurrentViewerCandidates(payload) {
   };
 }
 
-function assertUnresolvedJudgmentBashScope(payload, label, expectedInput = 'R188R190ExactJudgmentBashModeResourceScope', expectedReasonCode = 'action_envelope_input_unknown') {
+function assertUnresolvedJudgmentBashScope(
+  payload, label, expectedGate = 'resourceReadiness', expectedReasonCode = 'unknown_availability_gate'
+) {
   const result = evaluateCurrentViewerCandidates(payload);
   assert.equal(result.legalActions.length, 0, label + ': unsupported scope must not emit a candidate');
   assert.ok(result.metadata, label + ': native disposition diagnostics must be retained');
@@ -158,11 +160,11 @@ function assertUnresolvedJudgmentBashScope(payload, label, expectedInput = 'R188
   assert.equal(row.status, 'unresolved', label + ': incomplete input must remain unresolved');
   assert.equal(row.reasonCode, expectedReasonCode);
   if (expectedReasonCode === 'unknown_availability_gate') {
-    assert.ok(row.unresolvedGates.includes(expectedInput),
+    assert.ok(row.unresolvedGates.includes(expectedGate),
       label + ': the unknown availability gate must be named');
-    assert.equal(row.evidence.gates[expectedInput].status, 'unknown');
+    assert.equal(row.evidence.gates[expectedGate].status, 'unknown');
   } else {
-    assert.ok(row.unresolvedInputs.includes(expectedInput),
+    assert.ok(row.unresolvedInputs.includes(expectedGate),
       label + ': the exact unsupported input must be named');
   }
 }
@@ -226,7 +228,7 @@ function testUnsupportedResourceValuesRemainUnresolved() {
     sideSize: 1,
     advancedResource: 0,
     advancedResourceMax: 90
-  }), 'solo 1v1 at 0/90', 'actor.resourceMax');
+  }), 'solo 1v1 at 0/90', 'resourceReadiness');
 
   assertUnresolvedJudgmentBashScope(battlePayload({
     sideSize: 5,
@@ -249,7 +251,7 @@ function testUnsupportedResourceValuesRemainUnresolved() {
     sideSize: 5,
     advancedResource: 25,
     advancedResourceMax: 90
-  }), 'team 5v5 with non-100 resource maximum', 'actor.resourceMax');
+  }), 'team 5v5 with non-100 resource maximum', 'resourceReadiness');
   assertUnresolvedJudgmentBashScope(battlePayload({
     sideSize: 4,
     advancedResource: 25

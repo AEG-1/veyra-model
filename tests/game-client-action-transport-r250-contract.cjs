@@ -3851,8 +3851,12 @@ async function main() {
     // matching same-response teams.*.players_by_num row. Keep the viewer
     // summary and roster row aligned, then consume only the bridge output.
     const rawActor = payload.teams.ally.players_by_num['1'];
-    payload.me.advanced_resource_name = 'Rage';
-    rawActor.advanced_resource_name = 'Rage';
+    // Judgment Bash's R188/R190 readiness is tied to Oath, not the unrelated
+    // Rage fixture default used by ordinary zero-resource skills.
+    const resourceName = Object.prototype.hasOwnProperty.call(actorFields, 'resourceName')
+      ? actorFields.resourceName : skillName === 'Judgment Bash' ? 'Oath' : 'Rage';
+    payload.me.advanced_resource_name = resourceName;
+    rawActor.advanced_resource_name = resourceName;
     const resource = Object.prototype.hasOwnProperty.call(actorFields, 'resource')
       ? actorFields.resource : 0;
     payload.me.advanced_resource = resource;
@@ -4107,7 +4111,8 @@ async function main() {
     allowed_modes: ['solo'],
     cooldown_remaining: 12,
     charges_remaining: 0
-  }, {}, 'Judgment Bash', { actorClass: 'Paladin', allyCount: 5, enemyCount: 5 });
+  }, { resourceName: 'Oath', resource: 25, resourceMax: 100 },
+  'Judgment Bash', { actorClass: 'Paladin', allyCount: 5, enemyCount: 5 });
   assert.equal(judgmentTeamAgainstDescriptor.gates.modeRestrictions.status, 'satisfied',
     'Judgment Bash accepts the captured team scope only with an exact 5v5 roster, regardless of descriptor allowed_modes');
   assert.equal(judgmentTeamAgainstDescriptor.status, 'available');
