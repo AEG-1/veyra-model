@@ -2325,6 +2325,26 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   // skip because both canonical cost and gain are zero.
   const zeroCostPayload = battlePayload('Slash', 0);
   zeroCostPayload.me.skills[0].free_token_proc = false;
+  // Native preflight owns the full combatant token/resource ledger, even for
+  // the unrelated opponent row. Keep this fixture source-complete so the test
+  // reaches the zero-cost lifecycle decision rather than failing earlier on
+  // unrelated missing roster state.
+  const zeroCostEnemy = zeroCostPayload.teams.enemy.players_by_num['1'];
+  zeroCostEnemy.tokens = 20;
+  zeroCostEnemy.tokens_max = 40;
+  zeroCostEnemy.advanced_resource = 0;
+  zeroCostEnemy.advanced_resource_max = 100;
+  zeroCostEnemy.advanced_resource_name = 'Rage';
+  for (const unit of [
+    zeroCostPayload.teams.ally.players_by_num['1'],
+    zeroCostEnemy
+  ]) {
+    unit.chaosMarks = 0;
+    unit.stunTurns = 0;
+    unit.burnTurns = 0;
+    unit.burnDamagePenaltyActive = false;
+    unit.burnActionPending = false;
+  }
   const zeroCostNormalized = gameClientState.normalizeGameClientBattleState(zeroCostPayload, {
     pageUserId: 'u-1', myBattleSide: 'ally'
   });
