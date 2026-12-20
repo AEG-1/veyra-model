@@ -562,7 +562,7 @@ function resolveJudgmentBashZeroCostReadiness({
       + (scope.mode === 'solo' ? 'solo 1v1' : 'team 5v5') + ' scope');
 }
 
-function resolveResourceReadiness(descriptor, actor, skill) {
+function resolveResourceReadiness(descriptor, actor, skill, context, roster) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
   }
@@ -716,7 +716,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, curre
     cooldown: gate('not_applicable', 'R441 canonical skill/rider rules: no active-skill cooldown predicate; passive Oathshield cooldown is modeled as an effect clock'),
     charges: gate('not_applicable', 'R441 canonical skill/rider rules: no per-skill charge system'),
     ultimateReadiness: gate('not_applicable', 'native catalog owns the captured 100/100 ultimate readiness preflight'),
-    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill),
+    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill, context, roster),
     statusRestrictions: stunIsValid
       ? (actor.stunTurns === 0
         ? gate('satisfied', 'R63/R117 native owner-start Stun boundary; zero Stun charges before legal-action generation')
