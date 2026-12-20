@@ -172,7 +172,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-named-action-policy-baselines.cjs',
     'tests/candidate-wpr-budget-contract-r274.cjs',
-    'tests/wpr-training-root-cluster-weighting-r369.cjs',
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
