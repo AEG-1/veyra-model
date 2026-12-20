@@ -6972,6 +6972,89 @@ assert.ok(unknownStunDurationSet.coverage.unmodeledMechanics.some(row =>
     && row.eventLogIds.join(',') === '41'),
   'the source-bound Stun event remains visible with duration unresolved');
 
+const mixedUnknownStunAndPoison = buildLiveMechanicsHypothesisSet({
+  ...input,
+  eventEvidence: {
+    ...stunEventEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [41, 42].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [
+      unknownStunDuration,
+      { ...poisonObservation, logId: 42 }
+    ]
+  }
+});
+assert.equal(mixedUnknownStunAndPoison.coverage.hypothesisGroupCount, 0,
+  'an unresolved Stun duration suppresses same-recipient status worlds instead of silently composing with Poison');
+assert.ok(mixedUnknownStunAndPoison.coverage.unmodeledMechanics.some(row => row.mechanic === 'Stun'));
+assert.ok(mixedUnknownStunAndPoison.coverage.unmodeledMechanics.some(row => row.mechanic === 'Poison'));
+
+const directStunPatchGroup = [{
+  id: 'direct-stun-materializer',
+  rationale: 'Exercise the maintained single-counter Stun patch boundary.',
+  evidenceRefs: ['live-response:7001:log:41'],
+  options: [
+    {
+      id: 'inactive',
+      assumption: 'The Stun counter is inactive in this simulator alternative.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:41'],
+      patches: [{ unitId: 'warrior-2', path: ['stunTurns'], op: 'set', value: 0 }]
+    },
+    {
+      id: 'active',
+      assumption: 'A two-turn Stun counter is active in this simulator alternative.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:41'],
+      patches: [{ unitId: 'warrior-2', path: ['stunTurns'], op: 'set', value: 2 }]
+    }
+  ]
+}];
+function materializeDirectStunPatch(baselineState) {
+  return LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'paladin-1',
+    baselineState,
+    sourceCursor: structuredClone(stunEventEvidence.cursor),
+    hypothesisGroups: directStunPatchGroup,
+    unmodeledMechanics: [],
+    maxScenarioCount: 2
+  });
+}
+assert.throws(() => materializeDirectStunPatch(structuredClone(presentStunRoster)),
+  error => error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'the public hypothesis materializer rejects a caller-supplied Stun patch over source-present state');
+const missingStunTagRoster = structuredClone(roster);
+delete missingStunTagRoster[1].sourceFieldStates.stunTurns;
+assert.throws(() => materializeDirectStunPatch(missingStunTagRoster),
+  error => error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+  'the public hypothesis materializer requires an explicit R244 absence tag');
+
+{
+  const originalStunSetter = Object.getOwnPropertyDescriptor(Object.prototype, 'stunTurns');
+  let inheritedStunSetterCalls = 0;
+  let materialized;
+  try {
+    Object.defineProperty(Object.prototype, 'stunTurns', {
+      configurable: true,
+      enumerable: false,
+      set() { inheritedStunSetterCalls += 1; }
+    });
+    materialized = materializeDirectStunPatch(structuredClone(roster));
+  } finally {
+    if (originalStunSetter) Object.defineProperty(Object.prototype, 'stunTurns', originalStunSetter);
+    else delete Object.prototype.stunTurns;
+  }
+  assert.equal(inheritedStunSetterCalls, 0,
+    'Stun counters are published as own data properties without invoking inherited setters');
+  assert.deepEqual(materialized.scenarios.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns
+  ), [0, 2]);
+}
+
 const repeatedStunEvidence = {
   ...stunEventEvidence,
   cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
@@ -7007,4 +7090,4 @@ assert.ok(outOfOrderStun.coverage.unmodeledMechanics.some(row =>
   row.mechanic === 'Stun' && row.eventLogIds.join(',') === '41,42'),
 'out-of-order Stun event IDs remain visible as unmodeled coverage');
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh clocks and defeated-applier cleanup remain unweighted; Judgment Seal source-death clocks remain unmodeled.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis and R246 Stun sensitivities preserve source-bound recipient state; Poison/Bleed/Burn refresh clocks and defeated-applier cleanup remain unweighted; Judgment Seal source-death clocks remain unmodeled.');
