@@ -1,19 +1,15 @@
-## Outcome
-What does this change deliver, and which Plan result does it advance?
+## Product or model outcome
 
-## Work thread
-Canonical issue/PR:
-Primary owner:
-Other contributors, if any:
+What real behavior or decision-quality gap does this change address?
 
-## Changes
-Main paths/behavior changed:
-Next integration step or remaining gap:
+## Implementation
+
+Summarize the behavior changed and the relevant Engine/model/product path.
 
 ## Validation
-Exact head:
-Relevant tests / Actions runs:
-Failures or skipped checks (and why):
 
-## Safety
-Any evidence, privacy, actor/turn or permission boundary affected:
+List only the tests and checks relevant to this change. State any important limitation or check not run.
+
+## Safety boundary
+
+Note any change to actor identity, own-turn binding, permissions, transport or evidence provenance.
