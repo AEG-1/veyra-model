@@ -33,7 +33,7 @@ The browser product should expose the Engine and model in a useful, observable a
 - Read the current match and controlled actor from supported pages.
 - Show the selected action, alternatives and the assumptions that influence the decision.
 - Keep the owner, match, turn and actor bound to the same fresh response.
-- Mechanics hypotheses may generate candidates, infer game-rule eligibility and affect the policy's own-turn selection when their uncertainty is visible; a hypothesis-derived candidate may be submitted only when the independent owner, own-turn, actual-permission, request-identity and safe-transport safeguards pass.
+- Mechanics hypotheses may generate candidates, infer game-rule eligibility and affect the policy's own-turn selection while their uncertainty is visible. A hypothesis-derived own-action candidate may enter the live submission path only when independent owner identity, fresh own-turn and actor binding, actual server permission, request identity and safe transport safeguards pass.
 - Never submit for another player. A live write requires independently verified owner identity, own turn, actual server permission, supported request identity and safe transport. Unknown operational authority means no write; unknown game mechanics remain modelable hypotheses.
 - Keep build, install, disable and rollback paths simple and reproducible.
 
