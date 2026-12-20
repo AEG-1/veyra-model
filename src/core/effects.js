@@ -173,7 +173,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
       // A reported prototype is not proof of vacancy absence for a Proxy.
       // Only an exact Engine-owned combatant may use the bounded prototype
       // walk; a Proxy wrapper and a caller-created record fail closed first.
-      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+      if (!effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, target)) {
         fail('untrusted_missing_own_data',
           `${operation} slotVacant must be an own data property on a non-Engine-owned target`);
       }
@@ -259,6 +259,7 @@ function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
+const ENGINE_OWNED_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
 // Only exact row objects emitted by addRain may be refreshed in place. Queue
@@ -552,8 +553,9 @@ function cloneEngineOwnedCombatantSnapshot(value, normalizeMissingAegisLedger, p
         writable: true, enumerable: true, configurable: true
       });
     }
-    effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, participant);
     if (ledgerDescriptor || normalizeMissingAegisLedger) {
+      effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
       assertEngineOwnedAegisParticipant(participant, 'Engine-owned Aegis participant');
     }
   }
@@ -612,6 +614,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   })();
   if (cloneInput === null) return null;
   const ownership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
+  const aegisOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   const ledgerOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   const rainQueueOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   let hasOwnedParticipant = false;
@@ -626,10 +629,13 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
       return null;
     }
     if (!participant || typeof participant !== 'object' || participantIsArray) return null;
-    const owned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
-    effectsWriteArrayIndex(ownership, index, owned);
+    const engineOwned = effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, participant)
+      || effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    const aegisOwned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    effectsWriteArrayIndex(ownership, index, engineOwned);
+    effectsWriteArrayIndex(aegisOwnership, index, aegisOwned);
     let ownedLedger = false;
-    if (owned) {
+    if (aegisOwned) {
       // Combatant identity and Aegis-ledger identity are separate capabilities.
       // Carry the ledger marker only when the exact source ledger is already
       // Engine-owned; cloning must not launder a caller replacement into trust.
@@ -648,7 +654,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
     }
     effectsWriteArrayIndex(ledgerOwnership, index, ownedLedger);
     let ownedRainQueue = null;
-    if (owned) {
+    if (engineOwned) {
       let rainQueueDescriptor;
       try {
         rainQueueDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
@@ -693,7 +699,7 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
       }
     }
     effectsWriteArrayIndex(rainQueueOwnership, index, ownedRainQueue);
-    if (owned) hasOwnedParticipant = true;
+    if (engineOwned) hasOwnedParticipant = true;
   }
   if (requireOwnedParticipant && !hasOwnedParticipant) return null;
   let cloned;
@@ -725,7 +731,13 @@ function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
     }
     const ownershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownership, String(index));
     if (ownershipSlot?.value === true) {
-      effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+      effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, participant);
+      const aegisOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        aegisOwnership, String(index)
+      );
+      if (aegisOwnershipSlot?.value === true) {
+        effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+      }
       const ledgerOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
         ledgerOwnership, String(index)
       );
@@ -1444,6 +1456,7 @@ function makeCombatant(options = {}) {
   validateRadiantGuardSacredOathBundleState(unit);
   validateAegisProtectionState(unit);
   inspectShieldLedger(unit);
+  effectsWeakSetAdd(ENGINE_OWNED_COMBATANTS, unit);
   effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, unit);
   if (unit.blackSkyRainQueue === initialBlackSkyRainQueue) {
     effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, initialBlackSkyRainQueue);
@@ -1519,7 +1532,7 @@ function captureReviveShieldDamageState(target) {
   const amount = readField('reviveShieldAmount');
   const turns = readField('reviveShieldTurns');
   const active = amount.value > SHIELD_EPSILON || turns.value > 0;
-  if (active && !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+  if (active && !effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, target)) {
     reviveShieldDamageStateFailure('reviveShieldAmount/reviveShieldTurns',
       'active_state_untrusted',
       'An active Revive shield clock must belong to an exact Engine-owned combatant');
@@ -2922,7 +2935,7 @@ function inspectPoisonStatus(unit) {
       // A prototype walk is authoritative only for the exact Engine-owned
       // object recorded by this module. A Proxy around a combatant is a
       // distinct identity and its getPrototypeOf trap cannot prove absence.
-      if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
+      if (!effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, unit)) {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
           `Poison ${field} must be an own data property on a non-Engine-owned target`,
           { field, reason: 'untrusted_missing_own_data' });
@@ -13582,7 +13595,7 @@ function assertEngineOwnedBlackSkyRainParticipant(participant, label) {
   // the post-damage queue publication or the participant preflight.
   if (!participant || typeof participant !== 'object'
       || EFFECTS_ARRAY_IS_ARRAY(participant)
-      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)) {
+      || !effectsWeakSetHas(ENGINE_OWNED_COMBATANTS, participant)) {
     blackSkyRainQueueFailure('participant_untrusted',
       'Black Sky rain ' + label + ' must be an Engine-owned combatant');
   }
