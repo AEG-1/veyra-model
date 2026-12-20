@@ -1333,7 +1333,12 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
     else assert.ok(Math.abs(after - before) < 1e-12, key + ' is invariant to within-cluster duplication');
   }
   for (const key of ['reliabilityFixed20', 'reliabilityFixed50', 'reliabilityAdaptive20', 'reliabilityAdaptive50']) {
-    assert.deepEqual(overSampledSummary[key], summary[key], key + ' retains the equal-cluster estimand');
+    const weightedView = bins => bins.map(({ count, ...weightedBin }) => weightedBin);
+    assert.deepEqual(weightedView(overSampledSummary[key]), weightedView(summary[key]),
+      key + ' weighted mass, bin boundaries and conditional rates retain the equal-cluster estimand');
+    assert.equal(overSampledSummary[key].reduce((sum, bin) => sum + bin.count, 0),
+      summary[key].reduce((sum, bin) => sum + bin.count, 0) + 2,
+      key + ' retains actual held-out row counts after duplicating two rows');
   }
   const beforeBinsWeight = summary.reliabilityFixed20.reduce((sum, bin) => sum + bin.weight, 0);
   assert.ok(Math.abs(beforeBinsWeight - 1) < 1e-12,
