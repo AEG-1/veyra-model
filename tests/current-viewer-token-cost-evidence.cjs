@@ -2373,7 +2373,8 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   };
   const zeroCostLegal = zeroCostProvider(zeroCostBridge.roster, zeroCostBridge.actorId, zeroCostContext);
   assert.equal(zeroCostLegal.length, 1,
-    'a free-proc field on a canonical zero-cost Slash must not quarantine the ordinary action');
+    'a free-proc field on a canonical zero-cost Slash must not quarantine the ordinary action; dispositions='
+      + JSON.stringify(zeroCostLegal._nativeDecisionMetadata?.skillDispositionReport));
   assert.equal(zeroCostLegal[0].tokenTransition.cost, 0);
   assert.equal(zeroCostLegal[0].tokenTransition.gain, 0);
   assert.equal(zeroCostLegal[0].legalityEvidence.tokenLifecycleObservation.status, 'observed_unmodeled');
