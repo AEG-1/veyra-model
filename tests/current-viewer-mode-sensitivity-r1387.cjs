@@ -387,13 +387,18 @@ for (const [label, fields, expectedCategory] of [
 
 // Invalid non-array source values are not coerced into a mode list.
 {
-  const fixture = createFixture('solo', {
+  const malformedPayload = battlePayload('solo', {
     slash: { allowed_modes: ['solo'] },
     fireball: { allowed_modes: 'solo' }
   });
+  assert.throws(() => gameClientState.normalizeGameClientBattleState(malformedPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  }), error => error?.code === 'R420_SKILL_DESCRIPTOR_MODES_INVALID',
+  'snapshot normalization rejects non-array allowed_modes');
   assert.throws(() => DescriptorMetadata.normalizeDescriptorMetadata(
-    fixture.payload.me.skills[1], 1
-  ), error => error?.code === 'R420_SKILL_DESCRIPTOR_MODES_INVALID');
+    malformedPayload.me.skills[1], 1
+  ), error => error?.code === 'R420_SKILL_DESCRIPTOR_MODES_INVALID',
+  'direct descriptor normalization rejects non-array allowed_modes');
 }
 
 process.stdout.write('current-viewer mode sensitivity R1387: PASS\n');
