@@ -16,10 +16,12 @@ const SOURCE_ROOT_EXTENSIONS = Object.freeze({
 
 const BUILD_TOOL_PATHS = Object.freeze([
   /^scripts\/build-[^/]+\.js$/i,
-  /^scripts\/(?:verify-source-integrity|refresh-source-manifests|verify-build-artifacts|refresh-build-artifacts|run-test-groups|test-groups|engine-validation-paths)\.js$/i
+  /^scripts\/(?:verify-source-integrity|refresh-source-manifests|verify-build-artifacts|refresh-build-artifacts|run-test-groups|test-groups|engine-validation-paths)\.js$/i,
+  /^scripts\/(?:run_stage_d_(?:training|model_selection|calibration)[^/]*|candidate_coverage_bridge)\.js$/i
 ]);
 
 const MODEL_INPUT_PATHS = Object.freeze([
+  /^scripts\/(?:run_stage_d_(?:training|model_selection|calibration)[^/]*|candidate_coverage_bridge)\.js$/i,
   /^training\/(?:pipeline|wpr|opponents|evaluation)\/.*\.(?:js|json|cjs)$/i,
   /^training\/models\/.*\.(?:js|json)$/i,
   /^src\/strategy\/.*\.js$/i,
@@ -99,6 +101,7 @@ if (require.main === module) {
 
 module.exports = {
   SOURCE_ROOT_EXTENSIONS,
+  BUILD_TOOL_PATHS,
   MODEL_INPUT_PATHS,
   isModularEngineInputPath,
   isModelEvaluationInputPath,
