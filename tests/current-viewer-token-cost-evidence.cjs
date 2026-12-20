@@ -2250,7 +2250,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     lifecycleLegal, lifecycleLegal._nativeDecisionMetadata), true,
   'the full Native-issued set reconciles its lifecycle kind and field inventory');
   assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
-    [], lifecycleLegal._nativeDecisionMetadata), false,
+    Object.freeze([]), lifecycleLegal._nativeDecisionMetadata), false,
   'an unrelated replacement set cannot borrow the lifecycle candidate issuer metadata');
   const lifecycleDisposition = lifecycleMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(lifecycleDisposition.status, 'excluded');
