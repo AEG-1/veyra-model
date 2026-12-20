@@ -1271,7 +1271,7 @@ const aegisObservedLogIds = [];
   const unmodeledByMechanicTarget = new LIVE_MECHANICS_MAP();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
     sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock',
-    targetScope = 'recipient') {
+    targetScope = 'recipient', additionalEvidenceRefs = []) {
     const hasRecipientTarget = targetScope === 'recipient'
       && typeof recipientId === 'string' && liveMechanicsStringTrim(recipientId).length > 0;
     const hasGlobalTarget = targetScope === 'global' && recipientId == null;
@@ -1297,6 +1297,15 @@ const aegisObservedLogIds = [];
     if (!liveMechanicsArrayIncludes(unmodeled.eventLogIds, logId)) liveMechanicsArrayAppend(unmodeled.eventLogIds, logId);
     const evidenceRef = liveRef(matchId, logId);
     if (!liveMechanicsArrayIncludes(unmodeled.evidenceRefs, evidenceRef)) liveMechanicsArrayAppend(unmodeled.evidenceRefs, evidenceRef);
+    for (let refIndex = 0; refIndex < additionalEvidenceRefs.length; refIndex += 1) {
+      const additionalRef = additionalEvidenceRefs[refIndex];
+      if (typeof additionalRef !== 'string' || !liveMechanicsStringTrim(additionalRef)) {
+        throw new LIVE_MECHANICS_TYPE_ERROR('additional unmodeled evidence refs must be nonempty strings');
+      }
+      if (!liveMechanicsArrayIncludes(unmodeled.evidenceRefs, additionalRef)) {
+        liveMechanicsArrayAppend(unmodeled.evidenceRefs, additionalRef);
+      }
+    }
     return true;
   }
 
@@ -1323,7 +1332,7 @@ const aegisObservedLogIds = [];
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
-      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Death Mark', 'Taunt', 'Frostfire', 'Elemental Dominion'
     ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
       && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -1412,7 +1421,7 @@ const aegisObservedLogIds = [];
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
-        || row.effect === 'Elemental Dominion'
+        || row.effect === 'Elemental Dominion' || row.effect === 'Death Mark'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -1505,6 +1514,29 @@ const aegisObservedLogIds = [];
       recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
         'A same-response status event identifies a Judgment Seal candidate application and binds source actor, recipient, log cursor, and positive event-duration provenance. The event duration is not a remaining clock and does not prove the damage_taken modifier landed. The source-owned clock and applier-death expiry remain unresolved; no finite state patch or candidate is emitted.',
         sourceActorId, 'application_and_source_owned_clock_unresolved');
+      continue;
+    }
+    if (row.effect === 'Death Mark') {
+      if (effectSource?.status !== 'single_field'
+          || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string') return null;
+      const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
+      const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
+      const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side
+          || sourceActor.side === recipient.side) return null;
+
+      recordUnmodeledMechanic(
+        'Death Mark', recipientId, row.logId,
+        'A same-response Death Mark status row binds a candidate applier, recipient, match and log cursor. The Engine rider catalogue defines an applier-owned 1.25 target mark consumed by that applier\'s next action, but the current R244 roster does not project targetMarks and this event duration is not the remaining applier-action clock. Preserve the event as unmodeled coverage; do not synthesize a mark or infer that it remains active at the decision cursor.',
+        sourceActorId,
+        'target_mark_state_and_applier_action_clock_unresolved',
+        'recipient',
+        ['data/skill_riders.json#Death Mark']
+      );
       continue;
     }
     if (row.effect === 'Taunt') {
@@ -3043,6 +3075,52 @@ const aegisObservedLogIds = [];
         }
       ]
     });
+  }
+
+  // Death Mark's current state is stored in targetMarks, which the
+  // current R244 roster does not project. A same-response attack row is only
+  // a candidate skill execution; it cannot establish that a mark was applied
+  // or whether a prior applier-owned mark remains before the next decision.
+  const deathMarkAttackObservationRows = eventEvidence.attackObservations || [];
+  for (let rowIndex = 0; rowIndex < deathMarkAttackObservationRows.length; rowIndex += 1) {
+    const row = deathMarkAttackObservationRows[rowIndex];
+    const skillNameField = readObservedSkillName(row);
+    if (!skillNameField.valid) return null;
+    if (!skillNameField.present || skillNameField.value !== 'Death Mark') continue;
+    const logId = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId) ? row.logId : null;
+    const sourceLog = logId === null ? null : liveMechanicsMapGet(sourceLogById, logId);
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.source !== 'pvp_battle_state.php'
+        || row.observationKind !== 'attack_exchange_formula_snapshot'
+        || row.temporalScope !== 'this_exchange_only'
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.matchId)
+        || row.matchId !== LIVE_MECHANICS_NUMBER(matchId)
+        || logId <= eventEvidence.cursor.sinceLogId
+        || logId > eventEvidence.cursor.lastLogId
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
+        || !readObservationUnitKey(row.actor)
+        || !readObservationUnitKey(row.target)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.actor.side)
+        || !liveMechanicsArrayIncludes(['ally', 'enemy'], row.target.side)) return null;
+
+    const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.actor));
+    const recipientId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.target));
+    const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+    const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+    if (!sourceActor || !recipient
+        || row.actor.side !== sourceActor.side
+        || row.target.side !== recipient.side
+        || sourceActor.side === recipient.side) return null;
+
+    recordUnmodeledMechanic(
+      'Death Mark', recipientId, logId,
+      'A same-response Death Mark attack row binds a candidate applier, recipient, match and log cursor but does not prove that the mark was applied. The Engine rider catalogue defines an applier-owned 1.25 target mark consumed by that applier\'s next action, while the current R244 roster does not project targetMarks or expose its current remaining clock. Preserve the candidate as unmodeled coverage; do not synthesize an active mark or assume an evasion/application outcome.',
+      sourceActorId,
+      'target_mark_state_and_applier_action_clock_unresolved',
+      'recipient',
+      ['data/skill_riders.json#Death Mark']
+    );
   }
 
   const unmodeledMechanics = liveMechanicsArraySort(

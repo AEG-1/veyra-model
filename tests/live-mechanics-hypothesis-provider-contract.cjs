@@ -3546,6 +3546,131 @@ assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
 
+
+
+// Death Mark is a source-owned target mark, not an ordinary effects[] row.
+// Keep source-bound attack/status observations in model coverage because the
+// current R244 roster does not project targetMarks or its applier-action clock.
+// No active mark is synthesized from a candidate attack or status duration.
+{
+  const deathMarkAttack = {
+    ...judgmentSealAttackObservation,
+    skill: { name: 'Death Mark' },
+    logId: 44
+  };
+  const deathMarkStatus = {
+    ...poisonObservation,
+    logId: 45,
+    effect: 'Death Mark'
+  };
+  const deathMarkEvidence = {
+    ...eventEvidence,
+    cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true },
+      { logId: 45, kind: 'status', hasDetails: true, hasFormula: true }
+    ],
+    supportObservations: [],
+    attackObservations: [deathMarkAttack],
+    effectObservations: [deathMarkStatus]
+  };
+  const deathMarkCoverage = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: deathMarkEvidence
+  });
+  assert.equal(deathMarkCoverage.coverage.hypothesisGroupCount, 0);
+  assert.equal(deathMarkCoverage.coverage.generatedScenarioCount, 1);
+  assert.equal(deathMarkCoverage.coverage.optionCoverageComplete, true);
+  assert.equal(deathMarkCoverage.coverage.mechanicCoverageComplete, false);
+  assert.equal(deathMarkCoverage.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(deathMarkCoverage.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.sourceActorId, row.disposition,
+    row.eventLogIds, row.evidenceRefs
+  ]), [[
+    'Death Mark', 'warrior-2', 'rogue-1',
+    'target_mark_state_and_applier_action_clock_unresolved',
+    [44, 45],
+    [
+      'data/skill_riders.json#Death Mark',
+      'live-response:7001:log:44',
+      'live-response:7001:log:45'
+    ]
+  ]], 'attack candidates and source status rows merge by exact applier/recipient without implying a current mark');
+  const deathMarkScenario = deathMarkCoverage.scenarios[0];
+  assert.equal(deathMarkScenario.hypothesisTrace.length, 0,
+    'unmodeled Death Mark coverage must not become an active/inactive mark hypothesis');
+  assert.equal(deathMarkScenario.initialState.find(unit => unit.id === 'warrior-2').targetMarks,
+    undefined, 'the provider must not fabricate the unprojected targetMarks ledger');
+  assert.equal(input.currentRoster.find(unit => unit.id === 'warrior-2').targetMarks,
+    undefined, 'building Death Mark coverage must not mutate the source roster');
+}
+
+// Attack-only Death Mark evidence is sufficient to retain a candidate blocker,
+// but never to claim a connected or applied mark.
+{
+  const deathMarkAttack = {
+    ...judgmentSealAttackObservation,
+    skill: { name: 'Death Mark' },
+    logId: 44
+  };
+  const deathMarkAttackOnly = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...eventEvidence,
+      cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+      supportObservations: [],
+      effectObservations: [],
+      attackObservations: [deathMarkAttack]
+    }
+  });
+  assert.equal(deathMarkAttackOnly.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(deathMarkAttackOnly.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.sourceActorId, row.eventLogIds
+  ]), [['Death Mark', 'warrior-2', 'rogue-1', [44]]]);
+}
+
+// A typed Death Mark status observation is retained even without a matching
+// attackObservation; its duration is not consumed as an applier-action clock.
+{
+  const deathMarkStatusOnly = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...eventEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 41, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
+      supportObservations: [],
+      attackObservations: [],
+      effectObservations: [{ ...poisonObservation, effect: 'Death Mark' }]
+    }
+  });
+  assert.equal(deathMarkStatusOnly.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(deathMarkStatusOnly.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.sourceActorId, row.eventLogIds
+  ]), [['Death Mark', 'warrior-2', 'rogue-1', [41]]]);
+}
+
+// A malformed source join remains fail-closed rather than creating a blocker
+// against a guessed target or actor.
+{
+  const deathMarkAttack = {
+    ...judgmentSealAttackObservation,
+    skill: { name: 'Death Mark' },
+    logId: 44,
+    source: null
+  };
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...eventEvidence,
+      cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+      supportObservations: [],
+      effectObservations: [],
+      attackObservations: [deathMarkAttack]
+    }
+  }), null);
+}
+
 // A single final-cursor candidate row supports only two explicitly unweighted
 // application sensitivities. The row does not prove a landed Seal, and source
 // death cleanup remains in the unmodeled-mechanics ledger.
