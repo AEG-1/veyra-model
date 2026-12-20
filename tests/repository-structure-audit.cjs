@@ -14,10 +14,10 @@ const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf
 assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
 assert.ok(agentInstructions.includes('**Priority order: mechanics → model → product.**'));
 assert.ok(agentInstructions.includes('Work on a real behavior or model-quality gap'));
-assert.ok(agentInstructions.includes('extend the maintained Engine'));
+assert.ok(agentInstructions.includes('Extend the maintained Engine'));
 assert.ok(agentInstructions.includes('Do not make documentation edits trigger Engine builds or training'));
 assert.ok(agentInstructions.includes('A live write requires independently verified authenticated-owner identity'));
-assert.ok(agentInstructions.includes('Never create validation-only'));
+assert.ok(agentInstructions.includes('Do not create validation-only'));
 assert.ok(agentInstructions.includes('Long model runs should answer a real model question'));
 
 assert.ok(operatingPlan.startsWith('# VEYRA — The Model'));
