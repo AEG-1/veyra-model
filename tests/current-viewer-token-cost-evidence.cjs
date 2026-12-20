@@ -2230,6 +2230,28 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   const lifecycleIssuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(lifecycleCandidate);
   assert.equal(lifecycleIssuerBinding.candidateKind, 'token_lifecycle_unresolved');
   assert.deepEqual(lifecycleIssuerBinding.lifecycleFieldNames, ['free_token_proc']);
+  assert.equal(Object.isFrozen(lifecycleIssuerBinding.lifecycleFieldNames), true,
+    'the issuer-bound lifecycle field inventory is immutable');
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    lifecycleCandidate, lifecycleBridge.actorId, 40, 40, 10,
+    lifecycleMetadata.decisionKey, 'token_lifecycle_unresolved'), true);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    lifecycleCandidate, lifecycleBridge.actorId, 40, 40, 10,
+    lifecycleMetadata.decisionKey, 'token_affordability_blocked'), false,
+  'the Native issuer does not permit a lifecycle candidate to be relabelled as an affordability candidate');
+  const replacedLifecycleCandidate = structuredClone(lifecycleCandidate);
+  replacedLifecycleCandidate.legalityEvidence.hypothesisOnlyTokenCandidateKind = 'token_affordability_blocked';
+  assert.equal(NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(replacedLifecycleCandidate), null);
+  assert.equal(NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+    replacedLifecycleCandidate, lifecycleBridge.actorId, 40, 40, 10,
+    lifecycleMetadata.decisionKey, 'token_affordability_blocked'), false,
+  'a replaced/tampered lifecycle candidate cannot inherit the private Native issuer brand');
+  assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    lifecycleLegal, lifecycleLegal._nativeDecisionMetadata), true,
+  'the full Native-issued set reconciles its lifecycle kind and field inventory');
+  assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    [], lifecycleLegal._nativeDecisionMetadata), false,
+  'an unrelated replacement set cannot borrow the lifecycle candidate issuer metadata');
   const lifecycleDisposition = lifecycleMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(lifecycleDisposition.status, 'excluded');
   assert.equal(lifecycleDisposition.reasonCode, 'token_lifecycle_unresolved');
