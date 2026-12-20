@@ -1433,6 +1433,96 @@ export function mountVeyraStatusPanel({
       }
     }
 
+      const modeSensitivity = ownDataValue(readiness, 'currentViewerModeSensitivity');
+      if (isDisplayRecord(modeSensitivity)
+          && ownDataValue(modeSensitivity, 'authority') === 'observational_only_not_legality'
+          && ownDataValue(modeSensitivity, 'probabilitiesAssigned') === false
+          && ownDataValue(modeSensitivity, 'liveSubmissionAuthorized') === false) {
+        const currentMode = ownDataValue(modeSensitivity, 'currentMode');
+        const modeCoverage = ownDataValue(modeSensitivity, 'observationCoverage');
+        const modeTotal = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'totalCandidateCount'), 0, 1000000);
+        const modeBound = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'boundCandidateCount'), 0, 1000000);
+        const modeKnown = boundedDisplayInteger(
+          ownDataValue(modeCoverage, 'knownCandidateCount'), 0, 1000000);
+        const modeUnknownCount = displayArrayRows(
+          ownDataValue(modeCoverage, 'unknownCandidateHandles'), 10000).length;
+        const modeUnboundCount = displayArrayRows(
+          ownDataValue(modeCoverage, 'unboundCandidateHandles'), 10000).length;
+        const modeUnscoredCount = displayArrayRows(
+          ownDataValue(modeCoverage, 'unscoredCandidateHandles'), 10000).length;
+        lines.push('Current-viewer mode sensitivity (same-response me.skills.allowed_modes; observational only, not legality):');
+        lines.push('Current mode: '
+          + (currentMode === 'solo' || currentMode === 'team' ? currentMode : 'unclassified')
+          + ' (derived from the complete same-response roster shape).');
+        lines.push('Mode evidence coverage: '
+          + String(modeBound === null ? 0 : modeBound) + '/'
+          + String(modeTotal === null ? 0 : modeTotal) + ' candidates bound; '
+          + String(modeKnown === null ? 0 : modeKnown) + ' known; '
+          + String(modeUnknownCount) + ' unknown; '
+          + String(modeUnboundCount) + ' unbound; '
+          + String(modeUnscoredCount) + ' unscored.');
+        const modeHypotheses = displayArrayRows(
+          ownDataValue(modeSensitivity, 'modeHypotheses'), 2);
+        const modeProfileLabels = {
+          descriptor_ignored: 'descriptor ignored',
+          known_allowed_modes_exclude_other_mode: 'known nonempty allowed_modes interpretation'
+        };
+        for (let profileIndex = 0; profileIndex < modeHypotheses.length; profileIndex += 1) {
+          const profile = modeHypotheses[profileIndex];
+          const profileId = ownDataValue(profile, 'id');
+          const profileLabel = Object.prototype.hasOwnProperty.call(modeProfileLabels, profileId)
+            ? modeProfileLabels[profileId] : 'unrecognized mode interpretation';
+          const profileStatus = ownDataValue(profile, 'status');
+          const candidateCount = boundedDisplayInteger(
+            ownDataValue(profile, 'candidateCount'), 0, 1000000);
+          const profileStatusLabel = profileStatus === 'unique_best_under_interpretation'
+            ? 'unique best under this interpretation'
+            : profileStatus === 'unique_best_under_observed_mode_interpretation'
+              ? 'unique best under observed mode interpretation'
+              : profileStatus === 'withheld_all_candidates_excluded_by_observed_mode'
+                ? 'all candidates excluded by the observed mode'
+                : profileStatus === 'withheld_incomplete_allowed_modes_evidence'
+                  ? 'withheld: allowed-modes evidence incomplete'
+                  : profileStatus === 'withheld_mode_sensitivity_tie'
+                    ? 'top score tied'
+                    : profileStatus === 'withheld_incomplete_candidate_coverage'
+                      ? 'withheld: candidate coverage incomplete'
+                      : profileStatus === 'withheld_no_robust_scored_candidates'
+                        ? 'no robust scored candidates' : 'status not observed';
+          lines.push('  ' + profileLabel + ': '
+            + String(candidateCount === null ? 0 : candidateCount)
+            + ' eligible; ' + profileStatusLabel + '.');
+          const blockedCount = displayArrayRows(
+            ownDataValue(profile, 'blockedCandidateHandles'), 10000).length;
+          if (blockedCount > 0) {
+            lines.push('    ' + String(blockedCount)
+              + ' candidate(s) excluded only in this observational interpretation.');
+          }
+          const candidateRankings = displayArrayRows(
+            ownDataValue(profile, 'candidateRankings'), 10);
+          for (let rankIndex = 0; rankIndex < Math.min(candidateRankings.length, 5); rankIndex += 1) {
+            const row = candidateRankings[rankIndex];
+            const candidateIndex = boundedDisplayInteger(
+              ownDataValue(row, 'candidateIndex'), 0, 999999);
+            const rank = boundedDisplayInteger(
+              ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+            const score = ownDataValue(row, 'worstCaseScore');
+            if (candidateIndex === null || modeTotal === null
+                || candidateIndex >= modeTotal || rank === null || !Number.isFinite(score)
+                || Math.abs(score) > 1000000000) continue;
+            const roundedScore = Math.round(score * 1000) / 1000;
+            const displayScore = Object.is(roundedScore, -0) ? 0 : roundedScore;
+            lines.push('    Candidate ' + String(candidateIndex + 1)
+              + ': mode rank ' + String(rank)
+              + '; worst-case policy score ' + String(displayScore) + '.');
+          }
+        }
+        lines.push('These unweighted mode interpretations do not change Native legal actions, assign probabilities, establish server legality, or authorize action submission.');
+      }
+    }
+
     if (multiWorld && typeof multiWorld === 'object') {
       const stateWorldCount = boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 1, 256);
       const opponentPolicyCount = boundedDisplayInteger(ownDataValue(multiWorld, 'opponentPolicyCount'), 1, 256);
