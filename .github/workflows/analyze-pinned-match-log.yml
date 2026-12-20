@@ -29,7 +29,6 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
       - tests/test_historical_pvp_raw_linked_mechanics.py
       - tests/test_historical_pvp_target_poisoned_attack_context.py
-      - .github/workflows/analyze-pinned-match-log.yml
   pull_request:
     branches:
       - main
@@ -55,7 +54,6 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
       - tests/test_historical_pvp_raw_linked_mechanics.py
       - tests/test_historical_pvp_target_poisoned_attack_context.py
-      - .github/workflows/analyze-pinned-match-log.yml
       - tests/test_historical_pvp_turns_same_row_control.py
       - scripts/historical_pvp_corpus/summarize_turn_chronology.py
       - tests/test_historical_pvp_turn_chronology.py
