@@ -1393,6 +1393,9 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingDecisiveInitialStateClusterCount = trainingDecisiveInitialStateClusters.length;
   const trainingDrawOnlyInitialStateClusterCount = trainingInitialStateClusters.length - trainingDecisiveInitialStateClusterCount;
   const trainingDecisiveInitialStateClustersSha256 = digest(trainingDecisiveInitialStateClusters);
+  // Each independent root cluster gets equal total influence. Draw-only
+  // clusters are retained in provenance/outcome counts but do not dilute the
+  // weights of clusters with decisive terminal outcomes.
   const decisiveRowCountsByCluster = new Map();
   for (const row of rows) {
     decisiveRowCountsByCluster.set(row.initialStateCluster,
