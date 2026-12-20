@@ -130,8 +130,6 @@ assert.equal(manifest.engine.bytes, fs.statSync(path.join(root, manifest.engine.
 assert.equal(manifest.engine.sha256, sha256(fs.readFileSync(path.join(root, manifest.engine.decisionBundle))));
 assert.equal(manifest.engine.moduleRegistrySha256,
   sha256(fs.readFileSync(path.join(root, 'build/module-registry.json'))));
-assert.equal(manifest.engine.sourceChecksumsSha256,
-  sha256(fs.readFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'))));
 assert.deepEqual(manifest.safety, {
   mode: 'shadow_only',
   allowedRequestMethods: ['GET'],

@@ -7,7 +7,6 @@ const { execFileSync } = require('node:child_process');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 const REGISTRY_PATH = 'build/module-registry.json';
-const SOURCE_SUMS_PATH = 'SHA256SUMS_SOURCE.txt';
 const R173_SIMULATOR_IDENTITY_PATH = 'data/r173_simulator_identity.json';
 const R173_SIMULATOR_MODULE_ID = 'src/strategy/strategic_counterfactual_runner.js';
 const R173_SIMULATOR_IDENTITY_SCHEMA = 'veyra.r173_simulator_identity_manifest.v1';
@@ -134,7 +133,6 @@ function isEngineModulePath(value) {
 function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
   const root = path.resolve(repositoryRoot);
   const registryFile = path.join(root, REGISTRY_PATH);
-  const sumsFile = path.join(root, SOURCE_SUMS_PATH);
   const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
   if (!registry || typeof registry !== 'object' || !Array.isArray(registry.modules)) {
     throw new Error(`${REGISTRY_PATH} must contain a modules array`);
@@ -198,19 +196,12 @@ function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
 
   registry.modules = refreshedModules;
   const registryText = `${JSON.stringify(registry, null, 2)}\n`;
-  const checksumRows = refreshedModules
-    .map(row => ({ id: row.id, sha256: row.sha256 }))
-    .sort((left, right) => comparePaths(left.sha256, right.sha256) || comparePaths(left.id, right.id));
-  const sumsText = `${checksumRows.map(row => `${row.sha256}  ${row.id}`).join('\n')}\n`;
-
   writeAtomic(registryFile, registryText);
-  writeAtomic(sumsFile, sumsText);
   return {
     registeredModules: refreshedModules.length,
     added: add.length,
     removed: remove.length,
-    registryPath: REGISTRY_PATH,
-    checksumsPath: SOURCE_SUMS_PATH
+    registryPath: REGISTRY_PATH
   };
 }
 
@@ -293,7 +284,6 @@ function refreshSourceManifestsFromInventory(repositoryRoot = DEFAULT_ROOT, inve
   const root = path.resolve(repositoryRoot);
   const validatedInventory = inventory || readModulePathInventory(root);
   const registryFile = path.join(root, REGISTRY_PATH);
-  const sumsFile = path.join(root, SOURCE_SUMS_PATH);
   const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
   if (!registry || typeof registry !== 'object' || !Array.isArray(registry.modules)) {
     throw new Error(REGISTRY_PATH + ' must contain a modules array');
@@ -321,21 +311,13 @@ function refreshSourceManifestsFromInventory(repositoryRoot = DEFAULT_ROOT, inve
   }
   registry.modules = modules;
   const registryText = JSON.stringify(registry, null, 2) + String.fromCharCode(10);
-  const checksumRows = modules
-    .map(row => ({ id: row.id, sha256: row.sha256 }))
-    .sort((left, right) => comparePaths(left.sha256, right.sha256)
-      || comparePaths(left.id, right.id));
-  const sumsText = checksumRows.map(row => row.sha256 + '  ' + row.id).join(String.fromCharCode(10))
-    + String.fromCharCode(10);
   writeAtomic(registryFile, registryText);
-  writeAtomic(sumsFile, sumsText);
   return {
     registeredModules: modules.length,
     added: 0,
     removed: 0,
     inventoryPath: MODULE_INVENTORY_PATH,
-    registryPath: REGISTRY_PATH,
-    checksumsPath: SOURCE_SUMS_PATH
+    registryPath: REGISTRY_PATH
   };
 }
 

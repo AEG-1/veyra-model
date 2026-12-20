@@ -1,6 +1,7 @@
 name: Bounded pinned solo resource/action pair evidence
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +28,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_historical_pvp_solo_resource_pairs.py" -v
 
   bounded-pinned-query:
+    if: github.event_name == 'workflow_dispatch'
     needs: [contract-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -54,7 +56,7 @@ jobs:
       - name: Upload aggregate-only bounded evidence
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-r489-bounded-solo-resource-pairs-${{ github.event.pull_request.head.sha }}
+          name: veyra-r489-bounded-solo-resource-pairs-${{ github.sha }}
           path: |
             ${{ runner.temp }}/solo-resource-pairs.json
             ${{ runner.temp }}/solo-resource-pairs.md

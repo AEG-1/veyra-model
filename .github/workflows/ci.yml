@@ -1,0 +1,219 @@
+name: VEYRA CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'build/**'
+      - 'config/**'
+      - 'data/**'
+      - 'research/**'
+      - 'runtime/**'
+      - 'scripts/build-*.js'
+      - 'scripts/refresh-source-manifests.js'
+      - 'scripts/verify-source-integrity.js'
+      - 'scripts/refresh-build-artifacts.js'
+      - 'scripts/verify-build-artifacts.js'
+      - 'scripts/run-test-groups.js'
+      - 'scripts/test-groups.js'
+      - 'scripts/engine-validation-paths.js'
+      - 'scripts/candidate_coverage_bridge.js'
+      - 'src/**'
+      - 'tests/**/*.cjs'
+      - 'tests/**/*.js'
+      - 'tests/**/*.json'
+      - 'training/**'
+      - 'ui/**'
+      - 'work/CURRENT_ENGINE.json'
+      - 'package.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'build/**'
+      - 'config/**'
+      - 'data/**'
+      - 'research/**'
+      - 'runtime/**'
+      - 'scripts/build-*.js'
+      - 'scripts/refresh-source-manifests.js'
+      - 'scripts/verify-source-integrity.js'
+      - 'scripts/refresh-build-artifacts.js'
+      - 'scripts/verify-build-artifacts.js'
+      - 'scripts/run-test-groups.js'
+      - 'scripts/test-groups.js'
+      - 'scripts/engine-validation-paths.js'
+      - 'scripts/candidate_coverage_bridge.js'
+      - 'src/**'
+      - 'tests/**/*.cjs'
+      - 'tests/**/*.js'
+      - 'tests/**/*.json'
+      - 'training/**'
+      - 'ui/**'
+      - 'work/CURRENT_ENGINE.json'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changed-paths:
+    name: Detect Engine and model changes
+    runs-on: ubuntu-latest
+    outputs:
+      modular_changed: ${{ steps.classify.outputs.modular_changed }}
+      training_changed: ${{ steps.classify.outputs.training_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed source paths
+        id: classify
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          base="$PR_BASE_SHA"
+          if [[ -z "$base" ]]; then base="$PUSH_BASE_SHA"; fi
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            git diff --name-only "$HEAD_SHA^" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          elif [[ -n "$PR_BASE_SHA" ]]; then
+            git diff --name-only "$base...$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          else
+            git diff --name-only "$base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          fi
+          node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
+          if grep -Eq '^(training/(pipeline|wpr|opponents|evaluation|models)/|src/strategy/|data/plan07_simulator_root_seed_manifest_|data/nonultimate_|tests/(supported-subset-1v1-wpr-integration|model-inference-equivalence|strategic-multiworld-quality-r558|candidate-continuation-model-selection)[.]cjs$)' "$RUNNER_TEMP/changed-paths.txt"; then
+            echo "training_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "training_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  modular_source_build:
+    name: Refresh and verify the maintained Engine
+    needs: changed-paths
+    if: ${{ needs.changed-paths.outputs.modular_changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh source identities and build each target once
+        run: npm run build:refresh
+      - name: Verify generated outputs against the single Engine manifest
+        run: npm run build:verify
+      - name: Confirm production release remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected gated release build to exit 2; got $status" >&2
+            exit 1
+          fi
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Retain exact build provenance for regression jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: |
+            dist/
+            build/module-registry.json
+            data/r173_simulator_identity.json
+            work/CURRENT_ENGINE.json
+          if-no-files-found: error
+          retention-days: 7
+
+  modular_source_smoke_groups:
+    name: Regression group (${{ matrix.group }})
+    needs: [changed-paths, modular_source_build]
+    if: ${{ needs.changed-paths.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        group: [mechanics, action-runtime, browser-userscript, historical-data, repository-build-integrity]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download generated build provenance for this exact commit
+        uses: actions/download-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: .
+      - name: Run the complete registered regression group
+        run: node scripts/run-test-groups.js "${{ matrix.group }}"
+      - name: Retain the browser userscript preview artifact
+        if: ${{ matrix.group == 'browser-userscript' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-browser-userscript-embedded-ui-${{ github.sha }}
+          path: |
+            dist/veyra-shadow-controller-r508.user.js
+            dist/veyra-shadow-controller-r508.user.js.manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  modular_source_training_evaluation:
+    name: Model regression and evaluation
+    needs: [changed-paths, modular_source_build]
+    if: ${{ needs.changed-paths.outputs.modular_changed == 'true' && needs.changed-paths.outputs.training_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download generated build provenance for this exact commit
+        uses: actions/download-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: .
+      - name: Run model inference, opponent and held-out quality contracts
+        run: node scripts/run-test-groups.js training-evaluation
+
+  modular-source-validation:
+    name: Engine validation
+    needs:
+      - changed-paths
+      - modular_source_build
+      - modular_source_smoke_groups
+      - modular_source_training_evaluation
+    if: ${{ always() && needs.changed-paths.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the build and regression jobs that apply to this change
+        shell: bash
+        env:
+          MODULAR_CHANGED: ${{ needs.changed-paths.outputs.modular_changed }}
+          TRAINING_CHANGED: ${{ needs.changed-paths.outputs.training_changed }}
+          BUILD_RESULT: ${{ needs.modular_source_build.result }}
+          SMOKE_RESULT: ${{ needs.modular_source_smoke_groups.result }}
+          TRAINING_RESULT: ${{ needs.modular_source_training_evaluation.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODULAR_CHANGED" == "true" ]]; then
+            [[ "$BUILD_RESULT" == "success" ]] || { echo "Engine build failed: $BUILD_RESULT" >&2; exit 1; }
+            [[ "$SMOKE_RESULT" == "success" ]] || { echo "Regression groups failed: $SMOKE_RESULT" >&2; exit 1; }
+          fi
+          if [[ "$TRAINING_CHANGED" == "true" ]]; then
+            [[ "$TRAINING_RESULT" == "success" ]] || { echo "Model validation failed: $TRAINING_RESULT" >&2; exit 1; }
+          fi
+          echo "PASS: change-scoped Engine and model validation completed."

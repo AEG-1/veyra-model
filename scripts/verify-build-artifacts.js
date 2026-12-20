@@ -12,6 +12,55 @@ const BUILD_TARGETS = Object.freeze([
   { name: 'headless', output: 'dist/veyra-headless-runtime-r508.cjs' }
 ]);
 
+function digestFile(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function verifyCurrentEngineOutputs(repositoryRoot = ROOT, buildTargets = BUILD_TARGETS) {
+  const root = path.resolve(repositoryRoot);
+  const manifestPath = path.join(root, 'work/CURRENT_ENGINE.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const outputs = manifest?.engine?.outputs;
+  if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) {
+    throw new Error('CURRENT_ENGINE must contain an engine.outputs map');
+  }
+
+  const expectedPaths = buildTargets.map(target => target.output).sort();
+  const actual = new Map();
+  for (const [name, output] of Object.entries(outputs)) {
+    if (!output || typeof output !== 'object' || typeof output.path !== 'string'
+        || !Number.isSafeInteger(output.bytes) || output.bytes < 0
+        || !/^[a-f0-9]{64}$/i.test(output.sha256 || '')) {
+      throw new Error('CURRENT_ENGINE output ' + name + ' must declare path, bytes and SHA-256');
+    }
+    if (actual.has(output.path)) throw new Error('Duplicate CURRENT_ENGINE output path: ' + output.path);
+    actual.set(output.path, output);
+  }
+  if (JSON.stringify([...actual.keys()].sort()) !== JSON.stringify(expectedPaths)) {
+    throw new Error('CURRENT_ENGINE must identify exactly the maintained build targets');
+  }
+
+  for (const relativePath of expectedPaths) {
+    const absolutePath = path.resolve(root, relativePath);
+    if (!absolutePath.startsWith(root + path.sep)) {
+      throw new Error('Generated output path escapes the repository: ' + relativePath);
+    }
+    const identity = actual.get(relativePath);
+    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+      throw new Error('Generated build output is missing: ' + relativePath);
+    }
+    const stat = fs.statSync(absolutePath);
+    if (stat.size !== identity.bytes) {
+      throw new Error('Generated build output byte count mismatch for ' + relativePath);
+    }
+    const actualSha = digestFile(absolutePath);
+    if (actualSha !== identity.sha256) {
+      throw new Error('Generated build output SHA-256 mismatch for ' + relativePath);
+    }
+  }
+  return true;
+}
+
 function runNode(label, args) {
   process.stdout.write(`\n=== ${label} ===\n`);
   const result = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
@@ -21,60 +70,23 @@ function runNode(label, args) {
   }
 }
 
-function digestFile(filePath) {
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-}
-
-function verifyDistChecksums() {
-  const sumsPath = path.join(ROOT, 'build/SHA256SUMS_DIST.txt');
-  const lines = fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/).filter(Boolean);
-  const expectedPaths = BUILD_TARGETS.map(target => target.output).sort();
-  const actual = new Map();
-  for (const line of lines) {
-    const match = /^([a-f0-9]{64})  (dist\/[A-Za-z0-9._/-]+)$/.exec(line);
-    if (!match) throw new Error(`Invalid generated-output checksum row: ${line}`);
-    const [, sha256, relativePath] = match;
-    if (actual.has(relativePath)) throw new Error(`Duplicate generated-output checksum: ${relativePath}`);
-    actual.set(relativePath, sha256);
-  }
-  if (JSON.stringify([...actual.keys()].sort()) !== JSON.stringify(expectedPaths)) {
-    throw new Error('Generated-output checksum inventory must contain exactly the three maintained build targets');
-  }
-
-  for (const relativePath of expectedPaths) {
-    const absolutePath = path.join(ROOT, relativePath);
-    const expected = actual.get(relativePath);
-    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
-      throw new Error(`Generated build output is missing: ${relativePath}`);
-    }
-    const actualSha = digestFile(absolutePath);
-    if (actualSha !== expected) {
-      throw new Error(`Generated build output checksum mismatch for ${relativePath}: expected ${expected}, got ${actualSha}`);
-    }
-  }
-}
-
 function main() {
   runNode('Registered source integrity contract', ['tests/verify-source-integrity-contract.cjs']);
   runNode('Registered source module verification', ['scripts/verify-source-integrity.js']);
-  for (const target of BUILD_TARGETS) {
-    runNode(`Deterministic ${target.name} build`, ['scripts/build-headless-runtime.js', target.name]);
-  }
-  verifyDistChecksums();
-  process.stdout.write('\nGenerated output checksums match build/SHA256SUMS_DIST.txt\n');
+  verifyCurrentEngineOutputs();
   for (const target of BUILD_TARGETS) {
     runNode(`Syntax check ${target.output}`, ['--check', target.output]);
   }
-  process.stdout.write('\nPASS source registry, deterministic builds, generated checksums and syntax\n');
+  process.stdout.write('\nPASS source integrity, CURRENT_ENGINE output identities and syntax\n');
 }
 
 if (require.main === module) {
   try {
     main();
   } catch (error) {
-    process.stderr.write(`${error.stack || error.message}\n`);
+    process.stderr.write((error.stack || error.message) + '\n');
     process.exitCode = 1;
   }
 }
 
-module.exports = { BUILD_TARGETS, verifyDistChecksums };
+module.exports = { BUILD_TARGETS, verifyCurrentEngineOutputs };

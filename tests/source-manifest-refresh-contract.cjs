@@ -39,10 +39,7 @@ try {
       { id: 'src/old.js', oldId: 'src/legacy-old.js', type: 'js', bytes: Buffer.byteLength(oldSource), sha256: digest(oldSource) }
     ]
   }, null, 2) + '\n');
-  fs.writeFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'),
-    digest(data) + '  data/rules.json\n' + digest(oldSource) + '  src/old.js\n');
   const committedRegistrySnapshot = fs.readFileSync(path.join(root, 'build/module-registry.json'), 'utf8');
-  const committedSumsSnapshot = fs.readFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'), 'utf8');
 
   fs.writeFileSync(path.join(root, 'src/old.js'), updatedSource);
   fs.writeFileSync(path.join(root, 'data/rules.json'), updatedData);
@@ -77,11 +74,8 @@ try {
   assert.equal(addedRow.added, true);
   assert.equal(addedRow.sha256, digest('module.exports = 9;\n'));
 
-  const expectedSums = registry.modules
-    .map(row => ({ id: row.id, sha256: row.sha256 }))
-    .sort((left, right) => left.sha256.localeCompare(right.sha256) || left.id.localeCompare(right.id))
-    .map(row => row.sha256 + '  ' + row.id);
-  assert.equal(fs.readFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'), 'utf8'), expectedSums.join('\n') + '\n');
+  assert.equal(fs.existsSync(path.join(root, 'SHA256SUMS_SOURCE.txt')), false,
+    'source hashes are held only in the generated module registry');
 
   assert.throws(() => refreshSourceManifests(root, { add: ['../escape.js'] }), /normalized repository-relative/);
   assert.throws(() => refreshSourceManifests(root, { add: ['ui/panel.js'] }), /outside the registered Engine roots/);
@@ -97,7 +91,6 @@ try {
   }, null, 2) + '\n');
 
   const originalRegistry = committedRegistrySnapshot;
-  const originalSums = committedSumsSnapshot;
   writeInventory([
     { id: 'data/rules.json', oldId: null, type: 'json' },
     { id: 'src/old.js', oldId: 'src/legacy-old.js', type: 'js' }
@@ -123,7 +116,6 @@ try {
   // Simulate merge: generated manifests are not committed, so the next branch
   // starts from the old committed registry while the durable inventory persists.
   fs.writeFileSync(path.join(root, 'build/module-registry.json'), originalRegistry);
-  fs.writeFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'), originalSums);
   const laterUnrelatedDiff = ['M', 'src/old.js'].join(String.fromCharCode(9));
   refreshSourceManifestsForCi(root, { diffText: laterUnrelatedDiff });
   refreshed = JSON.parse(fs.readFileSync(path.join(root, 'build/module-registry.json'), 'utf8'));
@@ -207,8 +199,6 @@ try {
     schema: 'test.module.registry.v1',
     modules: [manifestRow, runnerRow]
   }, null, 2) + '\n');
-  fs.writeFileSync(path.join(simulatorRoot, 'SHA256SUMS_SOURCE.txt'),
-    [manifestRow, runnerRow].map(row => row.sha256 + '  ' + row.id).join('\n') + '\n');
 
   const inventory = {
     schema: 'veyra.engine.module_path_inventory.v1',
