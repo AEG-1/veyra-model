@@ -892,8 +892,8 @@ const schemaValidChangedCellResult =
     modelBundles: []
   });
 assert.ok(schemaValidChangedCellResult.reasonCodes.includes(
-  'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH'
-), 'a schema-valid world identity mutation cannot reuse a receipt issued for the original world');
+  'WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID'
+), 'a schema-valid world identity mutation must be rejected when its cell no longer matches the original envelope binding');
 assert.equal(schemaValidChangedCellResult.forecasts.length, 0);
 
 
