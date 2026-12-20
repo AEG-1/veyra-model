@@ -681,15 +681,15 @@ for (const expected of [
   };
   panel.refresh();
   const incompleteModePreview = decisionPreviewText.textContent;
-  assert.match(incompleteModePreview,
-    /Mode evidence coverage: 1\\/2 candidates bound; 1 known; 1 unknown; 0 unbound; 0 unscored\\./,
-    'unknown descriptor rows remain explicitly counted');
-  assert.match(incompleteModePreview,
-    /known nonempty allowed_modes interpretation: 1 eligible; withheld: allowed-modes evidence incomplete\\./,
-    'incomplete mode evidence withholds only that interpretation');
-  assert.match(incompleteModePreview,
-    /descriptor ignored: 2 eligible; unique best under this interpretation\\./,
-    'the descriptor-ignored baseline remains visible when mode evidence is unknown');
+  assert.ok(incompleteModePreview.includes(
+    'Mode evidence coverage: 1/2 candidates bound; 1 known; 1 unknown; 0 unbound; 0 unscored.'),
+  'unknown descriptor rows remain explicitly counted');
+  assert.ok(incompleteModePreview.includes(
+    'known nonempty allowed_modes interpretation: 1 eligible; withheld: allowed-modes evidence incomplete.'),
+  'incomplete mode evidence withholds only that interpretation');
+  assert.ok(incompleteModePreview.includes(
+    'descriptor ignored: 2 eligible; unique best under this interpretation.'),
+  'the descriptor-ignored baseline remains visible when mode evidence is unknown');
   assert.equal(incompleteModePreview.includes('opaque-unknown-mode-candidate'), false,
     'unknown candidate handles remain private in the UI');
   readiness.currentViewerModeSensitivity = originalModeSensitivity;
