@@ -1991,25 +1991,42 @@ const aegisObservedLogIds = [];
           });
         }
       } else if (sensitivity.mechanic === 'Stun') {
-        options = [
-          {
-            id: 'inactive-before-decision-cursor',
-            assumption: 'Simulator alternative: the same-response Stun event did not apply, expired, or its recipient-owned counter was consumed before this decision cursor. No active Stun turn remains.',
+        // The response cursor does not reveal how many recipient owner turns
+        // elapsed after application. Every remaining clock from zero through
+        // the maximum observed application duration is therefore a distinct
+        // simulator state. Do not collapse the space to endpoints: Native
+        // decrements exactly one Stun counter at each recipient owner start.
+        // A single sensitivity may use at most the 256-scenario materializer
+        // ceiling; larger clocks stay explicitly unmodeled rather than
+        // emitting a truncated range.
+        if (durationFullTurns >= 256) {
+          recordUnmodeledMechanic(
+            'Stun', sensitivity.recipientId, event.logId,
+            'The maximum observed Stun application duration requires more than the 256-state live scenario budget when every possible remaining owner-turn clock is enumerated. Keep the recipient Stun state unmodeled; do not collapse to endpoint-only worlds.',
+            sensitivity.sourceActorId, 'stun_state_space_exceeds_scenario_budget'
+          );
+          continue;
+        }
+        options = [];
+        for (let remainingTurns = 0; remainingTurns <= durationFullTurns; remainingTurns += 1) {
+          liveMechanicsArrayAppend(options, {
+            id: remainingTurns === 0
+              ? 'inactive-before-decision-cursor'
+              : 'remaining-' + remainingTurns + '-owner-turns',
+            assumption: remainingTurns === 0
+              ? 'Simulator alternative: the same-response Stun event did not apply, expired, or its recipient-owned counter was consumed before this decision cursor. No active Stun turn remains.'
+              : 'Simulator alternative: ' + remainingTurns + ' Stun owner-turn counter(s) remain at this decision cursor. The response does not establish how many recipient owner turns elapsed after application; enumerate every remaining clock from 1 through the maximum observed application duration rather than assuming only the maximum is active.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             evidenceRefs,
-            patches: [{ unitId: sensitivity.recipientId, path: ['stunTurns'], op: 'set', value: 0 }]
-          },
-          {
-            id: 'active-at-' + activeDurationLabel,
-            assumption: 'Simulator alternative: Stun applied and remains active at the maximum same-response application duration ('
-              + durationFullTurns + ' owner turns). This assumes no longer pre-existing counter and no recipient owner turn consumed after the latest application; the response event does not establish that chronology.',
-            evidenceClass: 'simulator_assumption',
-            confidenceBand: 'unrated',
-            evidenceRefs,
-            patches: [{ unitId: sensitivity.recipientId, path: ['stunTurns'], op: 'set', value: durationFullTurns }]
-          }
-        ];
+            patches: [{
+              unitId: sensitivity.recipientId,
+              path: ['stunTurns'],
+              op: 'set',
+              value: remainingTurns
+            }]
+          });
+        }
       } else if (sensitivity.mechanic === 'Burn') {
         const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
           unitId: sensitivity.recipientId,
