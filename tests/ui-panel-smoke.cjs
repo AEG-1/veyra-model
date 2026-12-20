@@ -1522,6 +1522,7 @@ const recoveryPanel = context.mountVeyraStatusPanel({
 });
 const recoveryHost = recoveryRoot.children[0];
 const recoveryStatus = recoveryHost.children[3];
+const recoveryPreviewText = recoveryHost.children[2].children[3].children[1];
 const recoveryButtons = Object.fromEntries(
   recoveryHost.children[4].children.map(button => [button.textContent, button])
 );
@@ -1558,10 +1559,10 @@ assert.match(recoveryStatus.textContent, /"status": "shadow_running"/,
   'the panel recovers automatically when the status accessor becomes available again');
 assert.equal(recoveryStatus.textContent.includes(privatePolicyFailure), false,
   'informational policy lookup failures are isolated from the rendered status');
-assert.match(decisionPreviewText.textContent,
+assert.match(recoveryPreviewText.textContent,
   /Latest Shadow error: details withheld from the preview\./,
   'unrecognized page/client error codes are withheld from readable diagnostics');
-assert.match(decisionPreviewText.textContent,
+assert.match(recoveryPreviewText.textContent,
   /State refresh: 2 reconnect attempt\(s\) recorded; next state read retry in 12000 ms\./,
   'the preview distinguishes a live reconnect schedule from a stopped session');
 assert.equal(recoveryStatus.textContent.includes(privateStatusFailure), false,
@@ -1578,10 +1579,10 @@ recoveryStatusSnapshot = {
   lastError: { code: 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT' }
 };
 recoveryRefresh();
-assert.match(decisionPreviewText.textContent,
+assert.match(recoveryPreviewText.textContent,
   /State refresh: 2 reconnect attempt\(s\) were recorded before the Shadow session stopped\. Select Start shadow to retry\./,
   'a stopped Shadow session is not presented as having a scheduled retry');
-assert.match(decisionPreviewText.textContent,
+assert.match(recoveryPreviewText.textContent,
   /Latest Shadow error: GAME_CLIENT_ACTION_REQUEST_TIMEOUT\./,
   'a recognized transport timeout remains available as a bounded diagnostic');
 assert.equal(recoveryPanel.destroy(), true);
