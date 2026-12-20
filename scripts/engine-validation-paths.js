@@ -32,6 +32,18 @@ const MODEL_INPUT_PATHS = Object.freeze([
   /^tests\/(?:model|wpr|offline|supported-subset|plan07-|strategic-|opponent-|engine-selfplay|public-state-|candidate-|feature-boundary)[^/]*\.cjs$/i
 ]);;
 
+const TRAINING_EVALUATION_TEST_PATHS = new Set(
+  require('./test-groups.js').TEST_GROUPS['training-evaluation'] || []
+);
+
+function isDedicatedModelEvaluationInputPath(value) {
+  const filePath = normalizePath(value);
+  if (!filePath || !isModelEvaluationInputPath(filePath)) return false;
+  if (filePath.startsWith('training/')) return true;
+  if (filePath.startsWith('tests/')) return TRAINING_EVALUATION_TEST_PATHS.has(filePath);
+  return false;
+}
+
 function normalizePath(value) {
   return typeof value === 'string' ? value.replace(/^\.\//, '') : '';
 }
@@ -47,6 +59,12 @@ function isModularEngineInputPath(value) {
       || filePath === '.github/workflows/ci.yml') {
     return true;
   }
+
+  // Exempt only recognized model-owned training sources and tests that are
+  // actually executed by the dedicated training-evaluation group. Test-name
+  // prefixes such as "strategic-" and "opponent-" are not sufficient proof:
+  // several such files are mechanics regressions and must retain Engine CI.
+  if (isDedicatedModelEvaluationInputPath(filePath)) return false;
 
   for (const [root, extensionPattern] of Object.entries(SOURCE_ROOT_EXTENSIONS)) {
     if (filePath.startsWith(root + '/') && extensionPattern.test(filePath)) return true;
@@ -109,6 +127,8 @@ module.exports = {
   MODEL_INPUT_PATHS,
   isModularEngineInputPath,
   isModelEvaluationInputPath,
+  isDedicatedModelEvaluationInputPath,
+  TRAINING_EVALUATION_TEST_PATHS,
   classifyChangedPaths,
   main
 };
