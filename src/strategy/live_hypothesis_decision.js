@@ -640,22 +640,49 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         if (resolved.tokenTransitionPolicy !== null) {
           throw new TypeError('token transition Engine assumption is duplicated');
         }
-        const policy = assumptions.tokenTransitionPolicy;
+        const policyInput = assumptions.tokenTransitionPolicy;
+        const policy = policyInput == null ? policyInput : snapshotLiveProviderData(
+          policyInput, 'tokenTransitionPolicy', { nodes: 0, active: [], activeCount: 0 });
+        const policyKeys = policy && typeof policy === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
+          ? liveProviderArraySort(LIVE_EMPTY_REFLECT_OWN_KEYS(policy)) : [];
+        const policyKeyShape = liveProviderArrayJoin(liveProviderArraySort(
+          liveProviderArraySlice(policyKeys, 0)), '|');
+        const hasCandidateKind = liveProviderArrayIncludes(policyKeys, 'candidateKind');
+        const hasLifecycleFieldNames = liveProviderArrayIncludes(policyKeys, 'lifecycleFieldNames');
+        const lifecycleFieldNames = hasLifecycleFieldNames ? policy.lifecycleFieldNames : null;
+        const allowedLifecycleFields = [
+          'freeTokenProc', 'free_token_proc', 'freeTokenChance', 'free_token_chance',
+          'freeTokenChanceMode', 'free_token_chance_mode'
+        ];
+        let lifecycleFieldNamesValid = !hasLifecycleFieldNames
+          || (LIVE_EMPTY_ARRAY_IS_ARRAY(lifecycleFieldNames) && lifecycleFieldNames.length <= 6);
+        if (lifecycleFieldNamesValid && hasLifecycleFieldNames) {
+          const seenLifecycleFieldNames = new LIVE_PROVIDER_SET();
+          for (let fieldIndex = 0; fieldIndex < lifecycleFieldNames.length; fieldIndex += 1) {
+            const field = lifecycleFieldNames[fieldIndex];
+            if (!liveProviderArrayIncludes(allowedLifecycleFields, field)
+                || liveProviderSetHas(seenLifecycleFieldNames, field)) {
+              lifecycleFieldNamesValid = false;
+              break;
+            }
+            liveProviderSetAdd(seenLifecycleFieldNames, field);
+          }
+        }
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
             || !liveProviderArrayIncludes([
               'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive',
-              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey'
-            ], liveProviderArrayJoin(liveProviderArraySort(
-              liveProviderArraySlice(Object.keys(policy), 0)), '|'))
+              'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|nativeDecisionKey',
+              'actorId|candidateExecutionIdentity|candidateKind|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive|hypothesisOnlyCandidate|lifecycleFieldNames|nativeDecisionKey'
+            ], policyKeyShape)
             || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
             || policy.actorId.length > 256
             || typeof policy.candidateExecutionIdentity !== 'string'
             || !liveProviderStringTrim(policy.candidateExecutionIdentity)
             || policy.candidateExecutionIdentity.length > 4096
-            || !Number.isSafeInteger(policy.canonicalCost) || policy.canonicalCost < 0
-            || !['canonical', 'free_proc'].includes(policy.costMode)
-            || !['before_action', 'after_action'].includes(policy.costPhase)
-            || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
+            || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(policy.canonicalCost) || policy.canonicalCost < 0
+            || !liveProviderArrayIncludes(['canonical', 'free_proc'], policy.costMode)
+            || !liveProviderArrayIncludes(['before_action', 'after_action'], policy.costPhase)
+            || !liveProviderArrayIncludes(['none', 'declared_gain', 'refund_cost'], policy.gainMode)
             || typeof policy.gainOnlyIfActorAlive !== 'boolean'
             || (policy.hypothesisOnlyCandidate !== undefined && policy.hypothesisOnlyCandidate !== true)
             || (policy.hypothesisOnlyCandidate === true
@@ -663,7 +690,16 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
                 || policy.gainMode !== 'none' || policy.gainOnlyIfActorAlive !== true
                 || typeof policy.nativeDecisionKey !== 'string'
                 || !liveProviderStringTrim(policy.nativeDecisionKey)
-                || policy.nativeDecisionKey.length > 1024))) {
+                || policy.nativeDecisionKey.length > 1024))
+            || (hasCandidateKind !== hasLifecycleFieldNames)
+            || (hasCandidateKind && (policy.hypothesisOnlyCandidate !== true
+              || !liveProviderArrayIncludes(['token_affordability_blocked', 'token_lifecycle_unresolved'],
+                policy.candidateKind)
+              || !lifecycleFieldNamesValid
+              || (policy.candidateKind === 'token_lifecycle_unresolved'
+                && lifecycleFieldNames.length < 1)
+              || (policy.candidateKind === 'token_affordability_blocked'
+                && lifecycleFieldNames.length !== 0))) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         if (policy.hypothesisOnlyCandidate === true) {
@@ -674,15 +710,28 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
               const candidate = nativeHypothesisOnlyTokenCandidates[candidateIndex];
               if (NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
                 candidate, policy.actorId, undefined, undefined, policy.canonicalCost,
-                policy.nativeDecisionKey)
+                policy.nativeDecisionKey, policy.candidateKind)
                   && candidateExecutionIdentity(candidate) === policy.candidateExecutionIdentity) {
+                if (policy.candidateKind === 'token_lifecycle_unresolved') {
+                  const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(candidate);
+                  if (!issuerBinding || !LIVE_EMPTY_ARRAY_IS_ARRAY(issuerBinding.lifecycleFieldNames)
+                      || issuerBinding.lifecycleFieldNames.length !== lifecycleFieldNames.length) continue;
+                  let fieldsMatch = true;
+                  for (let fieldIndex = 0; fieldIndex < lifecycleFieldNames.length; fieldIndex += 1) {
+                    if (issuerBinding.lifecycleFieldNames[fieldIndex] !== lifecycleFieldNames[fieldIndex]) {
+                      fieldsMatch = false;
+                      break;
+                    }
+                  }
+                  if (!fieldsMatch) continue;
+                }
                 exactNativeCandidateFound = true;
                 break;
               }
             }
           }
           if (!exactNativeCandidateFound) {
-            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued affordability-blocked candidate');
+            throw new TypeError('hypothesis-only token policy must be bound to an exact Native-issued candidate');
           }
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
@@ -695,7 +744,11 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive,
           ...(policy.hypothesisOnlyCandidate === true ? {
             hypothesisOnlyCandidate: true,
-            nativeDecisionKey: policy.nativeDecisionKey
+            nativeDecisionKey: policy.nativeDecisionKey,
+            ...(hasCandidateKind ? {
+              candidateKind: policy.candidateKind,
+              lifecycleFieldNames: liveProviderArraySlice(lifecycleFieldNames, 0)
+            } : {})
           } : {})
         });
         continue;
@@ -4036,13 +4089,28 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
       && isEmptyArray(row.envelopeRejections)
       && actionEnvelopeBindingCount === row.targetCandidateCount
       && actionEnvelopeBindingsValid;
+    const lifecycleTokenCandidateDisposition = row.reasonCode === 'token_lifecycle_unresolved'
+      && LIVE_EMPTY_SET_NUMBER_IS_SAFE_INTEGER(row.hypothesisOnlyTokenCandidateCount)
+      && row.hypothesisOnlyTokenCandidateCount > 0
+      && row.hypothesisOnlyTokenCandidateCount === row.targetCandidateCount
+      && row.evidence?.candidatePool === 'Native-issued-simulator-only; never part of the ordinary legal-action set'
+      && row.evidence?.nonTokenGates === 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained'
+      && row.evidence?.lifecycleObservationAuthority
+        === 'field_presence_and_type_only_not_settlement_authority'
+      && row.evidence?.lifecycleProbabilitiesAssigned === false
+      && row.evidence?.lifecycleRawValuesConsumed === false
+      && row.evidence?.tokenReadiness?.status === 'satisfied'
+      && isEmptyArray(row.envelopeRejections)
+      && actionEnvelopeBindingCount === row.targetCandidateCount
+      && actionEnvelopeBindingsValid;
     const callbackBindingsComplete = callbacks && typeof callbacks === 'object'
       && !LIVE_EMPTY_SET_ARRAY_IS_ARRAY(callbacks)
       && (callbacks.availability === null
         || callbackBindingIsCurrent(callbacks.availability, 'availabilityProvider'))
       && (callbacks.target === null
         || callbackBindingIsCurrent(callbacks.target, 'targetProvider'))
-      && (isEmptyArray(callbacks.actionEnvelopes) || conditionalTokenCandidateDisposition);
+      && (isEmptyArray(callbacks.actionEnvelopes)
+        || conditionalTokenCandidateDisposition || lifecycleTokenCandidateDisposition);
     if (row.status !== 'excluded'
         || !isNonEmptyString(row.reasonCode)
         || !isNonEmptyString(row.reason)
@@ -4056,7 +4124,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
         || (!callbackBindingsComplete && !callbackFreeInventoryExclusion)) {
       return incomplete('native_skill_disposition_not_explicitly_excluded');
     }
-    if (conditionalTokenCandidateDisposition) {
+    if (conditionalTokenCandidateDisposition || lifecycleTokenCandidateDisposition) {
       hypothesisOnlyTokenCandidateCount += row.hypothesisOnlyTokenCandidateCount;
     }
     LIVE_EMPTY_SET_DEFINE_PROPERTY(excludedSkillNames, `${index}`, {

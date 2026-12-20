@@ -102,6 +102,9 @@ const CurrentViewerNativeLegalActionProvider =
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const NativeTransition = __require('src/core/native_transition.js');
 const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
+const LiveMechanicsHypothesisProvider = __require('src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
+const StrategicHypothesisPolicyConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
@@ -465,7 +468,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     {
       providerId = 'veyra-r244-current-viewer-me-skills-v1',
       includeDescriptor = true,
-      preboundDescriptor = undefined
+      preboundDescriptor = undefined,
+      tokenLifecycleHypothesisMode = false
     } = {}) {
     const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
     if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
@@ -525,7 +529,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       context: {
         mode: skillName === 'Sanctified Breach' ? 'team' : 'solo',
         runtimeDecisionBinding: decisionBinding,
-        runtimeProviderCallbackBinding: callbackBinding
+        runtimeProviderCallbackBinding: callbackBinding,
+        tokenLifecycleHypothesisMode
       }
     });
   }
@@ -905,6 +910,47 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
         skillName + ': no zero-gain tokenTransition may be emitted while a lifecycle field is unmodeled');
     }
+  }
+
+  // Only a Native-internal, exact-R244 same-response mode can retain the
+  // supported free-proc field family as a type-state-only simulator input.
+  const falseProcEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false, {
+    tokenLifecycleHypothesisMode: true
+  });
+  assert.equal(falseProcEnvelope.status, 'ready');
+  assert.deepEqual(falseProcEnvelope.tokenTransition, {
+    cost: 10, gain: 0, max: 40, costPhase: 'before_action',
+    gainPhase: 'after_action', gainOnlyIfActorAlive: true
+  }, 'the shared canonical settlement ledger remains unchanged by type-state observation');
+  assert.deepEqual(falseProcEnvelope.tokenLifecycleObservation, {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: [{ name: 'free_token_proc', valueState: 'boolean_false' }]
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    falseProcEnvelope.tokenLifecycleObservation.fields[0], 'value'
+  ), false, 'no raw proc value crosses the provider boundary');
+
+  const zeroChanceEnvelope = resolveEnvelope('Revive', 'Cleric', 'freeTokenChance', 0, {
+    tokenLifecycleHypothesisMode: true
+  });
+  assert.equal(zeroChanceEnvelope.status, 'ready');
+  assert.equal(zeroChanceEnvelope.tokenLifecycleObservation.fields[0].valueState, 'number_zero');
+  const disabledModeEnvelope = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false);
+  assert.equal(disabledModeEnvelope.status, 'unresolved',
+    'callers cannot enable lifecycle observation outside the Native-owned internal mode');
+  for (const [field, value] of [
+    ['tokenGain', 2], ['tokenRefund', 2], ['tokenReward', 2]
+  ]) {
+    const unsupported = resolveEnvelope('Revive', 'Cleric', field, value, {
+      tokenLifecycleHypothesisMode: true
+    });
+    assert.equal(unsupported.status, 'unresolved',
+      field + ' remains quarantined until its own settlement semantics and consumer are supported');
+    assert.equal(Object.prototype.hasOwnProperty.call(unsupported, 'tokenTransition'), false);
   }
 }
 
@@ -2116,6 +2162,145 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
+
+  // Same-response free-proc field state enters only the Native hypothesis pool.
+  const lifecyclePayload = structuredClone(payload);
+  lifecyclePayload.me.skills[0].free_token_proc = false;
+  const lifecycleNormalized = gameClientState.normalizeGameClientBattleState(lifecyclePayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const lifecycleBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: lifecyclePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const lifecycleDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: lifecycleNormalized.match.matchId,
+    lastLogId: lifecycleNormalized.stream.lastLogId,
+    turnNo: lifecycleNormalized.match.turnNo,
+    actorBattleKey: lifecycleNormalized.turn.key,
+    viewerUserId: lifecycleNormalized.me.userId,
+    viewerSide: lifecycleNormalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: lifecycleNormalized.decision.pageUserIdType,
+    skills: lifecyclePayload.me.skills.map((skill, index) => ({
+      id: skill.id, name: skill.name, targetType: skill.target,
+      tokenCost: null, resourceCost: null, requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
+  const lifecycleProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const lifecycleContext = {
+    ...context,
+    rootConstruction: {
+      matchId: lifecycleNormalized.match.matchId,
+      lastLogId: lifecycleNormalized.stream.lastLogId,
+      turnNo: lifecycleNormalized.match.turnNo,
+      actorBattleKey: lifecycleNormalized.turn.key,
+      viewerUserId: lifecycleNormalized.me.userId,
+      viewerSide: lifecycleNormalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: lifecycleDescriptorBinding,
+    gameClientState: lifecyclePayload,
+    gameClientNormalizedState: lifecycleNormalized,
+    gameClientNativeIdToBattleKey: lifecycleBridge.nativeIdToBattleKey,
+    gameClientActorBattleKey: lifecycleBridge.actorBattleKey,
+    gameClientActorId: lifecycleBridge.actorId
+  };
+  const lifecycleLegal = lifecycleProvider(lifecycleBridge.roster, lifecycleBridge.actorId, lifecycleContext);
+  assert.equal(lifecycleLegal.length, 0, 'lifecycle-uncertain candidate is not an ordinary legal action');
+  const lifecycleMetadata = lifecycleLegal._nativeDecisionMetadata;
+  assert.ok(lifecycleMetadata);
+  assert.equal(lifecycleMetadata.hypothesisOnlyTokenCandidates.length, 1);
+  const lifecycleCandidate = lifecycleMetadata.hypothesisOnlyTokenCandidates[0];
+  assert.equal(lifecycleCandidate.actorId, lifecycleBridge.actorId);
+  assert.equal(lifecycleCandidate.targetId, recipient.id);
+  assert.equal(lifecycleCandidate.skill.name, 'Revive');
+  assert.equal(lifecycleCandidate.legalityEvidence.hypothesisOnlyTokenCandidateKind, 'token_lifecycle_unresolved');
+  assert.deepEqual(lifecycleCandidate.legalityEvidence.tokenLifecycleObservation, {
+    schema: 'veyra.current_viewer_token_lifecycle_observation.v1',
+    status: 'observed_unmodeled',
+    source: 'same_response_me_skills',
+    authority: 'field_presence_and_type_only_not_settlement_authority',
+    probabilitiesAssigned: false,
+    fields: [{ name: 'free_token_proc', valueState: 'boolean_false' }]
+  });
+  assert.deepEqual(lifecycleCandidate.tokenTransition, candidate.tokenTransition,
+    'same-response type-state does not change canonical Native settlement');
+  const lifecycleIssuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(lifecycleCandidate);
+  assert.equal(lifecycleIssuerBinding.candidateKind, 'token_lifecycle_unresolved');
+  assert.deepEqual(lifecycleIssuerBinding.lifecycleFieldNames, ['free_token_proc']);
+  const lifecycleDisposition = lifecycleMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(lifecycleDisposition.status, 'excluded');
+  assert.equal(lifecycleDisposition.reasonCode, 'token_lifecycle_unresolved');
+  assert.equal(lifecycleDisposition.hypothesisOnlyDisposition, 'token_lifecycle_unresolved');
+  assert.equal(lifecycleDisposition.legalActionCount, 0);
+
+  const lifecycleHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+    matchId: lifecycleNormalized.match.matchId,
+    turnNo: lifecycleNormalized.match.turnNo,
+    actorId: lifecycleBridge.actorId,
+    currentRoster: lifecycleBridge.roster,
+    currentLegalActions: lifecycleLegal,
+    nativeIdToBattleKey: lifecycleBridge.nativeIdToBattleKey,
+    eventEvidence: {
+      matchId: lifecycleNormalized.match.matchId,
+      turnNo: lifecycleNormalized.match.turnNo,
+      cursor: {
+        status: 'contiguous_response_batch_only',
+        sinceLogId: 0,
+        lastLogId: lifecycleNormalized.stream.lastLogId
+      },
+      logRows: [], supportObservations: [], effectObservations: [], attackObservations: []
+    },
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.ok(lifecycleHypothesisSet,
+    'the maintained mechanics provider consumes the Native-issued lifecycle candidate');
+  assert.equal(lifecycleHypothesisSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(lifecycleHypothesisSet.coverage.generatedScenarioCount, 2);
+  assert.equal(lifecycleHypothesisSet.coverage.probabilitiesAssigned, false);
+  const lifecyclePolicies = lifecycleHypothesisSet.scenarios.map(scenario =>
+    LiveHypothesisDecision.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario)
+  );
+  const lifecycleProcPolicy = lifecyclePolicies.find(policy => policy?.costMode === 'free_proc');
+  assert.ok(lifecycleProcPolicy);
+  assert.equal(lifecycleProcPolicy.hypothesisOnlyCandidate, true);
+  assert.equal(lifecycleProcPolicy.nativeDecisionKey, lifecycleMetadata.decisionKey);
+  assert.equal(lifecycleProcPolicy.actorId, lifecycleBridge.actorId);
+  assert.equal(lifecycleProcPolicy.canonicalCost, 10);
+  assert.equal(lifecycleProcPolicy.costPhase, 'before_action');
+  assert.equal(lifecycleProcPolicy.gainMode, 'none');
+  assert.equal(lifecyclePolicies.filter(policy => policy?.hypothesisOnlyCandidate === true).length, 1);
+
+  const lifecycleResolverBalances = [];
+  const lifecycleConsumerResult = StrategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: lifecycleHypothesisSet,
+    actorId: lifecycleBridge.actorId,
+    legalActions: [],
+    candidateSetProvider({ scenario, baselineLegalActions }) {
+      const trace = scenario.hypothesisTrace.find(row =>
+        row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
+      if (trace) {
+        assert.equal(trace.engineAssumptions.tokenTransitionPolicy.candidateKind, 'token_lifecycle_unresolved');
+        assert.deepEqual(trace.engineAssumptions.tokenTransitionPolicy.lifecycleFieldNames, ['free_token_proc']);
+      }
+      assert.equal(baselineLegalActions.length, 0,
+        'hypothesis-only lifecycle candidates are not ordinary source-legal actions');
+      return { legalActions: [lifecycleCandidate], complete: true };
+    },
+    policyOptions: {
+      actionResolvers: {
+        Revive({ state, actor }) {
+          lifecycleResolverBalances.push(actor.tokens);
+          return { afterState: structuredClone(state), events: [], uncertainty: [] };
+        }
+      }
+    }
+  });
+  assert.equal(lifecycleConsumerResult.worldPolicyEvaluations.length, 2);
+  assert.deepEqual(lifecycleConsumerResult.worldPolicyEvaluations.map(row => row.status), ['scored', 'scored']);
+  assert.deepEqual(lifecycleResolverBalances.slice().sort((a, b) => a - b), [30, 40],
+    'the maintained StrategyPolicy/Engine resolver applies paid settlement in baseline and no-debit settlement only in the free-proc hypothesis world');
+
 
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
       const variantPayload = structuredClone(payload);
