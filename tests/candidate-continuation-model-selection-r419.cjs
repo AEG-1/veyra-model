@@ -1953,6 +1953,9 @@ assert.equal(syntheticForecastMatrix.candidateRankingChanged, false);
 assert.equal(syntheticForecastMatrix.decisionInfluenceAuthorized, false);
 assert.equal(syntheticForecastMatrix.liveSubmissionAuthorized, false);
 assert.equal(syntheticForecastMatrix.modelBundleCoverage.complete, false);
+assert.equal(syntheticForecastMatrix.worldInventoryComplete, false,
+  'a complete declared grid must not be represented as a complete source-world inventory');
+assert.equal(syntheticForecastMatrix.coverageScope, 'declared_r824_world_policy_grid');
 assert.equal(syntheticForecastMatrix.modelBundleCoverage.missingOpponentPolicyIdentities.length,
   r824OpponentPolicies.length);
 if (r824SyntheticEvaluation.coverage.gridComplete === true

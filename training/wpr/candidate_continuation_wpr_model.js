@@ -2605,9 +2605,14 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     syntheticReceiptCount,
     invalidReceiptCount,
     modelBundleCoverage,
+    worldInventoryComplete: entries.length > 0 && entries.every(entry =>
+      entry.matrix?.worldInventoryCoverage?.complete === true),
+    coverageScope: 'declared_r824_world_policy_grid',
     worldCoverage: entries.map(entry => ({
       mechanicsScenarioId: entry.mechanicsScenarioId,
-      status: entry.gridComplete ? 'complete' : 'withheld',
+      status: entry.gridComplete ? 'complete_declared_grid' : 'withheld',
+      worldInventoryComplete: entry.matrix?.worldInventoryCoverage?.complete === true,
+      worldInventoryScope: entry.matrix?.worldInventoryCoverage?.scope ?? null,
       validationErrorCode: entry.validationErrorCode,
       expectedCellCount: entry.matrix?.expectedCellCount ?? null,
       observedCellCount: entry.matrixCells.length,
