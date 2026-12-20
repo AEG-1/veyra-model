@@ -27,9 +27,11 @@ const engineInputs = [
   'scripts/engine-validation-paths.js',
   'scripts/run_stage_d_training.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
+  'package-lock.json',
   'scripts/run_stage_d_calibration_r557_v4.js',
   'scripts/candidate_coverage_bridge.js',
   'package.json',
+  'package-lock.json',
   'work/CURRENT_ENGINE.json',
   'config/engine-module-inventory.json',
   '.github/workflows/ci.yml'

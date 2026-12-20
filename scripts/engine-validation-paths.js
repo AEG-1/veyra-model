@@ -21,6 +21,7 @@ const BUILD_TOOL_PATHS = Object.freeze([
 ]);
 
 const MODEL_INPUT_PATHS = Object.freeze([
+  /^package-lock\.json$/i,
   /^scripts\/(?:run_stage_d_(?:training|model_selection|calibration)[^/]*|candidate_coverage_bridge)\.js$/i,
   /^training\/(?:pipeline|wpr|opponents|evaluation)\/.*\.(?:js|json|cjs)$/i,
   /^training\/models\/.*\.(?:js|json)$/i,
@@ -38,6 +39,7 @@ function isModularEngineInputPath(value) {
   if (!filePath) return false;
 
   if (filePath === 'package.json'
+      || filePath === 'package-lock.json'
       || filePath === 'work/CURRENT_ENGINE.json'
       || filePath === 'config/engine-module-inventory.json'
       || filePath === '.github/workflows/ci.yml') {

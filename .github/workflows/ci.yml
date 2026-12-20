@@ -24,6 +24,7 @@ on:
       - 'ui/**/*.html'
       - 'work/CURRENT_ENGINE.json'
       - 'package.json'
+      - 'package-lock.json'
   push:
     branches: [main]
     paths:
@@ -47,6 +48,7 @@ on:
       - 'ui/**/*.html'
       - 'work/CURRENT_ENGINE.json'
       - 'package.json'
+      - 'package-lock.json'
 
 permissions:
   contents: read
