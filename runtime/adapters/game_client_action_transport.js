@@ -774,6 +774,54 @@ function snapshotGameClientLiveRosterByKey(payload) {
   return liveUnitsByKey;
 }
 
+function readCurrentViewerModeProfileBindingForActor({
+  actor, actorId, actorBattleKey, descriptorState, rootConstruction, viewerSide
+} = {}) {
+  try {
+    if (!actor || typeof actor !== 'object'
+        || !descriptorState || typeof descriptorState !== 'object'
+        || !rootConstruction || typeof rootConstruction !== 'object') return null;
+    const profileDescriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(
+      actor, 'currentCombatProfile');
+    if (!nativeActionTransportDescriptorHasValue(profileDescriptor)
+        || !profileDescriptor.value || typeof profileDescriptor.value !== 'object') return null;
+    const binding = gameClientState.readNativeR244CurrentViewerProfileBinding(
+      actor, profileDescriptor.value);
+    if (!binding || typeof binding !== 'object') return null;
+    const expectedResponseIdentity =
+      SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(descriptorState);
+    if (!expectedResponseIdentity) return null;
+    const fields = [
+      ['sourceResponseIdentity', expectedResponseIdentity],
+      ['actorId', actorId],
+      ['actorUnitKey', actorBattleKey],
+      ['actorSide', viewerSide],
+      ['viewerUserId', descriptorState.me?.userId],
+      ['pageUserId', rootConstruction.pageUserId],
+      ['pageUserIdType', rootConstruction.pageUserIdType],
+      ['matchId', rootConstruction.matchId],
+      ['turnNo', rootConstruction.turnNo],
+      ['lastLogId', rootConstruction.lastLogId]
+    ];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index][0];
+      const expected = fields[index][1];
+      const descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(binding, field);
+      if (!nativeActionTransportDescriptorHasValue(descriptor)
+          || (field === 'matchId' || field === 'viewerUserId' || field === 'actorUnitKey'
+            ? ACTION_TRANSPORT_STRING(descriptor.value) !== ACTION_TRANSPORT_STRING(expected)
+            : descriptor.value !== expected)) return null;
+    }
+    const modeDescriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(binding, 'mode');
+    if (!nativeActionTransportDescriptorHasValue(modeDescriptor)
+        || (modeDescriptor.value !== 'solo' && modeDescriptor.value !== 'team'
+          && modeDescriptor.value !== null)) return null;
+    return binding;
+  } catch (_) {
+    return null;
+  }
+}
+
 function nonEmptyString(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
@@ -3302,6 +3350,29 @@ async function runGameClientEngineTurn({
         const readinessRankings =
           CurrentViewerReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings(
             readinessAnalysis);
+        // Mode is informational only. Accept it only from the private R244
+        // actor/profile capability created from this exact normalized response,
+        // then reconcile the full response/turn/actor tuple before reading
+        // allowed_modes. Never use engineInput.context.mode or page flags here.
+        const currentViewerModeProfileBinding = readCurrentViewerModeProfileBindingForActor({
+          actor,
+          actorId,
+          actorBattleKey,
+          descriptorState,
+          rootConstruction,
+          viewerSide: myBattleSide
+        });
+        const currentViewerModeSensitivity =
+          CurrentViewerReadinessRankings.projectStrategicMovesAcrossCurrentViewerModeHypothesisRankings(
+            readinessAnalysis, {
+              legalActions,
+              actorId,
+              currentViewerModeProfileBinding
+            });
+        const readinessRankingsWithModeSensitivity = {
+          ...readinessRankings,
+          currentViewerModeSensitivity
+        };
 
         if (readinessSelection.status === 'selected_robust_candidate') {
           const candidateRow = readinessSourceMechanicsRanking.rankedCandidates.find(row =>
@@ -3374,7 +3445,7 @@ async function runGameClientEngineTurn({
         decision = {
           ...decision,
           liveCurrentViewerReadinessSelection: readinessSelection,
-          liveCurrentViewerReadinessRankings: readinessRankings
+          liveCurrentViewerReadinessRankings: readinessRankingsWithModeSensitivity
         };
       } catch (_) {
         // Readiness is an observational overlay. Projection failure must never
