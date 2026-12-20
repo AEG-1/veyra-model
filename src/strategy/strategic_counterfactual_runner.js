@@ -4491,10 +4491,12 @@ function runCounterfactualActionComparison({
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
-    manaShieldResidualExpiryPolicies: validatedScenarios.map(scenario => ({
-      scenarioId: String(scenario.scenarioId),
-      policy: scenario.manaShieldResidualExpiryPolicy ?? null
-    })),
+    // Scenario IDs remain in per-scenario provenance and branch identities.
+    // The continuation algorithm identity captures only the ordered lifecycle
+    // policy values, so equivalent root groups share one training config.
+    manaShieldResidualExpiryPolicies: validatedScenarios.map(
+      scenario => scenario.manaShieldResidualExpiryPolicy ?? null
+    ),
     reusePrevalidatedRootActionSet,
     reusePrevalidatedRootDecision,
     simulationVersion: SIMULATION_VERSION,
