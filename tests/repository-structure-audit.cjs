@@ -147,7 +147,6 @@ const expectedRoles = [
   ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
   ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
-  ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
   ['work/CURRENT_ENGINE.json', 'operational_state', 'operational_state']
 ];
 for (const [filePath, role, authority] of expectedRoles) {

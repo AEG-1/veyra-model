@@ -21,4 +21,4 @@ Current-client adapters describe modeled contracts; repository tests prove the i
 
 Mechanics hypotheses may affect own-action selection. They do not prove identity, turn ownership or permission. A live write requires independent owner identity, fresh own-turn and actor binding, actual server permission, request identity, safe transport and reconciliation. No teammate/opponent actions.
 
-Source, tests and fixtures are authoritative. This overview changes only when the cross-layer contract changes—not for each new mechanic. Detailed historical crosswalks under `docs/reference/mechanics/` are frozen reference snapshots, not work queues.
+Source, tests and fixtures are authoritative. This overview changes only when the cross-layer contract changes—not for each new mechanic. Implementation detail lives in source and tests; no per-mechanic document is maintained.
