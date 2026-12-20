@@ -841,37 +841,42 @@ for (const scenario of [
   let changed = false;
   let chaosProviderCalls = 0;
   let recoveryProviderCalls = 0;
-  const originalQueueDescriptor = Object.getOwnPropertyDescriptor(owner, 'meteorQueue');
-  const originalQueue = originalQueueDescriptor.value;
-  // Use an ordinary cloneable combatant. The first own getter access occurs
-  // in validateOwnerStartLedgers after validateActorState captured both Chaos
-  // counters. It publishes the caller's mutation, then restores meteorQueue
-  // to an own data property before any provider structuredClone can run.
-  Object.defineProperty(owner, 'meteorQueue', {
-    configurable: true,
-    enumerable: true,
-    get() {
-      if (!changed) {
-        changed = true;
-        Object.defineProperty(owner, scenario.field, {
-          ...originalDescriptor,
-          value: scenario.replacement
-        });
+  const mutateCapturedStatus = () => {
+    if (!changed) {
+      changed = true;
+      Object.defineProperty(owner, scenario.field, {
+        ...originalDescriptor,
+        value: scenario.replacement
+      });
+    }
+  };
+  if (scenario.field === 'chaosRecoveryTurns') {
+    const originalQueueDescriptor = Object.getOwnPropertyDescriptor(owner, 'meteorQueue');
+    const originalQueue = originalQueueDescriptor.value;
+    // This ordinary own getter mutates Recovery after validateActorState
+    // captured the counter; Native must recheck immediately after ledger
+    // inspection, before classifying or executing later phases.
+    Object.defineProperty(owner, 'meteorQueue', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        mutateCapturedStatus();
         Object.defineProperty(owner, 'meteorQueue', {
           configurable: true,
           enumerable: true,
           writable: true,
           value: originalQueue
         });
+        return originalQueue;
       }
-      return originalQueue;
-    }
-  });
+    });
+  }
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
     chaosEruptionInputsProvider() {
       chaosProviderCalls += 1;
-      // Supply the exact live enemy identity so the Eruption resolver can
-      // reach the final descriptor recheck after its real phase preflight.
+      // Exercise the >=9 captured phase with a caller callback that mutates
+      // the live actor only after Native has selected the Eruption path.
+      if (scenario.field === 'chaosMarks') mutateCapturedStatus();
       return { slashBase: 10, turnBonus: 1, evasionRolls: { [enemy.id]: false } };
     },
     chaosRecoveryHealMultiplierProvider() {
