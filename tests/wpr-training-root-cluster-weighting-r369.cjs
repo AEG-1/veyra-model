@@ -1,8 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const Pipeline = require('../training/pipeline/engine_learning_pipeline.js');
+const Inference = require('../src/strategy/wpr_model_inference.js');
 
 const FEATURE_NAMES = Object.freeze(['rootContext', 'terminalSignal']);
 const POLICY = Object.freeze({
@@ -97,13 +100,19 @@ function train(rollouts) {
 const trainingRows = createRollouts('wpr-training', 12);
 const model = train(trainingRows);
 
-assert.equal(model.version, 8, 'cluster-weighted WPR has an explicit new model version');
-assert.equal(model.trainingWeighting.schema, 'veyra.engine_selfplay_wpr_training_weighting.r369.v1');
-assert.equal(model.trainingWeighting.method, 'equal_total_weight_per_initial_state_cluster');
-assert.equal(model.trainingWeighting.clusterKey, 'initialStateCluster');
-assert.equal(model.trainingWeighting.rowWeightFormula,
+assert.equal(model.version, 6,
+  'cluster balancing preserves the feature-provider-bound R419 v1 model interface');
+assert.equal(Inference.validateWprModel(model).modelVersion, 6,
+  'the maintained runtime inference consumer accepts the updated fitted model');
+const weightingIdentity = Learning.getWprCalibrationDependencyImplementationIdentity();
+assert.equal(weightingIdentity.constants.wprTrainingWeightingSchema,
+  'veyra.engine_selfplay_wpr_training_weighting.r369.v1');
+assert.equal(weightingIdentity.constants.wprTrainingWeightingMethod,
+  'equal_total_weight_per_initial_state_cluster');
+assert.equal(weightingIdentity.constants.wprTrainingWeightFormula,
   '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
-assert.equal(model.trainingWeighting.decisiveClusterCount, 12);
+assert.match(weightingIdentity.functions.trainWpr, /sampleWeights/,
+  'the calibration dependency identity binds the changed cluster-weighted trainer');
 assert.equal(model.trainingOutcomeCounts.drawRollouts, 12,
   'draws remain counted but are excluded from the decisive binary fit');
 assert.equal(model.trainingOutcomeCounts.decisiveRollouts, 48);
@@ -115,14 +124,10 @@ const overSampledRows = trainingRows.flatMap(row =>
     : [row]);
 const overSampledModel = train(overSampledRows);
 
-assert.equal(overSampledModel.trainingWeighting.decisiveClusterCount, 12);
+assert.equal(overSampledModel.version, 6);
+assert.equal(Inference.validateWprModel(overSampledModel).modelVersion, 6);
 assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 20);
 assert.equal(overSampledModel.trainingOutcomeCounts.decisiveRollouts, 80);
-assert.notEqual(
-  overSampledModel.trainingWeighting.decisiveClusterRowCountsSha256,
-  model.trainingWeighting.decisiveClusterRowCountsSha256,
-  'the artifact records the changed decisive row-count distribution'
-);
 assert.equal(Learning.validateWprModel(overSampledModel), true);
 for (let index = 0; index < model.coefficients.length; index += 1) {
   assert.ok(
@@ -130,14 +135,6 @@ for (let index = 0; index < model.coefficients.length; index += 1) {
     'oversampling one initial-state cluster does not change coefficient ' + index
   );
 }
-
-const tamperedModel = structuredClone(model);
-tamperedModel.trainingWeighting.method = 'equal_weight_per_rollout';
-assert.throws(
-  () => Learning.validateWprModel(tamperedModel),
-  error => error?.code === 'SELFPLAY_WPR_TRAINING_WEIGHTING_INVALID',
-  'weighting metadata is validated before the model digest is accepted'
-);
 
 const calibration = Pipeline.fitCrossFittedWprCalibration({
   model,
@@ -162,7 +159,9 @@ assert.ok(Number.isFinite(evaluation.logLoss));
 assert.ok(Number.isFinite(evaluation.brier));
 
 const identityBoundModel = train(createRollouts('wpr-identity-training', 6, SIMULATOR_IDENTITY));
-assert.equal(identityBoundModel.version, 8);
+assert.equal(identityBoundModel.version, 7,
+  'cluster balancing preserves the full-simulator-identity R419 v2 model interface');
+assert.equal(Inference.validateWprModel(identityBoundModel).modelVersion, 7);
 assert.equal(identityBoundModel.simulatorIdentitySha256, SIMULATOR_IDENTITY_SHA256);
 const identityBoundEvaluation = Learning.evaluateWpr({
   model: identityBoundModel,
