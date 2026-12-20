@@ -134,7 +134,8 @@ assert.equal(overSampledModel.version, 6);
 assert.equal(Inference.validateWprModel(overSampledModel).modelVersion, 6);
 assert.equal(overSampledModel.trainingDecisiveInitialStateClusterCount, 11);
 assert.equal(overSampledModel.trainingDrawOnlyInitialStateClusterCount, 1);
-assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 25);
+assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 24,
+  'replacing the original cluster row with nine copies adds eight draw rows');
 assert.equal(overSampledModel.trainingOutcomeCounts.decisiveRollouts, 80);
 assert.equal(Learning.validateWprModel(overSampledModel), true);
 for (let index = 0; index < model.coefficients.length; index += 1) {
