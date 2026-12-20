@@ -2722,6 +2722,52 @@ for (const [field, inheritedValue] of [
   );
   assert.ok(Array.isArray(advancedEffects),
     'generic Engine-owned Native rows without an Aegis ledger do not enter the Aegis expiry transaction');
+
+  
+  // Exercise the full model-facing deterministic attack path as well as the
+  // direct owner-action boundary above. Both Native participants deliberately
+  // lack a source Aegis ledger; a Revive-safe/general ownership marker must not
+  // enroll either row in the Aegis-only preview transaction.
+  const forecastPayload = battlePayload();
+  const knownMechanicState = {
+    poisonTurns: 0,
+    poisoned: false,
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: true
+  };
+  const forecastActorRow = forecastPayload.teams.ally.players_by_num['1'];
+  const forecastTargetRow = forecastPayload.teams.enemy.players_by_num['1'];
+  Object.assign(forecastActorRow, knownMechanicState, { shield: 0 });
+  Object.assign(forecastTargetRow, knownMechanicState, { shield: 0 });
+  addCombatProfile(forecastActorRow);
+  addCombatProfile(forecastTargetRow);
+  const forecastBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: forecastPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const forecastActor = forecastBridge.roster.find(unit => unit.id === forecastBridge.actorId);
+  const forecastTarget = forecastBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(Object.hasOwn(forecastActor, 'aegisProtections'), false);
+  assert.equal(Object.hasOwn(forecastTarget, 'aegisProtections'), false);
+  const nativeNoAegisSlashDecision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: forecastBridge.roster },
+    actorId: forecastBridge.actorId,
+    legalActions: [{
+      actorId: forecastBridge.actorId,
+      targetId: forecastTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(nativeNoAegisSlashDecision.rankedActions.length, 1);
+  assert.equal(nativeNoAegisSlashDecision.rankedActions[0].rankingEligible, true,
+    'the real deterministic Native Slash forecast completes without Aegis participation');
+  assert.notEqual(nativeNoAegisSlashDecision.rankedActions[0].deterministic.status,
+    'outcome_unresolved');
+  assert.notEqual(nativeNoAegisSlashDecision.chosenAction, null);
 }
 
 // An exhaustive empty same-side defeated-target partition is complete even
