@@ -285,16 +285,19 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     resourceMax = 100,
     team = false,
     omitResource = false,
-    omitResourceMax = false
+    omitResourceMax = false,
+    omitResourceName = false
   } = {}) {
-    payload.me.advanced_resource_name = resourceName;
+    if (omitResourceName) delete payload.me.advanced_resource_name;
+    else payload.me.advanced_resource_name = resourceName;
     if (omitResource) delete payload.me.advanced_resource;
     else payload.me.advanced_resource = resource;
     if (omitResourceMax) delete payload.me.advanced_resource_max;
     else payload.me.advanced_resource_max = resourceMax;
 
     const actor = payload.teams.ally.players_by_num['1'];
-    actor.advanced_resource_name = resourceName;
+    if (omitResourceName) delete actor.advanced_resource_name;
+    else actor.advanced_resource_name = resourceName;
     if (omitResource) delete actor.advanced_resource;
     else actor.advanced_resource = resource;
     if (omitResourceMax) delete actor.advanced_resource_max;
@@ -374,8 +377,19 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       testCase.label + ' must not become an actionable candidate from an unproven readiness value');
   }
 
+  assert.throws(() => assess('Judgment Bash', 5, {
+    mode: 'solo',
+    preparePayload(payload) {
+      prepareJudgmentBashState(payload, { resourceName: 'Oath', resource: 125, resourceMax: 100 });
+    }
+  }), error => error?.code === 'R385_AVAILABILITY_RESOURCE_STATE_INVALID',
+  'an explicit Oath value above its declared maximum remains malformed, not merely unsupported');
+
   for (const testCase of [
     { resourceName: 'Rage', resource: 0, resourceMax: 100, label: 'wrong resource identity' },
+    { resourceName: null, resource: 0, resourceMax: 100, label: 'null resource identity' },
+    { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResourceName: true, label: 'missing resource identity' },
+    { resourceName: 'Oath', resource: '0', resourceMax: 100, label: 'coerced numeric-string resource' },
     { resourceName: 'Oath', resource: 0, resourceMax: 200, label: 'unsupported resource maximum' },
     { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResource: true, label: 'missing current resource' },
     { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResourceMax: true, label: 'missing resource maximum' }
