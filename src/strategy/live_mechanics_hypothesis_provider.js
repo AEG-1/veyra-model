@@ -2217,6 +2217,22 @@ const aegisObservedLogIds = [];
       }
     }
     if (!completeOrderedEventSet || evidenceRefs.length === 0) continue;
+    // Frostfire is target-owned and each later application replaces the prior
+    // active slot. Only the latest event's source actor can qualify this
+    // decision-cursor death sensitivity; an earlier defeated applier whose
+    // effect was replaced must not transfer ownership to the latest effect.
+    const latestApplier = event.sourceActorId
+      ? liveMechanicsMapGet(unitsById, event.sourceActorId) : null;
+    const latestApplierDeadAtDecisionCursor =
+      !!latestApplier && hasVerifiedDeadLifeState(latestApplier);
+    if (latestApplierDeadAtDecisionCursor) {
+      recordUnmodeledMechanic(
+        'Frostfire', sensitivity.recipientId, event.logId,
+        'The latest source-bound Frostfire applier is confirmed defeated at the same-response decision cursor by own-data alive=false and hp=0. The response does not establish whether its application preceded defeat or whether the recipient-owned effect is cleared on applier death; cleanup remains an unweighted alternative.',
+        event.sourceActorId,
+        'applier_death_cleanup_unresolved'
+      );
+    }
     liveMechanicsArrayAppend(evidenceRefs, 'data/unit_frostfire_profiles.json');
     if (isAegisFormulaStageGroup) {
       liveMechanicsArrayAppend(evidenceRefs,
@@ -2228,12 +2244,17 @@ const aegisObservedLogIds = [];
     }
     liveMechanicsArrayAppend(evidenceRefs, 'src/core/effects.js#addFrostfire');
     const isMultiEvent = sensitivity.events.length > 1;
-    const options = [{
-      id: 'expired-before-decision-cursor',
-      assumption: isMultiEvent
+    const expiredBaselineAssumption = latestApplierDeadAtDecisionCursor
+      ? 'Simulator alternative: the latest Frostfire application may have expired naturally or been cleared after its source applier was defeated. The same-response roster confirms that latest applier is dead, but application/death ordering and cleanup behavior are not established. This inactive world selects neither a historical rate nor a damage denominator.'
+      : isMultiEvent
         ? 'Simulator alternative: the latest of ' + sensitivity.events.length
           + ' strictly ordered same-recipient Frostfire applications has expired before this decision cursor; no current remaining ledger is assumed. The Aegis rate-match count applies only to the subtractive recipient-damage basis; this expired baseline selects neither rate nor denominator.'
-        : 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed. The Aegis rate-match count applies only to the subtractive recipient-damage basis; this expired baseline selects neither rate nor denominator.',
+        : 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed. The Aegis rate-match count applies only to the subtractive recipient-damage basis; this expired baseline selects neither rate nor denominator.';
+    const options = [{
+      id: latestApplierDeadAtDecisionCursor
+        ? 'inactive-or-cleared-after-applier-death'
+        : 'expired-before-decision-cursor',
+      assumption: expiredBaselineAssumption,
       evidenceClass: 'simulator_assumption',
       confidenceBand: 'unrated',
       rateEvidence: isAegisFormulaStageGroup ? {
@@ -2277,7 +2298,13 @@ const aegisObservedLogIds = [];
         const rateLabel = LIVE_MECHANICS_STRING(LIVE_MECHANICS_MATH_ROUND(rate * 10000));
         const firstTickDamage = LIVE_MECHANICS_MATH_ROUND(totalDamage / 2);
         const remainingAfterFirstTick = totalDamage - firstTickDamage;
-        const activeOptionId = 'active-historical-rate-' + rateLabel + basisSuffix;
+        const activeOptionId = 'active-historical-rate-' + rateLabel + basisSuffix
+          + (latestApplierDeadAtDecisionCursor ? '-persists-after-applier-death' : '');
+        const applierDeathPersistence = latestApplierDeadAtDecisionCursor
+          ? ' The latest same-response Frostfire source applier '
+            + LIVE_MECHANICS_STRING(event.sourceActorId)
+            + ' is confirmed defeated by own-data alive=false and hp=0. This active world assumes the latest application preceded that defeat and the recipient-owned effect persists after applier death; neither event/death ordering nor actual cleanup semantics are established.'
+          : '';
         const clockDescription = isMultiEvent
           ? 'the latest of ' + sensitivity.events.length + ' strictly ordered same-recipient Frostfire applications replaced prior active effects, '
           : 'the same-response Frostfire application ';
@@ -2286,7 +2313,8 @@ const aegisObservedLogIds = [];
           assumption: 'Simulator alternative: ' + formulaBasisAssumption + rateEvidenceText + clockDescription
             + 'has not yet been consumed by a recipient owner-start tick at historical corpus candidate rate '
             + LIVE_MECHANICS_STRING(rate) + ' over the latest captured ' + LIVE_MECHANICS_STRING(basis.damageBasisAmount)
-            + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
+            + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.'
+            + applierDeathPersistence,
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           rateEvidence,
@@ -2309,7 +2337,8 @@ const aegisObservedLogIds = [];
             assumption: 'Simulator alternative: ' + formulaBasisAssumption + rateEvidenceText
               + 'after ' + clockDescription
               + 'exactly one recipient owner-start tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
-              + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
+              + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.'
+              + applierDeathPersistence,
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
             rateEvidence,
@@ -2348,7 +2377,12 @@ const aegisObservedLogIds = [];
           : 'One joined event binds source actor ' + LIVE_MECHANICS_STRING(event.sourceActorId)
             + ', recipient ' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
             + ', response cursor and positive damage denominator. Historical rates are sensitivity candidates only; no actor/loadout identity or owner-turn chronology is inferred.')
-          + formulaStageRationale,
+          + formulaStageRationale
+          + (latestApplierDeadAtDecisionCursor
+            ? ' The latest target-slot replacement is attributed to source applier '
+              + LIVE_MECHANICS_STRING(event.sourceActorId)
+              + ', which the same-response own-data roster confirms is defeated. The inactive/cleared and active/persisting worlds are unweighted; the response does not establish whether application preceded death or whether cleanup occurs.'
+            : ''),
         evidenceRefs,
         options
       });

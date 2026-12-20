@@ -6024,6 +6024,172 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       && row.eventLogIds.includes(47)));
 }
 
+// Frostfire cleanup sensitivity is bound to the latest target-slot applier,
+// not any earlier source in the replacement history. A verified-dead latest
+// source adds only an unweighted inactive/cleanup versus active/persistence
+// alternative; historical rate and damage-basis uncertainty remain intact.
+{
+  const first = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const latest = {
+    ...first,
+    logId: 48,
+    actor: { key: 'enemy:2', side: 'enemy' },
+    formula: { target_damage_dealt: 1200 }
+  };
+  const evidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [47, 48].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    supportObservations: [],
+    effectObservations: [first, latest]
+  };
+  function frostfireWithApplierLife(priorLife, latestLife) {
+    const currentRoster = structuredClone(input.currentRoster);
+    const earlierApplier = currentRoster.find(unit => unit.id === 'rogue-1');
+    earlierApplier.alive = priorLife.alive;
+    earlierApplier.hp = priorLife.hp;
+    earlierApplier.sourceFieldStates = {
+      alive: priorLife.aliveTag,
+      hp: priorLife.hpTag
+    };
+    currentRoster.push({
+      id: 'mage-2',
+      side: 'enemy',
+      position: 2,
+      alive: latestLife.alive,
+      hp: latestLife.hp,
+      sourceFieldStates: {
+        alive: latestLife.aliveTag,
+        hp: latestLife.hpTag
+      }
+    });
+    return buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster,
+      nativeIdToBattleKey: {
+        ...nativeIdToBattleKey,
+        'mage-2': 'enemy:2'
+      },
+      eventEvidence: evidence
+    });
+  }
+  const priorDead = {
+    alive: false, hp: 0,
+    aliveTag: 'boolean_false', hpTag: 'number_zero'
+  };
+  const living = {
+    alive: true, hp: 90,
+    aliveTag: 'boolean_true', hpTag: 'number_positive'
+  };
+  const latestDeadResult = frostfireWithApplierLife(living, priorDead);
+  const priorDeadOnlyResult = frostfireWithApplierLife(priorDead, living);
+
+  const groupId = 'frostfire-recipient-warrior-2-logs-47-48';
+  assert.equal(latestDeadResult.coverage.hypothesisGroupCount, 1);
+  assert.equal(latestDeadResult.coverage.generatedScenarioCount, 11);
+  assert.equal(latestDeadResult.coverage.optionCoverageComplete, true);
+  assert.equal(latestDeadResult.coverage.mechanicCoverageComplete, false);
+  assert.equal(latestDeadResult.hiddenStateSet.probabilitiesAssigned, false);
+  const deathOptionIds = latestDeadResult.coverage.optionCoverageByGroup[groupId];
+  assert.equal(deathOptionIds.length, 11);
+  assert.ok(deathOptionIds.includes('inactive-or-cleared-after-applier-death'));
+  assert.ok(deathOptionIds.some(id =>
+    id === 'active-historical-rate-600-persists-after-applier-death'));
+  assert.ok(deathOptionIds.some(id =>
+    id === 'active-historical-rate-600-persists-after-applier-death-one-turn-remaining'));
+  assert.ok(latestDeadResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.sourceActorId === 'mage-2'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'applier_death_cleanup_unresolved'
+      && row.eventLogIds.includes(48)));
+  assert.ok(latestDeadResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
+      && row.eventLogIds.join(',') === '47,48'));
+
+  const inactiveWorld = latestDeadResult.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === groupId
+        && row.optionId === 'inactive-or-cleared-after-applier-death'));
+  const fullPersistenceWorld = latestDeadResult.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === groupId
+        && row.optionId === 'active-historical-rate-600-persists-after-applier-death'));
+  const oneTickPersistenceWorld = latestDeadResult.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === groupId
+        && row.optionId === 'active-historical-rate-600-persists-after-applier-death-one-turn-remaining'));
+  assert.ok(inactiveWorld && fullPersistenceWorld && oneTickPersistenceWorld);
+  const inactiveRecipient = inactiveWorld.initialState.find(unit => unit.id === 'warrior-2');
+  const fullRecipient = fullPersistenceWorld.initialState.find(unit => unit.id === 'warrior-2');
+  const oneTickRecipient = oneTickPersistenceWorld.initialState.find(unit => unit.id === 'warrior-2');
+  assert.equal(inactiveRecipient.frostfireEffects, undefined,
+    'the cleanup/expiry alternative adds no active target-owned ledger');
+  assert.deepEqual(fullRecipient.frostfireEffects, [{
+    remainingDamage: 72, totalDamage: 72, turns: 2, turnsRemaining: 2
+  }]);
+  assert.deepEqual(oneTickRecipient.frostfireEffects, [{
+    remainingDamage: 36, totalDamage: 72, turns: 2, turnsRemaining: 1
+  }]);
+  assert.match(fullPersistenceWorld.hypothesisTrace[0].assumption,
+    /latest same-response Frostfire source applier mage-2 is confirmed defeated/);
+  assert.match(fullPersistenceWorld.hypothesisTrace[0].assumption,
+    /persists after applier death/);
+
+  // The model-facing scorer receives the same eleven conditional worlds; no
+  // extra legality, probability, or live-write authority is introduced.
+  const deathRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: latestDeadResult,
+    actorId: 'paladin-1',
+    legalActions: [{
+      actionId: 'death-bound-frostfire-check',
+      actorId: 'paladin-1',
+      skill: { name: 'Slash' },
+      kind: 'atk',
+      targetId: 'rogue-1'
+    }],
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map(action => ({
+        action, decisionScore: 0.5
+      })) };
+    }
+  });
+  assert.equal(deathRanking.worldCount, 11);
+  assert.equal(deathRanking.rankedCandidates[0].availabilityByWorld.length, 11);
+  assert.equal(deathRanking.probabilitiesAssigned, false);
+  assert.equal(deathRanking.liveSubmissionAuthorized, false);
+
+  // A defeated earlier applier whose effect was replaced by a living latest
+  // applier cannot create the death-specific cleanup/persistence worlds.
+  const priorDeadOnlyIds = priorDeadOnlyResult.coverage.optionCoverageByGroup[groupId];
+  assert.equal(priorDeadOnlyResult.coverage.generatedScenarioCount, 11);
+  assert.ok(priorDeadOnlyIds.includes('expired-before-decision-cursor'));
+  assert.equal(priorDeadOnlyIds.includes('inactive-or-cleared-after-applier-death'), false);
+  assert.equal(priorDeadOnlyResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'applier_death_cleanup_unresolved'), false);
+
+  // A conflicting own-data source tag does not satisfy the strict life proof.
+  const contradictoryResult = frostfireWithApplierLife(living, {
+    alive: false, hp: 0,
+    aliveTag: 'boolean_false', hpTag: 'number_positive'
+  });
+  const contradictoryIds = contradictoryResult.coverage.optionCoverageByGroup[groupId];
+  assert.equal(contradictoryIds.includes('expired-before-decision-cursor'), true);
+  assert.equal(contradictoryIds.includes('inactive-or-cleared-after-applier-death'), false);
+  assert.equal(contradictoryResult.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'applier_death_cleanup_unresolved'), false);
+}
+
 // Frostfire differs from Poison/Bleed/Burn: Effects.addFrostfire() keeps
 // one target-scoped active slot and a later application replaces the prior
 // active effect, including across appliers. Preserve the full event set, but
