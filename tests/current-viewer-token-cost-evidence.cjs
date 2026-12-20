@@ -279,9 +279,53 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
 // Bash exercises the bound descriptor aliases and the roster-based R188/R190
 // scope evaluation, not merely the adapter's module initializer.
 {
+  function prepareJudgmentBashState(payload, {
+    resourceName = 'Oath',
+    resource = 0,
+    resourceMax = 100,
+    team = false,
+    omitResource = false,
+    omitResourceMax = false
+  } = {}) {
+    payload.me.advanced_resource_name = resourceName;
+    if (omitResource) delete payload.me.advanced_resource;
+    else payload.me.advanced_resource = resource;
+    if (omitResourceMax) delete payload.me.advanced_resource_max;
+    else payload.me.advanced_resource_max = resourceMax;
+
+    const actor = payload.teams.ally.players_by_num['1'];
+    actor.advanced_resource_name = resourceName;
+    if (omitResource) delete actor.advanced_resource;
+    else actor.advanced_resource = resource;
+    if (omitResourceMax) delete actor.advanced_resource_max;
+    else actor.advanced_resource_max = resourceMax;
+
+    if (team) {
+      for (let slot = 2; slot <= 5; slot += 1) {
+        payload.teams.ally.players_by_num[String(slot)] = {
+          key: 'ally:' + slot, alive: true, hp: 100, hp_max: 100, shield: 0,
+          role: 'Paladin', advanced_class_name: 'Paladin',
+          tokens: 40, tokens_max: 40,
+          advanced_resource: resource, advanced_resource_max: resourceMax,
+          advanced_resource_name: resourceName
+        };
+        payload.teams.enemy.players_by_num[String(slot)] = {
+          key: 'enemy:' + slot, alive: true, hp: 100, hp_max: 100, shield: 0,
+          role: 'Paladin', advanced_class_name: 'Paladin',
+          tokens: 40, tokens_max: 40,
+          advanced_resource: resource, advanced_resource_max: resourceMax,
+          advanced_resource_name: resourceName
+        };
+      }
+    }
+  }
+
   const probe = assess('Judgment Bash', 5, {
     poisonArrayIterator: true,
-    mode: 'solo'
+    mode: 'solo',
+    preparePayload(payload) {
+      prepareJudgmentBashState(payload, { resourceName: 'Oath', resource: 0, resourceMax: 100 });
+    }
   });
   assert.equal(probe.failure, null,
     'the maintained R385 provider must complete a same-response assessment after iterator poisoning');
@@ -289,8 +333,62 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     'R385 field and roster traversal must not consume the page Array iterator');
   assert.equal(probe.result.gates.modeRestrictions.status, 'satisfied',
     'the bounded solo Judgment Bash roster scope must still be evaluated');
+  assert.equal(probe.result.gates.resourceReadiness.status, 'satisfied',
+    'R188 explicitly supports same-response Oath at 0/100 in solo 1v1');
   assert.equal(probe.result.gates.skillSpecificRestrictions.status, 'satisfied',
     'the source-bound five-token descriptor must remain intact');
+
+  for (const value of [25, 50, 75, 100]) {
+    const team = assess('Judgment Bash', 5, {
+      mode: 'team',
+      preparePayload(payload) {
+        prepareJudgmentBashState(payload, {
+          resourceName: 'Oath', resource: value, resourceMax: 100, team: true
+        });
+      }
+    });
+    assert.equal(team.gates.modeRestrictions.status, 'satisfied',
+      'R190 team readiness requires exactly five combatants on each of two sides');
+    assert.equal(team.gates.resourceReadiness.status, 'satisfied',
+      'R190 explicitly supports Oath ' + value + '/100 in team 5v5');
+    assert.equal(team.status, 'available',
+      'the supported Judgment Bash readiness must reach the seven-gate candidate consumer');
+  }
+
+  for (const testCase of [
+    { mode: 'team', resource: 0, team: true, label: 'team zero-meter state' },
+    { mode: 'solo', resource: 25, team: false, label: 'solo nonzero state' },
+    { mode: 'team', resource: 10, team: true, label: 'unobserved team meter value' }
+  ]) {
+    const unsupported = assess('Judgment Bash', 5, {
+      mode: testCase.mode,
+      preparePayload(payload) {
+        prepareJudgmentBashState(payload, {
+          resourceName: 'Oath', resource: testCase.resource, resourceMax: 100, team: testCase.team
+        });
+      }
+    });
+    assert.equal(unsupported.gates.resourceReadiness.status, 'unknown',
+      testCase.label + ' must stay outside the captured readiness subset');
+    assert.equal(unsupported.status, 'unknown',
+      testCase.label + ' must not become an actionable candidate from an unproven readiness value');
+  }
+
+  for (const testCase of [
+    { resourceName: 'Rage', resource: 0, resourceMax: 100, label: 'wrong resource identity' },
+    { resourceName: 'Oath', resource: 0, resourceMax: 200, label: 'unsupported resource maximum' },
+    { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResource: true, label: 'missing current resource' },
+    { resourceName: 'Oath', resource: 0, resourceMax: 100, omitResourceMax: true, label: 'missing resource maximum' }
+  ]) {
+    const unknown = assess('Judgment Bash', 5, {
+      mode: 'solo',
+      preparePayload(payload) { prepareJudgmentBashState(payload, testCase); }
+    });
+    assert.equal(unknown.gates.resourceReadiness.status, 'unknown',
+      testCase.label + ' must remain unknown rather than using the generic zero-cost bypass');
+    assert.equal(unknown.status, 'unknown',
+      testCase.label + ' must not admit Judgment Bash to the decision candidate set');
+  }
 
   const numericAliasConflict = assess('Slash', 5, {
     poisonArrayIterator: true,
