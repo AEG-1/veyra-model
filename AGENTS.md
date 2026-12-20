@@ -11,3 +11,5 @@ The product is mechanics → model → authorized own-action product. Read-only 
 Do not spend implementation time on docs, checklists, status reports, handoffs, hash-only commits, branch-sync/restack PRs or validation-only reruns. Do not make ordinary documentation presence or wording a CI requirement.
 
 Run tests proportional to the code changed. Trace actual consumers before deleting data or research; do not preserve or remove a file only because of its name or version suffix.
+
+work together by using coauthoring and request change when appropriate
