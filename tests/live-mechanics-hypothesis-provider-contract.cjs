@@ -7065,7 +7065,8 @@ const repeatedStun = buildLiveMechanicsHypothesisSet({
   eventEvidence: repeatedStunEvidence
 });
 assert.equal(repeatedStun.coverage.hypothesisGroupCount, 1);
-assert.equal(repeatedStun.coverage.generatedScenarioCount, 4,\n  'four complete remaining-clock alternatives are emitted for the two-event three-turn maximum');
+assert.equal(repeatedStun.coverage.generatedScenarioCount, 4,
+  'four complete remaining-clock alternatives are emitted for the two-event three-turn maximum');
 assert.deepEqual(repeatedStun.scenarios.map(scenario =>
   scenario.initialState.find(unit => unit.id === 'warrior-2').stunTurns
 ), [0, 1, 2, 3],
