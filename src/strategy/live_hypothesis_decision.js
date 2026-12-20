@@ -1173,6 +1173,59 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateStunTurnsPatch({ roster, unitId, path, op, value }) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'stunTurns' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Stun hypothesis patches may only set the missing recipient stunTurns counter');
+  }
+  const recipient = liveProviderArrayFind(roster,
+    unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
+  if (!recipient) throw new TypeError('Stun hypothesis patch requires an existing recipient');
+
+  let stunDescriptor;
+  let statesDescriptor;
+  try {
+    stunDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'stunTurns');
+    statesDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Stun hypothesis requires descriptor-readable recipient stunTurns provenance');
+  }
+  if (stunDescriptor) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Stun hypothesis may not overwrite a source-present recipient stunTurns counter');
+  }
+  if (!statesDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, statesDescriptor, ['value'])
+      || statesDescriptor.enumerable !== true
+      || !statesDescriptor.value || typeof statesDescriptor.value !== 'object'
+      || LIVE_EMPTY_ARRAY_IS_ARRAY(statesDescriptor.value)) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Stun hypothesis requires the R244 own-data sourceFieldStates sidecar');
+  }
+  let stunStateDescriptor;
+  try {
+    stunStateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(statesDescriptor.value, 'stunTurns');
+  } catch (_reflectionError) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Stun hypothesis cannot inspect the R244 stunTurns source-state tag');
+  }
+  if (!stunStateDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, stunStateDescriptor, ['value'])
+      || stunStateDescriptor.enumerable !== true
+      || typeof stunStateDescriptor.value !== 'string') {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+      'Stun hypothesis requires an explicit R244 stunTurns source-state tag');
+  }
+  if (stunStateDescriptor.value !== 'absent') {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Stun hypothesis requires explicit source absence, not an observed or malformed counter');
+  }
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+    throw new TypeError('Stun hypothesis stunTurns must be a nonnegative safe integer');
+  }
+}
+
 function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 2
       || path[0] !== 'bleedStacks' || path[1] !== 'bleedTurns' || op !== 'set') {
@@ -1888,10 +1941,11 @@ function validateHypothesisPatch(patch) {
   }
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
+  if (patch.path[0] === 'stunTurns') return validateStunTurnsPatch(patch);
   if (patch.path[0] === 'frostfireEffects') return validateFrostfireEffectsPatch(patch);
   if (patch.path[0] === 'effects') return validateJudgmentSealEffectsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only modeled Aegis, status, Taunt, Frostfire and Judgment Seal state transitions');
+    'live hypothesis patches permit only modeled Aegis, Poison, Stun, Bleed, Burn, Taunt, Frostfire and Judgment Seal state transitions');
 }
 
 
@@ -2628,6 +2682,13 @@ function buildLiveHypothesisSet({
             poisoned: {
               value: poisonTurns > 0, enumerable: true, writable: true, configurable: true
             }
+          });
+        } else if (patch.path.length === 1 && patch.path[0] === 'stunTurns') {
+          // Publish the counter as own data, not through ordinary [[Set]]:
+          // an inherited numeric/status setter must not swallow a simulator
+          // patch after the baseline has been snapshotted.
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'stunTurns', {
+            value: clone(patch.value), enumerable: true, writable: true, configurable: true
           });
         } else {
           recipient[patch.path[0]] = clone(patch.value);
