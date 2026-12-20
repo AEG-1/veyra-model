@@ -2454,6 +2454,10 @@ function createNativeTurnLifecycle({
     const ownerStartLedgerSnapshot = validateOwnerStartLedgers(
       actor, hasWitchHuntAtStart, blackSkyRainQueueSnapshot, actorState
     );
+    // Owner-start ledger inspection includes caller-controlled queue getters.
+    // Reconfirm the already-captured effect/Chaos state before using any
+    // subsequent phase classification or invoking a model/provider callback.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
       hasChaosEruption: hasChaosEruptionAtStart
@@ -2574,6 +2578,10 @@ function createNativeTurnLifecycle({
     const chaosEruptionInput = hasChaosEruptionAtStart
       ? validateChaosEruptionInput(actor, roster, context, chaosEruptionInputsProvider)
       : null;
+    // The Eruption input provider is caller-controlled and may close over the
+    // live actor. Do not let it mutate a previously validated Chaos threshold
+    // and then hand the resolver a contradictory live actor.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
 
     let burnOutgoingPenaltyForAction = false;
     if (actorState.burnTurns === 1 && stunTurnsBefore === 0 && actorState.burnDamagePenaltyActive === true) {
@@ -2610,6 +2618,9 @@ function createNativeTurnLifecycle({
         chaosEruptionInput
       }
     );
+    // Recovery multiplier callbacks are caller-controlled too; retain one
+    // coherent preflight state through the final callback boundary.
+    confirmNativeEffectStatusReadSet(actorState.effectStatusReadSet, actorId);
 
     // A Stun skip finalizes the owner turn inside this preparation call. If
     // Mana Shield has a positive residual on its final turn and no expiry
