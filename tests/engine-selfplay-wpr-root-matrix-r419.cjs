@@ -1227,9 +1227,17 @@ test('R369 cross-fit rejects mixed feature-provider and policy identities', () =
 test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplication', () => {
   const rows = [
     { cluster: 'metric-root-small', y: 1, p: 0.8 },
+    { cluster: 'metric-root-small', y: 1, p: 0.4 },
     { cluster: 'metric-root-small', y: 0, p: 0.2 },
-    ...Array.from({ length: 4 }, () => ({ cluster: 'metric-root-large', y: 1, p: 0.6 })),
-    ...Array.from({ length: 4 }, () => ({ cluster: 'metric-root-large', y: 0, p: 0.4 }))
+    { cluster: 'metric-root-small', y: 0, p: 0.6 },
+    { cluster: 'metric-root-large', y: 1, p: 0.4 },
+    { cluster: 'metric-root-large', y: 1, p: 0.7 },
+    { cluster: 'metric-root-large', y: 1, p: 0.6 },
+    { cluster: 'metric-root-large', y: 1, p: 0.3 },
+    { cluster: 'metric-root-large', y: 0, p: 0.6 },
+    { cluster: 'metric-root-large', y: 0, p: 0.2 },
+    { cluster: 'metric-root-large', y: 0, p: 0.8 },
+    { cluster: 'metric-root-large', y: 0, p: 0.5 }
   ];
   const overSampled = rows.concat(rows.filter(row => row.cluster === 'metric-root-large')
     .flatMap(row => Array.from({ length: 4 }, () => ({ ...row }))));
@@ -1240,17 +1248,24 @@ test('R369 equal-root WPR metrics are invariant to within-cluster rollout duplic
   assert.equal(summary.weightingFormula,
     '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
   assert.equal(summary.clusterCount, 2);
-  assert.equal(summary.count, 10);
-  assert.equal(summary.positiveCount, 5);
-  assert.equal(summary.negativeCount, 5);
+  assert.equal(summary.count, 12);
+  assert.equal(summary.positiveCount, 6);
+  assert.equal(summary.negativeCount, 6);
   assert.ok(Math.abs(summary.totalWeight - 1) < 1e-12);
   assert.ok(Math.abs(summary.positiveWeight - 0.5) < 1e-12);
   assert.ok(Math.abs(summary.negativeWeight - 0.5) < 1e-12);
   assert.ok(Math.abs(summary.prevalence - 0.5) < 1e-12);
-  assert.ok(Math.abs(summary.brier - 0.1) < 1e-12,
-    'each cluster contributes half the Brier score, irrespective of its row count');
-  assert.equal(summary.rocAuc, 1);
-  assert.equal(summary.averagePrecision, 1);
+  const expectedClusterABrier = (0.04 + 0.36 + 0.04 + 0.36) / 4;
+  const expectedClusterBBrier = (0.36 + 0.09 + 0.16 + 0.49 + 0.36 + 0.04 + 0.64 + 0.25) / 8;
+  const expectedEqualClusterBrier = (expectedClusterABrier + expectedClusterBBrier) / 2;
+  assert.ok(Math.abs(summary.brier - expectedEqualClusterBrier) < 1e-12,
+    'each cluster contributes half its own mean Brier score, irrespective of its row count');
+  assert.ok(summary.rocAuc > 0 && summary.rocAuc < 1);
+  assert.ok(summary.averagePrecision > 0 && summary.averagePrecision < 1);
+  assert.equal(summary.calibrationFitConverged, true,
+    'weighted calibration intercept/slope remain estimable when root clusters contain overlapping scores');
+  assert.ok(Number.isFinite(summary.calibrationIntercept));
+  assert.ok(Number.isFinite(summary.calibrationSlope));
 
   for (const key of [
     'prevalence', 'logLoss', 'logLossBaseline', 'logLossSkillScore',
