@@ -737,7 +737,8 @@ const syntheticMatrix = CandidateContinuationMatrix.evaluateCandidateContinuatio
 assert.equal(syntheticMatrix.schema, CandidateContinuationMatrix.RESULT_SCHEMA);
 assert.equal(syntheticMatrix.status, 'withheld');
 assert.ok(syntheticMatrix.reasonCodes.includes('synthetic_or_unbound_source_world_evidence'),
-  'authentic same-process synthetic receipts remain explicitly ineligible for forecasts');
+  'authentic same-process synthetic receipts remain explicitly ineligible for forecasts; actual reasons: '
+    + JSON.stringify(syntheticMatrix.reasonCodes));
 assert.ok(syntheticMatrix.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_SET_MISMATCH'),
   'the exact per-opponent-policy calibrated model bundle set is mandatory');
 assert.equal(syntheticMatrix.forecasts.length, 0,
