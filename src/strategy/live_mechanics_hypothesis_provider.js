@@ -1702,9 +1702,11 @@ const aegisObservedLogIds = [];
         if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
           return null;
         }
-        recordUnmodeledMechanic('Stun', recipientId, row.logId,
-          'A source-joined same-response Stun event binds its actor, recipient and log cursor, but no single positive safe-integer application duration is established. R246 response order is not an authenticated owner-action clock; no Stun counter or skipped turn is inferred.',
-          actorId, 'stun_application_duration_unresolved');
+        if (!recordIncompleteStatusObservation(
+          row,
+          'stun_application_duration_unresolved',
+          'A source-joined same-response Stun event binds its actor and recipient, but no single positive safe-integer application duration is established. Keep this recipient incomplete; R246 response order is not an authenticated owner-action clock, so no Stun counter or skipped turn is inferred.'
+        )) return null;
         continue;
       }
       return null;
@@ -1835,8 +1837,6 @@ const aegisObservedLogIds = [];
       ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
       : row.effect === 'Stun'
         ? 'The Engine applies Stun by retaining max(existing stunTurns, applied duration); Native owner-turn preparation consumes one Stun counter after supported owner-start DoT processing. Event durations are application values, not remaining clocks. The source response does not expose an authenticated action/owner-turn cursor, so the inactive and maximum-observed-duration worlds are unweighted assumptions only; the active world assumes no longer pre-existing clock and no recipient owner turn consumed after the latest application.'
-      : row.effect === 'Stun'
-        ? 'The Engine applies Stun with max(existing stunTurns, applied duration); one counter is consumed only when that recipient reaches its own turn. Event duration is not current remaining Stun, and R246 response-array order is not a turn cursor. Preserve the event as unweighted, source-bound sensitivity and keep the exact baseline counter when R244 already supplies it.'
       : row.effect === 'Bleed'
         ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
         : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.';
