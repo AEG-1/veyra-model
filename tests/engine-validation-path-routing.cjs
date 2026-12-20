@@ -8,7 +8,8 @@ const { spawnSync } = require('node:child_process');
 const {
   classifyChangedPaths,
   isModularEngineInputPath,
-  isModelEvaluationInputPath
+  isModelEvaluationInputPath,
+  isDedicatedModelEvaluationInputPath
 } = require('../scripts/engine-validation-paths.js');
 
 const engineInputs = [
