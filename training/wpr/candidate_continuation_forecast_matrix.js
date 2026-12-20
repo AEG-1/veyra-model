@@ -574,6 +574,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       continue;
     }
     const worldIdentityById = new Map();
+    const worldIds = new Set();
     const seenCells = new Set();
     const scenarioReceiptRows = [];
     for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
@@ -597,6 +598,7 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         continue;
       }
       seenCells.add(key);
+      worldIds.add(worldId);
       const stateIdentity = JSON.stringify([worldStateSha256, knownnessSha256]);
       if (worldIdentityById.has(worldId) && worldIdentityById.get(worldId) !== stateIdentity) {
         gridComplete = false;
@@ -674,6 +676,19 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
         candidateRowCounts.set(validated.candidateExecutionIdentity,
           (candidateRowCounts.get(validated.candidateExecutionIdentity) || 0) + 1);
         authenticatedReceiptCount += 1;
+      }
+    }
+    if (expectedPolicyKeys.size < 2 || worldIds.size < 2
+        || seenCells.size !== worldIds.size * expectedPolicyKeys.size) {
+      gridComplete = false;
+      reasons.push('incomplete_r824_world_policy_cartesian_grid');
+    }
+    for (const worldId of worldIds) {
+      for (const policyKeyValue of expectedPolicyKeys) {
+        if (!seenCells.has(JSON.stringify([worldId, policyKeyValue]))) {
+          gridComplete = false;
+          reasons.push('incomplete_r824_world_policy_cartesian_grid');
+        }
       }
     }
     scenarioRows.push(...scenarioReceiptRows);

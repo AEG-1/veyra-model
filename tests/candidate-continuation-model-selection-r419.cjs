@@ -596,22 +596,6 @@ assert.equal(duplicateMatrix.forecasts.length, 0);
 // Missing/duplicate/mixed bundles are rejected as a whole. These minimal
 // identity-only artifacts deliberately cannot pass full model validation; the
 // assertions target bundle-set and shared-lineage preflight before evaluators.
-const duplicatePolicy = r824OpponentPolicies[0];
-const duplicateBundle = {
-  model: {
-    opponentPolicyIdentity: {
-      id: duplicatePolicy.id, version: duplicatePolicy.version,
-      configSha256: duplicatePolicy.configSha256
-    }
-  },
-  calibration: {}
-};
-const duplicateBundlesResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
-  r824Result: syntheticMatrixInput,
-  modelBundles: [duplicateBundle, duplicateBundle]
-});
-assert.ok(duplicateBundlesResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_DUPLICATE'));
-assert.equal(duplicateBundlesResult.forecasts.length, 0);
 const registeredMatrixFeatureIdentity =
   ContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
     sourceSha256: registeredContinuationProvider.sourceSha256
@@ -642,6 +626,16 @@ function makeLineageOnlyModelBundle(policy, continuationConfigSha256) {
     calibration: {}
   };
 }
+const duplicateBundle = makeLineageOnlyModelBundle(
+  r824OpponentPolicies[0], '1'.repeat(64)
+);
+const duplicateBundlesResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
+  r824Result: syntheticMatrixInput,
+  modelBundles: [duplicateBundle, duplicateBundle]
+});
+assert.ok(duplicateBundlesResult.reasonCodes.includes('WPR_CONTINUATION_MATRIX_MODEL_BUNDLE_DUPLICATE'));
+assert.equal(duplicateBundlesResult.forecasts.length, 0);
+
 const mixedLineageResult = CandidateContinuationMatrix.evaluateCandidateContinuationForecastMatrix({
   r824Result: syntheticMatrixInput,
   modelBundles: [
