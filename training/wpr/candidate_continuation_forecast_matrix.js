@@ -293,7 +293,7 @@ function validateBindingEnvelope(envelope, decisionPoint, matrixCells, candidate
   if (ownData(envelope, 'envelopeSha256', label) !== Runner.hashJson(payload)) {
     fail('WPR_CONTINUATION_MATRIX_BINDING_ENVELOPE_INVALID', label + ' envelope digest is invalid');
   }
-  return { binding, orderedCandidateExecutionIdentitySha256s: ordered };
+  return { binding, cellBindings: envelopeCells, orderedCandidateExecutionIdentitySha256s: ordered };
 }
 
 function validateReceiptForCell(receipt, cell, decisionPoint, candidateIndex, expectedBindingHash, label) {
@@ -364,14 +364,12 @@ function validateReceiptForCell(receipt, cell, decisionPoint, candidateIndex, ex
   const evidenceClass = ownData(sourceWorld, 'evidenceClass', label + '.receipt.sourceWorldIdentity');
   const evidenceRef = ownData(sourceWorld, 'evidenceRef', label + '.receipt.sourceWorldIdentity');
   const evidenceSha256 = ownData(sourceWorld, 'evidenceSha256', label + '.receipt.sourceWorldIdentity');
-  if (ownData(receipt, 'syntheticOnly', label + '.receipt') !== false
-      || evidenceClass === 'simulator_assumption'
-      || typeof evidenceRef !== 'string' || !evidenceRef.trim()
-      || typeof evidenceSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(evidenceSha256)) {
-    fail('WPR_CONTINUATION_MATRIX_SOURCE_EVIDENCE_INELIGIBLE',
-      label + ' is synthetic or lacks non-synthetic source-world provenance');
-  }
+  const sourceEvidenceEligible = ownData(receipt, 'syntheticOnly', label + '.receipt') === false
+    && evidenceClass !== 'simulator_assumption'
+    && typeof evidenceRef === 'string' && Boolean(evidenceRef.trim())
+    && typeof evidenceSha256 === 'string' && /^[a-f0-9]{64}$/i.test(evidenceSha256);
   return Object.freeze({
+    sourceEvidenceEligible,
     receipt,
     candidateHandle,
     executionKey,
@@ -522,16 +520,16 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     const scenarioId = text(ownData(diagnostic, 'scenarioId', label), label + '.scenarioId');
     const decisionPoint = ownData(diagnostic, 'decisionPointIdentity', label);
     const candidateCount = validateDecisionPoint(decisionPoint, actorId, label + '.decisionPointIdentity');
-    expectedForecastCount += candidateCount
-      * Math.max(0, Number(ownData(ownData(diagnostic, 'matrix', label), 'expectedCellCount',
-        label + '.matrix')) || 0);
-    const matrix = ownData(diagnostic, 'matrix', label);
+    const matrix = ownData(diagnostic, 'matrix', label, true);
     if (!isRecord(matrix)) {
       gridComplete = false;
       reasons.push('missing_r824_matrix');
       continue;
     }
-    const expectedCellCount = ownData(matrix, 'expectedCellCount', label + '.matrix');
+    const expectedCellCount = ownData(matrix, 'expectedCellCount', label + '.matrix', true);
+    if (Number.isSafeInteger(expectedCellCount) && expectedCellCount > 0) {
+      expectedForecastCount += candidateCount * expectedCellCount;
+    }
     const completedCellCount = ownData(matrix, 'completedCellCount', label + '.matrix');
     if (!Number.isSafeInteger(expectedCellCount) || expectedCellCount < 1
         || ownData(matrix, 'gridComplete', label + '.matrix') !== true
@@ -623,8 +621,10 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
           continue;
         }
         const receipt = ownData(row, 'continuationReceipt', rowLabel);
-        const bindingCell = envelope.binding.cells[cellIndex];
-        const bindingRow = bindingCell.candidateRows[candidateIndex];
+        const bindingCell = envelope.cellBindings[cellIndex];
+        const bindingRow = ownArray(ownData(bindingCell, 'candidateRows',
+          'candidateSetBindingReceipt.cells[' + cellIndex + ']'),
+          'candidateSetBindingReceipt.cells[' + cellIndex + '].candidateRows', 256)[candidateIndex];
         let validated;
         try {
           validated = validateReceiptForCell(
@@ -647,6 +647,9 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
           gridComplete = false;
           reasons.push('r824_candidate_missing_from_cross_world_union');
           continue;
+        }
+        if (!validated.sourceEvidenceEligible) {
+          reasons.push('synthetic_or_unbound_source_world_evidence');
         }
         scenarioReceiptRows.push({
           scenarioId,
@@ -677,25 +680,9 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
   const candidateRows = [...candidateByExecutionIdentity.entries()].map(([executionIdentity, handle]) => ({
     candidateHandle: handle,
     executionIdentity,
-    expectedForecastCount: candidateRowCounts.get(executionIdentity) || 0
+    expectedForecastCount: gridComplete
+      ? (candidateRowCounts.get(executionIdentity) || 0) : null
   }));
-  // Count candidate appearances over the declared result, not merely receipts
-  // successfully traversed before a malformed/missing cell was found.
-  for (const row of candidateRows) {
-    let expectedForCandidate = 0;
-    for (const diagnostic of evaluations) {
-      const matrix = ownData(diagnostic, 'matrix', 'worldPolicyEvaluation');
-      const candidateCount = ownData(ownData(diagnostic, 'decisionPointIdentity',
-        'worldPolicyEvaluation'), 'candidateCount', 'decisionPointIdentity');
-      const expectedCells = Number(ownData(matrix, 'expectedCellCount', 'worldPolicyEvaluation.matrix')) || 0;
-      const candidateAppears = validatedReceipts.some(receiptRow =>
-        receiptRow.scenarioId === ownData(diagnostic, 'scenarioId', 'worldPolicyEvaluation')
-          && receiptRow.candidateExecutionIdentity === row.executionIdentity);
-      if (candidateAppears) expectedForCandidate += expectedCells;
-      else if (candidateCount > 0) expectedForCandidate += expectedCells;
-    }
-    row.expectedForecastCount = expectedForCandidate;
-  }
 
   if (!gridComplete) {
     return withheldResult(reasons.length ? reasons : ['incomplete_r824_grid'],
@@ -705,6 +692,9 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
     return withheldResult(['r824_forecast_row_count_mismatch'],
       expectedForecastCount, candidateRows, authenticatedReceiptCount);
   }
+  if (validatedReceipts.some(row => !row.sourceEvidenceEligible)) {
+    reasons.push('synthetic_or_unbound_source_world_evidence');
+  }
 
   let bundleByPolicy;
   try {
@@ -712,8 +702,11 @@ function evaluateCandidateContinuationForecastMatrix(input = {}) {
       ownData(input, 'modelBundles', 'input'), [...expectedPolicyKeys]
     );
   } catch (error) {
-    return withheldResult([error.code || 'invalid_model_bundle_set'],
-      expectedForecastCount, candidateRows, authenticatedReceiptCount);
+    reasons.push(error.code || 'invalid_model_bundle_set');
+    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount);
+  }
+  if (reasons.length) {
+    return withheldResult(reasons, expectedForecastCount, candidateRows, authenticatedReceiptCount);
   }
 
   const forecasts = [];
