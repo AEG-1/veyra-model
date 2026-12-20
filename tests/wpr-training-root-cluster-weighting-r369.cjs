@@ -34,12 +34,13 @@ const SIMULATOR_IDENTITY = Object.freeze({
 });
 const SIMULATOR_IDENTITY_SHA256 = Learning.digest(SIMULATOR_IDENTITY);
 
-function createRollouts(prefix, clusterCount, simulatorIdentity = null) {
+function createRollouts(prefix, clusterCount, simulatorIdentity = null, drawOnlyLastCluster = false) {
   const rows = [];
   for (let clusterIndex = 0; clusterIndex < clusterCount; clusterIndex += 1) {
     const initialStateCluster = prefix + ':cluster:' + clusterIndex;
     for (let rowIndex = 0; rowIndex < 5; rowIndex += 1) {
-      const outcome = rowIndex === 4 ? 'draw'
+      const drawOnlyCluster = drawOnlyLastCluster && clusterIndex === clusterCount - 1;
+      const outcome = drawOnlyCluster || rowIndex === 4 ? 'draw'
         : rowIndex % 2 === 0 ? 'ally' : 'enemy';
       // One cluster deliberately has the opposite feature/outcome relation.
       // Repeating a different cluster must not change that cluster's total
@@ -97,7 +98,7 @@ function train(rollouts) {
   });
 }
 
-const trainingRows = createRollouts('wpr-training', 12);
+const trainingRows = createRollouts('wpr-training', 12, null, true);
 const model = train(trainingRows);
 
 assert.equal(model.version, 6,
@@ -113,9 +114,12 @@ assert.equal(weightingIdentity.constants.wprTrainingWeightFormula,
   '1 / (decisiveClusterCount * decisiveRowsInInitialStateCluster)');
 assert.match(weightingIdentity.functions.trainWpr, /sampleWeights/,
   'the calibration dependency identity binds the changed cluster-weighted trainer');
-assert.equal(model.trainingOutcomeCounts.drawRollouts, 12,
-  'draws remain counted but are excluded from the decisive binary fit');
-assert.equal(model.trainingOutcomeCounts.decisiveRollouts, 48);
+assert.equal(model.trainingDecisiveInitialStateClusterCount, 11,
+  'the draw-only root does not enter the decisive-cluster weighting denominator');
+assert.equal(model.trainingDrawOnlyInitialStateClusterCount, 1);
+assert.equal(model.trainingOutcomeCounts.drawRollouts, 16,
+  'draws from every cluster remain counted but are excluded from the decisive binary fit');
+assert.equal(model.trainingOutcomeCounts.decisiveRollouts, 44);
 assert.equal(Learning.validateWprModel(model), true);
 
 const overSampledRows = trainingRows.flatMap(row =>
@@ -126,7 +130,9 @@ const overSampledModel = train(overSampledRows);
 
 assert.equal(overSampledModel.version, 6);
 assert.equal(Inference.validateWprModel(overSampledModel).modelVersion, 6);
-assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 20);
+assert.equal(overSampledModel.trainingDecisiveInitialStateClusterCount, 11);
+assert.equal(overSampledModel.trainingDrawOnlyInitialStateClusterCount, 1);
+assert.equal(overSampledModel.trainingOutcomeCounts.drawRollouts, 25);
 assert.equal(overSampledModel.trainingOutcomeCounts.decisiveRollouts, 80);
 assert.equal(Learning.validateWprModel(overSampledModel), true);
 for (let index = 0; index < model.coefficients.length; index += 1) {
