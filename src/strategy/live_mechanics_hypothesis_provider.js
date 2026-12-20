@@ -1323,7 +1323,7 @@ const aegisObservedLogIds = [];
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && liveMechanicsArrayIncludes([
-      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
+      'Poison', 'Bleed', 'Burn', 'Stun', 'Judgment Seal', 'Taunt', 'Frostfire', 'Elemental Dominion'
     ], pair.effectName)
       && pair.effectSourceStatus === 'single_field'
       && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -1412,7 +1412,7 @@ const aegisObservedLogIds = [];
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
-        || row.effect === 'Elemental Dominion'
+        || row.effect === 'Elemental Dominion' || row.effect === 'Stun'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -1671,10 +1671,20 @@ const aegisObservedLogIds = [];
         sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
-    if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
+    if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn'
+        && row.effect !== 'Stun') continue;
     if (effectSource?.status !== 'single_field'
         || !liveMechanicsArrayIncludes(['effect', 'curse', 'status'], effectSource.field)
         || effectSource.fieldState !== 'nonempty_string') {
+      if (row.effect === 'Stun') {
+        if (!recordIncompleteStatusObservation(
+          row,
+          'stun_effect_classification_unresolved',
+          'The same-response Stun label does not retain one unambiguous own-data effect/curse/status source field. Keep the recipient blocker; do not create a Stun patch or infer a clock.',
+          true
+        )) return null;
+        continue;
+      }
       return null;
     }
     if (durationSource?.status !== 'single_field'
@@ -1682,6 +1692,21 @@ const aegisObservedLogIds = [];
         || durationSource.fieldState !== 'number_positive'
         || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.durationFullTurns)
         || row.durationFullTurns < 1) {
+      if (row.effect === 'Stun') {
+        const actorKey = readObservationUnitKey(row.actor);
+        const targetKey = readObservationUnitKey(row.target);
+        const actorId = liveMechanicsMapGet(nativeByBattleKey, actorKey);
+        const recipientId = liveMechanicsMapGet(nativeByBattleKey, targetKey);
+        const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
+        const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+        if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
+          return null;
+        }
+        recordUnmodeledMechanic('Stun', recipientId, row.logId,
+          'A source-joined same-response Stun event binds its actor, recipient and log cursor, but no single positive safe-integer application duration is established. R246 response order is not an authenticated owner-action clock; no Stun counter or skipped turn is inferred.',
+          actorId, 'stun_application_duration_unresolved');
+        continue;
+      }
       return null;
     }
     const actorKey = readObservationUnitKey(row.actor);
@@ -1708,6 +1733,16 @@ const aegisObservedLogIds = [];
       // identify the remaining clock and therefore cannot bound the worlds.
       currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
       statusPatchEligible = !turns.present && !poisoned.present;
+    } else if (row.effect === 'Stun') {
+      const turns = inspectProjectedOwnField(recipient, 'stunTurns');
+      if (!turns.valid) return null;
+      if (turns.present
+          && (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0)) return null;
+      // R244 projects stunTurns with an explicit sourceFieldStates tag. A
+      // source-present clock is already the decision baseline; only explicit
+      // source absence can admit the paired simulator sensitivity.
+      currentStatusStateKnown = turns.present;
+      statusPatchEligible = !turns.present;
     } else if (row.effect === 'Bleed') {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
@@ -1793,6 +1828,10 @@ const aegisObservedLogIds = [];
 
     const baseStatusRationale = row.effect === 'Poison'
       ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden state remain unresolved. A bounded upper-envelope sensitivity is emitted only when every same-response event for this recipient has one valid duration and explicit absence of both source Poison fields.'
+      : row.effect === 'Stun'
+        ? 'The Engine applies Stun by retaining max(existing stunTurns, applied duration); Native owner-turn preparation consumes one Stun counter after supported owner-start DoT processing. Event durations are application values, not remaining clocks. The source response does not expose an authenticated action/owner-turn cursor, so the inactive and maximum-observed-duration worlds are unweighted assumptions only; the active world assumes no longer pre-existing clock and no recipient owner turn consumed after the latest application.'
+      : row.effect === 'Stun'
+        ? 'The Engine applies Stun with max(existing stunTurns, applied duration); one counter is consumed only when that recipient reaches its own turn. Event duration is not current remaining Stun, and R246 response-array order is not a turn cursor. Preserve the event as unweighted, source-bound sensitivity and keep the exact baseline counter when R244 already supplies it.'
       : row.effect === 'Bleed'
         ? 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks up to the Engine cap. Event durations are applications, not remaining clocks; absent recipient owner-end chronology and prior hidden stack state remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set, explicit absence of both source fields and durations inside the supported patch range.'
         : 'The Engine applies Burn with max(existing burnTurns, applied duration), while its outgoing-damage penalty and one-action latch are separate state channels. Event durations are applications, not current remaining clocks; absent recipient owner-end and cleanse chronology remain unresolved. Bounded upper-envelope sensitivities require a complete same-response event set and explicit absence of all three R244 Burn tuple fields.';
@@ -1935,6 +1974,26 @@ const aegisObservedLogIds = [];
             }]
           });
         }
+      } else if (sensitivity.mechanic === 'Stun') {
+        options = [
+          {
+            id: 'inactive-before-decision-cursor',
+            assumption: 'Simulator alternative: the same-response Stun event did not apply, expired, or its recipient-owned counter was consumed before this decision cursor. No active Stun turn remains.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{ unitId: sensitivity.recipientId, path: ['stunTurns'], op: 'set', value: 0 }]
+          },
+          {
+            id: 'active-at-' + activeDurationLabel,
+            assumption: 'Simulator alternative: Stun applied and remains active at the maximum same-response application duration ('
+              + durationFullTurns + ' owner turns). This assumes no longer pre-existing counter and no recipient owner turn consumed after the latest application; the response event does not establish that chronology.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{ unitId: sensitivity.recipientId, path: ['stunTurns'], op: 'set', value: durationFullTurns }]
+          }
+        ];
       } else if (sensitivity.mechanic === 'Burn') {
         const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
           unitId: sensitivity.recipientId,
@@ -2607,7 +2666,7 @@ const aegisObservedLogIds = [];
     const event = elementalDominionAttackCandidateEvents[eventIndex];
     const hasCompetingStatusIdentity = liveMechanicsArraySome(judgmentSealStatusObservationPairs, pair => {
       const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(
-        ['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'], pair.effectName
+        ['Poison', 'Bleed', 'Burn', 'Stun', 'Taunt', 'Frostfire'], pair.effectName
       ) && pair.effectSourceStatus === 'single_field'
         && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
         && pair.effectSourceFieldState === 'nonempty_string';
@@ -2980,7 +3039,7 @@ const aegisObservedLogIds = [];
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
     const hasCompetingStatusIdentity = liveMechanicsArraySome(judgmentSealStatusObservationPairs, pair => {
-      const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'], pair.effectName)
+      const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(['Poison', 'Bleed', 'Burn', 'Stun', 'Taunt', 'Frostfire'], pair.effectName)
         && pair.effectSourceStatus === 'single_field'
         && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
         && pair.effectSourceFieldState === 'nonempty_string';
