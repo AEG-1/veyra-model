@@ -21,14 +21,16 @@ const BUILD_TOOL_PATHS = Object.freeze([
 ]);
 
 const MODEL_INPUT_PATHS = Object.freeze([
+  /^package\.json$/i,
   /^package-lock\.json$/i,
   /^scripts\/(?:run_stage_d_(?:training|model_selection|calibration)[^/]*|candidate_coverage_bridge)\.js$/i,
   /^training\/(?:pipeline|wpr|opponents|evaluation)\/.*\.(?:js|json|cjs)$/i,
   /^training\/models\/.*\.(?:js|json)$/i,
   /^src\/strategy\/.*\.js$/i,
-  /^data\/(?:plan07_simulator_root_seed_manifest_.*|nonultimate_.*)\.json$/i,
+  /^src\/core\/turn_scheduler\.js$/i,
+  /^data\/(?:plan07_simulator_root_seed_manifest_.*|nonultimate_.*|skill_book|skill_riders)\.json$/i,
   /^tests\/(?:model|wpr|offline|supported-subset|plan07-|strategic-|opponent-|engine-selfplay|public-state-|candidate-|feature-boundary)[^/]*\.cjs$/i
-]);
+]);;
 
 function normalizePath(value) {
   return typeof value === 'string' ? value.replace(/^\.\//, '') : '';

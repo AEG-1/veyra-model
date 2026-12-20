@@ -13,10 +13,12 @@ const {
 
 const engineInputs = [
   'src/core/engine.js',
+  'src/core/turn_scheduler.js',
   'runtime/adapters/game_client_action_transport.js',
   'research/capture/capture_adapter.js',
   'training/pipeline/selfplay.js',
   'data/skill_book.json',
+  'data/skill_riders.json',
   'ui/src/panel.mjs',
   'build/module-registry.json',
   'tests/game-client-action-contract.cjs',
@@ -27,7 +29,6 @@ const engineInputs = [
   'scripts/engine-validation-paths.js',
   'scripts/run_stage_d_training.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
-  'package-lock.json',
   'scripts/run_stage_d_calibration_r557_v4.js',
   'scripts/candidate_coverage_bridge.js',
   'package.json',
@@ -42,6 +43,8 @@ for (const filePath of engineInputs) {
 }
 
 const modelInputs = [
+  'package.json',
+  'package-lock.json',
   'scripts/run_stage_d_training.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
   'scripts/run_stage_d_calibration_r557_v4.js',
@@ -52,6 +55,9 @@ const modelInputs = [
   'training/evaluation/strategic_multiworld_quality.js',
   'training/models/r455/model.json',
   'src/strategy/model_inference.js',
+  'src/core/turn_scheduler.js',
+  'data/skill_book.json',
+  'data/skill_riders.json',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'data/nonultimate_advanced_resource_readiness_rules_research190.json',
   'tests/model-inference-equivalence.cjs',
@@ -73,7 +79,7 @@ const documentationAndNonModelInputs = [
   'tests/engine-validation-path-routing.cjs',
   'tests/build-release-plan07-contract.cjs',
   'src/core/engine.js',
-  'data/skill_book.json',
+  'data/unit_frostfire_profiles.json',
   'tests/test_historical_pvp_lineage.py',
   'scripts/historical_pvp_corpus/analyze_pinned_match_logs.py',
   'work/STATUS.md'
