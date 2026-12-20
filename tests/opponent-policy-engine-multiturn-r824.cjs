@@ -4993,6 +4993,217 @@ console.log(
   );
 }
 
+
+{
+  // R396 is a separate R824-compatible response-policy alternative. It
+  // changes only the recipient subset of the R376-selected Aegis target;
+  // it never manufactures a target/action and it falls back to R376 when
+  // any same-target recipient lacks a complete living HP/maxHP observation.
+  const AEGIS_R396 = 'Aegis Intervention';
+  const PROTECTOR_R396 = 'ally-1';
+  const TARGET_R396 = 'enemy-1';
+  const SEED_R396 = 39601;
+  const SCENARIO_R396 = 'r824-r396-aegis-recipient-response';
+  const CLUSTER_R396 = 'r824-r396-aegis-recipient-root';
+  const r501R396 = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+  const manifestFactoryR396 = r501R396.actorLoadoutManifestFactory;
+  const rawRosterR396 = [];
+  const allyHpR396 = {
+    'ally-1': 100,
+    'ally-2': 80,
+    'ally-3': 10,
+    'ally-4': 25,
+    'ally-5': 75
+  };
+  for (let position = 1; position <= 5; position += 1) {
+    const id = 'ally-' + position;
+    rawRosterR396.push({
+      id, side: 'ally', class: 'Paladin', position,
+      alive: true, slotVacant: false,
+      hp: allyHpR396[id], maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: id === PROTECTOR_R396 ? 0 : 25, resourceMax: 100,
+      stunTurns: 0, attackCore: 80, attackEquipment: 0,
+      defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: null, retaliationCritChance: null, evadeChance: 0,
+      aegisProtections: []
+    });
+  }
+  for (let position = 1; position <= 5; position += 1) {
+    const id = 'enemy-' + position;
+    rawRosterR396.push({
+      id, side: 'enemy', class: 'Paladin', position,
+      alive: true, slotVacant: false,
+      hp: id === TARGET_R396 ? 20 : 100, maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: 25, resourceMax: 100,
+      stunTurns: 0, attackCore: 80, attackEquipment: 0,
+      defenseCore: 0, defenseEquipment: 0,
+      petAttackContribution: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: null, retaliationCritChance: null, evadeChance: 0,
+      aegisProtections: []
+    });
+  }
+  function rootSpecR396(seed, variation) {
+    const roster = rawRosterR396.map(unit => ({
+      ...structuredClone(unit),
+      position: unit.position + variation
+    }));
+    const offlineActorLoadoutManifests = roster.map(unit => manifestFactoryR396({
+      actorId: unit.id,
+      className: unit.class,
+      side: unit.side,
+      mode: '5v5',
+      scenarioId: SCENARIO_R396,
+      initialStateCluster: CLUSTER_R396,
+      seed,
+      skillNames: unit.id === PROTECTOR_R396 ? [AEGIS_R396] : ['Judgment Bash'],
+      assumption: 'Tier 1 synthetic R396 Aegis response-policy fixture; not authenticated game inventory or observed opponent behavior'
+    }));
+    return {
+      seed,
+      actorId: PROTECTOR_R396,
+      phase: 'action_decision',
+      roster,
+      sideOrder: ['ally', 'enemy'],
+      initialCycleEligibleActorIds: roster.filter(unit => unit.alive === true).map(unit => unit.id),
+      offlineActorLoadoutManifests
+    };
+  }
+  const rootClusterR396 = r501R396.rootClusterReceiptFactory({
+    scenarioId: SCENARIO_R396,
+    initialStateCluster: CLUSTER_R396,
+    mode: '5v5',
+    rootSpecs: [rootSpecR396(SEED_R396, 0), rootSpecR396(SEED_R396 + 1, 1)]
+  });
+  const rootReceiptR396 = rootClusterR396.roots[0].receipt;
+  const aegisActionsR396 = rootReceiptR396.legalActions.filter(action =>
+    action.skill?.name === AEGIS_R396 && String(action.targetId) === TARGET_R396);
+  assert.equal(aegisActionsR396.length, 10,
+    'R501 must issue the complete one/two-recipient Aegis sibling set for the exact selected enemy target');
+  assert.ok(aegisActionsR396.every(action => action.tokenTransition?.cost === 6),
+    'the synthetic Native receipt binds every sibling to the same canonical Aegis token cost');
+  const observationR396 = StrategicObservation.buildActorObservableSelectorInput({
+    roster: rawRosterR396,
+    actorId: PROTECTOR_R396,
+    legalActions: aegisActionsR396,
+    perspectiveSide: 'ally',
+    ply: 4
+  });
+  const R396Policy = global.__require('training/opponents/aegis_intervention_response_policy_r396.js');
+  const r376ControlDescriptorR396 = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r396-matched-r376-aegis-control',
+    version: 'r376-r396-aegis-matched-control-v1',
+    seed: SEED_R396,
+    defaultProfile: {
+      rotationSlots: [AEGIS_R396],
+      targetType: 'st_low'
+    }
+  });
+  const r396Descriptor = R396Policy.createR396AegisRecipientVulnerabilityPolicyDescriptor({
+    id: 'r824-r396-aegis-recipient-vulnerability',
+    seed: SEED_R396
+  });
+  assert.equal(r396Descriptor.version, R396Policy.POLICY_VERSION);
+  assert.match(r396Descriptor.configSha256, /^[a-f0-9]{64}$/);
+  const r396Policy = r396Descriptor.createPolicy();
+  assert.equal(r396Policy.id, r396Descriptor.id);
+  assert.equal(r396Policy.version, r396Descriptor.version);
+  assert.equal(r396Policy.configSha256, r396Descriptor.configSha256);
+  const controlHandleR396 = r376ControlDescriptorR396.createPolicy().selectAction(
+    structuredClone(observationR396)
+  );
+  const selectedHandleR396 = r396Policy.selectAction(observationR396);
+  const selectedCandidateR396 = observationR396.candidates.find(candidate =>
+    candidate.handle === selectedHandleR396);
+  assert.ok(selectedCandidateR396,
+    'R396 must return a handle from the exact R501-issued actor-observable legal set');
+  assert.equal(selectedCandidateR396.skill, AEGIS_R396);
+  assert.equal(selectedCandidateR396.target, observationR396.candidates.find(candidate =>
+    candidate.handle === controlHandleR396)?.target,
+  'R396 must preserve the matched R376 policy’s enemy-target choice');
+  assert.equal(selectedCandidateR396.aegisRecipientRefs.length, 2,
+    'R396 prefers the maximum already-legal recipient coverage before vulnerability tie-breaking');
+  assert.deepEqual(selectedCandidateR396.aegisRecipientRefs.slice().sort(),
+    ['self:3', 'self:4'],
+    'R396 selects the two lowest current same-side HP fractions, using structural refs only');
+  assert.deepEqual(r396Policy.describe(), {
+    schema: 'veyra.opponent.r396_aegis_recipient_vulnerability_policy.v1',
+    policyFamily: 'r396_aegis_recipient_vulnerability_priority',
+    selectionRule: 'keep_r376_skill_and_enemy_target_choice_then_maximize_legal_aegis_recipient_count_and_minimize_sorted_current_hp_fractions',
+    evidenceClass: 'simulator_assumption',
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false,
+    qualification: 'simulator_assumption_only_not_observed_opponent_strategy_or_action_authority'
+  });
+
+  // The selector output reaches the maintained Engine action. Only the two
+  // named recipients receive the applier-owned relation; the policy does not
+  // construct a new action or edit the legal recipient set.
+  const selectedIndexR396 = Number(selectedHandleR396.slice('candidate:'.length));
+  const selectedActionR396 = aegisActionsR396[selectedIndexR396];
+  assert.ok(selectedActionR396);
+  assert.deepEqual(selectedActionR396.riderOutcomes.aegisProtection.recipientIds.slice().sort(),
+    ['ally-3', 'ally-4']);
+  const EffectsR396 = global.__require('src/core/effects.js');
+  const EngineR396 = global.__require('src/core/engine.js');
+  const SkillRulesR396 = global.__require('src/core/skill_rules.js');
+  const engineRosterR396 = rawRosterR396.map(unit =>
+    EffectsR396.makeCombatant(structuredClone(unit)));
+  const engineByIdR396 = new Map(engineRosterR396.map(unit => [String(unit.id), unit]));
+  EngineR396.resolveAttack({
+    attacker: engineByIdR396.get(PROTECTOR_R396),
+    defender: engineByIdR396.get(TARGET_R396),
+    skill: SkillRulesR396.getSkill(AEGIS_R396),
+    turnBonus: selectedActionR396.turnBonus,
+    eventKey: 'r824-r396-aegis-policy-engine-integration',
+    combatants: engineRosterR396,
+    resourceTransition: structuredClone(selectedActionR396.resourceTransition),
+    riderOutcomes: structuredClone(selectedActionR396.riderOutcomes)
+  });
+  for (const unit of engineRosterR396) {
+    const expectedProtected = ['ally-3', 'ally-4'].includes(String(unit.id));
+    assert.equal(unit.aegisProtections.length > 0, expectedProtected,
+      'Engine Aegis activation must affect only the selected legal recipient pair');
+    if (expectedProtected) {
+      assert.equal(unit.aegisProtections[0].protectorId, PROTECTOR_R396);
+      assert.equal(unit.aegisProtections[0].actionsRemaining, 1);
+      assert.equal(unit.aegisProtections[0].source, AEGIS_R396);
+    }
+  }
+
+  // An accessor-backed recipient HP is not a zero or an inferred value. The
+  // existing R376 selection is retained and the caller getter is never run.
+  const unknownRosterR396 = rawRosterR396.map(unit => structuredClone(unit));
+  const unknownRecipientR396 = unknownRosterR396.find(unit => unit.id === 'ally-3');
+  delete unknownRecipientR396.hp;
+  let hpGetterCallsR396 = 0;
+  Object.defineProperty(unknownRecipientR396, 'hp', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      hpGetterCallsR396 += 1;
+      return 10;
+    }
+  });
+  const unknownInputR396 = StrategicObservation.buildActorObservableSelectorInput({
+    roster: unknownRosterR396,
+    actorId: PROTECTOR_R396,
+    legalActions: aegisActionsR396,
+    perspectiveSide: 'ally',
+    ply: 4
+  });
+  const unknownControlR396 = r376ControlDescriptorR396.createPolicy().selectAction(
+    structuredClone(unknownInputR396)
+  );
+  const unknownPolicyR396 = r396Descriptor.createPolicy();
+  assert.equal(unknownPolicyR396.selectAction(unknownInputR396), unknownControlR396,
+    'R396 must preserve the matched R376 baseline when a recipient health input is unknown');
+  assert.equal(hpGetterCallsR396, 0,
+    'R396 and the actor-observable projection must not invoke recipient HP accessors');
+}
+
 console.log(
   'R824 R387 post-meter multi-turn integration passed: matched R376/R387 policies across ready and non-ready worlds; the Engine settles Final Sentence 100 -> 25 and the same Inquisitor later selects Slash; all four cells issue terminal continuation receipts; synthetic-only.'
 );
