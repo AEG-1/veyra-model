@@ -4535,9 +4535,10 @@ function createNativeLegalActionProvider({
         } } : {})
       } : lifecycleHypothesisOnlyGeneratedCount > 0 ? {
         skillName, kind: skill.kind,
-        status: 'hypothesis_only_token_lifecycle_candidates',
+        status: 'excluded',
         reasonCode: 'token_lifecycle_unresolved',
-        reason: 'same-response free-proc lifecycle fields are observed by type only; a bounded unweighted no-debit alternative is retained outside ordinary legal actions',
+        reason: 'same-response free-proc lifecycle fields are observed by type only; one bounded unweighted no-debit alternative is retained outside ordinary legal actions',
+        hypothesisOnlyDisposition: 'token_lifecycle_unresolved',
         legalActionCount: 0,
         hypothesisOnlyTokenCandidateCount: lifecycleHypothesisOnlyGeneratedCount,
         targetCandidateCount: validatedSpecs.length,
@@ -4546,8 +4547,11 @@ function createNativeLegalActionProvider({
         ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
         envelopeRejections,
         evidence: {
-          tokenLifecycleObservation: 'same-response field names and JSON type states only; raw values, probabilities and settlement authority are not consumed',
-          candidatePool: 'Native-issued simulator-only; never part of the ordinary legal-action set',
+          candidatePool: 'Native-issued-simulator-only; never part of the ordinary legal-action set',
+          nonTokenGates: 'availability, exhaustive target coverage and action-envelope validation completed before the candidate was retained',
+          lifecycleObservationAuthority: 'field_presence_and_type_only_not_settlement_authority',
+          lifecycleProbabilitiesAssigned: false,
+          lifecycleRawValuesConsumed: false,
           tokenReadiness: tokenBoundaryClone(tokenReadiness)
         },
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
