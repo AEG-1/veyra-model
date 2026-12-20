@@ -10056,7 +10056,11 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     return { activated: false, reason: 'recipient_required' };
   }
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
-  const ownerCooldownBefore = owner.oathShieldCooldown;
+  const ownerCooldownState = inspectOathShieldCooldown(owner, {
+    requirePresent: true,
+    requireWritableForPositive: false
+  });
+  const ownerCooldownBefore = ownerCooldownState.value;
   if (ownerCooldownBefore > 0) return { activated: false, reason: 'cooldown' };
   // Absence preserves the historical defaults; explicit, inherited or accessor
   // options cannot silently select a different profile or max-level grant.
@@ -11326,7 +11330,10 @@ function ownerTurnOathShieldCooldownFailure(reason) {
   throw error;
 }
 
-function inspectOwnerTurnOathShieldCooldown(unit) {
+function inspectOathShieldCooldown(unit, {
+  requirePresent = false,
+  requireWritableForPositive = true
+} = {}) {
   const field = 'oathShieldCooldown';
   let descriptor;
   try {
@@ -11341,7 +11348,9 @@ function inspectOwnerTurnOathShieldCooldown(unit) {
         inherited.status === 'present' ? 'inherited_property' : 'reflection_failure'
       );
     }
-    // Preserve the legacy absent-field receipt; no decrement is needed.
+    if (requirePresent) ownerTurnOathShieldCooldownFailure('missing_own_data');
+    // Legacy owner-turn receipts can omit this unused counter. A grant cannot:
+    // absence is not evidence that the cooldown is ready.
     return { value: undefined, descriptor: null };
   }
   if (!effectsHasOwnProperty(descriptor, 'value')) {
@@ -11351,7 +11360,7 @@ function inspectOwnerTurnOathShieldCooldown(unit) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     ownerTurnOathShieldCooldownFailure('invalid_value');
   }
-  if (value > 0 && descriptor.writable !== true) {
+  if (requireWritableForPositive && value > 0 && descriptor.writable !== true) {
     ownerTurnOathShieldCooldownFailure('not_writable');
   }
   return { value, descriptor };
@@ -12058,7 +12067,7 @@ function advanceOwnerTurn(unit, manaShieldResidualExpiryPolicy = null) {
   // after the upcoming action has had the full remaining duration.
   const oath = validateOathShieldLayerState(unit);
   const mana = validateManaShieldLayerState(unit);
-  const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
+  const oathShieldCooldownState = inspectOathShieldCooldown(unit);
   const shieldRootDescriptors = shieldLedger.sourceReferences.rootDescriptors;
 
   // validateMana/Oath preserve their existing field/range diagnostics, but
