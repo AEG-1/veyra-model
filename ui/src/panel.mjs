@@ -136,6 +136,19 @@ export function mountVeyraStatusPanel({
     }
   }
 
+  // Count only the bounded own-data length of a private diagnostic array.
+  // The panel does not need to read or retain opaque candidate handles.
+  function displayArrayCount(value, maximum = 10000) {
+    try {
+      if (!Array.isArray(value)) return 0;
+      const length = ownDataValue(value, 'length');
+      if (!Number.isSafeInteger(length) || length < 0) return 0;
+      return length < maximum ? length : maximum;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   const DISPLAY_READINESS_GATES = [
     'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
     'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
@@ -469,14 +482,14 @@ export function mountVeyraStatusPanel({
         candidateCount: boundedDisplayInteger(
           ownDataValue(profile, 'candidateCount'), 0, 1000000),
         candidateRankings,
-        blockedCandidateCount: displayArrayRows(
-          ownDataValue(profile, 'blockedCandidateHandles'), 10000).length,
-        unknownCandidateCount: displayArrayRows(
-          ownDataValue(profile, 'unknownCandidateHandles'), 10000).length,
-        unboundCandidateCount: displayArrayRows(
-          ownDataValue(profile, 'unboundCandidateHandles'), 10000).length,
-        unscoredCandidateCount: displayArrayRows(
-          ownDataValue(profile, 'unscoredCandidateHandles'), 10000).length
+        blockedCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'blockedCandidateHandles'), 10000),
+        unknownCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unknownCandidateHandles'), 10000),
+        unboundCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unboundCandidateHandles'), 10000),
+        unscoredCandidateCount: displayArrayCount(
+          ownDataValue(profile, 'unscoredCandidateHandles'), 10000)
       });
     }
     const rootStatus = displayEnum(value, 'status', [
@@ -499,12 +512,12 @@ export function mountVeyraStatusPanel({
           ownDataValue(coverage, 'boundCandidateCount'), 0, 1000000),
         knownCandidateCount: boundedDisplayInteger(
           ownDataValue(coverage, 'knownCandidateCount'), 0, 1000000),
-        unknownCandidateCount: displayArrayRows(
-          ownDataValue(coverage, 'unknownCandidateHandles'), 10000).length,
-        unboundCandidateCount: displayArrayRows(
-          ownDataValue(coverage, 'unboundCandidateHandles'), 10000).length,
-        unscoredCandidateCount: displayArrayRows(
-          ownDataValue(coverage, 'unscoredCandidateHandles'), 10000).length
+        unknownCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unknownCandidateHandles'), 10000),
+        unboundCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unboundCandidateHandles'), 10000),
+        unscoredCandidateCount: displayArrayCount(
+          ownDataValue(coverage, 'unscoredCandidateHandles'), 10000)
       },
       modeHypotheses: projectedProfiles,
       probabilitiesAssigned: false,
