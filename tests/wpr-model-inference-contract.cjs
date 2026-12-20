@@ -484,6 +484,45 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
   featureProviderIdentitySha256: providerIdentitySha256
 }), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
 'a custom array prototype must fail closed');
+ 
+// The per-container ceiling must not multiply across a nested caller graph.
+// Each child Proxy stays below the local cap, but the aggregate own-data entry
+// count exceeds the single snapshot budget. Stop before the final child is copied.
+{
+  const aggregateKeys = Array.from({ length: 50000 }, (_, index) => 'aggregate_' + index);
+  const makeAggregateProxy = () => new Proxy(Object.create(null), {
+    ownKeys() { return aggregateKeys; },
+    getOwnPropertyDescriptor(_target, _key) {
+      return { value: null, enumerable: true, configurable: true, writable: true };
+    }
+  });
+  const aggregateOversizedGraph = [
+    makeAggregateProxy(), makeAggregateProxy(), makeAggregateProxy()
+  ];
+  assert.throws(() => inference.createPopulationBoundWprEvaluator({
+    boundModel: aggregateOversizedGraph,
+    featureProvider,
+    featureProviderIdentity: providerIdentity,
+    featureProviderIdentitySha256: providerIdentitySha256
+  }), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+  'a graph that exceeds the aggregate snapshot entry budget must fail before schema validation');
+}
+
+const excessiveDepthGraph = {};
+let excessiveDepthCursor = excessiveDepthGraph;
+for (let depth = 0; depth < 130; depth += 1) {
+  const next = {};
+  excessiveDepthCursor.next = next;
+  excessiveDepthCursor = next;
+}
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: excessiveDepthGraph,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'explicit maximum snapshot depth must reject deeply nested inputs before schema validation');
+
 
 let proxyGetCalls = 0;
 const getterTrappingProxy = new Proxy(structuredClone(boundA.boundModel), {
