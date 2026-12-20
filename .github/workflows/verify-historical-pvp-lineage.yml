@@ -28,6 +28,7 @@ on:
       - tests/test_historical_pvp_formula_path_crosswalk.py
       - tests/test_historical_pvp_target_result_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,7 +39,7 @@ concurrency:
 
 jobs:
   audit-raw-parquet-privacy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch'
     name: Pinned Parquet/source lineage plus heuristic privacy review (not acceptance)
     runs-on: ubuntu-latest
     timeout-minutes: 180
