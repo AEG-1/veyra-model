@@ -302,23 +302,61 @@ for (const [label, fields, expectedCategory] of [
   assert.deepEqual(result.observationCoverage.unknownCandidateHandles, ['fireball-candidate']);
 }
 
-// A known but nonstandard label is preserved as known evidence, and does not
-// imply either supported mode.
-{
+// Nonstandard labels stay unknown when they do not explicitly include the
+// supported current mode. A supported-mode match remains usable even when an
+// additional nonstandard label is present.
+for (const testCase of [
+  {
+    label: 'nonstandard-only',
+    modes: ['other'],
+    expectedStatus: 'withheld_incomplete_allowed_modes_evidence',
+    expectedCount: 1,
+    expectedUnknown: ['fireball-candidate'],
+    expectedBlocked: []
+  },
+  {
+    label: 'mixed-other-and-mismatch',
+    modes: ['team', 'other'],
+    expectedStatus: 'withheld_incomplete_allowed_modes_evidence',
+    expectedCount: 1,
+    expectedUnknown: ['fireball-candidate'],
+    expectedBlocked: []
+  },
+  {
+    label: 'supported-match-with-other',
+    modes: ['solo', 'other'],
+    expectedStatus: 'complete',
+    expectedCount: 2,
+    expectedUnknown: [],
+    expectedBlocked: []
+  }
+]) {
   const fixture = createFixture('solo', {
     slash: { allowed_modes: ['solo'] },
-    fireball: { allowed_modes: ['other'] }
+    fireball: { allowed_modes: testCase.modes }
   });
   const slash = createAction(fixture, 'Slash', 'game-client:enemy:1');
   const fireball = createAction(fixture, 'Fireball', 'game-client:enemy:1');
   const observation = DescriptorMetadata.readBoundCurrentViewerSkillAllowedModes(
     fireball, fixture.profileBinding, fixture.bridge.actorId, 'Fireball'
   );
-  assert.equal(observation.bindingStatus, 'bound');
-  assert.equal(observation.category, 'known');
-  assert.equal(observation.includesOther, true);
+  assert.equal(observation.bindingStatus, 'bound', testCase.label);
+  assert.equal(observation.category, 'known', testCase.label);
+  assert.equal(observation.includesOther, true, testCase.label);
   const result = project(fixture, [slash, fireball]);
-  assert.deepEqual(result.modeHypotheses[1].blockedCandidateHandles, ['fireball-candidate']);
+  assert.equal(result.modeHypotheses[0].candidateCount, 2,
+    testCase.label + ': descriptor-ignored baseline remains unchanged');
+  assert.equal(result.status, testCase.expectedStatus, testCase.label);
+  assert.equal(result.modeHypotheses[1].candidateCount, testCase.expectedCount, testCase.label);
+  assert.equal(result.modeHypotheses[1].status,
+    testCase.expectedStatus === 'complete'
+      ? 'unique_best_under_observed_mode_interpretation'
+      : 'withheld_incomplete_allowed_modes_evidence',
+    testCase.label + ': only an explicit supported-mode match may be interpreted');
+  assert.deepEqual(result.modeHypotheses[1].unknownCandidateHandles,
+    testCase.expectedUnknown, testCase.label);
+  assert.deepEqual(result.modeHypotheses[1].blockedCandidateHandles,
+    testCase.expectedBlocked, testCase.label);
 }
 
 // Response identity, actor and skill mismatches fail closed.
